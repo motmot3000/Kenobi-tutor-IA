@@ -41,7 +41,7 @@ PROVIDERS = (
      "keyOptional": True, "editableUrl": True},
 )
 PROVIDER_IDS = {item["id"]: item for item in PROVIDERS}
-REASONING = ("none", "auto", "low", "medium", "high")
+REASONING = ("none", "auto", "low", "medium", "high", "xhigh")
 VOICE_ENGINES = ("local", "mistral", "elevenlabs")
 LOCAL_VOICES = ("pierre", "jessica")
 # Voix françaises préréglées de Voxtral (Mistral), relevées le 2026-10-29.

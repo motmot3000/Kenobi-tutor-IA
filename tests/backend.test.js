@@ -111,6 +111,15 @@ test("settings never give a key back, and a key follows its provider", async () 
   assert.match((await refused.json()).error, /Clé d'API illisible/);
 });
 
+test("extra-high reasoning is a valid setting and an unknown one is refused", async () => {
+  let info = await (await post("settings", { ai: { reasoning: "xhigh" } })).json();
+  assert.equal(info.ai.reasoning, "xhigh");
+  const refused = await post("settings", { ai: { reasoning: "énorme" } });
+  assert.equal(refused.status, 400);
+  info = await (await post("settings", { ai: { reasoning: "none" } })).json();
+  assert.equal(info.ai.reasoning, "none");
+});
+
 test("model list and test go to the provider with the saved key", async () => {
   const models = await (await post("settings/models", { ai: { provider: "custom", baseUrl: "https://llm.test/v1" } })).json();
   assert.deepEqual(models.models.map((item) => item.id), ["stub-fast"]);

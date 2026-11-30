@@ -140,6 +140,7 @@ def scenarios():
         "no system, auto reasoning, no max, no temperature": [
             call([reply(openai_sse("ok"))], config(reasoning="auto"), "", maxTokens=0, temperature=None)],
         "reasoning high, other settings": [call([reply(openai_sse("ok"))], config(reasoning="high"), maxTokens=123, temperature=1)],
+        "reasoning xhigh": [call([reply(openai_sse("ok"))], config(reasoning="xhigh"), maxTokens=123, temperature=1)],
         "anthropic basic": [call([reply(anthropic_sse("Oui", ".", stop="max_tokens"))], claude, maxTokens=70000)],
         "anthropic defaults": [call([reply(anthropic_sse("Oui"))], claude, "", maxTokens=0, temperature=None)],
         "messages normalised": [call([reply(openai_sse("ok"))], messages=[

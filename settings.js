@@ -27,7 +27,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     ["auto", "Réglage par défaut du modèle"],
     ["low", "Léger"],
     ["medium", "Moyen"],
-    ["high", "Poussé — plus lent"]
+    ["high", "Poussé — plus lent"],
+    ["xhigh", "Très poussé (xhigh) — le plus lent"]
   ];
 
   let hooks = { onSaved: () => {}, onCourse: () => {}, toast: () => {} };

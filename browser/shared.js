@@ -206,7 +206,8 @@
    "auto",
    "low",
    "medium",
-   "high"
+   "high",
+   "xhigh"
   ],
   "VOICE_ENGINES": [
    "local",

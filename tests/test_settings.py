@@ -67,6 +67,12 @@ class SettingsTests(unittest.TestCase):
         ai = self.settings.ai()
         self.assertEqual((ai["baseUrl"], ai["configured"]), ("http://127.0.0.1:11434/v1", True))
 
+    def test_extra_high_reasoning_is_accepted(self):
+        self.settings.update({"ai": {"provider": "custom", "baseUrl": "http://127.0.0.1:4000/v1", "model": "claude-haiku-5-5",
+                                     "reasoning": "xhigh"}})
+        self.assertEqual(self.settings.ai()["reasoning"], "xhigh")
+        self.assertIn("xhigh", settings_module.REASONING)
+
     def test_bad_values_are_refused(self):
         for patch in (
             {"ai": {"provider": "inconnu"}},
