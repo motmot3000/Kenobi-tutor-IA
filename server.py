@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from memory import StateValidationError
-from state_store import COURSE_ID_RE, ApiError, DefaultPlan, StateConflict, StateStore, atomic_write, state_tag
+from state_store import COURSE_ID_RE, ApiError, DefaultPlan, StateConflict, StateStore, atomic_write
 import courses
 import gateway
 import providers
@@ -78,6 +78,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     sys_version = ""
     # Nom de la version que sert ce serveur, lu par la page dans config.js et dans /api/health.
     backend_name = "server"
+    # Une clé d'API de l'environnement du serveur peut servir à lister les modèles (jamais en ligne, avec comptes).
+    allow_env_keys = True
 
     @property
     def space(self):
@@ -194,6 +196,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _require_settings_access(self):
         if not self._can_edit_settings():
             raise ApiError(403, "Les réglages se modifient depuis l'ordinateur qui héberge Kenobi (http://127.0.0.1).")
+
+    def _check_api_address(self, preset, base):
+        """Avant d'appeler l'API d'un fournisseur pour un réglage : ici tout est permis (c'est l'ordinateur de l'apprenant)."""
 
     # ── Routes ──────────────────────────────────────────────────────────────
 
@@ -394,12 +399,13 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         key = str(wanted.get("apiKey") or "").strip()
         if not key and saved["provider"] == preset["id"] and saved["baseUrl"] == base:
             key = saved["apiKey"]
-        if not key and preset.get("env"):
+        if not key and preset.get("env") and self.allow_env_keys:
             key = os.environ.get(preset["env"], "").strip()
         if not base:
             raise ApiError(400, "Adresse de l'API manquante.")
         if not key and not (preset.get("keyless") or preset.get("keyOptional")):
             raise ApiError(400, "Colle d'abord la clé d'API.")
+        self._check_api_address(preset, base)
         config = {"kind": preset["kind"], "label": preset["label"], "baseUrl": base, "apiKey": key, "model": ""}
         self._send_json(200, {"models": providers.list_models(config)}, {"Cache-Control": "no-store"})
 

@@ -16,3 +16,6 @@ _site/
 .vscode/
 .idea/
 node_modules/
+
+# Accounts of the online version run locally (personal data)
+data/cloud/
