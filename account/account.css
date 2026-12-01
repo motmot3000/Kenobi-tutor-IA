@@ -1,0 +1,41 @@
+/* « Mon compte » dans l'application (version en ligne). Reprend les dialogues des réglages (styles.css). */
+.account-nav { position: relative; }
+.account-nav .nav-count.account-badge { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.account-nav .nav-count.account-badge[hidden] { display: none; }
+body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; right: 6px; min-width: 18px; margin: 0; padding: 0 4px; }
+
+.account-dialog .sheet-tabs [role="tab"] { position: relative; }
+.account-tab-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 700; }
+
+.account-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.account-facts div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.account-facts span { color: var(--muted); font-size: var(--text-xs); }
+.account-facts strong { overflow-wrap: anywhere; color: var(--ink); font-size: var(--text-sm); font-weight: 650; }
+
+.account-section { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.account-section:first-child { margin-top: 4px; padding-top: 0; border-top: 0; }
+.account-section h3 { color: var(--ink); font-size: var(--text-base); font-weight: 650; }
+.account-section > .sheet-status { flex: 0 0 auto; min-height: 0; }
+.account-section > .sheet-status:empty { display: none; }
+.account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.account-danger h3 { color: var(--danger); }
+
+.account-devices { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.account-devices li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.account-device-name { color: var(--ink); font-size: var(--text-sm); font-weight: 600; }
+.account-device-name em { margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--blue-soft); color: #1d3f73; font-size: var(--text-2xs); font-style: normal; font-weight: 650; }
+
+.account-thread { display: flex; flex-direction: column; gap: 10px; max-height: 340px; margin: 14px 0 0; padding: 2px; overflow-y: auto; list-style: none; }
+.account-message { max-width: 88%; padding: 10px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.account-message.from-me { align-self: flex-end; background: var(--surface-soft); }
+.account-message.from-team { align-self: flex-start; border-color: #c9d9f4; background: #f3f7fe; }
+.account-message-head { display: flex; align-items: baseline; gap: 10px; }
+.account-message-head strong { color: var(--ink); font-size: var(--text-sm); }
+.account-message-head time { color: var(--muted); font-size: var(--text-2xs); }
+.account-message-subject { margin-top: 4px; color: var(--ink); font-size: var(--text-sm); font-weight: 650; }
+.account-message-body { margin-top: 4px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 560px) {
+  .account-facts, .account-grid { grid-template-columns: 1fr; }
+  .account-message { max-width: 100%; }
+}

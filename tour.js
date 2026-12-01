@@ -19,11 +19,14 @@
   };
   const first = (...selectors) => selectors.map((selector) => document.querySelector(selector)).find(onScreen) || null;
   const web = () => hooks.mode() === "browser";
+  const cloud = () => hooks.mode() === "cloud";
 
   function steps() {
     const keyWhere = web()
       ? "Ta clé reste dans ce navigateur, chiffrée, et ne part que chez ce fournisseur."
-      : "Ta clé reste sur l’ordinateur qui fait tourner Kenobi et ne part que chez ce fournisseur.";
+      : cloud()
+        ? "Ta clé est chiffrée sur le serveur de Kenobi, ne revient jamais dans ton navigateur et ne part que chez ce fournisseur."
+        : "Ta clé reste sur l’ordinateur qui fait tourner Kenobi et ne part que chez ce fournisseur.";
     return [
       {
         title: "Bienvenue sur Kenobi",
@@ -49,7 +52,9 @@
       },
       {
         title: "Ici, tu l’appelles",
-        content: "<p>Parle-lui <strong>à voix haute</strong> : il t’écoute et te répond. Pour la voix, deux options dans Réglages › Voix :</p><ul><li><strong>Whisper sur ton ordinateur</strong> : gratuit, rien ne sort de chez toi ; un petit programme à télécharger et lancer.</li><li><strong>Une clé d’API vocale</strong> : Mistral (Voxtral) ou ElevenLabs.</li></ul>",
+        content: cloud()
+          ? "<p>Parle-lui <strong>à voix haute</strong> : il t’écoute et te répond. Pour la voix, branche une <strong>clé d’API vocale</strong> dans Réglages › Voix : Mistral (Voxtral) ou ElevenLabs.</p>"
+          : "<p>Parle-lui <strong>à voix haute</strong> : il t’écoute et te répond. Pour la voix, deux options dans Réglages › Voix :</p><ul><li><strong>Whisper sur ton ordinateur</strong> : gratuit, rien ne sort de chez toi ; un petit programme à télécharger et lancer.</li><li><strong>Une clé d’API vocale</strong> : Mistral (Voxtral) ou ElevenLabs.</li></ul>",
         target: first("#call-button")
       },
       {
@@ -125,7 +130,9 @@
     if (!dialog) return start();
     const data = web()
       ? "Pas de compte, pas de serveur Kenobi : tes cours, ta progression et ta clé restent dans ce navigateur."
-      : "Pas de compte : tes cours, ta progression et ta clé restent sur l’ordinateur qui fait tourner Kenobi.";
+      : cloud()
+        ? "Ton compte garde tes cours, ta progression et la mémoire de Kenobi ; ta clé est chiffrée sur le serveur."
+        : "Pas de compte : tes cours, ta progression et ta clé restent sur l’ordinateur qui fait tourner Kenobi.";
     dialog.innerHTML = `
       <div class="sheet-head welcome-head"><span class="welcome-kicker">${icon("spark")}Tuteur IA de code · open source</span><button class="icon-button" type="button" data-welcome="close" aria-label="Fermer">${icon("close")}</button></div>
       <div class="sheet-body welcome-body" tabindex="-1" autofocus>
@@ -142,7 +149,7 @@
         <ul class="welcome-points">
           <li>${icon("book")}<span><strong>Un vrai parcours.</strong> Le cours Python complet est inclus, de zéro aux petits projets (86 leçons). Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
           <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Un éditeur, ton vrai terminal, des QCM d’un clic : à chaque essai, « Réussi », « Presque » ou « Pas encore ».</span></li>
-          <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs).</span></li>
+          <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> ${cloud() ? "Un appel vocal, avec une clé vocale (Mistral, ElevenLabs)." : "Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs)."}</span></li>
           <li>${icon("lock")}<span><strong>Ton IA, tes données.</strong> Tu branches ta propre clé d’API (Mistral, OpenAI, Anthropic, Google, OpenRouter…). ${data}</span></li>
         </ul>
         <h3 class="welcome-subtitle">Pour commencer</h3>
@@ -172,7 +179,7 @@
   // First visit: the web version always welcomes; the self-hosted one only while no model is plugged.
   function maybeStart() {
     if (seen()) return;
-    if (!web() && hooks.connected()) return;
+    if (!web() && !cloud() && hooks.connected()) return;
     setTimeout(welcome, 400);
   }
 

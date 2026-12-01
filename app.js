@@ -11,6 +11,8 @@ const phoneScreen = window.matchMedia("(max-width: 560px)");
 const settingsUi = window.KenobiSettings || null;
 const callUi = window.KenobiCall || null;
 const LAYOUT_KEY = "kenobi.layout.v1";
+// Where the progress is saved: on the learner's account (online version) or on this computer or browser.
+const SAVED_LABEL = window.KENOBI_BACKEND === "cloud" ? "Enregistré sur ton compte" : "Enregistré localement";
 
 // Help the learner can ask for in one click (help-seeking stays their decision).
 const QUICK_ACTIONS = [
@@ -187,7 +189,7 @@ function mergeRemoteState(remote) {
 function announceRemote(added) {
   if (!added) return;
   render();
-  showToast(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet).` : "Un message est arrivé d’ailleurs (appel, autre onglet).");
+  showToast(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
 }
 
 async function postState(snapshot) {
@@ -217,7 +219,7 @@ function persist({ silent = false } = {}) {
         outcome = await postState(snapshotState());
         if (outcome.conflict) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant");
       }
-      saveStatus.textContent = "Enregistré localement";
+      saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
     } catch (error) {
       saveStatus.textContent = "Échec de l’enregistrement";
@@ -945,6 +947,19 @@ function openChat(session) {
   activeSessionId = session.id;
   scrollChatAfterRender = true;
   setView("chat");
+}
+
+// Coming back: the session the learner had open last, if it is still running, otherwise the session in progress of
+// the course; with no session in progress, the plan. The conversation then opens at its bottom.
+function resumeLastPlace() {
+  const currentCourse = course();
+  if (!currentCourse) return;
+  const last = currentCourse.sessions.find((item) => item.id === currentCourse.memory?.lastSessionId);
+  const session = last?.status === "active" ? last : C.sortedSessions(currentCourse).find((item) => item.status === "active");
+  if (!session) return;
+  activeSessionId = session.id;
+  currentView = "chat";
+  scrollChatAfterRender = true;
 }
 
 function startLesson(lessonId) {
@@ -1845,7 +1860,7 @@ async function init() {
       requestJson("api/settings").catch(() => null)
     ]);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
-    saveStatus.textContent = "Enregistré localement";
+    saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
     updateAgentIndicator();
     settingsUi?.init({ onSaved: handleSettingsSaved, onCourse: addCourse, toast: showToast });
@@ -1870,6 +1885,7 @@ async function init() {
       onActiveChange: handleTerminalActive,
       onOwnTerminal: handleOwnTerminal
     });
+    resumeLastPlace();
     render();
     persist({ silent: true });
     setInterval(async () => { if (await refreshHealth()) render(); }, 60000);
@@ -1877,6 +1893,10 @@ async function init() {
     document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRemoteState(); });
     window.addEventListener("focus", checkRemoteState);
     window.addEventListener("kenobi:toast", (event) => showToast(String(event.detail || "")));
+    // Online version: the first name changed in « Mon compte » is the one Kenobi uses.
+    window.addEventListener("kenobi:profile", () => {
+      requestJson("api/settings").then((info) => { settingsInfo = info; render(); }).catch(() => {});
+    });
     // The voice bridge opens the web version with #voix=<port>-<token>: saved like a pasted code, then forgotten.
     const voicePairing = /^#voix=(\d{2,5}-[A-Za-z0-9_-]{16,128})$/.exec(window.location.hash);
     if (voicePairing && window.KENOBI_BACKEND === "browser") {
@@ -1903,7 +1923,9 @@ async function init() {
     saveStatus.textContent = "Serveur indisponible";
     const hint = window.KENOBI_BACKEND === "browser"
       ? "Recharge la page. Si le problème revient, ton navigateur refuse peut-être le stockage local (navigation privée, réglages de confidentialité)."
-      : "Vérifie que le serveur tourne (<code>python3 server.py</code>), puis réessaie.";
+      : window.KENOBI_BACKEND === "cloud"
+        ? "Vérifie ta connexion à Internet, puis réessaie. Ton parcours est enregistré sur ton compte."
+        : "Vérifie que le serveur tourne (<code>python3 server.py</code>), puis réessaie.";
     mainContent.innerHTML = `<section class="error-state"><h1>Impossible d’ouvrir Kenobi</h1><p>${e(error.message)}. ${hint}</p><button class="button primary" type="button" data-action="retry">Réessayer</button></section>`;
   }
 }

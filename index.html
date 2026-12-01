@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="assets/vendor/xterm/xterm.css">
   <link rel="stylesheet" href="assets/vendor/tourguide/tour.min.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="account/account.css">
   <script src="config.js" defer></script>
   <script src="browser/shared.js" defer></script>
   <script src="browser/store.js" defer></script>
@@ -35,6 +36,7 @@
   <script src="call.js" defer></script>
   <script src="assets/vendor/tourguide/tour.js" defer></script>
   <script src="tour.js" defer></script>
+  <script src="account/account.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -97,6 +99,9 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
     <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="m4 4 16 16M9 9v2a3 3 0 0 0 4.6 2.5M15 10.5V6a3 3 0 0 0-5.6-1.5M5 11a7 7 0 0 0 11.2 5.6M19 11a7 7 0 0 1-.5 2.6M12 18v3M9 21h6"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/></symbol>
     <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m20.5 11.5-8.3 8.3a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 4.9 4.9l-8.6 8.6a1.7 1.7 0 0 1-2.5-2.5l7.9-7.9"/></symbol>
   </svg>
 
@@ -125,6 +130,7 @@
 
       <div class="sidebar-bottom">
         <button class="agent-status" id="agent-status" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><svg class="icon"><use href="#i-bot"/></svg><span class="agent-status-copy"><strong>Modèle d’IA</strong><span id="agent-status-text">Connexion…</span></span><span class="status-badge" id="agent-status-badge">…</span></button>
+        <button class="nav-item account-nav" id="account-button" type="button" data-account="open" title="Mon compte" hidden><svg class="icon"><use href="#i-user"/></svg><span id="account-button-label">Mon compte</span><span class="nav-count account-badge" id="account-badge" hidden>0</span></button>
         <button class="nav-item" type="button" data-action="open-settings" title="Réglages"><svg class="icon"><use href="#i-settings"/></svg><span>Réglages</span></button>
         <button class="nav-item" type="button" data-action="open-welcome" title="Ce que fait Kenobi, comment commencer, la visite guidée"><svg class="icon"><use href="#i-quiz"/></svg><span>Comment ça marche</span></button>
       </div>

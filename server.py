@@ -43,6 +43,8 @@ STATIC_FILES = {
     "/vad.js": "vad.js",
     "/vad-worklet.js": "vad-worklet.js",
     "/tour.js": "tour.js",
+    "/account/account.js": "account/account.js",
+    "/account/account.css": "account/account.css",
 }
 # Mots que la transcription doit écrire juste pendant un appel, selon le langage du cours.
 VOICE_TERMS = {

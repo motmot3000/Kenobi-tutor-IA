@@ -55,8 +55,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return info;
   }
 
-  // The web version (everything in the browser) or the self-hosted one (server.py).
+  // The web version (everything in the browser), the self-hosted one (server.py) or the online one with accounts.
   const web = () => info?.mode === "browser";
+  const cloud = () => info?.mode === "cloud";
 
   function provider(id) {
     return (info?.providers || []).find((item) => item.id === id) || null;
@@ -77,7 +78,10 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `
       <p class="sheet-intro">${web()
         ? "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. Ta clé reste dans ce navigateur, chiffrée, et part directement chez le fournisseur choisi : Kenobi n’a pas de serveur."
-        : "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. La clé reste sur cet ordinateur et ne part que chez le fournisseur choisi."}</p>
+        : cloud()
+          ? "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. Ta clé est chiffrée sur le serveur de Kenobi, ne revient jamais dans ton navigateur et ne part que chez le fournisseur choisi."
+          : "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. La clé reste sur cet ordinateur et ne part que chez le fournisseur choisi."}</p>
+      ${cloud() && info.keyLost?.length ? `<p class="sheet-warning">${icon("key")}<span>Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
       ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
@@ -136,7 +140,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const parts = [];
     if (current.editableUrl) {
       parts.push(field(`<label for="ai-base">Adresse de l’API</label>`,
-        `<input id="ai-base" type="url" autocomplete="off" spellcheck="false" value="${e(same ? info.ai.baseUrl : current.baseUrl)}" placeholder="http://127.0.0.1:11434/v1">`,
+        `<input id="ai-base" type="url" autocomplete="off" spellcheck="false" value="${e(same ? info.ai.baseUrl : current.baseUrl)}" placeholder="${cloud() ? "https://api.exemple.com/v1" : "http://127.0.0.1:11434/v1"}">`,
         "L’adresse qui se termine par /v1 : Ollama, LM Studio, llama.cpp, une passerelle…"));
     }
     if (!current.keyless) {
@@ -293,11 +297,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `
       <p class="sheet-intro">Pour l’appel avec Kenobi : il t’entend (transcription) et te répond à voix haute (synthèse). ${web()
         ? "Deux possibilités : Whisper sur ton ordinateur, gratuit et privé, avec le pont vocal ; ou une clé d’API vocale, Mistral (Voxtral) ou ElevenLabs."
-        : "La voix locale tourne sur cet ordinateur ; les deux autres passent par une clé d’API."}</p>
+        : cloud()
+          ? "Avec ton compte, la voix passe par une clé d’API : Mistral (Voxtral) ou ElevenLabs. Comme celle du modèle, ta clé est chiffrée sur le serveur."
+          : "La voix locale tourne sur cet ordinateur ; les deux autres passent par une clé d’API."}</p>
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
         <div class="engine-list" role="radiogroup" aria-label="Moteur de voix">
-          ${engine("local", web() ? "Whisper sur ton ordinateur" : "Voix locale", web() ? "Gratuit, sans compte : le son ne quitte pas ton ordinateur. Un petit programme à lancer." : "Sur cet ordinateur, sans compte : rien ne sort de la machine.", localVoiceBlock())}
+          ${cloud() ? "" : engine("local", web() ? "Whisper sur ton ordinateur" : "Voix locale", web() ? "Gratuit, sans compte : le son ne quitte pas ton ordinateur. Un petit programme à lancer." : "Sur cet ordinateur, sans compte : rien ne sort de la machine.", localVoiceBlock())}
           ${engine("mistral", "Voxtral · Mistral", "Voix française naturelle et transcription rapide, par l’API de Mistral.", mistral)}
           ${engine("elevenlabs", "ElevenLabs", "Grand choix de voix, par l’API d’ElevenLabs.", eleven)}
         </div>
@@ -307,7 +313,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       </fieldset>
       <p class="sheet-note">${icon("info")}<span>${web()
         ? "Le micro n’est ouvert que pendant un appel. Avec une clé d’API, ce que tu dis part chez ce fournisseur pour être transcrit ; avec le pont vocal, rien ne sort de ton ordinateur."
-        : "Le micro n’est ouvert que pendant un appel, et seulement sur une page sûre : l’ordinateur qui héberge Kenobi (http://127.0.0.1) ou une adresse en HTTPS."}</span></p>`;
+        : cloud()
+          ? "Le micro n’est ouvert que pendant un appel. Ce que tu dis part chez le fournisseur de la voix pour être transcrit ; rien n’est gardé sur le serveur."
+          : "Le micro n’est ouvert que pendant un appel, et seulement sur une page sûre : l’ordinateur qui héberge Kenobi (http://127.0.0.1) ou une adresse en HTTPS."}</span></p>`;
   }
 
   function voicePatch() {
