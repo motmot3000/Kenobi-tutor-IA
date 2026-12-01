@@ -1,21 +1,17 @@
 """Petit backend local pour l'interface Kenobi, sans dépendance externe."""
 
-import hashlib
 import json
 import mimetypes
 import os
 import re
-import shutil
 import socket
-import tempfile
-import threading
 import time
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from memory import StateValidationError, render_course_memory, sync_builtin_plan, validate_state
+from memory import StateValidationError
+from state_store import COURSE_ID_RE, ApiError, DefaultPlan, StateConflict, StateStore, atomic_write, state_tag
 import courses
 import gateway
 import providers
@@ -30,8 +26,8 @@ DEFAULT_PORT = 8192
 MAX_STATE_BYTES = 16 * 1024 * 1024  # la conversation garde les fichiers joints aux messages
 PROJECT_ROOT = Path(__file__).resolve().parent
 BRIDGE_PATH = PROJECT_ROOT / "terminal_bridge.py"
-COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
 VERSION = "0.8.0"
+_atomic_write = atomic_write
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 STATIC_FILES = {
@@ -57,179 +53,20 @@ VOICE_TERMS = {
 }
 
 
-class ApiError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-        self.message = message
-
-
-class StateConflict(Exception):
-    """L'état a changé depuis que la page l'a lu (un appel par la passerelle vocale, un autre onglet) : elle doit le relire."""
-
-    def __init__(self, tag):
-        super().__init__("conflict")
-        self.tag = tag
-
-
-def state_tag(data):
-    """Étiquette d'une version de l'état : l'empreinte des octets enregistrés."""
-    return "k-" + hashlib.sha256(data).hexdigest()[:20]
-
-
-def _atomic_write(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_name = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb", dir=path.parent, prefix=f".{path.name}.", delete=False
-        ) as temporary:
-            temporary_name = temporary.name
-            temporary.write(data)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-        os.replace(temporary_name, path)
-    finally:
-        if temporary_name and os.path.exists(temporary_name):
-            os.unlink(temporary_name)
-
-
 def _reject_json_constant(value):
     raise ValueError(f"Valeur JSON non standard : {value}")
 
 
-class KenobiServer(ThreadingHTTPServer):
+class KenobiServer(ThreadingHTTPServer, StateStore):
     daemon_threads = True
 
     def __init__(self, server_address, data_dir, static_dir, config_dir=None, voice_dir=None):
-        super().__init__(server_address, KenobiRequestHandler)
+        ThreadingHTTPServer.__init__(self, server_address, KenobiRequestHandler)
         self.data_dir = Path(data_dir)
-        self.runtime_dir = self.data_dir / "runtime"
-        self.default_state_path = self.data_dir / "default-state.json"
-        self.state_path = self.runtime_dir / "state.json"
+        self.init_store(self.data_dir / "runtime", DefaultPlan(self.data_dir / "default-state.json"))
         self.static_dir = Path(static_dir).resolve()
         self.settings = settings_module.Settings(config_dir)
         self.voice = voice_module.VoiceManager(self.settings, voice_dir)
-        self.state_lock = threading.Lock()
-        self._course_ids = None
-        self._plan = (None, None)
-        self._tag_cache = (None, None)
-
-    def default_state(self):
-        """Le plan livré avec l'application (data/default-state.json), relu seulement s'il a changé."""
-        try:
-            mtime = self.default_state_path.stat().st_mtime
-            if self._plan[0] != mtime:
-                self._plan = (mtime, json.loads(self.default_state_path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            return None
-        return self._plan[1]
-
-    def load_state(self):
-        return self.load_state_with_tag()[0]
-
-    def load_state_with_tag(self):
-        """L'état enregistré et son étiquette de version (empreinte du fichier)."""
-        if not self.state_path.exists():
-            try:
-                default_data = self.default_state_path.read_bytes()
-            except FileNotFoundError as error:
-                raise ApiError(500, "Le fichier default-state.json est introuvable.") from error
-            _atomic_write(self.state_path, default_data)
-        raw = self.state_path.read_bytes()
-        try:
-            state = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ApiError(500, "Le fichier d'état ne contient pas un JSON valide.") from error
-        if self._course_ids is None and isinstance(state, dict):
-            self._course_ids = {course.get("id") for course in state.get("courses") or [] if isinstance(course, dict)}
-        if isinstance(state, dict):
-            try:
-                sync_builtin_plan(state, self.default_state())
-            except (KeyError, TypeError, AttributeError):
-                pass  # état écrit à la main et incomplet : il est servi tel quel, la validation le dira
-        return state, state_tag(raw)
-
-    def current_tag(self):
-        try:
-            return state_tag(self.state_path.read_bytes())
-        except OSError:
-            return None
-
-    def cached_tag(self):
-        """L'étiquette, recalculée seulement si le fichier a changé : la page la demande toutes les 5 secondes."""
-        try:
-            info = self.state_path.stat()
-        except OSError:
-            return None
-        key = (info.st_mtime_ns, info.st_size)
-        if self._tag_cache[0] != key:
-            self._tag_cache = (key, self.current_tag())
-        return self._tag_cache[1]
-
-    def _serialize(self, state):
-        validate_state(state)
-        sync_builtin_plan(state, self.default_state())
-        validate_state(state)
-        return (json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
-
-    def save_state(self, state, expected_tag=None):
-        """Enregistre l'état de la page. Avec `expected_tag`, refuse (StateConflict) si l'état a changé entre-temps."""
-        data = self._serialize(state)
-        with self.state_lock:
-            if expected_tag:
-                current = self.current_tag()
-                if current and current != expected_tag:
-                    raise StateConflict(current)
-            self._write_locked(state, data)
-        return state_tag(data)
-
-    def update_state(self, change):
-        """Modifie l'état enregistré sous verrou : `change(state)` le modifie en place, ou renvoie False pour rien."""
-        with self.state_lock:
-            state = self.load_state()
-            if change(state) is False:
-                return None
-            data = self._serialize(state)
-            self._write_locked(state, data)
-        return state_tag(data)
-
-    def _write_locked(self, state, data):
-        kept = {course["id"] for course in state["courses"]}
-        if self._course_ids is None and self.state_path.exists():
-            self.load_state()
-        removed = (self._course_ids or set()) - kept
-        if removed:
-            self._trash_courses(removed)
-        _atomic_write(self.state_path, data)
-        self._course_ids = kept
-        for course in state["courses"]:
-            markdown = render_course_memory(state, course).encode("utf-8")
-            _atomic_write(self.runtime_dir / course["id"] / "MEMORY.md", markdown)
-
-    def _trash_courses(self, removed):
-        """Un cours retiré de l'état part à la corbeille avec ses séances, sa mémoire et son document."""
-        try:
-            previous = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = {}
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        for course in previous.get("courses") or []:
-            course_id = course.get("id") if isinstance(course, dict) else None
-            if course_id not in removed or not COURSE_ID_RE.fullmatch(str(course_id)):
-                continue
-            target = self.runtime_dir / "corbeille" / f"{course_id}-{stamp}"
-            target.mkdir(parents=True, exist_ok=True)
-            _atomic_write(target / "course.json", (json.dumps(course, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-            folder = self.runtime_dir / course_id
-            if folder.is_dir():
-                for entry in folder.iterdir():
-                    if entry.is_file():
-                        shutil.move(str(entry), str(target / entry.name))
-                try:
-                    folder.rmdir()
-                except OSError:
-                    pass
 
     def server_close(self):
         super().server_close()
@@ -239,6 +76,16 @@ class KenobiServer(ThreadingHTTPServer):
 class KenobiRequestHandler(BaseHTTPRequestHandler):
     server_version = f"Kenobi/{VERSION}"
     sys_version = ""
+    # Nom de la version que sert ce serveur, lu par la page dans config.js et dans /api/health.
+    backend_name = "server"
+
+    @property
+    def space(self):
+        """L'espace de l'apprenant que sert cette requête : son état, ses réglages, sa voix.
+
+        Ici, le serveur lui-même (un seul apprenant). La version en ligne y met l'espace du compte connecté.
+        """
+        return self.server
 
     def log_message(self, format, *args):
         # Ni journal HTTP, ni contenu de message, ni clé : rien n'est écrit.
@@ -356,16 +203,16 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "status": "ok",
                 "version": VERSION,
-                "mode": "server",
-                "agent": tutor.status(self.server.settings),
+                "mode": self.backend_name,
+                "agent": tutor.status(self.space.settings),
             })
             return
         if path == "/api/state":
-            state, tag = self.server.load_state_with_tag()
+            state, tag = self.space.load_state_with_tag()
             self._send_json(200, state, {"ETag": f'"{tag}"', "Cache-Control": "no-store"})
             return
         if path == "/api/state/tag":
-            self._send_json(200, {"tag": self.server.cached_tag()}, {"Cache-Control": "no-store"})
+            self._send_json(200, {"tag": self.space.cached_tag()}, {"Cache-Control": "no-store"})
             return
         if path == "/health":
             # Sonde des applications d'appel (passerelle vocale) : rien de privé.
@@ -375,20 +222,21 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if path == "/config.js":
             # Servie par ce serveur : l'interface utilise son API. Publiée seule (GitHub Pages), config.js dit
             # « browser » et tout tourne dans le navigateur.
-            self._send_bytes(200, b'window.KENOBI_BACKEND = "server";\n', "text/javascript; charset=utf-8",
+            self._send_bytes(200, f'window.KENOBI_BACKEND = "{self.backend_name}";\n'.encode("ascii"),
+                             "text/javascript; charset=utf-8",
                              {"Cache-Control": "no-cache"})
             return
         if path == "/api/memory":
             self._get_memory()
             return
         if path == "/api/settings":
-            value = self.server.settings.public()
+            value = self.space.settings.public()
             value["editable"] = self._can_edit_settings()
-            value["mode"] = "server"
+            value["mode"] = self.backend_name
             self._send_json(200, value, {"Cache-Control": "no-store"})
             return
         if path == "/api/voice/status":
-            self._send_json(200, self.server.voice.status(), {"Cache-Control": "no-store"})
+            self._send_json(200, self.space.voice.status(), {"Cache-Control": "no-store"})
             return
         if path == "/api/courses/template":
             self._send_bytes(200, courses.TEMPLATE.encode("utf-8"), "text/markdown; charset=utf-8", {
@@ -435,7 +283,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _post_state(self):
         expected = (self.headers.get("If-Match") or "").strip().strip('"') or None
-        tag = self.server.save_state(self._read_json_body(), expected)
+        tag = self.space.save_state(self._read_json_body(), expected)
         self._send_json(200, {"ok": True, "tag": tag}, {"ETag": f'"{tag}"'})
 
     # ── Passerelle vocale (lignes d'appel extérieures) ──────────────────────
@@ -470,12 +318,12 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     # ── Discussion ──────────────────────────────────────────────────────────
 
     def _reply_options(self):
-        return {"settings": self.server.settings, "data_dir": self.server.data_dir,
-                "runtime_dir": self.server.runtime_dir}
+        return {"settings": self.space.settings, "data_dir": self.space.data_dir,
+                "runtime_dir": self.space.runtime_dir}
 
     def _post_chat(self):
         payload = self._read_json_body()
-        self._send_json(200, tutor.chat(self.server.load_state(), payload, **self._reply_options()))
+        self._send_json(200, tutor.chat(self.space.load_state(), payload, **self._reply_options()))
 
     def _start_stream(self):
         self.send_response(200)
@@ -510,7 +358,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _post_chat_stream(self):
         """Réponse de Kenobi en flux SSE : delta, done ou error."""
         payload = self._read_json_body()
-        events = tutor.stream_reply(self.server.load_state(), payload, **self._reply_options())
+        events = tutor.stream_reply(self.space.load_state(), payload, **self._reply_options())
         self._relay(events, self._start_stream())
 
     @staticmethod
@@ -524,10 +372,10 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _post_settings(self):
         self._require_settings_access()
-        data = self.server.settings.update(self._read_json_body())
-        value = self.server.settings.public(data)
+        data = self.space.settings.update(self._read_json_body())
+        value = self.space.settings.public(data)
         value["editable"] = True
-        value["mode"] = "server"
+        value["mode"] = self.backend_name
         self._send_json(200, value, {"Cache-Control": "no-store"})
 
     def _post_settings_models(self):
@@ -538,7 +386,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         preset = settings_module.PROVIDER_IDS.get(str(wanted.get("provider") or ""))
         if not preset:
             raise ApiError(400, "Fournisseur inconnu.")
-        saved = self.server.settings.ai()
+        saved = self.space.settings.ai()
         if preset.get("editableUrl"):
             base = settings_module.normalize_base_url(wanted.get("baseUrl")) or preset["baseUrl"]
         else:
@@ -558,7 +406,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _post_settings_test(self):
         self._require_settings_access()
         self._read_json_body()
-        self._send_json(200, tutor.test_connection(self.server.settings), {"Cache-Control": "no-store"})
+        self._send_json(200, tutor.test_connection(self.space.settings), {"Cache-Control": "no-store"})
 
     # ── Cours ───────────────────────────────────────────────────────────────
 
@@ -567,12 +415,12 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         payload = self._read_json_body()
         filename = str(payload.get("filename") or "cours.md")[:120]
         text = courses.check_document(payload.get("markdown"))
-        state = self.server.load_state()
+        state = self.space.load_state()
         existing = {course.get("id") for course in state.get("courses") or []}
-        trash = self.server.runtime_dir / "corbeille"
+        trash = self.space.runtime_dir / "corbeille"
         if trash.is_dir():
             existing |= {entry.name.rsplit("-", 2)[0] for entry in trash.iterdir()}
-        ai = self.server.settings.ai() if payload.get("useAi", True) else None
+        ai = self.space.settings.ai() if payload.get("useAi", True) else None
         emit = self._start_stream()
         last = [0.0]
 
@@ -586,7 +434,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             emit("progress", {"stage": "analysis" if analysed else "outline", "chars": len(text),
                               "model": ai["model"] if analysed else ""})
             course, notice = courses.import_course(text, filename, ai=ai, existing_ids=existing, on_progress=on_progress)
-            _atomic_write(self.server.runtime_dir / course["id"] / "COURSE.md", text.encode("utf-8"))
+            _atomic_write(self.space.runtime_dir / course["id"] / "COURSE.md", text.encode("utf-8"))
             emit("done", {"course": course, "notice": notice})
         except (courses.CourseError, providers.ProviderError) as error:
             self._emit_quietly(emit, {"message": getattr(error, "message", str(error)), "status": 400})
@@ -599,7 +447,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         """Écrit le document d'un cours avec le modèle branché : flux SSE delta, puis done {markdown} ou error."""
         payload = self._read_json_body()
         wish = courses.check_wish(payload.get("wish"))
-        ai = self.server.settings.ai()
+        ai = self.space.settings.ai()
         if not ai.get("configured"):
             raise ApiError(409, "Branche d'abord un modèle d'IA dans les réglages : c'est lui qui écrit le cours.")
         cancel = providers.Cancel()
@@ -620,7 +468,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _get_course_source(self):
         course_id, query = self._course_id_param()
-        path = tutor.course_document({"id": course_id}, self.server.data_dir, self.server.runtime_dir)
+        path = tutor.course_document({"id": course_id}, self.space.data_dir, self.space.runtime_dir)
         if not path:
             raise ApiError(404, "Ce cours n'a pas de document Markdown.")
         headers = {}
@@ -630,7 +478,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _get_memory(self):
         course_id, query = self._course_id_param()
-        memory_path = self.server.runtime_dir / course_id / "MEMORY.md"
+        memory_path = self.space.runtime_dir / course_id / "MEMORY.md"
         try:
             content = memory_path.read_bytes()
         except FileNotFoundError as error:
@@ -647,23 +495,23 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _post_voice_install(self):
         self._require_settings_access()
         self._read_json_body()
-        self.server.voice.local.install()
-        self._send_json(202, self.server.voice.status(), {"Cache-Control": "no-store"})
+        self.space.voice.local.install()
+        self._send_json(202, self.space.voice.status(), {"Cache-Control": "no-store"})
 
     def _post_voice_voices(self):
         self._require_settings_access()
         payload = self._read_json_body()
         key = str(payload.get("apiKey") or "").strip()[:512]
-        self._send_json(200, {"voices": self.server.voice.voices(key or None)}, {"Cache-Control": "no-store"})
+        self._send_json(200, {"voices": self.space.voice.voices(key or None)}, {"Cache-Control": "no-store"})
 
     def _post_voice_test(self):
         self._read_json_body()
-        self._send_json(200, self.server.voice.test(), {"Cache-Control": "no-store"})
+        self._send_json(200, self.space.voice.test(), {"Cache-Control": "no-store"})
 
     def _post_call_phrases(self):
         self._read_json_body()
-        status = self.server.voice.status()
-        phrases = self.server.voice.phrases(self.server.settings.learner_name()) if status["ready"] else {
+        status = self.space.voice.status()
+        phrases = self.space.voice.phrases(self.space.settings.learner_name()) if status["ready"] else {
             "greetings": [], "fillers": []}
         self._send_json(200, {**phrases, "delayMs": status["fillerDelayMs"], "ready": status["ready"],
                               "problem": status["problem"], "engine": status["label"]}, {"Cache-Control": "no-store"})
@@ -671,7 +519,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _voice_terms(self, state, session_id):
         course, _session = tutor.find_session(state, session_id)
         terms = ["Kenobi"]
-        name = self.server.settings.learner_name()
+        name = self.space.settings.learner_name()
         if name:
             terms.append(name.split()[0])
         if course:
@@ -700,7 +548,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                 carry = ""
         else:
             raise ApiError(415, "Content-Type audio/wav ou application/json requis.")
-        state = self.server.load_state()
+        state = self.space.load_state()
         if not tutor.find_session(state, session_id)[1]:
             raise ApiError(404, "Séance introuvable : recharge la page.")
         options = self._reply_options()
@@ -711,7 +559,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             return tutor.stream_reply(state, {"sessionId": session_id, "message": message, "terminal": terminal},
                                       voice=True, cancel=cancel, **options)
 
-        events = self.server.voice.turn(start_reply, audio=audio, text=text, carry=carry,
+        events = self.space.voice.turn(start_reply, audio=audio, text=text, carry=carry,
                                         terms=self._voice_terms(state, session_id))
         self._relay(events, self._start_stream())
 
