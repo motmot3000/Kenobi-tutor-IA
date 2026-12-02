@@ -19,3 +19,6 @@ node_modules/
 
 # Accounts of the online version run locally (personal data)
 data/cloud/
+
+# Local-only folder (never published)
+/private
