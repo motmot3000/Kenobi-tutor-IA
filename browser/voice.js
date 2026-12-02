@@ -785,6 +785,7 @@
     voices,
     elevenLabsVoices,
     base64,
+    fromBase64,
     _resetPhrases: () => phraseCache.clear(),
   };
 });

@@ -23,10 +23,14 @@
     pret: "pret", "prêt": "pret", ready: "pret", qcm: "qcm", quiz: "qcm", boutons: "boutons", bouton: "boutons", buttons: "boutons"
   };
   const MULTI_FIELDS = new Set(["critere", "acquis", "a_revoir", "revision", "revu", "preuve", "retenir", "oublier", "choix", "bouton"]);
+  // The verdict on a run: the title of its card in the conversation, the chip in the terminal bar, its tone and its
+  // sound. « sortie-juste » : the output is right but the instruction is not quite followed (the right sound, the
+  // instruction stays open). « presque » only exists in sessions from before 2026-12-02.
   const VERDICTS = {
-    reussi: { label: "Réussi", tone: "ok" },
-    presque: { label: "Presque", tone: "near" },
-    "pas-encore": { label: "Pas encore", tone: "miss" }
+    reussi: { label: "Réussi", title: "Bravo, c’est réussi !", short: "Bravo, c’est réussi !", tone: "ok", sound: "success" },
+    "sortie-juste": { label: "Sortie juste", title: "La sortie est juste, mais ce n’est pas encore la consigne", short: "Sortie juste, consigne à revoir", tone: "near", sound: "success" },
+    presque: { label: "Presque", title: "Presque : pas encore réussi", short: "Presque", tone: "near", sound: "error" },
+    "pas-encore": { label: "Pas encore", title: "Pas encore réussi", short: "Pas encore réussi", tone: "miss", sound: "error" }
   };
   const FIELD_ALIASES = {
     criteres: "critere", critere: "critere", criterion: "critere",
@@ -483,13 +487,83 @@
 
   // ── Verdicts, mémoire et consigne en cours ─────────────────────────────────
 
-  // « reussi », « presque » or « pas-encore », whatever the accents or the wording of the model.
+  // « reussi », « sortie-juste », « presque » or « pas-encore », whatever the accents or the wording of the model.
   function verdictOf(fields) {
     const value = stripAccents(String(fields?.resultat || "")).toLowerCase().trim();
     if (!value) return null;
+    if (/^(sortie|consigne[- ]?(non|pas|incompl)|incomplet)/.test(value)) return "sortie-juste";
     if (/^(reussi|reussie|ok|juste|correct|valide)/.test(value)) return "reussi";
     if (/^presque/.test(value)) return "presque";
     if (/^(pas|non|rate|echec|incorrect|faux)/.test(value)) return "pas-encore";
+    return null;
+  }
+
+  // The verdict a reply gives, or null.
+  function replyVerdict(content) {
+    for (const block of extractKenobiBlocks(content).blocks) {
+      const verdict = block.type === "verdict" ? verdictOf(block.fields) : null;
+      if (verdict) return verdict;
+    }
+    return null;
+  }
+
+  // The card says the verdict: a leading « **Presque** : » or « **Bravo, c'est réussi !** » would say it twice.
+  function stripVerdictLead(text) {
+    return String(text ?? "").replace(/^\s*\*\*\s*(?:r[ée]ussi|presque|pas encore(?: r[ée]ussi)?|bravo[^*\n]*|sortie juste[^*\n]*|la sortie est juste[^*\n]*)\s*\*\*\s*(?:[:—–-]\s*)?/i, "").trim();
+  }
+
+  // The first paragraph of a text (outside code blocks), and the rest.
+  function firstParagraph(text) {
+    const lines = String(text ?? "").split("\n");
+    let fenced = false;
+    for (let index = 0; index < lines.length; index += 1) {
+      if (/^\s*```/.test(lines[index])) fenced = !fenced;
+      else if (!fenced && !lines[index].trim() && index > 0 && lines.slice(0, index).some((line) => line.trim())) {
+        return [lines.slice(0, index).join("\n").trim(), lines.slice(index + 1).join("\n").trim()];
+      }
+    }
+    return [String(text ?? "").trim(), ""];
+  }
+
+  // ── Théorie de la leçon, voisines dans le plan, bilan d'une séance ─────────
+
+  // The course that opened a lesson (Kenobi's reply carrying the kenobi-lecon block): its text and its contract, from
+  // the given session first, then from the other sessions of the lesson, newest first.
+  function lessonTheory(course, lessonId, sessionId = null) {
+    const sessions = (course?.sessions || []).filter((session) => session.lessonId === lessonId)
+      .sort((a, b) => Number(b.id === sessionId) - Number(a.id === sessionId) || String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    for (const session of sessions) {
+      const messages = Array.isArray(session.messages) ? session.messages : [];
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const message = messages[index];
+        if (normalizeRole(message.role) !== "tutor" || message.pending || message.error) continue;
+        const { text, blocks } = extractKenobiBlocks(message.content);
+        const lesson = blocks.find((block) => block.type === "lecon");
+        if (!lesson || !text) continue;
+        return {
+          text, objective: String(lesson.fields.objectif || ""), criteria: lesson.fields.critere || [],
+          sessionId: session.id, messageId: message.id, createdAt: message.createdAt
+        };
+      }
+    }
+    return null;
+  }
+
+  // The lessons around one in the plan: [before, after], each with its module title, or null.
+  function lessonNeighbours(course, lessonId) {
+    const lessons = getLessons(course);
+    const index = lessons.findIndex((lesson) => lesson.id === lessonId);
+    if (index === -1) return [null, null];
+    return [index > 0 ? lessons[index - 1] : null, index + 1 < lessons.length ? lessons[index + 1] : null];
+  }
+
+  // What a session brought: the fields of its last bilan (acquired skills, points to review), or null.
+  function sessionBilan(session) {
+    const messages = Array.isArray(session?.messages) ? session.messages : [];
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const bilan = messageBlocks(messages[index]).find((block) => block.type === "bilan");
+      if (bilan) return bilan.fields;
+    }
     return null;
   }
 
@@ -884,7 +958,8 @@
   }
 
   function runLabel(summary, exit) {
-    if (summary.status === "ok") return "Réussi";
+    // « Sans erreur », pas « Réussi » : seul le verdict de Kenobi dit si la consigne est réussie.
+    if (summary.status === "ok") return "Sans erreur";
     if (summary.status === "interrupted") return "Interrompu";
     if (summary.errorType) return `${summary.errorType}${summary.errorLine ? ` · ligne ${summary.errorLine}` : ""}`;
     return `Erreur · code ${exit ?? "?"}`;
@@ -1163,6 +1238,12 @@
     runDelivery,
     VERDICTS,
     verdictOf,
+    replyVerdict,
+    stripVerdictLead,
+    firstParagraph,
+    lessonTheory,
+    lessonNeighbours,
+    sessionBilan,
     taskState,
     openTask,
     repeatsOpenTask,

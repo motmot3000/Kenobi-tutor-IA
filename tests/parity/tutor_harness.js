@@ -74,6 +74,20 @@ async function streamReply(state, payload, options = {}, script = {}) {
   return { events, error, calls };
 }
 
+async function streamCallReply(state, payload, options = {}, script = {}) {
+  const calls = [];
+  const events = [];
+  let error = null;
+  try {
+    for await (const event of Tutor.streamCallReply(state, payload, { ...options, providers: stubProviders(script, calls) })) {
+      events.push(event);
+    }
+  } catch (caught) {
+    error = failure(caught);
+  }
+  return { events, error, calls };
+}
+
 async function chat(state, payload, options = {}, script = {}) {
   const calls = [];
   try {
@@ -104,4 +118,4 @@ async function statusScenario(steps) {
   return results;
 }
 
-module.exports = { call, streamReply, chat, testConnection, statusScenario };
+module.exports = { call, streamReply, streamCallReply, chat, testConnection, statusScenario };

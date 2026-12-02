@@ -440,6 +440,66 @@ test("verdicts are read whatever the wording", () => {
   assert.equal(C.VERDICTS[C.verdictOf(parsed.blocks[0].fields)].label, "Presque");
 });
 
+test("a right output that misses the instruction sounds right but keeps the instruction open", () => {
+  for (const [value, expected] of [["sortie-juste", "sortie-juste"], ["Sortie juste", "sortie-juste"], ["consigne incomplète", "sortie-juste"],
+    ["consigne non respectée", "sortie-juste"], ["juste", "reussi"]]) {
+    assert.equal(C.verdictOf({ resultat: value }), expected, value);
+  }
+  assert.deepEqual([C.VERDICTS.reussi.sound, C.VERDICTS["sortie-juste"].sound, C.VERDICTS["pas-encore"].sound, C.VERDICTS.presque.sound],
+    ["success", "success", "error", "error"]);
+  assert.equal(C.VERDICTS.reussi.title, "Bravo, c’est réussi !");
+  // Kenobi writes the verdict first: it is read as soon as its block is closed, before the rest arrives.
+  assert.equal(C.replyVerdict("```kenobi-verdict\nresultat: sortie-juste\n```\n\nLa liste est"), "sortie-juste");
+  assert.equal(C.replyVerdict("```kenobi-verdict\nresultat: reus"), null);
+  assert.equal(C.replyVerdict("Pas de verdict."), null);
+  const session = { messages: [
+    { id: "m1", role: "tutor", content: "Refais-le en compréhension.\n\n```kenobi-exercice\nattendu: ['chat', 'rat']\n```" },
+    { id: "m2", role: "user", content: "…", run: { status: "ok", attempt: 1 }, reason: "exercise" },
+    { id: "m3", role: "tutor", content: "```kenobi-verdict\nresultat: sortie-juste\n```\n\nIl manque la compréhension." }
+  ] };
+  assert.equal(C.openTask(session).verdict, "sortie-juste");
+  assert.equal(C.openTask(session).open, true);
+});
+
+test("the verdict card does not say the verdict twice, and keeps the next step apart after a success", () => {
+  assert.equal(C.stripVerdictLead("**Presque** : ta boucle tourne bien."), "ta boucle tourne bien.");
+  assert.equal(C.stripVerdictLead("**Bravo, c'est réussi !** La liste est juste."), "La liste est juste.");
+  assert.equal(C.stripVerdictLead("**Pas encore réussi** — ligne 2."), "ligne 2.");
+  assert.equal(C.stripVerdictLead("**Ligne 2** : `range(5)` commence à 0."), "**Ligne 2** : `range(5)` commence à 0.");
+  assert.deepEqual(C.firstParagraph("Juste.\n\n**Écris une fonction** qui double."), ["Juste.", "**Écris une fonction** qui double."]);
+  assert.deepEqual(C.firstParagraph("```python\nx = 1\n\ny = 2\n```\nSuite"), ["```python\nx = 1\n\ny = 2\n```\nSuite", ""]);
+  assert.deepEqual(C.firstParagraph("\n\nSeul paragraphe."), ["Seul paragraphe.", ""]);
+});
+
+test("the lesson theory, its neighbours in the plan and what a session brought", () => {
+  const lecon = "```kenobi-lecon\nobjectif: Écrire une fonction\ncritere: def\ncritere: return\n```";
+  const copy = JSON.parse(JSON.stringify(course));
+  copy.sessions = [
+    { id: "s-old", lessonId: "functions-write", updatedAt: "2026-11-10T10:00:00Z", messages: [{ id: "o1", role: "tutor", content: "Ancien cours.\n\n" + lecon }] },
+    { id: "s-new", lessonId: "functions-write", updatedAt: "2026-11-12T10:00:00Z", messages: [
+      { id: "n1", role: "tutor", content: "**Ce qu'on va faire**\nUne fonction.\n\n" + lecon },
+      { id: "n2", role: "tutor", content: "Erreur", error: true }
+    ] },
+    { id: "s-bilan", lessonId: "variables-types", updatedAt: "2026-11-01T10:00:00Z", status: "completed", messages: [
+      { id: "b1", role: "tutor", content: "Bilan.\n\n```kenobi-bilan\nstatut: acquise\nacquis: affecter une variable\nacquis: lire un type\n```" }
+    ] }
+  ];
+  const theory = C.lessonTheory(copy, "functions-write");
+  assert.deepEqual([theory.text, theory.objective, theory.criteria, theory.sessionId], ["**Ce qu'on va faire**\nUne fonction.", "Écrire une fonction", ["def", "return"], "s-new"]);
+  // The open session comes first, even when another one of the lesson is more recent.
+  assert.equal(C.lessonTheory(copy, "functions-write", "s-old").text, "Ancien cours.");
+  assert.equal(C.lessonTheory(copy, "variables-types"), null);
+  const [before, after] = C.lessonNeighbours(copy, "functions-write");
+  assert.equal(C.getLessons(copy)[C.getLessons(copy).findIndex((lesson) => lesson.id === "functions-write") - 1].id, before.id);
+  assert.ok(after.moduleTitle);
+  const lessons = C.getLessons(copy);
+  assert.deepEqual(C.lessonNeighbours(copy, lessons[0].id)[0], null);
+  assert.deepEqual(C.lessonNeighbours(copy, lessons[lessons.length - 1].id)[1], null);
+  assert.deepEqual(C.lessonNeighbours(copy, "absente"), [null, null]);
+  assert.deepEqual(C.sessionBilan(copy.sessions[2]).acquis, ["affecter une variable", "lire un type"]);
+  assert.equal(C.sessionBilan(copy.sessions[0]), null);
+});
+
 test("facts Kenobi asks to remember join the course memory once", () => {
   const memory = { facts: ["préfère les exemples de jeux"] };
   const blocks = C.extractKenobiBlocks("Noté.\n\n```kenobi-memoire\nretenir: veut créer des outils pour sa classe\nretenir: Préfère les exemples de jeux\noublier: inconnu\n```").blocks;

@@ -47,14 +47,14 @@
       },
       {
         title: "Ici, il te répond",
-        content: "<p>Chaque leçon commence par <strong>un cours court</strong>, puis la pratique : à chaque essai, Kenobi dit « Réussi », « Presque » ou « Pas encore ». Sa mémoire du cours garde ce que tu sais déjà et ce qui reste à revoir.</p>",
+        content: "<p>Chaque leçon commence par <strong>un cours court</strong>, puis la pratique : à chaque essai, Kenobi te dit tout de suite si c’est réussi (avec un petit son), sinon ce qui ne va pas et comment le régler. Sa mémoire du cours garde ce que tu sais déjà et ce qui reste à revoir.</p>",
         target: first(".message-list .message:last-child", ".chat-start") // nothing yet: the dialog is centred
       },
       {
         title: "Ici, tu l’appelles",
         content: cloud()
-          ? "<p>Parle-lui <strong>à voix haute</strong> : il t’écoute et te répond. Pour la voix, branche une <strong>clé d’API vocale</strong> dans Réglages › Voix : Mistral (Voxtral) ou ElevenLabs.</p>"
-          : "<p>Parle-lui <strong>à voix haute</strong> : il t’écoute et te répond. Pour la voix, deux options dans Réglages › Voix :</p><ul><li><strong>Whisper sur ton ordinateur</strong> : gratuit, rien ne sort de chez toi ; un petit programme à télécharger et lancer.</li><li><strong>Une clé d’API vocale</strong> : Mistral (Voxtral) ou ElevenLabs.</li></ul>",
+          ? "<p>Parle-lui <strong>à voix haute</strong>, où que tu sois dans Kenobi : il sait où tu en es, répond à tes questions et t’explique les notions. Pour la voix, branche une <strong>clé d’API vocale</strong> dans Réglages › Voix : Mistral (Voxtral) ou ElevenLabs.</p>"
+          : "<p>Parle-lui <strong>à voix haute</strong>, où que tu sois dans Kenobi : il sait où tu en es, répond à tes questions et t’explique les notions. Pour la voix, deux options dans Réglages › Voix :</p><ul><li><strong>Whisper sur ton ordinateur</strong> : gratuit, rien ne sort de chez toi ; un petit programme à télécharger et lancer.</li><li><strong>Une clé d’API vocale</strong> : Mistral (Voxtral) ou ElevenLabs.</li></ul>",
         target: first("#call-button")
       },
       {
@@ -148,7 +148,7 @@
         </figure>
         <ul class="welcome-points">
           <li>${icon("book")}<span><strong>Un vrai parcours.</strong> Le cours Python complet est inclus, de zéro aux petits projets (86 leçons). Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
-          <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Un éditeur, ton vrai terminal, des QCM d’un clic : à chaque essai, « Réussi », « Presque » ou « Pas encore ».</span></li>
+          <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Un éditeur, ton vrai terminal, des QCM d’un clic : à chaque essai, un verdict immédiat et ce qu’il faut corriger.</span></li>
           <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> ${cloud() ? "Un appel vocal, avec une clé vocale (Mistral, ElevenLabs)." : "Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs)."}</span></li>
           <li>${icon("lock")}<span><strong>Ton IA, tes données.</strong> Tu branches ta propre clé d’API (Mistral, OpenAI, Anthropic, Google, OpenRouter…). ${data}</span></li>
         </ul>

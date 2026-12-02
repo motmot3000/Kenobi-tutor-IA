@@ -33,6 +33,7 @@
   <script src="terminal.js" defer></script>
   <script src="vad.js" defer></script>
   <script src="settings.js" defer></script>
+  <script src="sounds.js" defer></script>
   <script src="call.js" defer></script>
   <script src="assets/vendor/tourguide/tour.js" defer></script>
   <script src="tour.js" defer></script>
@@ -147,6 +148,7 @@
         <div class="topbar-actions">
           <span class="save-status" id="save-status" role="status">Chargement…</span>
           <button class="model-button" id="model-button" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><span class="model-dot"></span><span id="model-button-label">Connexion…</span></button>
+          <button class="theory-button" id="theory-button" type="button" data-action="open-theory" title="Revoir la théorie du début de la leçon" hidden><svg class="icon"><use href="#i-book"/></svg><span>Théorie</span></button>
           <button class="call-button" id="call-button" type="button" data-action="open-call"><svg class="icon"><use href="#i-phone"/></svg><span id="call-button-label">Appeler le tuteur</span></button>
           <button class="icon-button context-button" type="button" data-action="toggle-context" aria-label="Afficher ou masquer le panneau de la leçon" title="Afficher ou masquer le panneau de la leçon"><svg class="icon"><use href="#i-panel"/></svg></button>
         </div>
@@ -254,6 +256,7 @@
 
   <dialog class="call-panel" id="call-panel" aria-labelledby="call-title">
     <div class="call-head"><h2 id="call-title">Appel avec Kenobi</h2><span class="call-timer" id="call-timer" aria-hidden="true"></span><button class="icon-button" id="call-minimize" type="button" data-action="minimize-call" aria-label="Réduire le panneau, l’appel continue" title="Réduire le panneau, l’appel continue" hidden><svg class="icon"><use href="#i-minimize"/></svg></button><button class="icon-button" type="button" data-action="close-call" aria-label="Raccrocher et fermer" title="Raccrocher et fermer"><svg class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="call-place" id="call-place" title="Kenobi sait où tu es dans l’application" hidden><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="sr-only">Kenobi sait que tu es sur : </span><span data-place></span></p>
     <div class="voice-stage">
       <div class="voice-orb" id="voice-orb" data-state="off" aria-hidden="true"><span class="orb-wave"></span><span class="orb-wave second"></span><span class="orb-core"><svg class="kenobi-live" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 80 80" aria-hidden="true">
         <!-- Kenobi, tête de la mascotte : Arrow 2 de QuiverAI (https://quiver.ai), 2026-11-10 -->
@@ -349,6 +352,8 @@
       <strong id="voice-status" role="status" aria-live="polite">Prêt</strong>
       <p class="voice-caption" id="voice-caption"></p>
     </div>
+    <div class="call-thread" id="call-thread" aria-label="Ce qui s’est dit pendant l’appel" hidden></div>
+    <p class="call-intro">Pose tes questions à voix haute : Kenobi t’explique les notions et t’aide à comprendre. Les exercices continuent dans la discussion.</p>
     <p class="call-notice" id="call-notice" role="status" aria-live="polite"></p>
     <div class="voice-actions">
       <button class="button secondary" id="call-mute" type="button" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"/></svg><span>Couper le micro</span></button>
@@ -359,6 +364,7 @@
     <p class="call-foot" id="call-foot"></p>
   </dialog>
 
+  <dialog class="sheet-dialog theory-dialog" id="theory-dialog" aria-labelledby="theory-title"></dialog>
   <dialog class="sheet-dialog settings-dialog" id="settings-dialog" aria-labelledby="settings-title"></dialog>
   <dialog class="sheet-dialog import-dialog" id="import-dialog" aria-labelledby="import-title"></dialog>
   <dialog class="sheet-dialog confirm-dialog" id="confirm-dialog" aria-labelledby="confirm-title"></dialog>

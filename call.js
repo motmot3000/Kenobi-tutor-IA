@@ -6,35 +6,44 @@
 //   phrase est jouée dès qu'elle est prête, bout à bout en WebAudio, sans trou.
 // - Si la réponse tarde, une courte phrase d'attente est dite dans la même voix, au plus une toutes les 8 s.
 // - Un tour raté ne raccroche jamais : un mot à l'écran, et la ligne écoute de nouveau.
-// Le tuteur a tout le contexte de la séance ouverte ; chaque tour s'ajoute à la discussion (app.js, par les crochets).
+// L'appel est à part de la discussion écrite : Kenobi y répond aux questions et explique. Il sait où l'apprenant est
+// dans l'application (crochet `place`, renvoyé à chaque tour) et la mémoire du parcours ; ses échanges restent dans le
+// fil du panneau, le temps de l'appel, et ne touchent ni la séance ni sa progression.
 (function () {
   "use strict";
 
   const VoiceActivity = window.KenobiVoiceActivity;
+  const C = window.KenobiCore;
   const $ = (id) => document.getElementById(id);
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const PREROLL_MS = 500;        // son gardé avant le début de la parole (première syllabe)
   const MIN_VOICED_MS = 300;     // plus court : un bruit, une toux, un clic ; jamais envoyé
   const BARGE_CONFIRM_MS = 450;  // parole tenue avant de couper la voix de Kenobi
   const TARGET_RATE = 16000;
   const FILLER_GAP_MS = 8000;
+  const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
+  const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
+  const THREAD_MAX = 40;
   const STATUS = { off: "Prêt", listen: "Écoute", think: "Réfléchit", speak: "Parle", reconnect: "Reconnecte…" };
 
-  let hooks = { sessionId: () => null, beforeTurn: async () => {}, terminal: () => "closed", openTurn: () => null,
-    delta: () => {}, closeTurn: () => null, toast: () => {}, openSettings: () => {} };
+  let hooks = { place: () => ({ view: "home" }), placeLabel: () => "", beforeTurn: async () => {}, toast: () => {},
+    openSettings: () => {} };
   let panel, orb;
   let call = null;               // {serial, ctx, stream, source, meter, gain, analyser, startedAt}
   let serial = 0;
   let starting = false, muted = false, suspended = false;
   let micLevel = 0, heardSpeech = false;
   let quietTimer = 0, noticeTimer = 0, clockTimer = 0, levelFrame = 0, fillerTimer = 0;
-  let fillerDelay = 1100, fillerBank = [], fillerNext = 0, lastFillerAt = -1e9, greetingBank = [];
+  let fillerDelay = 1100, fillerBank = [], fillerNext = 0, lastFillerAt = -1e9;
   let ring = [], ringMs = 0;     // dernières trames du micro (pré-écoute)
   let utt = null;                // la phrase en train d'être dite
   let turn = null;               // le tour que la ligne attend ou dit
   let carry = "";                // mots d'un tour remplacé avant toute réponse
   let wakeLock = null;
   let readiness = { ready: false, problem: "", label: "" };
+  // Les échanges de l'appel en cours ({role: user | assistant, content}), et leur fil à l'écran.
+  let transcript = [];
+  let thread = [];
+  let threadSerial = 0;
   const vad = VoiceActivity ? new VoiceActivity() : null;
 
   // ── Voix de Kenobi ────────────────────────────────────────────────────────
@@ -103,6 +112,60 @@
   function caption(text) {
     const box = $("voice-caption");
     if (box) box.textContent = text || "";
+  }
+
+  // L'endroit que Kenobi connaît : rappelé dans le panneau, pour que l'apprenant sache de quoi il peut lui parler.
+  function syncPlace() {
+    const box = $("call-place");
+    if (!box) return;
+    const label = String(hooks.placeLabel() || "");
+    box.hidden = !label;
+    const text = box.querySelector("[data-place]");
+    if (text) text.textContent = label;
+  }
+
+  // ── Fil de l'appel : ce qui s'est dit, code compris (affiché ici, jamais lu) ──
+
+  let threadFrame = 0;
+
+  function renderSpoken(text) {
+    if (!C) return `<p>${String(text || "").replace(/[&<>"']/g, "")}</p>`;
+    return C.renderMarkdown(C.extractKenobiBlocks(text).text, {
+      code: (content, language) => `<pre class="call-code"><code>${C.highlightCode(content, language)}</code></pre>`
+    });
+  }
+
+  function renderThread() {
+    cancelAnimationFrame(threadFrame);
+    threadFrame = 0;
+    const box = $("call-thread");
+    if (!box) return;
+    box.hidden = !thread.length;
+    box.innerHTML = thread.map((item) => {
+      const kenobi = item.role === "assistant";
+      const body = item.text ? renderSpoken(item.text)
+        : item.pending ? `<span class="call-dots" role="status" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
+      return `<div class="call-line ${kenobi ? "is-kenobi" : "is-learner"}"><span class="call-who">${kenobi ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}</span><div class="call-text">${body}</div></div>`;
+    }).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function scheduleThread() {
+    if (!threadFrame) threadFrame = requestAnimationFrame(renderThread);
+  }
+
+  function addLine(role, text, extra = {}) {
+    const item = { id: ++threadSerial, role, text, ...extra };
+    thread.push(item);
+    if (thread.length > THREAD_MAX) thread = thread.slice(-THREAD_MAX);
+    renderThread();
+    return item;
+  }
+
+  function dropLine(item) {
+    if (!item) return;
+    thread = thread.filter((entry) => entry !== item);
+    renderThread();
   }
 
   function phase() {
@@ -214,7 +277,8 @@
     return { samples: out, rate: ratio > 1 ? TARGET_RATE : rate };
   }
 
-  function wavBlob({ samples, rate }) {
+  // La phrase en WAV mono 16 bits, encodée en base64 pour partir dans le corps JSON du tour.
+  function wavBase64({ samples, rate }) {
     const buffer = new ArrayBuffer(44 + samples.length * 2);
     const view = new DataView(buffer);
     const text = (offset, value) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
@@ -223,7 +287,10 @@
     view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
     view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, samples.length * 2, true);
     new Int16Array(buffer, 44).set(samples);
-    return new Blob([buffer], { type: "audio/wav" });
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
+    return btoa(binary);
   }
 
   // ── Micro ─────────────────────────────────────────────────────────────────
@@ -340,25 +407,44 @@
     }
   }
 
+  // Ce qui s'est dit pendant ce tour entre dans les échanges de l'appel (renvoyés au tour suivant) et dans son fil.
+  function remember(t, { stopped = false } = {}) {
+    if (t.remembered || !t.heard) return;
+    t.remembered = true;
+    const reply = (C ? C.extractKenobiBlocks(t.reply).text : t.reply).trim();
+    transcript.push({ role: "user", content: t.heard });
+    if (reply) transcript.push({ role: "assistant", content: reply });
+    if (transcript.length > THREAD_MAX) transcript = transcript.slice(-THREAD_MAX);
+    if (!t.answer) return;
+    if (!reply) { dropLine(t.answer); return; }
+    Object.assign(t.answer, { pending: false, text: t.reply, stopped });
+    scheduleThread();
+  }
+
   // Le tour est remplacé par une nouvelle phrase : la page coupe le flux, le serveur arrête le modèle et la voix.
   function abandon(t) {
     if (t.dead) return;
     t.dead = true;
-    if (t.finished) return; // déjà répondu et enregistré : seul le son qui restait est abandonné
+    if (t.finished) return; // déjà répondu : seul le son qui restait est abandonné
     t.controller.abort();
     const unanswered = !t.reply.trim();
     if (t.spoken && t.heard && unanswered) carry = t.heard;
-    if (t.handle) hooks.closeTurn(t.handle, { content: t.reply, stopped: true, dropped: unanswered });
+    if (unanswered) {
+      // Ses mots ouvrent le tour suivant : le fil ne garde qu'une seule phrase.
+      dropLine(t.line);
+      dropLine(t.answer);
+    } else remember(t, { stopped: true });
     t.resolve?.(null);
   }
 
-  // `request` : {frames, rate} pour une phrase dite, {text, extra} pour un message écrit pendant l'appel (un Run).
+  // `request` : {frames, rate} pour une phrase dite, {text} pour une phrase écrite.
   async function sendTurn(request) {
     if (!call) return null;
     if (turn) abandon(turn);
     const t = {
       serial: call.serial, controller: new AbortController(), spoken: !request.text, received: 0, stage: "sent",
-      heard: "", reply: "", handle: null, held: [], dead: false, finished: false, silenced: false, resolve: null
+      heard: "", reply: "", line: null, answer: null, remembered: false, held: [], dead: false, finished: false,
+      silenced: false, resolve: null
     };
     const outcome = new Promise((resolve) => { t.resolve = resolve; });
     turn = t;
@@ -367,16 +453,12 @@
     try {
       await hooks.beforeTurn();
       if (!live(t)) return outcome;
-      const sessionId = hooks.sessionId();
-      if (!sessionId) { endTurn(t, "Ouvre une séance pour parler à Kenobi."); return outcome; }
-      const sent = carry;
-      const options = request.text
-        ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, text: request.text, terminal: hooks.terminal() }) }
-        : {
-          headers: { "Content-Type": "audio/wav", "X-Session-Id": sessionId, "X-Terminal": hooks.terminal(), "X-Carry": encodeURIComponent(sent) },
-          body: wavBlob(toPcm16(request.frames, request.rate))
-        };
-      const response = await fetch("api/call/turn", { method: "POST", signal: t.controller.signal, ...options });
+      const body = { place: hooks.place(), history: transcript.slice(-HISTORY_SENT) };
+      if (request.text) body.text = request.text;
+      else Object.assign(body, { audio: wavBase64(toPcm16(request.frames, request.rate)), carry });
+      const response = await fetch("api/call/turn", {
+        method: "POST", signal: t.controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
         endTurn(t, data.error || `Erreur ${response.status}.`);
@@ -393,7 +475,7 @@
         while ((boundary = buffer.indexOf("\n\n")) !== -1) {
           const event = parseSse(buffer.slice(0, boundary));
           buffer = buffer.slice(boundary + 2);
-          if (event && live(t)) handleEvent(t, event, request);
+          if (event && live(t)) handleEvent(t, event);
         }
       }
       if (live(t) && !t.finished) endTurn(t, "La réponse a été coupée.");
@@ -403,19 +485,23 @@
     return outcome;
   }
 
-  function handleEvent(t, event, request) {
+  function handleEvent(t, event) {
     const { type, data } = event;
     if (type === "stage") t.stage = data.name;
     else if (type === "transcript") {
       t.heard = data.text || "";
       carry = "";
       if (t.spoken) caption(`« ${t.heard} »`);
-      t.handle = hooks.openTurn({ text: t.heard, spoken: t.spoken, extra: request.extra || {} });
+      t.line = addLine("user", t.heard);
+      t.answer = addLine("assistant", "", { pending: true });
       // S'il doit réfléchir, il le dit : la phrase d'attente part si rien n'est prêt à dire après le délai.
       armFiller(t);
     } else if (type === "delta") {
       t.reply += data.text || "";
-      if (t.handle) hooks.delta(t.handle, t.reply);
+      if (t.answer) {
+        t.answer.text = t.reply;
+        scheduleThread();
+      }
     } else if (type === "segment") {
       if (data.index !== t.received) return; // dans l'ordre, une seule fois
       t.received += 1;
@@ -441,9 +527,10 @@
   function finishTurn(t, result) {
     t.finished = true;
     clearTimeout(fillerTimer);
-    if (result.voiceError && !t.received) notice(`${result.voiceError} La réponse est à l’écran.`, 6000);
-    const reply = t.handle ? hooks.closeTurn(t.handle, { content: result.reply || t.reply, meta: result, stopped: t.silenced }) : null;
-    t.resolve(reply);
+    if (result.voiceError && !t.received) notice(`${result.voiceError} La réponse est dans le fil de l’appel.`, 6000);
+    t.reply = result.reply || t.reply;
+    remember(t, { stopped: t.silenced });
+    t.resolve(t.reply);
     if (turn === t && !player.playing()) turn = null;
     display();
   }
@@ -454,8 +541,9 @@
     t.dead = true;
     clearTimeout(fillerTimer);
     try { t.controller.abort(); } catch { /* déjà fermé */ }
-    const reply = t.handle ? hooks.closeTurn(t.handle, { content: t.reply, error: message && !t.reply ? message : "", stopped: Boolean(t.reply) }) : null;
-    t.resolve(reply);
+    if (t.reply.trim()) remember(t, { stopped: true });
+    else dropLine(t.answer);
+    t.resolve(null);
     if (turn === t) turn = null;
     if (message) notice(`${message} L’appel continue.`, 6000);
     display();
@@ -488,16 +576,37 @@
       const info = await response.json();
       if (call !== owned) return;
       const audio = (list) => (Array.isArray(list) ? list : []).map((item) => item && item.audio).filter((value) => typeof value === "string" && value);
-      greetingBank = audio(info.greetings);
       fillerBank = audio(info.fillers);
       fillerNext = Math.floor(Math.random() * Math.max(1, fillerBank.length));
       if (Number.isFinite(info.delayMs)) fillerDelay = info.delayMs;
-      // Décroche comme une personne, si rien ne s'est encore dit.
-      if (greetingBank.length && !utt && !turn && !heardSpeech && performance.now() - owned.startedAt < 6000) {
-        player.enqueue(greetingBank[Math.floor(Math.random() * greetingBank.length)], () => !utt && !turn);
-      }
     } catch {
-      /* Sans phrases, la ligne reste simplement silencieuse en attendant. */
+      /* Sans phrases d'attente, la ligne reste simplement silencieuse quand la réponse tarde. */
+    }
+  }
+
+  // Décroche comme une personne : une phrase selon l'endroit (« Tu es en train de travailler… »), si rien ne s'est
+  // encore dit. Elle n'entre dans les échanges de l'appel qu'une fois vraiment dite.
+  async function loadGreeting(owned) {
+    try {
+      const response = await fetch("api/call/greeting", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ place: hooks.place() })
+      });
+      const info = await response.json();
+      const text = typeof info.text === "string" ? info.text.trim() : "";
+      const quiet = () => !utt && !turn && !heardSpeech;
+      if (call !== owned || !text || !quiet() || performance.now() - owned.startedAt > GREETING_WINDOW_MS) return;
+      let said = false;
+      const greet = () => {
+        if (said || call !== owned) return;
+        said = true;
+        caption(text);
+        transcript.push({ role: "assistant", content: text });
+        addLine("assistant", text);
+      };
+      if (typeof info.audio === "string" && info.audio) player.enqueue(info.audio, quiet, greet);
+      else greet();
+    } catch {
+      /* Sans accueil, la ligne attend simplement qu'on lui parle. */
     }
   }
 
@@ -560,7 +669,6 @@
     if (call || starting) return;
     await refreshReadiness();
     if (!readiness.ready) return;
-    if (!hooks.sessionId()) { notice("Ouvre une leçon pour parler à Kenobi."); return; }
     starting = true;
     const mine = ++serial;
     display();
@@ -589,16 +697,29 @@
       };
       starting = false; muted = false; suspended = false;
       vad.reset(); ring = []; ringMs = 0; utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
+      transcript = []; thread = [];
+      renderThread();
+      syncPlace();
       keepAwake(true);
       clearInterval(clockTimer);
       clockTimer = setInterval(tickClock, 1000);
       tickClock();
       animate();
-      clearTimeout(quietTimer);
-      quietTimer = setTimeout(() => { if (call === owned && !heardSpeech && !muted) notice("Je ne t’entends pas. Vérifie le micro."); }, 9000);
+      // Silence de la personne, compté une fois que Kenobi a fini de parler (son accueil peut durer).
+      const watchQuiet = (delay) => {
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(() => {
+          if (call !== owned || heardSpeech || muted) return;
+          const quietFor = performance.now() - Math.max(player.lastEnd, owned.startedAt);
+          if (player.playing() || turn || quietFor < 9000) watchQuiet(player.playing() || turn ? 3000 : 9000 - quietFor);
+          else notice("Je ne t’entends pas. Vérifie le micro.");
+        }, Math.max(500, delay));
+      };
+      watchQuiet(9000);
       notice("");
       caption("");
       display();
+      loadGreeting(owned);
       loadPhrases(owned);
     } catch (error) {
       captured?.getTracks().forEach((track) => track.stop());
@@ -666,6 +787,7 @@
   function open({ autostart = true } = {}) {
     if (!panel) return;
     if (!panel.open) panel.show();
+    syncPlace();
     if (call || starting) return;
     refreshReadiness().then((state) => { if (state.ready && autostart) start(); });
   }
@@ -706,8 +828,8 @@
     minimize,
     hangup,
     active: () => Boolean(call),
-    // Un message écrit pendant l'appel (un Run envoyé seul) : Kenobi y répond à voix haute.
-    say: (text, extra) => (call ? sendTurn({ text, extra }) : Promise.resolve(null)),
+    // L'apprenant a changé d'endroit (vue, cours, leçon) : le panneau le redit ; le tour suivant le porte.
+    syncPlace,
     refresh: refreshReadiness
   };
 })();

@@ -276,6 +276,135 @@ class HistoryTests(unittest.TestCase):
         legacy = {"messages": [tutor_says(block), {"role": "user", "content": "…", "run": {"status": "ok"}, "reason": "exercise"}]}
         self.assertFalse(tutor.has_open_task(legacy))
 
+    def test_the_verdict_opens_the_reply_and_tells_what_is_wrong_and_how_to_fix_it(self):
+        system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="coach")
+        for expected in ("Ce bloc OUVRE ta réponse", "(« reussi », « sortie-juste » ou « pas-encore ».)",
+                         "la sortie est l'attendu, mais la consigne n'est pas tout à fait respectée",
+                         "**ce qui manque par rapport à la consigne**", "**une piste pour régler le problème**",
+                         "ni la ligne corrigée, ni un morceau du code attendu", "sauf le verdict, qui l'ouvre"):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, system.replace("\n", " ").replace("  ", " "))
+        tools = {"terminal": True, "language": "python", "file": "exercice.py"}
+        note = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools)
+        for expected in ("commence par le bloc ```kenobi-verdict", "sortie-juste", "une piste pour le régler",
+                         "ni la ligne corrigée"):
+            self.assertIn(expected, note)
+        # La sortie est juste mais la consigne n'est pas respectée : la consigne reste ouverte.
+        block = "```kenobi-exercice\nattendu: ['chat', 'rat']\n```"
+        attempt = {"role": "user", "content": "[Exécution — tentative n° 1 …]", "run": {"status": "ok", "attempt": 1}, "reason": "exercise"}
+        session = {"messages": [{"role": "tutor", "content": block}, attempt,
+                                {"role": "tutor", "content": "```kenobi-verdict\nresultat: sortie-juste\n```\n\nIl manque…"}]}
+        self.assertTrue(tutor.has_open_task(session))
+        session["messages"] += [attempt, {"role": "tutor", "content": "```kenobi-verdict\nresultat: reussi\n```\n\nJuste."}]
+        self.assertFalse(tutor.has_open_task(session))
+
+
+def call_state():
+    """Le parcours avec deux séances de la leçon « Types et comparaisons » : l'ancienne close, la récente en cours."""
+    state = real_state()
+    course = state["courses"][0]
+    course["modules"][0]["lessons"][0]["status"] = "done"
+    course["modules"][0]["lessons"][1]["status"] = "current"
+    lecon = "```kenobi-lecon\nobjectif: Comparer deux valeurs\ncritere: Prédire un booléen\n```"
+    course["sessions"] = [
+        {"id": "session-old", "title": "Types et comparaisons", "startedAt": "2026-11-07T10:00:00Z",
+         "updatedAt": "2026-11-07T10:30:00Z", "status": "completed", "lessonId": "m0-types",
+         "summary": "Les types sont lus.", "messages": [
+             {"id": "o1", "role": "tutor", "content": "**Ce qu'on va faire**\nAncien cours.\n\n" + lecon}]},
+        {"id": "session-new", "title": "Types et comparaisons", "startedAt": "2026-11-08T10:00:00Z",
+         "updatedAt": "2026-11-08T10:30:00Z", "status": "active", "lessonId": "m0-types",
+         "summary": "Session consacrée à « Types et comparaisons ».", "contract": {"objective": "Comparer deux valeurs",
+                                                                                 "criteria": ["Prédire un booléen"]},
+         "messages": [
+             {"id": "n1", "role": "user", "content": "SECRET_DE_LA_DISCUSSION"},
+             {"id": "n2", "role": "tutor", "content": "**Ce qu'on va faire**\nComparer avec `==`.\n\n```python\nprint(2 == 2)\n```\n\n" + lecon},
+             {"id": "n3", "role": "tutor", "content": "Réponse en échec", "error": True}]},
+    ]
+    return state
+
+
+class CallTests(unittest.TestCase):
+    LESSON = {"view": "lesson", "courseId": "python", "lessonId": "m0-types"}
+
+    def test_the_place_given_by_the_page_is_checked_against_the_state(self):
+        state = call_state()
+        cases = [
+            (None, {"view": "home", "courseId": "", "lessonId": ""}),
+            ({"view": "home", "courseId": "python"}, {"view": "home", "courseId": "", "lessonId": ""}),
+            ({"view": "course", "courseId": "inconnu"}, {"view": "home", "courseId": "", "lessonId": ""}),
+            ({"view": "memory", "courseId": "python"}, {"view": "memory", "courseId": "python", "lessonId": ""}),
+            ({"view": "nimporte", "courseId": "python"}, {"view": "course", "courseId": "python", "lessonId": ""}),
+            ({"view": "lesson", "courseId": "python", "lessonId": "inconnue"}, {"view": "course", "courseId": "python", "lessonId": ""}),
+            (self.LESSON, dict(self.LESSON)),
+        ]
+        for place, expected in cases:
+            with self.subTest(place=place):
+                self.assertEqual(tutor.call_place(state, place), expected)
+
+    def test_kenobi_picks_up_with_a_sentence_about_where_the_learner_is(self):
+        state = call_state()
+        self.assertEqual(tutor.call_greeting(state, {"view": "home"}, LEARNER), "Salut Camille ! Est-ce que tu as des questions ?")
+        self.assertEqual(tutor.call_greeting(state, {"view": "course", "courseId": "python"}, {"name": " Jean Paul "}),
+                         "Salut Jean ! Comment ça se passe avec Python ? Où est-ce que tu en es ? Tu as des questions ?")
+        self.assertEqual(tutor.call_greeting(state, self.LESSON, {}),
+                         "Salut ! Alors, tu es en train de travailler « Types et comparaisons » dans Python. Est-ce que tu "
+                         "as des questions, ou tu veux que je t'explique quelque chose ?")
+
+    def test_the_call_knows_the_lesson_and_the_course_memory_but_not_the_conversation(self):
+        context = tutor.build_call_context(call_state(), self.LESSON, learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8))
+        for expected in (
+            "CONTEXTE DE L'APPEL",
+            "Apprenant : Camille — Débute en programmation.",
+            "Où il est dans l'application : la leçon « Types et comparaisons » du cours « Parcours Python",
+            "(1/86 leçons validées, prochaine leçon : « Types et comparaisons »)",
+            "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/16.",
+            "Objectif annoncé dans la discussion : Comparer deux valeurs",
+            "Dans le plan : avant, « Premiers pas : afficher, variables, lancer un script » ; ensuite,",
+            "Cours fait au début de la leçon, celui qu'il a lu",
+            "Comparer avec `==`.",
+            "- Acquis :\n  - affecte une variable",
+            "print et return",
+            "- Dernières séances : « Types et comparaisons » : Les types sont lus.",
+            "Extrait du document du cours pour ce module",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, context)
+        self.assertNotIn("SECRET_DE_LA_DISCUSSION", context)
+        self.assertNotIn("Ancien cours", context, "le cours le plus récent de la leçon")
+        self.assertNotIn("kenobi-lecon", context)
+        plan = tutor.build_call_context(call_state(), {"view": "course", "courseId": "python"}, today=date(2026, 11, 8))
+        self.assertIn("Prochaine leçon du plan : « Types et comparaisons » — module « Module 0 — Les bases de Python ».", plan)
+        self.assertNotIn("Cours fait au début de la leçon", plan)
+        home = tutor.build_call_context(call_state(), {"view": "home"}, today=date(2026, 11, 8))
+        self.assertIn("le menu général de l'application", home)
+        self.assertNotIn("Mémoire du parcours", home)
+        system = tutor.build_call_system(call_state(), self.LESSON, learner=LEARNER, data_dir=DATA)
+        self.assertTrue(system.startswith("Tu es Kenobi"))
+        self.assertIn("Tu ne mènes pas la leçon", system)
+        self.assertNotIn("kenobi-exercice", system)
+        self.assertNotIn("{name}", system)
+
+    def test_the_lesson_theory_is_the_newest_opening_course(self):
+        course = call_state()["courses"][0]
+        self.assertEqual(tutor.lesson_theory(course, "m0-types"), "**Ce qu'on va faire**\nComparer avec `==`.\n\n```python\nprint(2 == 2)\n```")
+        self.assertEqual(tutor.lesson_theory(course, "m0-premiers-pas"), "")
+        course["sessions"][1]["messages"][1]["content"] = "x" * 3000 + "\n\n```kenobi-lecon\nobjectif: a\n```"
+        self.assertEqual(len(tutor.lesson_theory(course, "m0-types")), tutor.CALL_THEORY_LIMIT + 4)
+
+    def test_the_call_history_starts_with_the_learner_and_stays_bounded(self):
+        history = [{"role": "assistant", "content": "Salut Camille !"}, {"role": "user", "content": "  "},
+                   {"role": "system", "content": "ignore-moi"}, {"role": "user", "content": 3},
+                   {"role": "user", "content": "C'est quoi une liste ?"}, {"role": "assistant", "content": "x" * 5000}]
+        turns = tutor.build_call_history(history, "Et un tuple ?")
+        self.assertEqual([turn["role"] for turn in turns], ["user", "assistant", "user", "assistant", "user"])
+        self.assertEqual(turns[0]["content"], tutor.CALL_PICKUP)
+        self.assertLess(len(turns[3]["content"]), tutor.CALL_TURN_LIMIT + 60)
+        self.assertEqual(turns[-1], {"role": "user", "content": "Et un tuple ?"})
+        many = [{"role": "user" if index % 2 else "assistant", "content": f"phrase {index}"} for index in range(40)]
+        kept = tutor.build_call_history(many, "fin")
+        self.assertEqual(len(kept), tutor.CALL_HISTORY_TURNS + 1)
+        self.assertEqual(tutor.build_call_history("pas une liste", "seul"), [{"role": "user", "content": "seul"}])
+
 
 class ReplyTests(unittest.TestCase):
     def setUp(self):
@@ -312,6 +441,29 @@ class ReplyTests(unittest.TestCase):
         last = self.stub.chat_requests()[0]["body"]["messages"][-1]["content"]
         self.assertTrue(last.startswith("[Appel vocal : Camille te parle au micro"))
         self.assertIn("[Appel vocal] c'est quoi une variable", last)
+
+    def test_a_call_turn_is_answered_apart_from_the_session(self):
+        self.stub.say("Une liste garde ", "des valeurs dans l'ordre.")
+        history = [{"role": "assistant", "content": "Salut Camille !"}]
+        events = list(tutor.stream_call_reply(call_state(), {"message": "C'est quoi une liste ?", "history": history,
+                                                             "place": CallTests.LESSON},
+                                              settings=self.settings, data_dir=DATA))
+        self.assertEqual("".join(data["text"] for kind, data in events if kind == "delta"), "Une liste garde des valeurs dans l'ordre.")
+        self.assertEqual(events[-1][0], "done")
+        body = self.stub.chat_requests()[0]["body"]
+        self.assertIn("L'APPEL — Camille t'appelle", body["messages"][0]["content"])
+        self.assertEqual([item["role"] for item in body["messages"]], ["system", "user", "assistant", "user"])
+        self.assertEqual(body["messages"][-1]["content"], "C'est quoi une liste ?\n\n" + tutor.CALL_NOTE)
+        self.assertNotIn("SECRET_DE_LA_DISCUSSION", json.dumps(body, ensure_ascii=False))
+        for payload, status in (({"message": "  "}, 400), ({"message": "x" * (tutor.CALL_MESSAGE_LIMIT + 1)}, 413)):
+            with self.subTest(status=status):
+                with self.assertRaises(tutor.ChatError) as caught:
+                    list(tutor.stream_call_reply(call_state(), payload, settings=self.settings))
+                self.assertEqual(caught.exception.status, status)
+        with self.assertRaises(tutor.ChatError) as caught:
+            list(tutor.stream_call_reply(call_state(), {"message": "Salut"}, settings=Settings(Path(self.directory.name) / "vide")))
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(len(self.stub.chat_requests()), 1)
 
     def test_errors_are_reported_and_remembered_for_the_status(self):
         self.stub.fail(401)

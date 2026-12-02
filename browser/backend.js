@@ -513,9 +513,9 @@
     return { name: data.learner.name, about: data.learner.about };
   }
 
-  function voiceTerms(state, sessionId, name) {
+  function voiceTerms(state, courseId, name) {
     const Tutor = lazy.tutor();
-    const [course] = Tutor.findSession(state, sessionId);
+    const course = (state.courses || []).find((item) => item && item.id === courseId) || null;
     const terms = ["Kenobi"];
     if (name) terms.push(name.split(/\s+/)[0]);
     if (course) terms.push(...(Shared.voiceTerms[Tutor.courseTools(course).language] || []));
@@ -676,46 +676,56 @@
       engine: status.label }, { "Cache-Control": "no-store" });
   }
 
+  // What Kenobi says when he picks up, for the place the learner is at, already said in the chosen voice.
+  async function callGreeting(request) {
+    const payload = await readJson(request);
+    const { state } = await loadStateRecord();
+    const data = await loadSettings();
+    const textValue = lazy.tutor().callGreeting(state, payload.place, learnerOf(data));
+    const value = { text: textValue };
+    const config = await voiceConfig(data);
+    const Voice = lazy.voice();
+    if ((await Voice.status({ config })).ready) {
+      try {
+        const { audio, mime } = await Voice.speak({ config, text: textValue });
+        Object.assign(value, { audio: Voice.base64(audio), mime });
+      } catch (error) {
+        value.problem = errorMessage(error);
+      }
+    }
+    return json(200, value, { "Cache-Control": "no-store" });
+  }
+
+  // A call turn, apart from the conversation: a recorded sentence (WAV in base64) or a text, where the learner is
+  // and the exchanges of the call.
   async function callTurn(request) {
-    const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    const payload = await readJson(request);
+    const Voice = lazy.voice();
     let audio = null;
     let textValue = null;
-    let sessionId;
-    let terminal;
-    let carry = "";
-    if (type === "application/json") {
-      const payload = await readJson(request);
-      sessionId = String(payload.sessionId || "");
-      terminal = payload.terminal;
+    if (payload.audio !== undefined && payload.audio !== null) {
+      if (typeof payload.audio !== "string" || !payload.audio) throw new ApiError(400, "Enregistrement illisible.");
+      if (payload.audio.length > Math.floor((Shared.voice.MAX_AUDIO + 2) / 3) * 4) throw new ApiError(413, "Enregistrement trop long.");
+      audio = Voice.fromBase64(payload.audio);
+      if (!audio) throw new ApiError(400, "Enregistrement illisible.");
+    } else {
       textValue = String(payload.text || "").trim();
       if (!textValue) throw new ApiError(400, "Message vide.");
-    } else if (["audio/wav", "audio/x-wav", "audio/wave"].includes(type)) {
-      audio = new Uint8Array(await request.arrayBuffer());
-      if (audio.byteLength > Shared.voice.MAX_AUDIO) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 8 Mio.");
-      sessionId = request.headers.get("X-Session-Id") || "";
-      terminal = request.headers.get("X-Terminal");
-      try {
-        carry = decodeURIComponent(request.headers.get("X-Carry") || "").slice(0, 2000);
-      } catch {
-        carry = "";
-      }
-    } else {
-      throw new ApiError(415, "Content-Type audio/wav ou application/json requis.");
     }
+    const carry = audio ? String(payload.carry || "").slice(0, 2000) : "";
     const { state } = await loadStateRecord();
     const Tutor = lazy.tutor();
-    if (!Tutor.findSession(state, sessionId)[1]) throw new ApiError(404, "Séance introuvable : recharge la page.");
+    const place = Tutor.callPlace(state, payload.place);
+    const history = payload.history;
     const data = await loadSettings();
     const ai = await requireAi();
     const config = await voiceConfig(data);
-    const documentText = await documentForSession(state, sessionId);
-    const spoken = audio !== null;
-    const terms = voiceTerms(state, sessionId, data.learner.name);
-    return sse((signal) => lazy.voice().turn({
+    const documentText = place.courseId ? await courseDocument(place.courseId) : null;
+    const terms = voiceTerms(state, place.courseId, data.learner.name);
+    return sse((signal) => Voice.turn({
       config, audio, text: textValue, carry, terms, signal,
-      startReply: (heard, replySignal) => Tutor.streamReply(state, {
-        sessionId, message: spoken ? `[Appel vocal] ${heard}` : heard, terminal
-      }, { ai, learner: learnerOf(data), voice: true, signal: replySignal, documentText })
+      startReply: (heard, replySignal) => Tutor.streamCallReply(state, { message: heard, place, history },
+        { ai, learner: learnerOf(data), signal: replySignal, documentText })
     }), request.signal);
   }
 
@@ -848,6 +858,7 @@
       if (path === "/api/voice/voices") return elevenVoices(request);
       if (path === "/api/voice/test") return voiceTest();
       if (path === "/api/call/phrases") return callPhrases();
+      if (path === "/api/call/greeting") return callGreeting(request);
       if (path === "/api/call/turn") return callTurn(request);
       if (path === "/api/backup") return importData(request);
       throw new ApiError(404, "Route API inconnue.");

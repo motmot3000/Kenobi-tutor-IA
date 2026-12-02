@@ -152,6 +152,32 @@ test("a chat turn streams the tutor's answer built from the saved state", async 
   assert.match(sent.messages[0].content, new RegExp(lesson.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
+test("the call greets for the place the learner is at and answers apart from the session", async () => {
+  const state = await (await api("state")).json();
+  const lesson = state.courses[0].modules[0].lessons[0];
+  const before = JSON.stringify(state.courses[0].sessions);
+  const greeting = await (await post("call/greeting", { place: { view: "course", courseId: "python" } })).json();
+  assert.match(greeting.text, /^Salut( \S+)? ! Comment ça se passe avec Python \? Où est-ce que tu en es \?/);
+  assert.equal(greeting.audio, undefined, "no voice ready here: the sentence alone");
+  providerReply = ["Le if ", "filtre."];
+  const response = await post("call/turn", {
+    text: "C'est quoi un if ?", place: { view: "lesson", courseId: "python", lessonId: lesson.id },
+    history: [{ role: "assistant", content: greeting.text }]
+  });
+  const list = await events(response);
+  assert.equal(list.find(([kind]) => kind === "transcript")[1].text, "C'est quoi un if ?");
+  assert.equal(list.filter(([kind]) => kind === "delta").map(([, data]) => data.text).join(""), "Le if filtre.");
+  assert.equal(list.at(-1)[0], "done");
+  const sent = providerCalls.at(-1).body;
+  assert.match(sent.messages[0].content, /L'APPEL — /);
+  assert.match(sent.messages[0].content, new RegExp(`la leçon « ${lesson.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} »`));
+  assert.deepEqual(sent.messages.slice(1).map((message) => message.role), ["user", "assistant", "user"]);
+  assert.match(sent.messages.at(-1).content, /^C'est quoi un if \?\n\n\[Interface — appel/);
+  assert.equal(JSON.stringify((await (await api("state")).json()).courses[0].sessions), before, "nothing written in the sessions");
+  assert.equal((await post("call/turn", { audio: "pas du base64 !" })).status, 400);
+  assert.equal((await post("call/turn", {})).status, 400);
+});
+
 test("documents, memory and template are served as Markdown", async () => {
   const source = await api("courses/source?courseId=python");
   assert.equal(source.status, 200);

@@ -421,7 +421,12 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         ${field(`<label for="learner-name">Ton prénom</label>`, `<input id="learner-name" type="text" maxlength="40" autocomplete="given-name" value="${e(learner.name)}" placeholder="Comment Kenobi t’appelle">`)}
         ${field(`<label for="learner-about">À propos de toi</label>`, `<textarea id="learner-about" rows="4" maxlength="600" placeholder="Ton niveau, ton métier, pourquoi tu apprends, ce que tu veux construire…">${e(learner.about)}</textarea>`, "Envoyé à Kenobi avec chaque message : reste bref.")}
         <div class="sheet-actions"><span class="sheet-status" id="profile-status" role="status"></span><button class="button primary" type="button" data-settings="save-profile">${icon("check")}Enregistrer</button></div>
-      </fieldset>`;
+      </fieldset>
+      ${window.KenobiSounds ? `
+      <div class="field-set settings-sounds">
+        <span class="field-label">Sons</span>
+        <label class="check-row"><input id="sounds-enabled" type="checkbox" ${window.KenobiSounds.enabled() ? "checked" : ""}><span>Un petit son quand une réponse est juste ou fausse : QCM, et verdict de Kenobi après un Run. Réglé pour ce navigateur, sans enregistrer.</span></label>
+      </div>` : ""}`;
   }
 
   async function saveProfile() {
@@ -548,6 +553,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     } else if (event.target.name === "voice-engine") {
       document.querySelectorAll(".engine-card").forEach((card) => card.classList.toggle("is-selected", card.querySelector("input").checked));
       document.querySelectorAll(".engine-body").forEach((body) => { body.hidden = body.dataset.engine !== event.target.value; });
+    } else if (event.target.id === "sounds-enabled") {
+      window.KenobiSounds?.setEnabled(event.target.checked);
+      if (event.target.checked) window.KenobiSounds?.play("success");
     }
   }
 

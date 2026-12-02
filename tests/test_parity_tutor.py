@@ -911,5 +911,173 @@ class ReplyParityTests(ParityTest):
         self.assertEqual(js(HARNESS, "statusScenario", steps), expected)
 
 
+def call_parity_state():
+    """synthetic(), with what the call reads: an announced contract, opening courses (an older one, one in error,
+    one written in capitals and too long, one still pending)."""
+    state = synthetic()
+    git = state["courses"][0]
+    git["sessions"][0]["contract"] = CONTRACT
+    git["sessions"][0]["messages"].append(say("Encore.\n\n```kenobi-lecon\nobjectif: Refaire\n```", error=True))
+    git["sessions"].append(session("session-git-4", "git-0102", [say("**Ce qu'on va faire** : vieux.\n\n```kenobi-lecon\nobjectif: a\n```")],
+                                   status="completed", updated="2026-11-10T10:00:00Z", summary="Vieux.", title="Vieux"))
+    git["sessions"].append(session("session-git-5", "git-0201", [say("x" * 2600 + "\n\n```KENOBI-LECON\nobjectif: b\n```"),
+                                                                   say("```kenobi-lecon\nobjectif: c\n```", pending=True)],
+                                   updated="2026-11-22T10:00:00Z"))
+    return state
+
+
+def call_default_state():
+    state = copy.deepcopy(DEFAULT)
+    course = state["courses"][0]
+    course["modules"][0]["lessons"][0]["status"] = "done"
+    course["modules"][0]["lessons"][1]["status"] = "current"
+    course["sessions"] = [session("session-a", "m0-types", [ask("Bonjour"), say("Cours 😀 `==`.\n\n```kenobi-lecon\nobjectif: Comparer\n```")],
+                                  contract={"objective": "Comparer", "criteria": []})]
+    course["memory"]["reviews"] = [{"item": "print", "step": 1, "due": "2026-11-24"}, {"item": "if", "step": 7, "due": "2026-12-01"}]
+    return state
+
+
+CALL_PLACES_TRIED = [
+    None, "nope", {}, {"view": "home"}, {"view": "course", "courseId": "git"}, {"view": "sessions", "courseId": "git"},
+    {"view": "memory", "courseId": "theorie"}, {"view": "lesson", "courseId": "git", "lessonId": "git-0102"},
+    {"view": "lesson", "courseId": "git", "lessonId": "git-0101"}, {"view": "lesson", "courseId": "git", "lessonId": "git-0301"},
+    {"view": "lesson", "courseId": "git", "lessonId": "git-0201"}, {"view": "lesson", "courseId": "git", "lessonId": "absent"},
+    {"view": "lesson", "courseId": "theorie", "lessonId": "g-01"}, {"view": "constructor", "courseId": "git"},
+    {"view": "lesson", "courseId": 3}, {"view": ["lesson"]}, {"view": "lesson", "courseId": "git", "lessonId": 7},
+    {"view": "lesson", "courseId": "python", "lessonId": "m0-types"}, {"view": "course", "courseId": "python"},
+    {"view": "lesson", "courseId": "python", "lessonId": "variables-types"},
+]
+
+
+def call_states():
+    return [("call", call_parity_state(), GIT_DOC), ("default", call_default_state(), PLAN), ("demo", DEMO, None),
+            ("empty", {}, None), ("no courses", {"courses": []}, None)]
+
+
+def py_call(function, state, place, learner, document, today=TODAY):
+    with tempfile.TemporaryDirectory() as folder:
+        tutor._plan_cache.clear()
+        where = tutor.call_place(state, place)
+        if document is not None and where["courseId"]:
+            path = Path(folder) / where["courseId"] / "COURSE.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(document.encode("utf-8"))
+        return outcome(function, state, place, learner=learner, runtime_dir=folder, today=today)
+
+
+def py_call_run(state, payload, options, script):
+    """tutor.stream_call_reply with the JS-style options of tutor_harness.js."""
+    calls = []
+    stream_chat, _complete = fake_providers(script, calls)
+    settings = FakeSettings(options.get("ai"), options.get("learner"))
+    with tempfile.TemporaryDirectory() as folder, \
+            mock.patch.object(tutor.providers, "stream_chat", stream_chat), \
+            mock.patch.object(tutor, "date", fixed_date(options.get("today") or TODAY.isoformat())):
+        tutor._plan_cache.clear()
+        where = tutor.call_place(state, payload.get("place"))
+        if options.get("documentText") is not None and where["courseId"]:
+            path = Path(folder) / where["courseId"] / "COURSE.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(options["documentText"].encode("utf-8"))
+        events, error = [], None
+        try:
+            for event in tutor.stream_call_reply(state, payload, settings=settings, runtime_dir=folder):
+                events.append(list(event))
+        except Exception as caught:
+            error = failure(caught)
+        return plain({"events": events, "error": error, "calls": calls})
+
+
+class CallParityTests(ParityTest):
+    def test_place_and_greeting(self):
+        labels, expected, calls = [], [], []
+        for state_label, state, _document in call_states():
+            for place in CALL_PLACES_TRIED:
+                labels.append(f"callPlace {state_label} {place}")
+                expected.append(outcome(tutor.call_place, state, place))
+                calls.append(call("callPlace", state, place))
+                for learner in (None, CAMILLE, {"name": " Léa Marie ", "about": ""}, {"name": "A$&B {course} $1"}):
+                    labels.append(f"callGreeting {state_label} {place} {learner}")
+                    expected.append(outcome(tutor.call_greeting, state, place, learner))
+                    calls.append(call("callGreeting", state, place, learner))
+        self.assertGreater(self.assertSame(labels, expected, calls), 400)
+
+    def test_call_context_and_system_prompt(self):
+        labels, expected, calls = [], [], []
+        for state_label, state, document in call_states():
+            for place in CALL_PLACES_TRIED:
+                for learner in (None, CAMILLE, {"name": "  ", "about": "  "}, {"name": "A$&B {course} $1", "about": "x"}):
+                    for name, function in (("buildCallContext", tutor.build_call_context),
+                                           ("buildCallSystem", tutor.build_call_system)):
+                        labels.append(f"{name} {state_label} {place} {learner}")
+                        expected.append(py_call(function, state, place, learner, document))
+                        calls.append(call(name, state, place, {"learner": learner, "today": TODAY.isoformat(),
+                                                               "documentText": document}))
+        self.assertGreater(self.assertSame(labels, expected, calls), 600)
+
+    def test_lesson_theory(self):
+        labels, expected, calls = [], [], []
+        for state_label, state, _document in call_states():
+            for course in state.get("courses") or []:
+                for lesson_id in [entry["id"] for module in course["modules"] for entry in module["lessons"]][:20] + ["absent", None]:
+                    labels.append(f"lessonTheory {state_label} {course['id']} {lesson_id}")
+                    expected.append(outcome(tutor.lesson_theory, course, lesson_id))
+                    calls.append(call("lessonTheory", course, lesson_id))
+        self.assertGreater(self.assertSame(labels, expected, calls), 30)
+
+    def test_call_history(self):
+        alternating = [{"role": "user" if index % 2 else "assistant", "content": f"phrase {index} " + "y" * 1400}
+                       for index in range(30)]
+        cases = [
+            (None, "Salut"), ([], "Salut"), ("texte", "Salut"), ({"role": "user"}, "Salut"),
+            ([{"role": "assistant", "content": "Salut Camille !"}], "Une question"),
+            ([{"role": "assistant", "content": "a"}, {"role": "user", "content": "  b  "}, {"role": "assistant", "content": "c"}], "d"),
+            ([{"role": "user", "content": "x"}, {"role": "user", "content": "y"}], "z"),
+            ([{"role": "system", "content": "s"}, {"role": "user", "content": 3}, {"role": "assistant", "content": None},
+              "str", ["list"], {"role": "user"}, {"role": "assistant", "content": "\u2003\n"}], "m"),
+            ([{"role": "assistant", "content": "😀" * 2000}], "long emoji"),
+            (alternating, "fin"), (alternating[:7], "😀" * 11000), ([{"role": "assistant", "content": "a"}], " "),
+        ]
+        labels = [f"buildCallHistory {index}" for index in range(len(cases))]
+        expected = [outcome(tutor.build_call_history, history, message) for history, message in cases]
+        self.assertSame(labels, expected, [call("buildCallHistory", history, message) for history, message in cases])
+
+    def test_call_reply(self):
+        state = call_parity_state()
+        default = call_default_state()
+        base = {"ai": AI, "learner": CAMILLE, "today": TODAY.isoformat()}
+        history = [{"role": "assistant", "content": "Salut Camille !"}, {"role": "user", "content": "Une liste ?"},
+                   {"role": "assistant", "content": "Des valeurs dans l'ordre."}]
+        reply = {"deltas": ["Le ", "if ", "filtre."]}
+        cases = [
+            ("lesson turn", state, {"message": "Et le if ?", "history": history,
+                                    "place": {"view": "lesson", "courseId": "git", "lessonId": "git-0102"}}, {"documentText": GIT_DOC}, reply),
+            ("plan turn", default, {"message": "  Où j'en suis ?  ", "place": {"view": "course", "courseId": "python"}},
+             {"documentText": PLAN}, reply),
+            ("home turn", {"courses": []}, {"message": "Salut", "place": {"view": "home"}}, {}, reply),
+            ("no place, no learner", state, {"message": "Salut"}, {"learner": None}, reply),
+            ("done payload merged", state, {"message": "Merci"}, {},
+             {"deltas": ["ok"], "done": {"elapsed": 1.25, "firstToken": 0.5, "truncated": True, "model": "m", "mode": "x"}}),
+            ("message at the limit", state, {"message": "a" * tutor.CALL_MESSAGE_LIMIT}, {}, reply),
+            ("message too long", state, {"message": "😀" * (tutor.CALL_MESSAGE_LIMIT + 1)}, {}, reply),
+            ("empty message", state, {"message": "  "}, {}, reply),
+            ("message as a number", state, {"message": 42}, {}, reply),
+            ("unconfigured model", state, {"message": "a"}, {"ai": UNCONFIGURED}, reply),
+            ("reply too long", state, {"message": "Vas-y"}, {}, {"deltas": ["a" * 20000, "b" * 4001]}),
+            ("key refused", state, {"message": "a"}, {}, {"error": [502, "Clé refusée par Service de test : vérifie-la dans les réglages.", "auth"]}),
+            ("cancelled", state, {"message": "a"}, {}, {"deltas": ["Je "], "error": [499, "Réponse interrompue.", "cancelled"]}),
+        ]
+        labels, expected, calls = [], [], []
+        for label, case_state, payload, options, script in cases:
+            merged = {**base, **options}
+            labels.append(label)
+            expected.append(py_call_run(case_state, payload, merged, script))
+            calls.append((HARNESS, "streamCallReply", [case_state, payload, merged, script]))
+        self.assertSame(labels, expected, calls)
+        sent = [item for item in expected if item["calls"]]
+        self.assertGreater(len(sent), 5)
+        self.assertEqual({item["calls"][0]["options"]["maxTokens"] for item in sent}, {tutor.VOICE_OUTPUT_TOKENS})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -513,9 +513,12 @@ class ServerTests(unittest.TestCase):
             output.setsampwidth(2)
             output.setframerate(16000)
             output.writeframes(b"\x01\x00" * 16000)
+        audio = base64.b64encode(buffer.getvalue()).decode("ascii")
+        place = {"view": "lesson", "courseId": "python", "lessonId": "variables"}
+        history = [{"role": "assistant", "content": "Salut Camille ! Tu es en train de travailler « Variables »."}]
         self.stub.say("Une boîte qui garde une valeur. ", "Tu en crées une avec le signe égal.")
-        status, headers, raw = self.request("POST", "/api/call/turn", body=buffer.getvalue(), headers={
-            "Content-Type": "audio/wav", "X-Session-Id": "session-1", "X-Terminal": "coach", "X-Carry": quote("Dis-moi,")})
+        status, _, raw = self.post("/api/call/turn", {"audio": audio, "place": place, "history": history,
+                                                      "carry": "Dis-moi,"})
         self.assertEqual(status, 200)
         events = sse_events(raw)
         transcript = next(data for kind, data in events if kind == "transcript")
@@ -524,28 +527,53 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([item["index"] for item in segments], [0, 1])
         self.assertEqual(base64.b64decode(segments[0]["audio"]), b"RIFF" + "Une boîte qui garde une valeur.".encode("utf-8"))
         self.assertEqual(events[-1][0], "done")
-        sent = self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"]
-        self.assertIn("[Appel vocal] Dis-moi, c'est quoi une variable", sent)
-        self.assertTrue(sent.startswith("[Appel vocal : Camille te parle au micro"))
+        # À part de la discussion : le tuteur en appel, l'endroit où il est, les échanges de l'appel ; rien de la séance.
+        body = self.stub.chat_requests()[-1]["body"]
+        system = body["messages"][0]["content"]
+        self.assertIn("L'APPEL — Camille t'appelle", system)
+        self.assertIn("la leçon « Variables » du cours « Python », ouverte à l'écran", system)
+        self.assertNotIn("CONTENU_DE_MESSAGE_A_NE_PAS_EXPORTER", json.dumps(body, ensure_ascii=False))
+        self.assertNotIn("kenobi-exercice", system)
+        turns = body["messages"][1:]
+        self.assertEqual([turn["role"] for turn in turns], ["user", "assistant", "user"])
+        self.assertEqual(turns[1]["content"], history[0]["content"])
+        self.assertTrue(turns[-1]["content"].startswith("Dis-moi, c'est quoi une variable\n\n[Interface — appel"))
+        # Rien n'a été écrit dans la séance.
+        _, _, raw_state = self.request("GET", "/api/state")
+        self.assertEqual(len(json.loads(raw_state)["courses"][0]["sessions"][0]["messages"]), 1)
 
-        # Un message écrit pendant l'appel (un Run) : pas de transcription, la réponse est dite aussi.
-        self.stub.say("Presque.")
-        status, _, raw = self.post("/api/call/turn", {"sessionId": "session-1", "text": "[Exécution — tentative n° 1.]"})
+        # Une phrase écrite : pas de transcription à faire, la réponse est dite aussi. Un endroit inconnu : le menu.
+        self.stub.say("Pose ta question.")
+        status, _, raw = self.post("/api/call/turn", {"text": "Bonjour", "place": {"view": "lesson", "courseId": "zzz"}})
         kinds = [kind for kind, _ in sse_events(raw)]
         self.assertEqual((kinds[0], kinds[-1], kinds.count("segment")), ("transcript", "done", 1))
+        self.assertIn("le menu général de l'application", self.stub.chat_requests()[-1]["body"]["messages"][0]["content"])
 
         for body, headers, expected in (
             (b"x", {"Content-Type": "text/plain"}, 415),
-            (buffer.getvalue(), {"Content-Type": "audio/wav", "X-Session-Id": "inconnue"}, 404),
+            (buffer.getvalue(), {"Content-Type": "audio/wav"}, 415),
             (b"{}", {"Content-Type": "application/json"}, 400),
+            (b'{"audio": "pas du base64 !"}', {"Content-Type": "application/json"}, 400),
+            (json.dumps({"audio": "A" * (voice.MAX_AUDIO * 3 // 2)}).encode(), {"Content-Type": "application/json"}, 413),
         ):
-            with self.subTest(expected=expected):
+            with self.subTest(expected=expected, body=body[:20]):
                 status, _, _ = self.request("POST", "/api/call/turn", body=body, headers=headers)
                 self.assertEqual(status, expected)
 
         status, _, raw = self.post("/api/call/phrases", {})
         phrases = json.loads(raw)
         self.assertEqual((status, phrases["ready"], phrases["greetings"][0]["text"]), (200, True, "Oui, Camille ?"))
+
+        # Ce que Kenobi dit en décrochant, selon l'endroit, déjà dit dans la voix choisie.
+        status, _, raw = self.post("/api/call/greeting", {"place": place})
+        greeting = json.loads(raw)
+        self.assertEqual(status, 200)
+        self.assertEqual(greeting["text"], "Salut Camille ! Alors, tu es en train de travailler « Variables » dans Python. "
+                                           "Est-ce que tu as des questions, ou tu veux que je t'explique quelque chose ?")
+        self.assertEqual(base64.b64decode(greeting["audio"]), b"RIFF" + greeting["text"].encode("utf-8"))
+        status, _, raw = self.post("/api/call/greeting", {"place": {"view": "course", "courseId": "python"}})
+        self.assertEqual(json.loads(raw)["text"], "Salut Camille ! Comment ça se passe avec Python ? Où est-ce que tu en es ? "
+                                                  "Tu as des questions ?")
 
     def test_terminal_token_is_only_given_to_a_page_on_this_computer(self):
         status, headers, body = self.request("GET", "/api/terminal", headers={"Host": f"127.0.0.1:{self.port}"})

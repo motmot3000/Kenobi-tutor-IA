@@ -1,5 +1,7 @@
 """Petit backend local pour l'interface Kenobi, sans dépendance externe."""
 
+import base64
+import binascii
 import json
 import mimetypes
 import os
@@ -40,6 +42,7 @@ STATIC_FILES = {
     "/terminal.js": "terminal.js",
     "/settings.js": "settings.js",
     "/call.js": "call.js",
+    "/sounds.js": "sounds.js",
     "/vad.js": "vad.js",
     "/vad-worklet.js": "vad-worklet.js",
     "/tour.js": "tour.js",
@@ -278,6 +281,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             "/api/voice/voices": self._post_voice_voices,
             "/api/voice/test": self._post_voice_test,
             "/api/call/phrases": self._post_call_phrases,
+            "/api/call/greeting": self._post_call_greeting,
             "/api/call/turn": self._post_call_turn,
             "/v1/chat/completions": self._post_gateway,
         }
@@ -524,8 +528,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, {**phrases, "delayMs": status["fillerDelayMs"], "ready": status["ready"],
                               "problem": status["problem"], "engine": status["label"]}, {"Cache-Control": "no-store"})
 
-    def _voice_terms(self, state, session_id):
-        course, _session = tutor.find_session(state, session_id)
+    def _voice_terms(self, state, place):
+        course = tutor._course_by_id(state, place["courseId"])
         terms = ["Kenobi"]
         name = self.space.settings.learner_name()
         if name:
@@ -534,41 +538,51 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             terms += VOICE_TERMS.get(tutor.course_tools(course)["language"], ())
         return terms
 
+    def _post_call_greeting(self):
+        """Ce que Kenobi dit en décrochant, selon l'endroit où l'apprenant est, déjà dit dans la voix choisie."""
+        payload = self._read_json_body()
+        state = self.space.load_state()
+        text = tutor.call_greeting(state, payload.get("place"), self.space.settings.load()["learner"])
+        value = {"text": text}
+        if self.space.voice.status()["ready"]:
+            try:
+                audio, mime = self.space.voice.speak(text)
+                value.update(audio=base64.b64encode(audio).decode("ascii"), mime=mime)
+            except voice_module.VoiceError as error:
+                value["problem"] = error.message
+        self._send_json(200, value, {"Cache-Control": "no-store"})
+
     def _post_call_turn(self):
-        """Un tour d'appel : une phrase enregistrée (WAV) ou un texte, la réponse dite morceau par morceau (SSE)."""
-        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        """Un tour d'appel, à part de la discussion : une phrase enregistrée (WAV en base64) ou un texte, l'endroit où
+        l'apprenant est et les échanges de l'appel ; la réponse est dite morceau par morceau (SSE)."""
+        payload = self._read_json_body()
         audio, text = None, None
-        if content_type == "application/json":
-            payload = self._read_json_body()
-            session_id = str(payload.get("sessionId") or "")
-            terminal = payload.get("terminal")
-            carry = ""
+        raw = payload.get("audio")
+        if raw is not None:
+            if not isinstance(raw, str) or not raw:
+                raise ApiError(400, "Enregistrement illisible.")
+            if len(raw) > (voice_module.MAX_AUDIO + 2) // 3 * 4:
+                raise ApiError(413, "Enregistrement trop long.")
+            try:
+                audio = base64.b64decode(raw, validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise ApiError(400, "Enregistrement illisible.") from error
+        else:
             text = str(payload.get("text") or "").strip()
             if not text:
                 raise ApiError(400, "Message vide.")
-        elif content_type in ("audio/wav", "audio/x-wav", "audio/wave"):
-            audio = self._read_body(voice_module.MAX_AUDIO)
-            session_id = self.headers.get("X-Session-Id", "")
-            terminal = self.headers.get("X-Terminal")
-            try:
-                carry = unquote(self.headers.get("X-Carry", ""), errors="strict")[:2000]
-            except (UnicodeDecodeError, ValueError):
-                carry = ""
-        else:
-            raise ApiError(415, "Content-Type audio/wav ou application/json requis.")
+        carry = str(payload.get("carry") or "")[:2000] if audio is not None else ""
         state = self.space.load_state()
-        if not tutor.find_session(state, session_id)[1]:
-            raise ApiError(404, "Séance introuvable : recharge la page.")
+        place = tutor.call_place(state, payload.get("place"))
+        history = payload.get("history")
         options = self._reply_options()
-        spoken = audio is not None
 
         def start_reply(heard, cancel):
-            message = f"[Appel vocal] {heard}" if spoken else heard
-            return tutor.stream_reply(state, {"sessionId": session_id, "message": message, "terminal": terminal},
-                                      voice=True, cancel=cancel, **options)
+            return tutor.stream_call_reply(state, {"message": heard, "place": place, "history": history},
+                                           cancel=cancel, **options)
 
         events = self.space.voice.turn(start_reply, audio=audio, text=text, carry=carry,
-                                        terms=self._voice_terms(state, session_id))
+                                        terms=self._voice_terms(state, place))
         self._relay(events, self._start_stream())
 
     # ── Corps des requêtes ──────────────────────────────────────────────────
