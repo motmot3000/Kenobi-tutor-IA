@@ -50,10 +50,17 @@ course stay readable between sessions and exportable as Markdown.
   without simulating answers.
 - One active conversation at a time, organised in sessions within the course.
 - Kenobi is direct: the answer first, few words, the important information and the instruction in bold.
-- Each run of an instruction gets feedback: « Réussi », « Presque » or « Pas encore », with a nudge. No solution or
-  big hint without an explicit request. One-click answers (multiple-choice questions, buttons) whenever possible.
-- Real voice call: animated head of Kenobi, listening, thinking, speaking, interruption by voice, a filler when the
-  answer takes time. Local voice (Whisper + Piper) or Voxtral (Mistral) or ElevenLabs by API key.
+- Each run of an instruction gets immediate feedback, with a sound: « Bravo, c'est réussi ! » (green), « La sortie
+  est juste, mais ce n'est pas encore la consigne » (orange: the output is right, the instruction is not quite
+  followed; the right sound), or « Pas encore réussi » (red: what is wrong and a lead to fix it). A QCM answer sounds
+  right or wrong too. No corrected line, no solution or big hint without an explicit request.
+- One-click answers (multiple-choice questions, buttons) whenever possible.
+- « Théorie » reopens the lesson's opening course in a sheet over the interface: read it, close it, answer from memory.
+- Real voice call, apart from the conversation: it opens wherever the learner is, Kenobi greets according to the
+  place (main menu, a course, a lesson), answers questions and explains, knows the course memory, and never runs the
+  lesson (no instruction, no correction). Animated head of Kenobi, listening, thinking, speaking, interruption by
+  voice, a filler when the answer takes time. Local voice (Whisper + Piper) or Voxtral (Mistral) or ElevenLabs by API
+  key.
 - Memory of each course in Markdown: skills, points to review, spaced reviews, facts kept by the tutor, thread of
   sessions.
 - Integrated terminal: editor with Run, real terminal of the learner's computer, runs seen by Kenobi according to the

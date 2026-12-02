@@ -17,8 +17,9 @@
 </p>
 
 Kenobi teaches you to code the way a good human tutor would: a short lesson first, then practice. Every time you run
-your code, it tells you **« Réussi »** (done), **« Presque »** (almost) or **« Pas encore »** (not yet), without giving
-away the answer. Hints and solutions come only when you ask. It remembers what you know and what needs review, and
+your code, it tells you at once, with a short sound: **« Bravo, c'est réussi ! »** in green, **« La sortie est juste,
+mais… »** in orange when the output is right but the instruction is not quite followed, or **« Pas encore réussi »** in
+red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask. It remembers what you know and what needs review, and
 brings old topics back with spaced repetition.
 
 You bring the AI: paste an API key from Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek or Groq, or use a
@@ -38,8 +39,12 @@ and your progress stay in your browser.
   and a recap when you have proven the skill on a new task.
 - **A real terminal**: an editor with a Run button next to your computer's own terminal. Kenobi sees what you run
   (if you want it to) and answers each attempt. Python, JavaScript (Node.js), shell and Git, and more.
-- **A voice call**: talk to Kenobi and hear it answer, with an animated mascot that listens, thinks and speaks.
-  Free and private with Whisper on your computer, or with a Mistral (Voxtral) or ElevenLabs API key.
+- **A voice call**: call Kenobi from anywhere in the app to ask questions; it knows where you are (the plan, a
+  lesson) and what you have learned, explains the notions and leaves the lesson itself to the conversation. An
+  animated mascot listens, thinks and speaks. Free and private with Whisper on your computer, or with a Mistral
+  (Voxtral) or ElevenLabs API key.
+- **The theory at hand**: « Théorie » reopens the lesson's opening course over the interface, to reread it, then
+  close it and answer from memory.
 - **A memory per course**: what you have learned, what is fragile, reviews due, the thread of your sessions.
   Exportable as Markdown, never locked in.
 - **Your data stays yours**: in the web version everything lives in your browser (IndexedDB); keys are encrypted

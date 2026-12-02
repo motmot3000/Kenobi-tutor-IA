@@ -65,8 +65,12 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - **web** `GET api/voice/pont` → `kenobi-voice.py`, with this page's address written in it.
 - `POST api/call/phrases` → greetings and fillers already spoken in the chosen voice, `{greetings, fillers, delayMs,
   ready, problem, engine}`.
-- `POST api/call/turn`: one turn of the call. Body `audio/wav` (≤ 60 s; headers `X-Session-Id`, `X-Terminal`,
-  `X-Carry` for the words of a replaced turn) or JSON `{sessionId, text, terminal}` (a run sent during the call).
+- `POST api/call/greeting` `{place}` → `{text, audio?, mime?, problem?}`: what Kenobi says when he picks up, for
+  the place the learner is at (`place`: `{view: home | course | sessions | memory | lesson, courseId, lessonId}`,
+  checked against the state; unknown course → main menu, unknown lesson → course plan).
+- `POST api/call/turn`: one turn of the call, apart from the conversation (nothing is written in a session). JSON
+  `{audio (WAV in base64, ≤ 60 s), carry?, place, history}` or `{text, place, history}`; `history` is the exchanges
+  of the call so far (`[{role: user | assistant, content}]`, the last 12 kept, 1 500 characters each).
   Events: `stage`, `transcript {text, heard, sttMs}`, `delta {text}`, `segment {index, text, audio, mime}` (one
   sentence, in order), then `done`, `empty` (nothing intelligible) or `error`. Closing the request stops the model and
   the voice.

@@ -54,7 +54,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-qcm` | a three-choice question, judged on click, with the explanation |
 | `kenobi-boutons` | one-click answers |
 | `kenobi-exercice` | an open instruction: file and expected result |
-| `kenobi-verdict` | « Réussi », « Presque » or « Pas encore » after an attempt |
+| `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |
 | `kenobi-bilan` | the recap: proof, skills, what to review, spaced reviews, next step |
 | `kenobi-revision` | a review done from memory |
 | `kenobi-memoire` | a fact to remember about the learner's learning |
@@ -64,9 +64,15 @@ An instruction stays open until a « réussi » verdict given in answer to an at
 
 ## The voice call
 
-`call.js` reads the microphone with an AudioWorklet (`vad-worklet.js`), detects speech on the sound level (`vad.js`),
-and sends each sentence as a 16 kHz WAV to `api/call/turn`. The backend transcribes it, streams the tutor's answer
-with voice rules (short sentences, no Markdown, code shown and not read), cuts it into sentences
+The call is apart from the conversation: it opens wherever the learner is and writes nothing into a session. On
+pickup, `api/call/greeting` gives a sentence for the place (main menu, a course screen, a lesson) already spoken in
+the chosen voice. `call.js` reads the microphone with an AudioWorklet (`vad-worklet.js`), detects speech on the sound
+level (`vad.js`), and sends each sentence as a 16 kHz WAV (base64, in JSON) to `api/call/turn`, with where the learner
+is (`place`: view, course, lesson) and the exchanges of the call so far (`history`, kept by the page for the call). The
+backend checks the place against the saved state (`tutor.call_place`), transcribes the sentence, and streams the answer
+of the tutor on the phone (`tutor.stream_call_reply`: `CALL_PERSONA` and a context made of the place, the courses, the
+lesson on screen with its goals, contract and opening course, and the course memory — never the written conversation;
+no blocks, no instruction, no correction). It cuts the answer into sentences
 (`speech_text.py` / `browser/speech.js`) and synthesizes them in order while the answer is still being written.
 Speaking over Kenobi lowers then cuts its voice; a short filler (« Voyons voir. ») is played when the answer takes
 more than 1.1 s. Engines: local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).

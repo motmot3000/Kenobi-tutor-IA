@@ -1,8 +1,11 @@
 # The voice call
 
-« Appeler le tuteur » (top right) opens a voice line inside the current lesson: Kenobi's head listens, thinks and
-speaks (its mouth follows its voice). You can interrupt it by speaking; if an answer takes time, it says so
-(« Voyons voir. »). Every turn of the call joins the conversation, and code is shown on screen, not read aloud.
+« Appeler le tuteur » (top right) opens a voice line wherever you are: the course plan, a lesson, or the main menu.
+Kenobi picks up with a sentence about where you are (« Tu es en train de travailler « Les listes » dans Python… »),
+then answers your questions and explains the notions; the lesson and its exercises stay in the conversation, which
+the call does not touch. Its head listens, thinks and speaks (its mouth follows its voice). You can interrupt it by
+speaking; if an answer takes time, it says so (« Voyons voir. »). What is said shows in the panel's thread, code
+included: it is shown, not read aloud.
 
 Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). Settings › **Voix** offers two ways.
 

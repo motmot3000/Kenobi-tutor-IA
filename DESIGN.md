@@ -20,8 +20,8 @@ The visual language: midnight blue, cream, orange and blue; Sora and Inter typef
 | Muted text | `#545b6c` | Metadata, help (6.4:1 on the cream background) |
 
 Green `#78ba87` is kept for success. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
-tints give the verdict of a run: pale green (« Réussi », done), pale orange (« Presque », almost), pale red
-(« Pas encore », not yet).
+tints give the verdict of a run: pale green (« Bravo, c'est réussi ! »), pale orange (« La sortie est juste, mais ce
+n'est pas encore la consigne »), pale red (« Pas encore réussi »).
 
 ## Typography
 
@@ -40,13 +40,17 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   « Ajouter un cours », then the plugged model and the settings. It folds into a 60 px column of icons (course
   monograms), set apart from the terminal by its tint and a dark rule.
 - Top bar, 50 px: course › view or session, save state, plugged model (green dot, monospaced name; orange
-  « Brancher un modèle » when there is none), call, lesson panel toggle.
+  « Brancher un modèle » when there is none), « Théorie » in a lesson whose opening course was given, call, lesson
+  panel toggle.
 - Centre: the plan by default, the conversation in its place during a session. The conversation takes the full
   height, with no repeated title: the session is named in the bar. Column of 940 px at most (1,040 px when the lesson
   panel is hidden).
 - One-line input: tools as icons on the left, text, « Envoyer »; it grows with the text.
-- Right panel (284 px, can be hidden): goal and criteria of the lesson, reviews, skills acquired, difficulties, what
-  Kenobi remembered, next step.
+- Right panel (284 px, can be hidden). Outside a lesson, « Reprendre le fil »: the last sessions (the latest one
+  open with its summary and the skills it brought, « Revoir la séance »), the reviews coming up, the next lesson with
+  its goals and « Commencer la leçon » or « Reprendre la séance ». In a lesson, « Leçon en cours »: module and title,
+  the lesson's goals, « Revoir la théorie », and « Où tu en es »: three dots on a line, before (green check when
+  validated), now (orange, larger, with a halo), next.
 - « Terminal » drawer at the bottom of the work area: a 38 px midnight-blue bar forming an L with the rail; open, it
   shares the space with the conversation (resizable, can be enlarged). A conversation read to the bottom stays there
   when the drawer opens or grows. A course without a terminal has no drawer.
@@ -67,8 +71,12 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 - Lesson cards: goal (very pale blue background, light blue outline) and review (green outline and dot when the skill
   is acquired, orange dot otherwise), with the validation button inside the card. No thick side stripe.
 - Task and verdict: a white « Consigne » card with what is expected and the number of runs, green once done; Kenobi's
-  answer to a run starts with a « Réussi » (green), « Presque » (orange) or « Pas encore » (red) badge, repeated in
-  the terminal bar. A task the model repeats does not produce a second card.
+  answer to a run opens with a card in the verdict's tint (round mark, Sora title: « Bravo, c'est réussi ! », « La
+  sortie est juste, mais ce n'est pas encore la consigne », « Pas encore réussi ») holding his explanation; after a
+  success, only the first paragraph stays in the card and the next step follows below. The terminal bar repeats it
+  in a chip of the same tone. A short sound goes with it (two rising notes when the output is right, two low falling
+  notes otherwise), also on a QCM click; « Sons » in Réglages › Profil turns them off. A task the model repeats does
+  not produce a second card.
 - Quick help as chips above the input; a single scrolling line on mobile. They step aside while « C'est parti ! »
   waits under the opening lesson.
 - Opening lesson: a message from Kenobi in five parts with bold subheadings (what we will do, what it is for, an
@@ -85,10 +93,16 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   On click, without waiting for Kenobi: the right choice turns solid green and checked, a wrong one pale red with a red
   cross, the right answer is circled in green, the others fade; then a green « Bonne réponse. » banner or a pale
   orange « La bonne réponse : … » one, with the explanation. The choice is sent as a learner message.
-- Call: a non-modal 324 px panel under the top bar, which leaves the conversation and the terminal usable. Kenobi's
-  head in a white disc, state rings, the state in one word (« Écoute », « Réfléchit », « Parle »), a caption of the
-  sentence being said, « Couper le micro », « Interrompre », « Raccrocher ». It folds without hanging up: the call
-  button, blue during the call, shows the state and the duration.
+- Theory: « Théorie » (pale blue outline, book icon) opens a 760 px sheet over a darkened page with the lesson's opening
+  course (code without copy buttons) and its goal card; « J'ai relu » closes it. It grows out of the button and
+  shrinks back into it (reduced motion: no movement).
+- Call: a non-modal 324 px panel under the top bar, which leaves the conversation and the terminal usable. Under its
+  title, a pale pill says where the learner is (« Compréhensions de listes · Python », « Plan du cours · Python »); the
+  conversation of the call shows in a white thread under the head (« Toi », « Kenobi », code in midnight blue, not
+  read aloud); before it, a caption of the sentence being said. Kenobi's head in a white disc, state rings, the state
+  in one word (« Écoute », « Réfléchit », « Parle »), « Couper le micro », « Interrompre », « Raccrocher ». It folds
+  without hanging up and stays open across views: the call button, blue during the call, shows the state and the
+  duration.
 - Settings, course import, confirmation: 640 px dialogs, title, tabs underlined in blue (« Modèle d'IA », « Voix »,
   « Profil »), 40 px fields, help under the field, main action at the bottom right, test status on the left. Voice
   engines as single-choice cards.
