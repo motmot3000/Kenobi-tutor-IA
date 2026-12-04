@@ -47,7 +47,7 @@ class SettingsTests(unittest.TestCase):
         self.settings.update({"ai": {"model": "m2"}})
         self.assertEqual(self.settings.ai()["apiKey"], "clef-a")
         # Autre adresse sans redonner la clé : elle est effacée, jamais envoyée ailleurs.
-        self.settings.update({"ai": {"baseUrl": "http://ailleurs.test/v1"}})
+        self.settings.update({"ai": {"baseUrl": "https://ailleurs.test/v1"}})
         self.assertEqual(self.settings.ai()["apiKey"], "")
         # Autre fournisseur : idem, et le modèle de l'ancien ne suit pas.
         self.settings.update({"ai": {"provider": "custom", "baseUrl": "http://127.0.0.1:1234/v1", "apiKey": "clef-b", "model": "m"}})
@@ -107,6 +107,121 @@ class SettingsTests(unittest.TestCase):
         self.settings.update({"ai": {"provider": "mistral", "apiKey": "clef", "model": "m"}})
         os.chmod(self.settings.path, 0o644)
         self.assertEqual(self.settings.ai()["apiKey"], "")
+
+    def plug_and_break(self, how):
+        self.settings.update({"learner": {"name": "Camille"},
+                              "ai": {"provider": "mistral", "apiKey": "clef-a-garder", "model": "m"}})
+        original = self.settings.path.read_bytes()
+        if how == "open":
+            os.chmod(self.settings.path, 0o644)
+        elif how == "broken":
+            self.settings.path.write_bytes(original[:-20])
+            original = self.settings.path.read_bytes()
+        elif how == "link":
+            target = self.settings.path.with_name("ailleurs.json")
+            self.settings.path.rename(target)
+            self.settings.path.symlink_to(target)
+            original = target.read_bytes()
+        return original
+
+    def test_an_ignored_file_is_never_overwritten(self):
+        for how in ("open", "broken", "link"):
+            with self.subTest(how=how):
+                self.directory.cleanup()
+                self.directory = tempfile.TemporaryDirectory()
+                self.settings = Settings(Path(self.directory.name) / "config")
+                original = self.plug_and_break(how)
+                self.assertEqual(self.settings.load()["learner"]["name"], "")
+                with self.assertRaises(settings_module.SettingsFileError) as caught:
+                    self.settings.update({"learner": {"name": "Alex"}})
+                self.assertEqual(caught.exception.problem, how)
+                self.assertIn(str(self.settings.path), str(caught.exception))
+                self.assertEqual(self.settings.path.is_symlink(), how == "link")
+                target = self.settings.path.resolve()
+                self.assertEqual(target.read_bytes(), original)
+                self.assertIn(b"clef-a-garder", original)
+
+    def test_an_ignored_file_is_reported_as_lost_keys_and_a_fixed_one_is_read_again(self):
+        self.assertEqual(self.settings.public()["keyLost"], [])
+        self.plug_and_break("open")
+        public = self.settings.public()
+        self.assertEqual(public["keyLost"], list(settings_module.KEY_SLOTS))
+        self.assertFalse(public["ai"]["hasKey"])
+        self.assertNotIn("clef-a-garder", json.dumps(public))
+        os.chmod(self.settings.path, 0o600)
+        self.assertEqual(self.settings.public()["keyLost"], [])
+        self.settings.update({"learner": {"name": "Alex"}})
+        self.assertEqual((self.settings.ai()["apiKey"], self.settings.load()["learner"]["name"]), ("clef-a-garder", "Alex"))
+
+    def test_the_api_error_of_an_ignored_file_is_a_settings_error(self):
+        self.assertTrue(issubclass(settings_module.SettingsFileError, SettingsError))
+
+    def test_the_file_and_its_folder_are_synced_after_the_rename(self):
+        with mock.patch("state_store.os.fsync") as fsync:
+            self.settings.update({"learner": {"name": "Alex"}})
+        # Le fichier temporaire, puis le dossier qui contient le renommage.
+        self.assertEqual(fsync.call_count, 2)
+
+    def test_a_provider_without_an_address_takes_its_own_not_the_previous_one(self):
+        self.settings.update({"ai": {"provider": "custom", "baseUrl": "https://passerelle.exemple.test/v1",
+                                     "apiKey": "clef", "model": "m"}})
+        self.settings.update({"ai": {"provider": "ollama", "model": "petit"}})
+        ai = self.settings.ai()
+        self.assertEqual((ai["baseUrl"], ai["apiKey"]), ("http://127.0.0.1:11434/v1", ""))
+        self.settings.update({"ai": {"provider": "custom", "baseUrl": "https://passerelle.exemple.test/v1"}})
+        self.settings.update({"ai": {"model": "autre"}})
+        self.assertEqual(self.settings.ai()["baseUrl"], "https://passerelle.exemple.test/v1")
+
+    def test_plain_http_is_for_this_computer_only(self):
+        for address in ("http://127.0.0.1:11434/v1", "http://localhost:1234/v1", "HTTP://LocalHost/v1/",
+                        "https://api.exemple.test/v1", "https://[2001:db8::1]:8443/v1", "https://passerelle_1/v1"):
+            with self.subTest(address=address):
+                self.assertEqual(settings_module.normalize_base_url(address), address.rstrip("/"))
+        for address in ("http://api.exemple.test/v1", "http://192.168.1.20:11434/v1", "http://127.0.0.2/v1",
+                        "http://localhost.exemple.test/v1", "http://[::1]:11434/v1", "http://169.254.169.254/latest"):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(SettingsError, "HTTP simple"):
+                    settings_module.normalize_base_url(address)
+
+    def test_malformed_addresses_are_settings_errors(self):
+        for address in ("http://[::1/v1", "http://127.0.0.1:abc/v1", "http://127.0.0.1:99999/v1",
+                        "http://127.0.0.1:0/v1", "http://127.0.0.1:/v1", "http://exa mple.com/v1", "http:///v1",
+                        "https:v1", "ftp://x/v1", "http://user:pass@x/v1", "http://127.0.0.1@evil.test/v1",
+                        "https://exämple.test/v1", "https://x.test/v\u00e9", "https://x.test\\v1", "x.test/v1"):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(SettingsError, "attendu http"):
+                    settings_module.normalize_base_url(address)
+        for address in ("https://x.test/v1?a=b", "https://x.test?a=b", "https://x.test/v1#a", "https://x.test/" + "a" * 200):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(SettingsError, "sans paramètres"):
+                    settings_module.normalize_base_url(address)
+        with self.assertRaises(SettingsError):
+            self.settings.update({"ai": {"provider": "custom", "baseUrl": "http://[::1"}})
+
+    def test_keys_are_visible_ascii_with_pasted_edges_removed(self):
+        for pasted in ("\ufeffsk-123", " sk-123\n", "\u00a0sk-123\u0085"):
+            with self.subTest(pasted=pasted):
+                self.assertEqual(settings_module._clean_key(pasted), "sk-123")
+        for key in ("sk 123", "sk\u0085123", "sk\ufeff123", "clé", "sk\x7f123", "x" * 513):
+            with self.subTest(key=key):
+                with self.assertRaises(SettingsError):
+                    settings_module._clean_key(key)
+
+    def test_the_environment_key_serves_only_where_allowed(self):
+        os.environ["MISTRAL_API_KEY"] = "clef-env"
+        os.environ["ELEVENLABS_API_KEY"] = "clef-env-eleven"
+        self.settings.update({"ai": {"provider": "mistral", "model": "m"}})
+        self.assertEqual(self.settings.ai()["apiKey"], "clef-env")
+        ai = self.settings.ai(allow_env=False)
+        self.assertEqual((ai["apiKey"], ai["keySource"], ai["configured"]), ("", "", False))
+        voice = self.settings.voice(allow_env=False)
+        self.assertEqual((voice["mistral"]["apiKey"], voice["elevenlabs"]["apiKey"]), ("", ""))
+        voice = self.settings.voice()
+        self.assertEqual((voice["mistral"]["apiKey"], voice["elevenlabs"]["apiKey"]), ("clef-env", "clef-env-eleven"))
+        # Une clé enregistrée reste utilisable, drapeau ou non.
+        self.settings.update({"ai": {"apiKey": "clef-enregistree"}})
+        self.assertEqual(self.settings.ai(allow_env=False)["apiKey"], "clef-enregistree")
+        self.assertEqual(self.settings.voice(allow_env=False)["mistral"]["apiKey"], "clef-enregistree")
 
 
 if __name__ == "__main__":

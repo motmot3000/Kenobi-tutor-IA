@@ -48,7 +48,6 @@
   let nativeFetch = null;
   let basePath = "/";
   const staticCache = new Map();
-  let lastProblem = { ok: null, message: "" };
 
   // ── Errors ────────────────────────────────────────────────────────────────
 
@@ -184,33 +183,42 @@
 
   // ── Settings (same rules as settings.py; secrets in the vault) ────────────
 
-  const cleanText = (value, limit) => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim().slice(0, limit);
+  // By code points, like settings.py: an emoji is never cut in two.
+  const cleanText = (value, limit) => Array.from(String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim())
+    .slice(0, limit).join("");
+
+  // The rules below are the ones of settings.py (tests/test_parity_settings.py compares them).
+  // Blanks removed at the edges of a key or an address, pasted ones included (no-break space, U+0085, U+FEFF).
+  const EDGE = /^[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$/g;
+  // A key is visible ASCII text: an HTTP header holds nothing else.
+  const KEY_RE = /^[\x21-\x7e]{1,512}$/;
+  // An API address: ASCII host or bracketed IPv6, optional port, visible ASCII path.
+  const URL_RE = /^(https?):\/\/(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?(\/[\x21-\x7e]*)?$/i;
+  // Plain HTTP only reaches this computer: elsewhere the key would travel in the clear (and the CSP of index.html
+  // only lists these two hosts: it cannot name an IPv6 address, so `::1` is out).
+  const PLAIN_HTTP_HOSTS = ["localhost", "127.0.0.1"];
 
   function cleanKey(value) {
-    const key = String(value ?? "").trim();
+    const key = String(value ?? "").replace(EDGE, "");
     if (!key) return "";
-    if (key.length > 512 || [...key].some((character) => /\s/u.test(character) || character.charCodeAt(0) < 33)) {
-      throw new SettingsError("Clé d'API illisible : colle-la sans espace ni retour à la ligne.");
-    }
+    if (!KEY_RE.test(key)) throw new SettingsError("Clé d'API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.");
     return key;
   }
 
   function normalizeBaseUrl(value) {
-    const raw = String(value ?? "").trim().replace(/\/+$/, "");
-    if (!raw) return "";
-    let parts;
-    try {
-      parts = new URL(raw);
-    } catch {
+    const text = String(value ?? "").replace(EDGE, "").replace(/\/+$/, "");
+    if (!text) return "";
+    const head = text.split(/[?#]/, 1)[0];
+    const found = URL_RE.exec(head);
+    if (!found || (found[3] && !(Number(found[3]) > 0 && Number(found[3]) < 65536))) {
       throw new SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.");
     }
-    if (!["http:", "https:"].includes(parts.protocol) || !parts.hostname || parts.username || parts.password) {
-      throw new SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.");
+    if (head !== text || text.length > 200) throw new SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.");
+    if (found[1].toLowerCase() === "http" && !PLAIN_HTTP_HOSTS.includes(found[2].toLowerCase())) {
+      throw new SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur " +
+        "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.");
     }
-    if (parts.search || parts.hash || raw.length > 200) {
-      throw new SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.");
-    }
-    return raw;
+    return text;
   }
 
   function defaults() {
@@ -365,8 +373,10 @@
       const provider = String(("provider" in next ? next.provider : current.provider) || "");
       if (provider && !PROVIDER_IDS[provider]) throw new SettingsError("Fournisseur inconnu.");
       const preset = PROVIDER_IDS[provider] || {};
+      // Another provider without an address takes its own, not the previous one's.
+      const kept = provider === current.provider ? current.baseUrl : "";
       const base = preset.editableUrl
-        ? (normalizeBaseUrl("baseUrl" in next ? next.baseUrl : current.baseUrl) || preset.baseUrl || "")
+        ? (normalizeBaseUrl("baseUrl" in next ? next.baseUrl : kept) || preset.baseUrl || "")
         : (preset.baseUrl || "");
       const previousBase = current.baseUrl || PROVIDER_IDS[current.provider]?.baseUrl || "";
       // A key stays tied to the address it was given for: another provider or address forgets it.
@@ -492,6 +502,22 @@
     Memory.syncBuiltinPlan(state, defaults);
     Memory.validateState(state);
     if (JSON.stringify(state).length > MAX_STATE_CHARS) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    return withStateLock(() => writeState(state, expectedTag));
+  }
+
+  // One writer at a time, across tabs (Web Locks, where the browser has them) and inside this page: the tag check
+  // and the writes of writeState are one block, as under `state_lock` in state_store.py.
+  let stateQueue = Promise.resolve();
+
+  function withStateLock(action) {
+    const locks = root.navigator?.locks;
+    if (locks?.request) return locks.request("kenobi-state", action);
+    const turn = stateQueue.then(action);
+    stateQueue = turn.catch(() => {});
+    return turn;
+  }
+
+  async function writeState(state, expectedTag) {
     const previous = await Store.get("state");
     if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
       const conflict = new ApiError(409, "L'état a changé ailleurs (appel, autre onglet) : la page le relit.");
@@ -500,16 +526,25 @@
     }
     const kept = new Set(state.courses.map((course) => course.id));
     const removed = (previous?.state?.courses || []).filter((course) => course && !kept.has(course.id));
+    // A removed course is copied to the trash first and its document leaves only after the state is written: if the
+    // state cannot be written, the trash goes back as it was and nothing else has moved.
+    const trashBefore = removed.length ? ((await Store.get("trash")) || []) : null;
     if (removed.length) {
-      const trash = (await Store.get("trash")) || [];
+      const entries = [];
       for (const course of removed) {
-        trash.unshift({ removedAt: new Date().toISOString(), course, document: (await Store.get(`doc:${course.id}`)) || null });
-        await Store.remove(`doc:${course.id}`);
+        entries.unshift({ removedAt: new Date().toISOString(), course, document: (await Store.get(`doc:${course.id}`)) || null });
       }
-      await Store.set("trash", trash.slice(0, TRASH_MAX));
+      await Store.set("trash", [...entries, ...trashBefore].slice(0, TRASH_MAX));
     }
     const tag = newTag();
-    await Store.set("state", { state, tag });
+    try {
+      await Store.set("state", { state, tag });
+    } catch (error) {
+      if (removed.length) await Store.set("trash", trashBefore).catch(() => {});
+      throw error;
+    }
+    // The save is done: a document that cannot be removed now stays under its key (the trash has its copy).
+    for (const course of removed) await Store.remove(`doc:${course.id}`).catch(() => {});
     return tag;
   }
 
@@ -539,10 +574,8 @@
     }
   }
 
-  function remember(ok, message = "") {
-    lastProblem = { ok, message };
-  }
-
+  // `agent.problem` is the last error of the model, which tutor.js keeps (tutor.py `_remember`): typing errors
+  // (empty message, incomplete setting) are not counted.
   async function health() {
     const ai = await aiConfig();
     let agent;
@@ -555,8 +588,6 @@
     if (ai.locked && ai.configured) {
       agent.problem = LOCKED_TEXT;
       agent.detail = agent.problem;
-    } else if (lastProblem.ok === false && !agent.problem) {
-      agent.problem = lastProblem.message;
     }
     return { status: "ok", version: VERSION, mode: "browser", agent };
   }
@@ -586,15 +617,8 @@
     const data = await loadSettings();
     const ai = await requireAi();
     const documentText = await documentForSession(state, String(payload.sessionId || ""));
-    return sse(async function* (signal) {
-      try {
-        yield* lazy.tutor().streamReply(state, payload, { ai, learner: learnerOf(data), signal, documentText });
-        remember(true);
-      } catch (error) {
-        if (error?.code !== "cancelled" && error?.status !== 499) remember(false, errorMessage(error));
-        throw error;
-      }
-    }, request.signal);
+    return sse((signal) => lazy.tutor().streamReply(state, payload, { ai, learner: learnerOf(data), signal, documentText }),
+      request.signal);
   }
 
   async function chatOnce(request) {
@@ -628,14 +652,7 @@
 
   async function testModel() {
     const ai = await requireAi();
-    try {
-      const result = await lazy.tutor().testConnection(ai);
-      remember(true);
-      return json(200, result, { "Cache-Control": "no-store" });
-    } catch (error) {
-      remember(false, errorMessage(error));
-      throw error;
-    }
+    return json(200, await lazy.tutor().testConnection(ai), { "Cache-Control": "no-store" });
   }
 
   async function importCourse(request) {
@@ -1078,7 +1095,7 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, setBasePath: (value) => { basePath = value; },
+      loadStateRecord, cleanText, withStateLock, setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }
     }
   };

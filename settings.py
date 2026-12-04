@@ -3,17 +3,18 @@
 Un fichier JSON en 0600 dans le dossier de configuration du compte, jamais dans le dépôt ni dans l'état du
 parcours. Une clé d'API n'en sort que vers le service qu'elle ouvre : le navigateur apprend seulement qu'une clé
 est enregistrée. Une clé reste liée à l'adresse pour laquelle elle a été saisie : changer de fournisseur ou
-d'adresse sans redonner la clé l'efface, pour qu'elle ne parte jamais ailleurs.
+d'adresse sans redonner la clé l'efface, pour qu'elle ne parte jamais ailleurs. Un fichier que Kenobi ne lit pas
+(droits ouverts, lien, JSON abîmé) est ignoré, mais jamais écrasé : l'enregistrement est refusé avec un message.
 """
 import json
 import os
 import re
 import stat
 import sys
-import tempfile
 import threading
 from pathlib import Path
-from urllib.parse import urlsplit
+
+from state_store import atomic_write
 
 VERSION = 1
 
@@ -51,11 +52,42 @@ ELEVENLABS_MODEL = "eleven_flash_v2_5"
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}")
 _VOICE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _KEY_MAX = 512
+# Blancs retirés aux bords d'une clé ou d'une adresse, ceux du collage compris (espace insécable, U+0085, U+FEFF) ;
+# la même liste dans browser/backend.js, car `strip()` et `trim()` n'en retirent pas les mêmes.
+_EDGE = re.compile(r"^[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+"
+                   r"|[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+\Z")
+# Une clé est du texte ASCII visible : un en-tête HTTP n'en accepte pas d'autre.
+_KEY_RE = re.compile(r"[\x21-\x7e]{1,%d}" % _KEY_MAX)
+# Adresse d'une API : hôte ASCII ou IPv6 entre crochets, port facultatif, chemin ASCII visible. Même règle dans
+# browser/backend.js (la page ne joint que ces adresses, voir la CSP de index.html).
+_URL_RE = re.compile(r"(https?)://(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?(/[\x21-\x7e]*)?",
+                     re.ASCII | re.IGNORECASE)
+# Le HTTP simple n'est accepté que vers cet ordinateur : ailleurs, la clé partirait en clair. `::1` n'y est pas :
+# la CSP de la page ne sait pas nommer une adresse IPv6, donc la page ne pourrait pas l'appeler.
+_PLAIN_HTTP_HOSTS = ("localhost", "127.0.0.1")
 _lock = threading.RLock()
+KEY_SLOTS = ("ai", "mistral", "elevenlabs")
+
+_FILE_PROBLEMS = {
+    "link": "Le fichier de réglages est un lien, ou n’est pas un fichier ordinaire : Kenobi ne l’utilise pas et "
+            "refuse de le remplacer. Remplace-le par un fichier ordinaire de droits 0600, puis recharge la page.",
+    "open": "Le fichier de réglages est lisible par d’autres comptes, ou appartient à un autre compte : Kenobi "
+            "l’ignore et refuse de l’écraser. Donne-lui les droits 0600 (chmod 600), puis recharge la page.",
+    "broken": "Le fichier de réglages est illisible (JSON abîmé, ou accès refusé) : Kenobi refuse de l’écraser pour "
+              "ne pas perdre tes clés. Répare-le ou renomme-le, puis recharge la page.",
+}
 
 
 class SettingsError(ValueError):
     """Réglage refusé : le message est destiné à la personne qui règle Kenobi."""
+
+
+class SettingsFileError(SettingsError):
+    """Le fichier de réglages existe mais Kenobi ne le lit pas : l'écrire effacerait ce qu'il contient."""
+
+    def __init__(self, problem, path):
+        super().__init__(f"{_FILE_PROBLEMS[problem]} Fichier : {path}")
+        self.problem = problem
 
 
 def config_dir():
@@ -75,24 +107,31 @@ def _clean_text(value, limit):
 
 
 def _clean_key(value):
-    key = str(value or "").strip()
+    key = _EDGE.sub("", str(value or ""))
     if not key:
         return ""
-    if len(key) > _KEY_MAX or any(character.isspace() or ord(character) < 33 for character in key):
-        raise SettingsError("Clé d'API illisible : colle-la sans espace ni retour à la ligne.")
+    if not _KEY_RE.fullmatch(key):
+        raise SettingsError("Clé d'API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.")
     return key
 
 
 def normalize_base_url(value):
-    """Adresse d'une API : http(s)://hôte[:port][/chemin], sans identifiants ni paramètres."""
-    text = str(value or "").strip().rstrip("/")
+    """Adresse d'une API : http(s)://hôte[:port][/chemin], sans identifiants ni paramètres.
+
+    Le HTTP simple n'est accepté que vers cet ordinateur (localhost, 127.0.0.1) : la clé ne part jamais en clair.
+    """
+    text = _EDGE.sub("", str(value or "")).rstrip("/")
     if not text:
         return ""
-    parts = urlsplit(text)
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+    head = re.split(r"[?#]", text, maxsplit=1)[0]
+    found = _URL_RE.fullmatch(head)
+    if not found or (found.group(3) and not 0 < int(found.group(3)) < 65536):
         raise SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.")
-    if parts.query or parts.fragment or len(text) > 200:
+    if head != text or len(text) > 200:
         raise SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.")
+    if found.group(1).lower() == "http" and found.group(2).lower() not in _PLAIN_HTTP_HOSTS:
+        raise SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur "
+                            "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.")
     return text
 
 
@@ -131,53 +170,62 @@ class Settings:
     # Fichier
 
     def load(self):
+        return self._read()[0]
+
+    def _read(self):
+        """Les réglages, et ce qui cloche avec le fichier : '' (absent, ou lu), 'link', 'open' ou 'broken'.
+
+        Un fichier avec un défaut est ignoré (valeurs par défaut) : un fichier que d'autres comptes peuvent lire, ou
+        un lien, n'est pas un coffre. Mais il n'est pas absent : `save` ne l'écrase pas.
+        """
         data = _defaults()
         with _lock:
             try:
                 info = os.lstat(self.path)
+            except (FileNotFoundError, NotADirectoryError):
+                return data, ""
             except OSError:
-                return data
-            # Un fichier que d'autres comptes peuvent lire, ou un lien, n'est pas un coffre : on l'ignore.
+                return data, "broken"
             if not stat.S_ISREG(info.st_mode):
-                return data
+                return data, "link"
             if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
-                return data
+                return data, "open"
             try:
                 stored = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                return data
-        return _merge(data, stored if isinstance(stored, dict) else {})
+                return data, "broken"
+        if not isinstance(stored, dict):
+            return data, "broken"
+        return _merge(data, stored), ""
+
+    def lost_keys(self):
+        """Les clés enregistrées qu'on ne peut pas relire, parce que le fichier de réglages est ignoré (`load`)."""
+        if not getattr(self, "path", None) or not self._read()[1]:
+            return []
+        return list(KEY_SLOTS)
 
     def save(self, data):
         payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         with _lock:
+            problem = self._read()[1]
+            if problem:
+                raise SettingsFileError(problem, self.path)
             self.directory.mkdir(parents=True, exist_ok=True)
             if os.name != "nt":
                 os.chmod(self.directory, 0o700)
-            handle, temporary = tempfile.mkstemp(dir=self.directory, prefix=".settings.")
-            try:
-                with os.fdopen(handle, "wb") as stream:
-                    if os.name != "nt":
-                        os.fchmod(stream.fileno(), 0o600)
-                    stream.write(payload)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temporary, self.path)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
+            atomic_write(self.path, payload, 0o600)
 
     # Modèle d'IA
 
-    def ai(self, data=None):
-        """Réglage du modèle prêt à l'emploi : la clé enregistrée, sinon celle de l'environnement."""
+    def ai(self, data=None, allow_env=True):
+        """Réglage du modèle prêt à l'emploi : la clé enregistrée, sinon celle de l'environnement (`allow_env`)."""
         ai = (data or self.load())["ai"]
         preset = PROVIDER_IDS.get(ai["provider"])
         if not preset:
             return {"provider": "", "label": "", "kind": "openai", "baseUrl": "", "model": "", "apiKey": "",
                     "keySource": "", "reasoning": "none", "configured": False, "keyless": False}
         key, source = ai["apiKey"], "saved" if ai["apiKey"] else ""
-        if not key and preset.get("env") and os.environ.get(preset["env"]):
+        if not key and allow_env and preset.get("env") and os.environ.get(preset["env"]):
             key, source = os.environ[preset["env"]].strip(), "env"
         base = (ai["baseUrl"] or preset["baseUrl"]) if preset.get("editableUrl") else preset["baseUrl"]
         keyless = bool(preset.get("keyless") or preset.get("keyOptional"))
@@ -194,7 +242,9 @@ class Settings:
             raise SettingsError("Fournisseur inconnu.")
         preset = PROVIDER_IDS.get(provider, {})
         if preset.get("editableUrl"):
-            base = normalize_base_url(patch.get("baseUrl", current["baseUrl"])) or preset.get("baseUrl", "")
+            # Un autre fournisseur sans adresse donnée reprend la sienne, pas celle de l'ancien.
+            kept = current["baseUrl"] if provider == current["provider"] else ""
+            base = normalize_base_url(patch.get("baseUrl", kept)) or preset.get("baseUrl", "")
         else:
             base = preset.get("baseUrl", "")
         previous_base = current["baseUrl"] or PROVIDER_IDS.get(current["provider"], {}).get("baseUrl", "")
@@ -218,19 +268,24 @@ class Settings:
 
     # Voix
 
-    def voice(self, data=None):
-        """Réglage de la voix prêt à l'emploi. Voxtral peut reprendre la clé Mistral du modèle : même service."""
+    def voice(self, data=None, allow_env=True):
+        """Réglage de la voix prêt à l'emploi. Voxtral peut reprendre la clé Mistral du modèle : même service.
+
+        Les clés de l'environnement ne servent que si `allow_env`.
+        """
         data = data or self.load()
         voice = data["voice"]
         engine = voice["engine"] if voice["engine"] in VOICE_ENGINES else "local"
         mistral_key = voice["mistral"]["apiKey"]
         if not mistral_key:
             ai = self.ai(data)
-            if ai["provider"] == "mistral" and ai["apiKey"]:
+            if ai["provider"] == "mistral" and ai["apiKey"] and (allow_env or ai.get("keySource") != "env"):
                 mistral_key = ai["apiKey"]
-            elif os.environ.get("MISTRAL_API_KEY"):
+            elif allow_env and os.environ.get("MISTRAL_API_KEY"):
                 mistral_key = os.environ["MISTRAL_API_KEY"].strip()
-        eleven_key = voice["elevenlabs"]["apiKey"] or os.environ.get("ELEVENLABS_API_KEY", "").strip()
+        eleven_key = voice["elevenlabs"]["apiKey"]
+        if not eleven_key and allow_env:
+            eleven_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
         return {
             "engine": engine,
             "local": {"voice": voice["local"]["voice"] if voice["local"]["voice"] in LOCAL_VOICES else LOCAL_VOICES[0]},
@@ -301,6 +356,7 @@ class Settings:
         voice = self.voice(data)
         stored = data["voice"]
         return {
+            "keyLost": self.lost_keys(),
             "learner": dict(data["learner"]),
             "ai": {
                 "provider": ai["provider"], "label": ai["label"], "baseUrl": ai["baseUrl"], "model": ai["model"],

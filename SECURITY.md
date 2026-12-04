@@ -70,8 +70,12 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
 ## The self-hosted version (`server.py`)
 
 - Listens on `127.0.0.1` by default (`KENOBI_HOST` to open it to your network).
-- Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it), never sent back to the
-  browser: the page only learns that a key exists. A key goes to the provider's host only: redirections are refused.
+- Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it, if it is a link or if
+  it is not valid JSON), never sent back to the browser: the page only learns that a key exists. An ignored file is
+  never overwritten: saving a setting is refused with a message until the file is fixed, so no key is lost. A key goes
+  to the provider's host only: redirections are refused.
+- An API address uses `https://`, or plain `http://` for `localhost` and `127.0.0.1` only: a key never leaves in the
+  clear (the web version applies the same rule). Environment keys serve only where the server allows them.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
   `KENOBI_REMOTE_SETTINGS=1`.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and

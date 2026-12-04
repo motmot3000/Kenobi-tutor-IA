@@ -58,6 +58,14 @@ Open `http://127.0.0.1:8192` **on the computer that runs the server** (settings 
 Réglages › Modèle d'IA: provider, key, « Charger la liste », model, « Enregistrer et tester ». A key stays tied to
 the address it was given for: changing the provider or the address forgets it. The page never receives a key back.
 
+An address is `http(s)://host[:port]/path`, without parameters. Plain `http://` only reaches this computer
+(`localhost`, `127.0.0.1`): a key never travels in the clear. For a model on another machine, use `https://` (a
+reverse proxy) or an SSH tunnel to `127.0.0.1`. The web version applies the same rule.
+
+If `settings.json` exists but Kenobi does not read it (other accounts can read it, it belongs to another account, it
+is a link, or the JSON is broken), Kenobi ignores it, says that the saved keys cannot be read, and refuses to save
+anything over it: fix the file (`chmod 600`, repair or rename it) and reload the page.
+
 ## Run it as a service (Linux, systemd user units)
 
 `deploy/` holds two examples. Adapt the paths, then:

@@ -39,6 +39,22 @@ def state_tag(data):
     return "k-" + hashlib.sha256(data).hexdigest()[:20]
 
 
+def fsync_directory(directory):
+    """Rend durable un renommage fait dans `directory` ; sans effet là où le système ne sait pas (Windows)."""
+    if os.name == "nt":
+        return
+    try:
+        descriptor = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass  # certains systèmes de fichiers refusent : le fichier est déjà en place, seule la durabilité manque
+    finally:
+        os.close(descriptor)
+
+
 def atomic_write(path, data, mode=None):
     """Écrit dans un fichier temporaire du même dossier, puis le met à sa place : jamais de fichier à moitié écrit."""
     path = Path(path)
@@ -55,6 +71,7 @@ def atomic_write(path, data, mode=None):
             temporary.flush()
             os.fsync(temporary.fileno())
         os.replace(temporary_name, path)
+        fsync_directory(path.parent)
     finally:
         if temporary_name and os.path.exists(temporary_name):
             os.unlink(temporary_name)
@@ -176,11 +193,13 @@ class StateStore:
         if self._course_ids is None and self.state_path.exists():
             self.load_state()
         removed = (self._course_ids or set()) - kept
-        if removed:
-            self._trash_courses(removed)
+        # La copie des cours retirés se lit avant l'écriture : après, l'ancien état n'existe plus.
+        previous = self._removed_courses(removed) if removed else []
         self.before_write(state, data)
         atomic_write(self.state_path, data, self.file_mode)
         self._course_ids = kept
+        if previous:
+            self._trash_courses(removed, previous)
         for course in state["courses"]:
             markdown = render_course_memory(state, course).encode("utf-8")
             atomic_write(self.runtime_dir / course["id"] / "MEMORY.md", markdown, self.file_mode)
@@ -195,27 +214,41 @@ class StateStore:
     def trash_dir(self):
         return self.runtime_dir / "corbeille"
 
-    def _trash_courses(self, removed):
-        """Un cours retiré de l'état part à la corbeille avec ses séances, sa mémoire et son document."""
+    def _removed_courses(self, removed):
+        """Les cours qui vont quitter l'état, tels que le fichier enregistré les contient encore."""
         try:
             previous = json.loads(self.state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            previous = {}
+            return []
+        courses = previous.get("courses") if isinstance(previous, dict) else None
+        return [course for course in courses or []
+                if isinstance(course, dict) and course.get("id") in removed
+                and COURSE_ID_RE.fullmatch(str(course.get("id")))]
+
+    def _trash_courses(self, removed, courses=None):
+        """Un cours retiré de l'état part à la corbeille avec ses séances, sa mémoire et son document.
+
+        Appelé après l'écriture de l'état : si la corbeille échoue, les fichiers restent dans le dossier du cours, rien
+        n'est perdu et l'enregistrement, lui, a réussi.
+        """
+        if courses is None:
+            courses = self._removed_courses(removed)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        for course in previous.get("courses") or []:
-            course_id = course.get("id") if isinstance(course, dict) else None
-            if course_id not in removed or not COURSE_ID_RE.fullmatch(str(course_id)):
+        for course in courses:
+            course_id = course["id"]
+            try:
+                target = self.trash_dir() / f"{course_id}-{stamp}"
+                target.mkdir(parents=True, exist_ok=True)
+                atomic_write(target / "course.json",
+                             (json.dumps(course, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), self.file_mode)
+                folder = self.runtime_dir / course_id
+                if folder.is_dir():
+                    for entry in folder.iterdir():
+                        if entry.is_file():
+                            shutil.move(str(entry), str(target / entry.name))
+                    try:
+                        folder.rmdir()
+                    except OSError:
+                        pass
+            except OSError:
                 continue
-            target = self.trash_dir() / f"{course_id}-{stamp}"
-            target.mkdir(parents=True, exist_ok=True)
-            atomic_write(target / "course.json", (json.dumps(course, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-                         self.file_mode)
-            folder = self.runtime_dir / course_id
-            if folder.is_dir():
-                for entry in folder.iterdir():
-                    if entry.is_file():
-                        shutil.move(str(entry), str(target / entry.name))
-                try:
-                    folder.rmdir()
-                except OSError:
-                    pass
