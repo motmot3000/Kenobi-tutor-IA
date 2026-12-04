@@ -63,6 +63,22 @@ REGRESSION_DOCUMENTS = {
         "## Module 3 — Compétence 2 : écrire des fonctions\n\n- def\n- return\n\n"
         "## Module 4 — Les objectifs de la boucle\n\n### Boucles\n\n"
         "## Références et copies\n\n### Copier\n\n## Évaluation\n\nUn projet.\n"),
+    "code-and-lists-in-descriptions": (
+        "# Python\n\n```python\nprint('titre')\n```\n\nCours d'initiation.\n\n"
+        "## Module 1 — Bases\n\n```python\nprint('bonjour')\n```\n\nCe module montre l'affichage.\n\n"
+        "### Leçon 1 — Afficher\n\n## Module 2 — Listes\n\nLe module pose les notions.\n- point un\n- point deux\n\n"
+        "### Leçon 1 — Lire\n\n## Module 3 — Code collé\n\nLe module montre.\n```bash\nls\n```\nSuite.\n\n"
+        "### Leçon 1 — Écrire\n\n## Module 4 — Après un tableau\n\n| a | b |\n|---|---|\n\n**Question :** pourquoi ?\n\n"
+        "### Leçon 1 — Répondre\n"),
+    "bare-fence-then-prose": (
+        "# Cours théorique\n\n## Module 1 — Idées\n\n```\ntexte brut\n```\nC'est la chaîne qui sert de fil rouge.\n\n"
+        "### Leçon 1 — Lire\n\n```\nautre\n```\nGo, Python et C se lisent ainsi.\n\n```   \nx\n```\nJava aussi.\n"),
+    "labelled-bullets": (
+        "# Git\n\n## Module 1 — Se repérer\n\n### Leçon 1 — Où suis-je ?\n\n"
+        "- Objectif : dire dans quel dossier on se trouve.\n- Notions : invite, dossier courant, `pwd`.\n"
+        "- Exercice type : afficher le dossier courant.\n\n### Leçon 2 — Lister\n\n- Savoir lire un listing\n"
+        "- Objectifs : écrire `ls -la`\n- Exercices : refaire\n- Notion : options\n- Autre idée\n- Un de trop\n\n"
+        "### Leçon 3 — Sans objectif\n\n- Notions : a\n- Exercice : b\n"),
     "closing-hash": (
         "# Découvrir C#\n\n## Module 1 — Premiers pas en C#\n\n### Leçon 1 — Écrire Hello World en C#\n\n"
         "## Partie 5 #\n\n### F# ##\n\n## Syntaxe de F#  #\n\n### Rien ###\n"),
@@ -88,6 +104,27 @@ class OutlineTests(unittest.TestCase):
             self.assertTrue(courses._NOT_MODULE.fullmatch(courses._plain(title)), title)
         for title in ("Introduction à Python", "Références et copies", "Évaluation continue des erreurs"):
             self.assertFalse(courses._NOT_MODULE.fullmatch(courses._plain(title)), title)
+
+    def test_the_description_is_the_first_paragraph_of_prose(self):
+        raw = courses.outline(REGRESSION_DOCUMENTS["code-and-lists-in-descriptions"], "c.md")
+        self.assertEqual(raw["description"], "Cours d'initiation.")
+        self.assertEqual([(module["description"], module["brief"]) for module in raw["modules"]], [
+            ("Ce module montre l'affichage.",) * 2, ("Le module pose les notions.",) * 2, ("Le module montre.",) * 2,
+            ("Question : pourquoi ?",) * 2])
+
+    def test_the_terminal_is_not_opened_by_the_text_after_a_fence(self):
+        raw = courses.outline(REGRESSION_DOCUMENTS["bare-fence-then-prose"], "c.md")
+        self.assertEqual(raw["tools"], {"terminal": False, "language": "", "file": ""})
+        raw = courses.outline("# C\n\n## M\n\n```python\nprint(1)\n```\n", "c.md")
+        self.assertEqual(raw["tools"], {"terminal": True, "language": "python", "file": "exercice.py"})
+        raw = courses.outline("# C\n\n## M\n\n```  go\nfmt.Println()\n```\n", "c.md")
+        self.assertEqual(raw["tools"], {"terminal": True, "language": "autre", "file": "exercice.txt"})
+
+    def test_only_the_skill_is_an_objective(self):
+        lessons = courses.outline(REGRESSION_DOCUMENTS["labelled-bullets"], "c.md")["modules"][0]["lessons"]
+        self.assertEqual(lessons[0]["objectives"], ["dire dans quel dossier on se trouve."])
+        self.assertEqual(lessons[1]["objectives"], ["Savoir lire un listing", "écrire ls -la", "Autre idée"])
+        self.assertEqual(lessons[2]["objectives"], [])
 
     def test_a_hash_stuck_to_a_word_belongs_to_the_title(self):
         raw = courses.outline(REGRESSION_DOCUMENTS["closing-hash"], "c.md")

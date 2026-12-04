@@ -268,15 +268,46 @@ def _items(body, count=12):
     return result
 
 
+_SKILL_LABELS = {"objectif", "objectifs"}
+_OTHER_LABELS = {"notion", "notions", "exercice", "exercices", "exercice type", "exercices types"}
+
+
+def _objectives(body, count=3):
+    """Savoir-faire d'une leçon tirés de ses puces : « Objectif : » est retiré, « Notions : » et « Exercice type : »
+    décrivent la leçon sans être un savoir-faire."""
+    result = []
+    for entry in _items(body, 12):
+        label, colon, rest = entry.partition(":")
+        kind = _plain(label) if colon else ""
+        if kind in _OTHER_LABELS:
+            continue
+        text = _text(rest, 160) if kind in _SKILL_LABELS else entry
+        if text:
+            result.append(text)
+        if len(result) >= count:
+            break
+    return result
+
+
+# Lignes qui ne sont pas de la prose : titre, tableau, citation, élément de liste, filet.
+_BLOCK = re.compile(r"(?:#|\||>|(?:[-*+]|\d{1,3}[.)])(?:[ \t]|$)|(?:-{3,}|\*{3,}|_{3,})$)")
+
+
 def _first_paragraph(body):
-    paragraph = []
+    """Le premier paragraphe de prose : ni code, ni liste, ni tableau, ni citation, et il s'arrête au premier d'entre eux."""
+    paragraph, fenced = [], False
     for line in body:
         stripped = line.strip()
-        if not stripped:
+        if stripped.startswith("```"):
+            fenced = not fenced
             if paragraph:
                 break
             continue
-        if stripped.startswith(("#", "|", "```", ">", "-", "*", "---")) and not paragraph:
+        if fenced:
+            continue
+        if not stripped or _BLOCK.match(stripped):
+            if paragraph:
+                break
             continue
         paragraph.append(stripped)
     return _text(" ".join(paragraph), 400)
@@ -311,7 +342,7 @@ def outline(markdown, filename=""):
         elif level == module_level + 1 and pending is not None:
             if _GOALS.fullmatch(plain) or _NOT_MODULE.fullmatch(plain):
                 continue
-            pending["lessons"].append({"title": name, "objectives": _items(section["body"], 3)})
+            pending["lessons"].append({"title": name, "objectives": _objectives(section["body"])})
     for module in modules:
         if not module["lessons"]:
             module["lessons"] = [{"title": item, "objectives": []} for item in _items(module["body"], 12)]
@@ -323,10 +354,12 @@ def outline(markdown, filename=""):
         entries = _items(lines, 30)
         modules = [{"title": title or "Cours", "source": "", "description": "", "brief": "",
                     "lessons": [{"title": item, "objectives": []} for item in entries] or [{"title": title or "Cours", "objectives": []}]}]
-    code = bool(re.search(r"```\s*(python|py|bash|sh|shell|javascript|js|sql|c|cpp|java|rust|go)\b", markdown, re.I))
+    # Le langage suit la clôture sur la même ligne : avec « \s », « C'est la chaîne… » après une clôture sans langage
+    # ouvrirait le terminal d'un cours théorique.
+    code = bool(re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js|sql|c|cpp|java|rust|go)\b", markdown, re.I))
     language = ""
     if code:
-        first = re.search(r"```\s*(python|py|bash|sh|shell|javascript|js)\b", markdown, re.I)
+        first = re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js)\b", markdown, re.I)
         found = first.group(1).lower() if first else ""
         language = {"py": "python", "python": "python", "js": "javascript", "javascript": "javascript",
                     "bash": "shell", "sh": "shell", "shell": "shell"}.get(found, "autre")

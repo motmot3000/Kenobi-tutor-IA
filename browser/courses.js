@@ -512,8 +512,10 @@
     "|licence et credits)$");
   const NUMBERING = new RegExp(`^(?:module|chap${I}tre|part${I}e|le[cç]on|s[eé]ance|un${I}t[eé]|bloc|[eé]tape)` +
     `${S}*\\p{Nd}+${S}*[-—–:.)]*${S}*`, "iu");
-  const CODE = new RegExp(`\`\`\`${S}*(python|py|bash|sh|shell|javascr${I}pt|js|sql|c|cpp|java|rust|go)${WORD_END}`, "iu");
-  const CODE_LANGUAGE = new RegExp(`\`\`\`${S}*(python|py|bash|sh|shell|javascr${I}pt|js)${WORD_END}`, "iu");
+  // The language follows the fence on the same line: with "\s", "C'est la chaîne…" after a fence without a language
+  // would open the terminal of a theory course.
+  const CODE = new RegExp(`\`\`\`[ \\t]*(python|py|bash|sh|shell|javascr${I}pt|js|sql|c|cpp|java|rust|go)${WORD_END}`, "iu");
+  const CODE_LANGUAGE = new RegExp(`\`\`\`[ \\t]*(python|py|bash|sh|shell|javascr${I}pt|js)${WORD_END}`, "iu");
   const LANGUAGE_NAMES = { py: "python", python: "python", js: "javascript", javascript: "javascript", bash: "shell",
     sh: "shell", shell: "shell" };
   const MARKDOWN_SUFFIX = /\.(md|markdown|txt)(?=\n?$)/iu;
@@ -557,15 +559,43 @@
     return result;
   }
 
+  const SKILL_LABELS = new Set(["objectif", "objectifs"]);
+  const OTHER_LABELS = new Set(["notion", "notions", "exercice", "exercices", "exercice type", "exercices types"]);
+
+  // courses._objectives: the skills of a lesson drawn from its bullets: "Objectif :" is removed, "Notions :" and
+  // "Exercice type :" describe the lesson without being a skill.
+  function lessonObjectives(body, count = 3) {
+    const result = [];
+    for (const entry of items(body, 12)) {
+      const colon = entry.indexOf(":");
+      const kind = colon === -1 ? "" : plain(entry.slice(0, colon));
+      if (OTHER_LABELS.has(kind)) continue;
+      const line = SKILL_LABELS.has(kind) ? text(entry.slice(colon + 1), 160) : entry;
+      if (line) result.push(line);
+      if (result.length >= count) break;
+    }
+    return result;
+  }
+
+  // Lines that are not prose: heading, table, quote, list item, rule.
+  const BLOCK = /^(?:#|\||>|(?:[-*+]|\p{Nd}{1,3}[.)])(?:[ \t]|$)|(?:-{3,}|\*{3,}|_{3,})$)/u;
+
+  // courses._first_paragraph: the first paragraph of prose: no code, list, table or quote, and it stops at the first.
   function firstParagraph(body) {
     const paragraph = [];
+    let fenced = false;
     for (const line of body) {
       const stripped = strip(line);
-      if (!stripped) {
+      if (stripped.startsWith("```")) {
+        fenced = !fenced;
         if (paragraph.length) break;
         continue;
       }
-      if (!paragraph.length && ["#", "|", "```", ">", "-", "*", "---"].some((mark) => stripped.startsWith(mark))) continue;
+      if (fenced) continue;
+      if (!stripped || BLOCK.test(stripped)) {
+        if (paragraph.length) break;
+        continue;
+      }
       paragraph.push(stripped);
     }
     return text(paragraph.join(" "), 400);
@@ -600,7 +630,7 @@
         modules.push(pending);
       } else if (level === moduleLevel + 1 && pending !== null) {
         if (GOALS.test(plainName) || NOT_MODULE.test(plainName)) continue;
-        pending.lessons.push({ title: name, objectives: items(section.body, 3) });
+        pending.lessons.push({ title: name, objectives: lessonObjectives(section.body) });
       }
     }
     for (const module of modules) {
