@@ -808,6 +808,101 @@ class ServerTests(unittest.TestCase):
         status, headers, _ = self.raw_request(b"GET /api/state HTTP/1.0\r\nHost: evil.test\r\n\r\n")
         self.assertEqual((status, headers["x-frame-options"]), (403, "DENY"))
 
+    def test_a_known_route_asked_the_wrong_way_says_which_ways_exist(self):
+        for method, path, allowed in (
+            ("GET", "/api/chat", "POST"),
+            ("GET", "/api/chat/stream", "POST"),
+            ("GET", "/v1/chat/completions", "POST"),
+            ("POST", "/api/health", "GET"),
+            ("POST", "/api/state/tag", "GET"),
+            ("POST", "/api/memory", "GET"),
+            ("POST", "/", "GET"),
+            ("POST", "/styles.css", "GET"),
+            ("PUT", "/api/state", "GET, POST"),
+            ("PATCH", "/api/settings", "GET, POST"),
+            ("DELETE", "/api/courses/source", "GET"),
+            ("DELETE", "/api/courses/import", "POST"),
+            ("OPTIONS", "/api/state", "GET, POST"),
+            ("HEAD", "/api/chat", "POST"),
+        ):
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path)
+                self.assertEqual((status, headers["allow"]), (405, allowed))
+                self.assertIn("application/json", headers["content-type"])
+                if method != "HEAD":
+                    self.assertEqual(json.loads(raw)["error"], "Méthode HTTP non autorisée.")
+        for method, path in (("GET", "/api/inconnue"), ("POST", "/api/inconnue"), ("DELETE", "/api/inconnue"),
+                             ("PUT", "/nulle-part"), ("OPTIONS", "/api/inconnue"), ("HEAD", "/api/inconnue"),
+                             ("POST", "/assets/test.txt")):
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path)
+                self.assertEqual(status, 404)
+                self.assertNotIn("allow", headers)
+                self.assertIn("application/json", headers["content-type"])
+        # What http.server would answer with an HTML page is JSON too.
+        status, headers, raw = self.request("FOO", "/api/state")
+        self.assertEqual((status, json.loads(raw)["error"]), (501, "Méthode HTTP non prise en charge."))
+        with socket.create_connection((HOST, self.port), timeout=5) as connection:
+            connection.sendall(b"GARBAGE\r\n\r\n")  # http.server answers such a line without a status line (HTTP/0.9)
+            raw = b""
+            while True:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                raw += chunk
+        self.assertEqual(json.loads(raw)["error"], "Requête illisible.")
+
+    def test_a_body_that_is_not_a_json_object_is_refused_by_every_route(self):
+        for path in ("/api/state", "/api/chat", "/api/chat/stream", "/api/settings", "/api/settings/models",
+                     "/api/settings/test", "/api/courses/import", "/api/courses/write", "/api/voice/voices",
+                     "/api/voice/test", "/api/call/phrases", "/api/call/greeting", "/api/call/turn"):
+            for body in (b"[]", b"null", b'"texte"', b"3"):
+                with self.subTest(path=path, body=body):
+                    status, _, raw = self.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+                    self.assertEqual((status, json.loads(raw)["error"]), (400, "Un objet JSON est attendu."))
+        for body in (b"[" * 200000, b"{" * 200000, b'{"a": NaN}', "\ufeff{}".encode("utf-8"), b"{\xff}"):
+            status, _, raw = self.request("POST", "/api/state", body=body, headers={"Content-Type": "application/json"})
+            self.assertEqual((status, json.loads(raw)["error"]), (400, "Corps JSON invalide."))
+        self.assertFalse((self.data_dir / "runtime" / "state.json").exists())
+
+    def test_a_path_with_a_nul_byte_is_not_found(self):
+        for path in ("/assets/%00", "/assets/%00/x", "/assets/test.txt%00", "/%00", "/app.js%00"):
+            with self.subTest(path=path):
+                status, _, raw = self.request("GET", path)
+                self.assertEqual(status, 404)
+                self.assertIn("error", json.loads(raw))
+        self.assertEqual(self.request("GET", "/assets/test.txt")[0], 200)
+
+    def test_an_unexpected_error_is_traced_by_type_only(self):
+        self.plug_model()
+        secret = "CONTENU-A-NE-JAMAIS-JOURNALISER"
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                mock.patch.object(server.tutor, "chat", side_effect=RuntimeError(secret)):
+            status, _, raw = self.post("/api/chat", {"sessionId": "session-1", "message": secret})
+        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+        trace = stderr.getvalue()
+        self.assertIn("RuntimeError", trace)
+        self.assertIn("POST /api/chat", trace)
+        self.assertNotIn(secret, trace)
+        self.assertEqual(len(trace.strip().splitlines()), 1)
+
+        def broken(*args, **kwargs):
+            raise RuntimeError(secret)
+            yield  # a generator, as the real one
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                mock.patch.object(server.tutor, "stream_reply", broken):
+            status, _, raw = self.post("/api/chat/stream", {"sessionId": "session-1", "message": "Salut"})
+        # Same words in both versions (browser/backend.js): the page shows what the stream says.
+        self.assertEqual(sse_events(raw)[-1], ("error", {"message": "Erreur interne du serveur.", "status": 500}))
+        self.assertIn("RuntimeError", stderr.getvalue())
+        self.assertNotIn(secret, stderr.getvalue())
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO), \
+                mock.patch.object(server.tutor, "call_greeting", side_effect=RuntimeError(secret)):
+            status, _, raw = self.post("/api/call/greeting", {"place": {"view": "home"}})
+        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+
     def test_the_port_is_not_shared_on_windows(self):
         self.assertEqual(server.KenobiServer.allow_reuse_address, os.name != "nt")
         instance = server.KenobiServer.__new__(server.KenobiServer)

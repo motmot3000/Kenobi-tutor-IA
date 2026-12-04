@@ -73,7 +73,8 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   `KENOBI_REMOTE_SETTINGS=1`.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and
   only answers loopback requests with that token.
-- No HTTP log, no message content in any log.
+- No HTTP log, no message content in any log. An unexpected error writes one line on stderr: what failed, the
+  exception type and the place in the code, never its message.
 
 ## Supported versions
 

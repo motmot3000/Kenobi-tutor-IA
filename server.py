@@ -36,6 +36,14 @@ _WINDOWS = os.name == "nt"
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 HOST_LABEL = re.compile(r"[a-z0-9_-]+")
+# What http.server would write as an HTML page, said in the language of the API.
+HTTP_ERRORS = {
+    400: "Requête illisible.",
+    414: "Adresse trop longue.",
+    431: "En-têtes de la requête trop longs.",
+    501: "Méthode HTTP non prise en charge.",
+    505: "Version HTTP non prise en charge.",
+}
 STATIC_FILES = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -159,14 +167,24 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_json(self, status, value, headers=None):
         body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self._send_bytes(status, body, "application/json; charset=utf-8", headers)
 
-    def _send_error_json(self, status, message):
-        self._send_json(status, {"error": message})
+    def _send_error_json(self, status, message, headers=None):
+        self._send_json(status, {"error": message}, headers)
+
+    def send_error(self, code, message=None, explain=None):
+        """Errors that http.server answers by itself (unreadable request, unknown method) in JSON, like the API."""
+        self.close_connection = True
+        text = HTTP_ERRORS.get(code) or message or self.responses.get(code, ("Requête refusée.",))[0]
+        self._send_error_json(code, text, {"Connection": "close"})
+
+    def _log_unexpected(self, error):
+        gateway.log_error(f"erreur interne sur {self.command} {urlsplit(self.path).path[:120]}", error)
 
     def _handle_errors(self, action):
         try:
@@ -192,7 +210,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(error.status, error.message)
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except Exception:
+        except Exception as error:
+            self._log_unexpected(error)
             self._send_error_json(500, "Erreur interne du serveur.")
 
     def _serve(self, route):
@@ -213,22 +232,38 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         self._serve(self._post)
 
     def do_PUT(self):
-        self._serve(self._method_not_allowed)
+        self._serve(self._other_method)
 
     def do_PATCH(self):
-        self._serve(self._method_not_allowed)
+        self._serve(self._other_method)
 
     def do_DELETE(self):
-        self._serve(self._method_not_allowed)
+        self._serve(self._other_method)
 
     def do_OPTIONS(self):
-        self._serve(self._method_not_allowed)
+        self._serve(self._other_method)
 
     def do_HEAD(self):
-        self._serve(self._method_not_allowed)
+        self._serve(self._other_method)
 
-    def _method_not_allowed(self):
-        self._send_error_json(405, "Méthode HTTP non autorisée.")
+    def _other_method(self):
+        """Methods no route takes: 405 with Allow on a path that exists, 404 on one that does not."""
+        path = urlsplit(self.path).path
+        allowed = self._allowed_methods(path)
+        if not allowed:
+            raise ApiError(404, "Route API inconnue." if path == "/api" or path.startswith("/api/") else "Route inconnue.")
+        self._method_not_allowed(allowed)
+
+    def _method_not_allowed(self, allowed=()):
+        self._send_error_json(405, "Méthode HTTP non autorisée.", {"Allow": ", ".join(allowed)} if allowed else None)
+
+    def _allowed_methods(self, path):
+        allowed = []
+        if path in self._get_routes() or path in STATIC_FILES:
+            allowed.append("GET")
+        if path in self._post_routes():
+            allowed.append("POST")
+        return allowed
 
     # ── Qui demande ─────────────────────────────────────────────────────────
 
@@ -286,68 +321,24 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Routes ──────────────────────────────────────────────────────────────
 
-    def _get(self):
-        path = urlsplit(self.path).path
-        if path == "/api/health":
-            self._send_json(200, {
-                "status": "ok",
-                "version": VERSION,
-                "mode": self.backend_name,
-                "agent": tutor.status(self.space.settings),
-            })
-            return
-        if path == "/api/state":
-            state, tag = self.space.load_state_with_tag()
-            self._send_json(200, state, {"ETag": f'"{tag}"', "Cache-Control": "no-store"})
-            return
-        if path == "/api/state/tag":
-            self._send_json(200, {"tag": self.space.cached_tag()}, {"Cache-Control": "no-store"})
-            return
-        if path == "/health":
-            # Sonde des applications d'appel (passerelle vocale) : rien de privé.
-            self._send_json(200, {"status": "ok", "app": "kenobi", "version": VERSION,
-                                  "gateway": bool(gateway.read_token())})
-            return
-        if path == "/config.js":
-            # Servie par ce serveur : l'interface utilise son API. Publiée seule (GitHub Pages), config.js dit
-            # « browser » et tout tourne dans le navigateur.
-            self._send_bytes(200, f'window.KENOBI_BACKEND = "{self.backend_name}";\n'.encode("ascii"),
-                             "text/javascript; charset=utf-8",
-                             {"Cache-Control": "no-cache"})
-            return
-        if path == "/api/memory":
-            self._get_memory()
-            return
-        if path == "/api/settings":
-            value = self.space.settings.public()
-            value["editable"] = self._can_edit_settings()
-            value["mode"] = self.backend_name
-            self._send_json(200, value, {"Cache-Control": "no-store"})
-            return
-        if path == "/api/voice/status":
-            self._send_json(200, self.space.voice.status(), {"Cache-Control": "no-store"})
-            return
-        if path == "/api/courses/template":
-            self._send_bytes(200, courses.TEMPLATE.encode("utf-8"), "text/markdown; charset=utf-8", {
-                "Content-Disposition": 'attachment; filename="modele-de-cours.md"',
-            })
-            return
-        if path == "/api/courses/source":
-            self._get_course_source()
-            return
-        if path == "/api/terminal":
-            self._get_terminal()
-            return
-        if path == "/api/terminal/pont":
-            self._get_bridge_download()
-            return
-        if path == "/api" or path.startswith("/api/"):
-            raise ApiError(404, "Route API inconnue.")
-        self._get_static()
+    def _get_routes(self):
+        return {
+            "/api/health": self._get_health,
+            "/api/state": self._get_state,
+            "/api/state/tag": self._get_state_tag,
+            "/health": self._get_probe,
+            "/config.js": self._get_config,
+            "/api/memory": self._get_memory,
+            "/api/settings": self._get_settings,
+            "/api/voice/status": self._get_voice_status,
+            "/api/courses/template": self._get_course_template,
+            "/api/courses/source": self._get_course_source,
+            "/api/terminal": self._get_terminal,
+            "/api/terminal/pont": self._get_bridge_download,
+        }
 
-    def _post(self):
-        path = urlsplit(self.path).path
-        routes = {
+    def _post_routes(self):
+        return {
             "/api/state": self._post_state,
             "/api/chat/stream": self._post_chat_stream,
             "/api/chat": self._post_chat,
@@ -364,12 +355,70 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             "/api/call/turn": self._post_call_turn,
             "/v1/chat/completions": self._post_gateway,
         }
-        handler = routes.get(path)
-        if handler is None:
-            if path == "/api" or path.startswith("/api/"):
-                raise ApiError(404, "Route API inconnue.")
+
+    def _get(self):
+        path = urlsplit(self.path).path
+        handler = self._get_routes().get(path)
+        if handler:
+            handler()
+        elif path in self._post_routes():
+            self._method_not_allowed(self._allowed_methods(path))
+        elif path == "/api" or path.startswith("/api/"):
+            raise ApiError(404, "Route API inconnue.")
+        else:
+            self._get_static()
+
+    def _post(self):
+        path = urlsplit(self.path).path
+        handler = self._post_routes().get(path)
+        if handler:
+            handler()
+        elif path in self._get_routes() or path in STATIC_FILES:
+            self._method_not_allowed(self._allowed_methods(path))
+        elif path == "/api" or path.startswith("/api/"):
+            raise ApiError(404, "Route API inconnue.")
+        else:
             raise ApiError(404, "Route inconnue.")
-        handler()
+
+    def _get_health(self):
+        self._send_json(200, {
+            "status": "ok",
+            "version": VERSION,
+            "mode": self.backend_name,
+            "agent": tutor.status(self.space.settings),
+        })
+
+    def _get_state(self):
+        state, tag = self.space.load_state_with_tag()
+        self._send_json(200, state, {"ETag": f'"{tag}"', "Cache-Control": "no-store"})
+
+    def _get_state_tag(self):
+        self._send_json(200, {"tag": self.space.cached_tag()}, {"Cache-Control": "no-store"})
+
+    def _get_probe(self):
+        # Sonde des applications d'appel (passerelle vocale) : rien de privé.
+        self._send_json(200, {"status": "ok", "app": "kenobi", "version": VERSION,
+                              "gateway": bool(gateway.read_token())})
+
+    def _get_config(self):
+        # Servie par ce serveur : l'interface utilise son API. Publiée seule (GitHub Pages), config.js dit
+        # « browser » et tout tourne dans le navigateur.
+        self._send_bytes(200, f'window.KENOBI_BACKEND = "{self.backend_name}";\n'.encode("ascii"),
+                         "text/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
+
+    def _get_settings(self):
+        value = self.space.settings.public()
+        value["editable"] = self._can_edit_settings()
+        value["mode"] = self.backend_name
+        self._send_json(200, value, {"Cache-Control": "no-store"})
+
+    def _get_voice_status(self):
+        self._send_json(200, self.space.voice.status(), {"Cache-Control": "no-store"})
+
+    def _get_course_template(self):
+        self._send_bytes(200, courses.TEMPLATE.encode("utf-8"), "text/markdown; charset=utf-8", {
+            "Content-Disposition": 'attachment; filename="modele-de-cours.md"',
+        })
 
     def _post_state(self):
         expected = (self.headers.get("If-Match") or "").strip().strip('"') or None
@@ -440,8 +489,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self._emit_quietly(emit, {"message": error.message, "status": error.status})
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except Exception:
-            self._emit_quietly(emit, {"message": "Erreur interne de Kenobi.", "status": 500})
+        except Exception as error:
+            self._log_unexpected(error)
+            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
         finally:
             events.close()
 
@@ -531,8 +581,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self._emit_quietly(emit, {"message": getattr(error, "message", str(error)), "status": 400})
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except Exception:
-            self._emit_quietly(emit, {"message": "Import interrompu par une erreur interne.", "status": 500})
+        except Exception as error:
+            self._log_unexpected(error)
+            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
 
     def _post_course_write(self):
         """Écrit le document d'un cours avec le modèle branché : flux SSE delta, puis done {markdown} ou error."""
@@ -690,10 +741,12 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(415, "Content-Type application/json requis.")
         body = self._read_body(MAX_STATE_BYTES)
         try:
-            text = body.decode("utf-8")
-            return json.loads(text, parse_constant=_reject_json_constant)
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            value = json.loads(body.decode("utf-8"), parse_constant=_reject_json_constant)
+        except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise ApiError(400, "Corps JSON invalide.") from error
+        if not isinstance(value, dict):
+            raise ApiError(400, "Un objet JSON est attendu.")
+        return value
 
     # ── Terminal ────────────────────────────────────────────────────────────
 
@@ -752,26 +805,20 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _get_static(self):
         raw_path = urlsplit(self.path).path
         path = unquote(raw_path)
-        if path in STATIC_FILES:
-            file_path = (self.server.static_dir / STATIC_FILES[path]).resolve()
-            try:
-                file_path.relative_to(self.server.static_dir)
-            except ValueError as error:
-                raise ApiError(404, "Fichier statique introuvable.") from error
-        elif path.startswith("/assets/") and len(path) > len("/assets/"):
-            assets_root = (self.server.static_dir / "assets").resolve()
-            file_path = (assets_root / path[len("/assets/") :]).resolve()
-            try:
-                file_path.relative_to(assets_root)
-            except ValueError as error:
-                raise ApiError(404, "Fichier statique introuvable.") from error
-        elif re.fullmatch(r"/browser/[a-z0-9-]+\.js", path):
-            # Modules de la version web : chargés aussi ici, ils restent inactifs quand ce serveur répond.
-            file_path = (self.server.static_dir / path.lstrip("/")).resolve()
-        else:
-            raise ApiError(404, "Fichier statique introuvable.")
-
         try:
+            # A ValueError is a path outside the folder (relative_to) or an invalid one (a NUL byte in resolve).
+            if path in STATIC_FILES:
+                file_path = (self.server.static_dir / STATIC_FILES[path]).resolve()
+                file_path.relative_to(self.server.static_dir)
+            elif path.startswith("/assets/") and len(path) > len("/assets/"):
+                assets_root = (self.server.static_dir / "assets").resolve()
+                file_path = (assets_root / path[len("/assets/") :]).resolve()
+                file_path.relative_to(assets_root)
+            elif re.fullmatch(r"/browser/[a-z0-9-]+\.js", path):
+                # Modules de la version web : chargés aussi ici, ils restent inactifs quand ce serveur répond.
+                file_path = (self.server.static_dir / path.lstrip("/")).resolve()
+            else:
+                raise ApiError(404, "Fichier statique introuvable.")
             if not file_path.is_file():
                 raise ApiError(404, "Fichier statique introuvable.")
             content = file_path.read_bytes()
