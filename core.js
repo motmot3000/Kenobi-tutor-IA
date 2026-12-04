@@ -458,6 +458,7 @@
   function formatSeconds(value) {
     const number = Number(value);
     if (!Number.isFinite(number) || number <= 0) return "";
+    if (number < 0.05) return "moins d’une seconde";
     return `${number.toLocaleString("fr-FR", { maximumFractionDigits: 1, minimumFractionDigits: number < 10 ? 1 : 0 })} s`;
   }
 

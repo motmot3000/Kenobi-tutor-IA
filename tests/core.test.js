@@ -307,6 +307,16 @@ test("a secret typed in the command, folder or error never reaches Kenobi nor th
   assert.ok(!C.runRecord(longCommand).cmd.includes("abcdefgh"));
 });
 
+test("durations read in seconds, and an almost instant reply says so", () => {
+  assert.equal(C.formatSeconds(2.34), "2,3 s");
+  assert.equal(C.formatSeconds(12.5), "12,5 s");
+  assert.equal(C.formatSeconds(0.1), "0,1 s");
+  assert.equal(C.formatSeconds(0.05), "0,1 s");
+  assert.equal(C.formatSeconds(0.03), "moins d’une seconde");
+  assert.equal(C.formatSeconds(0.0001), "moins d’une seconde");
+  for (const none of [0, -1, NaN, undefined, null, "x"]) assert.equal(C.formatSeconds(none), "", String(none));
+});
+
 test("a run sent to Kenobi carries the real command, code and output within budget", () => {
   const message = C.formatRunForKenobi(failingRun, { reason: "error" });
   assert.match(message, /^\[Exécution — exécution libre, envoyée seule : le programme s'est arrêté sur une erreur\.\]/);
