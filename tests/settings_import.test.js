@@ -1,0 +1,151 @@
+// The course import dialog of settings.js (« Écrire avec mon IA », the file picker), run in Node with a tiny DOM
+// (tests/helpers/settings_dom.js): no browser, no network, the server answered by fake responses.
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { mount, webInfo, tick, events, file, streamOf, q, dialogHtml } = require("./helpers/settings_app.js");
+
+async function openWriting(options) {
+  const app = mount(options);
+  await app.settings.load();
+  await app.settings.openImport();
+  await tick();
+  q(app.doc, '[data-import-mode="write"]').click();
+  await tick();
+  app.doc.getElementById("course-wish").value = "Je veux apprendre Python pour automatiser mes fichiers.";
+  return app;
+}
+
+const writeRoute = (...pairs) => ({ "api/courses/write": () => streamOf(events(...pairs)) });
+const COURSE = { id: "cours-a", title: "Cours A", shortTitle: "Cours A", description: "Essai", level: "débutant",
+  goals: ["Écrire un script"], tools: { terminal: false }, modules: [{ title: "Module 1", lessons: [{ title: "Leçon 1" }] }] };
+
+test("a course cut before its end is shown as incomplete, whatever way it was cut", async () => {
+  const partial = ["delta", { text: "# Cours partiel\n" }];
+  const cases = {
+    "the model stopped (truncated)": [[partial, ["done", { markdown: "# Cours partiel\n", model: "m", truncated: true }]], /coupée/],
+    "the stream ended without any end": [[partial], /coupée/],
+    "the server reported an error": [[partial, ["error", { message: "Le modèle ne répond plus." }]], /Le modèle ne répond plus\./]
+  };
+  for (const [name, [pairs, message]] of Object.entries(cases)) {
+    const { doc } = await openWriting({ routes: writeRoute(...pairs) });
+    q(doc, '[data-import="write"]').click();
+    await tick(60);
+    const html = dialogHtml(doc, "import-dialog");
+    assert.ok(q(doc, "#import-dialog .is-error"), `${name}: a message is shown`);
+    assert.match(html, message, `${name}: the message says what happened`);
+    assert.match(html, /incomplet/, `${name}: the draft is marked as incomplete`);
+    assert.equal(doc.getElementById("course-draft").value, "# Cours partiel\n", `${name}: the draft is kept`);
+    assert.ok(q(doc, '[data-import="restart-write"]'), `${name}: starting again is offered`);
+  }
+});
+
+test("a cut with nothing written says so, and a complete course says nothing", async () => {
+  let app = await openWriting({ routes: writeRoute() });
+  q(app.doc, '[data-import="write"]').click();
+  await tick(60);
+  assert.match(dialogHtml(app.doc, "import-dialog"), /coupée/);
+  assert.equal(app.doc.getElementById("course-draft"), null);
+
+  app = await openWriting({ routes: writeRoute(["delta", { text: "# Cours complet\n" }],
+    ["done", { markdown: "# Cours complet\n", model: "m", truncated: false }]) });
+  q(app.doc, '[data-import="write"]').click();
+  await tick(60);
+  const html = dialogHtml(app.doc, "import-dialog");
+  assert.equal(q(app.doc, "#import-dialog .is-error"), null);
+  assert.doesNotMatch(html, /incomplet|coupée/);
+  assert.equal(app.doc.getElementById("course-draft").value, "# Cours complet\n");
+});
+
+test("stopping the writing marks the draft as incomplete, without an error", async () => {
+  const encoder = new TextEncoder();
+  const { doc } = await openWriting({ routes: {
+    // One piece of the document, then nothing until the page gives up (the stop button aborts the request).
+    "api/courses/write": (method, body, init) => ({ ok: true, status: 200, json: async () => ({}), body: { getReader: () => {
+      let sent = false;
+      return { read: () => new Promise((resolve, reject) => {
+        if (!sent) {
+          sent = true;
+          resolve({ done: false, value: encoder.encode(events(["delta", { text: "# Début\n" }])[0]) });
+        } else init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      }) };
+    } } })
+  } });
+  q(doc, '[data-import="write"]').click();
+  await tick(20);
+  q(doc, '[data-import="stop-write"]').click();
+  await tick(20);
+  assert.equal(q(doc, "#import-dialog .is-error"), null, "stopping is not an error");
+  assert.match(dialogHtml(doc, "import-dialog"), /incomplet/);
+  assert.equal(doc.getElementById("course-draft").value, "# Début\n");
+});
+
+test("an emptied draft is refused, not replaced by the old one", async () => {
+  const { doc, posted } = await openWriting({ routes: {
+    ...writeRoute(["done", { markdown: "# Cours A\n\n## Module 1\n### Leçon 1\n", model: "m", truncated: false }]),
+    "api/courses/import": () => streamOf(events(["error", { message: "arrêt du test" }]))
+  } });
+  q(doc, '[data-import="write"]').click();
+  await tick(60);
+  doc.getElementById("course-draft").value = "";
+  q(doc, '[data-import="use-draft"]').click();
+  await tick(30);
+  assert.equal(posted("api/courses/import").length, 0, "nothing is analysed");
+  assert.match(dialogHtml(doc, "import-dialog"), /vide/, "the learner is told why");
+});
+
+test("an emptied draft is not downloaded, an edited one is", async () => {
+  const { doc } = await openWriting({ routes: writeRoute(["done", { markdown: "# Cours A\n", model: "m", truncated: false }]) });
+  const links = [];
+  const create = doc.createElement.bind(doc);
+  doc.createElement = (tag) => { const el = create(tag); if (tag === "a") links.push(el); return el; };
+  q(doc, '[data-import="write"]').click();
+  await tick(60);
+  doc.getElementById("course-draft").value = "# Mon titre\n";
+  q(doc, '[data-import="download-draft"]').click();
+  assert.equal(links.length, 1);
+  assert.equal(links[0].download, "mon-titre.md", "the text of the field is what is downloaded");
+  doc.getElementById("course-draft").value = "  \n";
+  q(doc, '[data-import="download-draft"]').click();
+  assert.equal(links.length, 1, "an empty field downloads nothing");
+  assert.match(dialogHtml(doc, "import-dialog"), /vide/);
+});
+
+test("the course file is chosen with a button, and the focus comes back to it", async () => {
+  const { settings, doc } = mount({ payload: webInfo(), backend: "browser" });
+  await settings.load();
+  await settings.openImport();
+  await tick();
+  const zone = doc.getElementById("import-drop");
+  assert.equal(zone.tag, "button", "a control that takes the focus");
+  assert.equal(zone.attrs.type, "button");
+  const input = doc.getElementById("import-file");
+  assert.ok(!("hidden" in input.attrs), "the file field is hidden by style, not by the hidden attribute");
+  assert.equal(input.tabIndex, -1, "and it is not a second stop for the Tab key");
+  zone.click();
+  assert.ok(doc.clicks.includes(input), "the button opens the file picker");
+  input.files = [file("cours-a.md", "# Cours A\n\n## Module 1\n### Leçon 1\n- Objectif : x\n")];
+  input.emit("change");
+  await tick();
+  assert.equal(doc.activeElement?.id, "import-drop", "the focus returns to the button after the choice");
+  assert.match(dialogHtml(doc, "import-dialog"), /cours-a\.md/);
+});
+
+test("« Choisir un autre document » opens the file picker", async () => {
+  const { settings, doc } = mount({ routes: { "api/courses/import": () => streamOf(events(["done", { course: COURSE, notice: "" }])) } });
+  await settings.load();
+  await settings.openImport();
+  await tick();
+  const input = doc.getElementById("import-file");
+  input.files = [file("cours-a.md", "# Cours A\n\n## Module 1\n### Leçon 1\n- Objectif : x\n")];
+  input.emit("change");
+  await tick();
+  q(doc, '[data-import="run"]').click();
+  await tick(30);
+  assert.ok(q(doc, '[data-import="reset"]'), "the preview is shown");
+  doc.clicks.length = 0;
+  q(doc, '[data-import="reset"]').click();
+  await tick();
+  assert.ok(doc.clicks.some((el) => el.id === "import-file"), "the picker opens");
+});

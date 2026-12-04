@@ -31,6 +31,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     ["xhigh", "Très poussé (xhigh) — le plus lent"]
   ];
 
+  const CUT_WRITING = "L’écriture a été coupée avant la fin. Relis la fin du document, ou recommence avec une demande plus courte.";
+
   let hooks = { onSaved: () => {}, onCourse: () => {}, toast: () => {} };
   let info = null;        // réglages publics du serveur
   let voiceStatus = null;
@@ -591,11 +593,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       const progress = state.running ? `<div class="install-progress" role="status"><div class="progress-track is-indeterminate"><span></span></div><span class="progress-label">${state.stage === "analysis" ? `Analyse par ${e(ai?.model || "le modèle")}…${state.received ? ` ${state.received.toLocaleString("fr-FR")} caractères reçus` : ""}` : "Lecture des titres du document…"}</span></div>` : "";
       body = `
         <p class="sheet-intro">Donne à Kenobi le document Markdown d’un cours d’informatique ou de code : ses objectifs, ses modules, ses leçons. Il en tire le plan, ce que chaque leçon doit t’apprendre, et ouvre une mémoire propre à ce cours.</p>
-        <label class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop">
-          <input id="import-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
+        <button class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop" type="button" data-import="pick-file">
           ${icon(state.text ? "file" : "upload")}
           ${state.text ? `<strong>${e(state.name)}</strong><span>${state.lines.toLocaleString("fr-FR")} lignes · clique pour changer de fichier</span>` : `<strong>Dépose le fichier .md du cours</strong><span>ou clique pour le choisir</span>`}
-        </label>
+        </button>
+        <input id="import-file" class="sr-only" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" tabindex="-1" aria-hidden="true">
         ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
         <p class="sheet-note">${icon(analysed ? "spark" : "info")}<span>${analysed ? `Analyse par <strong>${e(ai.model)}</strong> (${e(ai.label)}). Le document part chez ce fournisseur.` : `Aucun modèle d’IA branché : le plan sera tiré des titres du document (## module, ### leçon). <button class="link-button" type="button" data-import="settings">Brancher un modèle</button>`}</span></p>
         ${progress}
@@ -636,7 +638,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <textarea id="course-wish" rows="4" maxlength="4000" ${writing ? "readonly" : ""} placeholder="Exemple : je débute, je veux apprendre à automatiser mes fichiers Excel avec Python, 20 minutes par jour pendant un mois. Je connais un peu les formules.">${e(state.wish)}</textarea></div>
       ${state.draft || writing ? `<div class="field"><label class="field-label" for="course-draft">Le cours écrit par ${e(state.draftModel || ai?.model || "ton IA")}</label>
         <textarea id="course-draft" class="course-draft" rows="14" spellcheck="false" ${writing ? "readonly" : ""}>${e(state.draft)}</textarea>
-        <span class="field-hint">${writing ? "Il s’écrit sous tes yeux." : "Relis-le : tu peux le modifier ici avant de créer le cours, ou le télécharger pour le garder."}</span></div>` : ""}
+        <span class="field-hint">${writing ? "Il s’écrit sous tes yeux." : state.incomplete ? "Ce document est incomplet : termine-le ici avant de créer le cours, ou clique sur « Recommencer »." : "Relis-le : tu peux le modifier ici avant de créer le cours, ou le télécharger pour le garder."}</span></div>` : ""}
       ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
       ${progress}
       ${analysed ? `<p class="sheet-note">${icon("spark")}<span>Écrit par <strong>${e(ai.model)}</strong> (${e(ai.label)}) : ta demande part chez ce fournisseur.</span></p>` : ""}
@@ -647,7 +649,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const state = importState;
     const wish = $("course-wish")?.value.trim() || "";
     if (state.writing) return;
-    Object.assign(state, { wish, draft: "", draftModel: "", error: "", writing: true, writeController: new AbortController() });
+    Object.assign(state, { wish, draft: "", draftModel: "", error: "", incomplete: false, writing: true, writeController: new AbortController() });
     renderImport();
     try {
       const response = await fetch("api/courses/write", {
@@ -682,14 +684,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
             if (line) line.textContent = `${info?.ai?.model || "Le modèle"} écrit le cours… ${state.draft.length.toLocaleString("fr-FR")} caractères`;
           } else if (event.type === "done") {
             Object.assign(state, { draft: event.data.markdown || state.draft, draftModel: event.data.model || "" });
-            if (event.data.truncated) state.error = "Le modèle s’est arrêté avant la fin : relis la fin du document, ou recommence avec une demande plus courte.";
+            // `truncated`: the model hit its limit, or the stream ended without any end (see providers.stream_chat).
+            if (event.data.truncated) Object.assign(state, { error: CUT_WRITING, incomplete: true });
             finished = true;
           } else if (event.type === "error") throw new Error(event.data.message || "Écriture du cours impossible.");
         }
       }
-      if (!finished && !state.draft) throw new Error("L’écriture a été coupée avant la fin.");
+      // No `done` and no `error`: the connection was cut. What was received is kept, but never passes for a whole course.
+      if (!finished) throw new Error(state.draft ? CUT_WRITING : "L’écriture a été coupée avant la fin.");
     } catch (error) {
       if (error.name !== "AbortError") state.error = error.message;
+      if (state.draft) state.incomplete = true;
     }
     state.writing = false;
     state.writeController = null;
@@ -702,16 +707,31 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `${slug}.md`;
   }
 
+  // The text of the field is what counts: a field emptied by hand is not given back the draft it started from.
+  function draftText() {
+    const area = $("course-draft");
+    return (area ? area.value : importState.draft || "").replace(/\r\n?/g, "\n");
+  }
+
+  function refuseEmptyDraft() {
+    Object.assign(importState, {
+      wish: $("course-wish")?.value ?? importState.wish, draft: "", draftModel: "", incomplete: false,
+      error: "Le document est vide : écris-le, ou demande-en un nouveau avec « Écrire le cours »."
+    });
+    renderImport();
+  }
+
   function useDraft() {
     const state = importState;
-    const text = ($("course-draft")?.value || state.draft || "").replace(/\r\n?/g, "\n");
-    if (!text.trim()) return;
+    const text = draftText();
+    if (!text.trim()) return refuseEmptyDraft();
     Object.assign(state, { draft: text, text, name: draftName(text), lines: text.split("\n").length, error: "" });
     runImport();
   }
 
   function downloadDraft() {
-    const text = $("course-draft")?.value || importState.draft || "";
+    const text = draftText();
+    if (!text.trim()) return refuseEmptyDraft();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
     link.download = draftName(text);
@@ -756,7 +776,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function openImport() {
     importState = { mode: "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
-      wish: "", draft: "", draftModel: "", writing: false, writeController: null };
+      wish: "", draft: "", draftModel: "", incomplete: false, writing: false, writeController: null };
     const dialog = $("import-dialog");
     if (!info) {
       try { await load(); } catch { /* le dialogue le dira au moment d'analyser */ }
@@ -780,6 +800,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       }
     }
     renderImport();
+    $("import-drop")?.focus(); // the page was drawn again: the focus goes back to the button that opened the picker
   }
 
   function parseSse(raw) {
@@ -855,10 +876,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (!action) return;
     if (action === "close") $("import-dialog").close();
     else if (action === "run") runImport();
-    else if (action === "reset") { Object.assign(importState, { course: null, notice: "" }); renderImport(); }
+    else if (action === "pick-file") $("import-file")?.click();
+    else if (action === "reset") {
+      // Back to the file view, with the picker open: the document stays until another one is chosen.
+      Object.assign(importState, { course: null, notice: "" });
+      renderImport();
+      $("import-drop")?.focus();
+      $("import-file")?.click();
+    }
     else if (action === "write") writeDraft();
     else if (action === "stop-write") importState.writeController?.abort();
-    else if (action === "restart-write") { Object.assign(importState, { wish: $("course-wish")?.value || importState.wish, draft: "", draftModel: "", error: "" }); renderImport(); }
+    else if (action === "restart-write") { Object.assign(importState, { wish: $("course-wish")?.value || importState.wish, draft: "", draftModel: "", error: "", incomplete: false }); renderImport(); }
     else if (action === "use-draft") useDraft();
     else if (action === "download-draft") downloadDraft();
     else if (action === "copy-prompt") copyPrompt();
