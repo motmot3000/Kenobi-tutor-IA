@@ -1123,6 +1123,103 @@
     return port >= 1024 && port <= 65535 ? { port, token: match[2].toLowerCase() } : null;
   }
 
+  // The bridge never receives the pairing token: page and bridge prove to each other that they know it (HMAC-SHA-256
+  // over both nonces, the bridge's port and the role). The page may be served over plain HTTP, where Web Crypto
+  // (crypto.subtle) does not exist, so SHA-256 is computed here. terminal_bridge.py (PROTOCOL, PROOF_LABEL) is the
+  // other side: tests/test_terminal_bridge.py and tests/core.test.js check the same vector.
+  const BRIDGE_PROTOCOL_MIN = 3;
+  const BRIDGE_PROOF_LABEL = "kenobi-terminal.v3";
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]);
+
+  function sha256(bytes) {
+    const length = bytes.length;
+    const padded = new Uint8Array(((length + 9 + 63) >> 6) << 6);
+    padded.set(bytes);
+    padded[length] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(padded.length - 8, Math.floor(length / 0x20000000));
+    view.setUint32(padded.length - 4, (length << 3) >>> 0);
+    const state = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const w = new Uint32Array(64);
+    for (let offset = 0; offset < padded.length; offset += 64) {
+      for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4);
+      for (let i = 16; i < 64; i += 1) {
+        const x = w[i - 15];
+        const y = w[i - 2];
+        w[i] = w[i - 16] + (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + w[i - 7] + (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10));
+      }
+      let [a, b, c, d, e, f, g, h] = state;
+      for (let i = 0; i < 64; i += 1) {
+        const one = h + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i];
+        const two = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g;
+        g = f;
+        f = e;
+        e = (d + one) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (one + two) >>> 0;
+      }
+      [a, b, c, d, e, f, g, h].forEach((value, index) => { state[index] += value; });
+    }
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    state.forEach((value, index) => outView.setUint32(index * 4, value));
+    return out;
+  }
+
+  const toHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+  function hmacSha256Hex(key, message) {
+    const encoder = new TextEncoder();
+    let keyBytes = encoder.encode(String(key));
+    if (keyBytes.length > 64) keyBytes = sha256(keyBytes);
+    const body = encoder.encode(String(message));
+    const inner = new Uint8Array(64 + body.length);
+    const outer = new Uint8Array(96);
+    for (let i = 0; i < 64; i += 1) {
+      inner[i] = (keyBytes[i] || 0) ^ 0x36;
+      outer[i] = (keyBytes[i] || 0) ^ 0x5c;
+    }
+    inner.set(body, 64);
+    outer.set(sha256(inner), 64);
+    return toHex(sha256(outer));
+  }
+
+  // role: "bridge" (the bridge's proof, checked by the page) or "page" (answered once the bridge has proved itself).
+  function bridgeProof(role, secret, port, pageNonce, bridgeNonce) {
+    return hmacSha256Hex(secret, `${BRIDGE_PROOF_LABEL}|${role}|${port}|${pageNonce}|${bridgeNonce}`);
+  }
+
+  // The bridge speaks an older protocol than this page: it cannot prove itself, the learner has to download the new one.
+  function bridgeTooOld(info) {
+    return Number(info?.protocol || 1) < BRIDGE_PROTOCOL_MIN;
+  }
+
+  function sameText(left, right) {
+    const a = String(left);
+    const b = String(right);
+    let difference = a.length ^ b.length;
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+    return difference === 0;
+  }
+
+  function randomHex(size = 16) {
+    const bytes = new Uint8Array(size);
+    globalThis.crypto.getRandomValues(bytes);
+    return toHex(bytes);
+  }
+
   function clientOs(nav = {}) {
     const platform = String(nav.userAgentData?.platform || nav.platform || "").toLowerCase();
     const agent = String(nav.userAgent || "").toLowerCase();
@@ -1275,6 +1372,12 @@
     readAttachment,
     formatAttachedFile,
     parsePairing,
+    bridgeProof,
+    bridgeTooOld,
+    sameText,
+    randomHex,
+    hmacSha256Hex,
+    BRIDGE_PROTOCOL_MIN,
     clientOs,
     bridgeLaunch
   };

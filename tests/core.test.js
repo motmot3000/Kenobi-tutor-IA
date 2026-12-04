@@ -322,6 +322,37 @@ test("a pairing code is read alone, from a copied line or from a Kenobi link", (
   assert.equal(C.parsePairing(""), null);
 });
 
+test("a bridge proof is the HMAC-SHA-256 that the Python bridge computes, without Web Crypto", () => {
+  const crypto = require("node:crypto");
+  // RFC 4231, test case 2, and the classic fox.
+  assert.equal(C.hmacSha256Hex("Jefe", "what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+  assert.equal(C.hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog"), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+  for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 5000]) {
+    for (const keyLength of [1, 48, 64, 65, 131]) {
+      const key = "k".repeat(keyLength);
+      const message = Array.from({ length }, (_, index) => String.fromCharCode(32 + ((index * 7) % 3000))).join("");
+      assert.equal(C.hmacSha256Hex(key, message), crypto.createHmac("sha256", key).update(message, "utf8").digest("hex"), `${keyLength}/${length}`);
+    }
+  }
+  // The same vector is in tests/test_terminal_bridge.py (terminal_bridge.auth_proof).
+  const token = "a".repeat(48);
+  assert.equal(C.bridgeProof("bridge", token, 8194, "0123456789abcdef", "fedcba9876543210"), "c7ac7945b96b8717d2d242637e2e16a93e190a5d6122e536df0d138c2e78a234");
+  assert.equal(C.bridgeProof("page", token, 8194, "0123456789abcdef", "fedcba9876543210"), "27faf08d9e3ccbee58a91c4ab95d09d92c3ad41f6c4531380602ba110620aaee");
+  assert.notEqual(C.bridgeProof("bridge", token, 8195, "0123456789abcdef", "fedcba9876543210"), C.bridgeProof("bridge", token, 8194, "0123456789abcdef", "fedcba9876543210"));
+  assert.ok(C.sameText("abc", "abc") && !C.sameText("abc", "abd") && !C.sameText("abc", "ab") && !C.sameText("", "a"));
+  assert.match(C.randomHex(16), /^[0-9a-f]{32}$/);
+  assert.notEqual(C.randomHex(16), C.randomHex(16));
+});
+
+test("a bridge older than the page's protocol is recognised from its health answer", () => {
+  assert.equal(C.BRIDGE_PROTOCOL_MIN, 3);
+  assert.equal(C.bridgeTooOld({ ok: true, protocol: 2, version: "1.3.0" }), true);
+  assert.equal(C.bridgeTooOld({ ok: true }), true);
+  assert.equal(C.bridgeTooOld(null), true);
+  assert.equal(C.bridgeTooOld({ ok: true, protocol: 3 }), false);
+  assert.equal(C.bridgeTooOld({ ok: true, protocol: 4 }), false);
+});
+
 test("the bridge launch command runs the newest copy in the real downloads folder", () => {
   assert.equal(C.clientOs({ userAgentData: { platform: "Windows" } }), "windows");
   assert.equal(C.clientOs({ platform: "Win32" }), "windows");

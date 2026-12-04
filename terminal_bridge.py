@@ -51,9 +51,13 @@ if not WINDOWS:
     import pwd
     import termios
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 # 2 : un refus est expliqué dans la WebSocket (code faux, adresse refusée) ; toute page locale entre avec le jeton.
-PROTOCOL = 2
+# 3 : le jeton ne circule plus. Page et pont se prouvent l'un à l'autre qu'ils le connaissent (message `hello`, puis
+#     `challenge`, puis `auth`) ; le lien qui ouvre Kenobi porte un code d'ouverture à usage unique, que le pont
+#     échange contre le jeton (message `paired`). Une page qui présente encore le jeton en sous-protocole (« token.… »)
+#     entre comme avant.
+PROTOCOL = 3
 # Remplie par Kenobi au téléchargement (Terminal › Brancher) : l'adresse de la page qui l'a téléchargé.
 EMBEDDED_KENOBI_URL = ""
 HOST = "127.0.0.1"
@@ -70,6 +74,10 @@ CGNAT = ipaddress.ip_network("100.64.0.0/10")
 LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
 CLOSE_BAD_CODE = 4401
 CLOSE_BAD_ORIGIN = 4403
+AUTH_TIMEOUT = 10
+OPEN_CODE_TTL = 120
+PROOF_LABEL = "kenobi-terminal.v3"
+NONCE_RE = re.compile(r"[0-9a-f]{16,64}")
 MAX_FRAME = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024
 MAX_SCRIPT = 200 * 1024
@@ -403,6 +411,14 @@ def local_origin(value):
     if getattr(address, "ipv4_mapped", None):
         address = address.ipv4_mapped
     return address.is_loopback or address.is_private or address.is_link_local or address in CGNAT
+
+
+def auth_proof(role, secret, port, page_nonce, bridge_nonce):
+    """Preuve (HMAC-SHA256) qu'on connaît `secret`, sans le dire. Elle porte le rôle (« bridge » ou « page »), le port
+    du pont et les deux nonces : une preuve ne sert qu'une fois, pour ce pont, et un processus qui ferait relais entre
+    la page et un autre pont ne peut pas la réutiliser."""
+    message = f"{PROOF_LABEL}|{role}|{port}|{page_nonce}|{bridge_nonce}"
+    return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def exit_code(status):
@@ -1169,6 +1185,7 @@ class TerminalBridge:
         self.session = None
         self.client = None
         self.pending_run = None
+        self._open_code = None  # (code d'ouverture, échéance) du lien qui ouvre Kenobi
         self._paused = None  # (navigateur, shell) dont la lecture est suspendue tant que le navigateur ne lit pas
 
     # Démarrage et arrêt
@@ -1198,6 +1215,19 @@ class TerminalBridge:
             if value:
                 self.token = value
         return self.token
+
+    def issue_open_code(self):
+        """Code d'ouverture pour le lien qui ouvre Kenobi : il vaut une seule connexion et expire vite. Le jeton, lui,
+        ne sort jamais du fichier privé ni de la fenêtre du pont : un lien ou une ligne de commande se lisent."""
+        code = secrets.token_hex(24)
+        self._open_code = (code, time.monotonic() + OPEN_CODE_TTL)
+        return code
+
+    def _live_open_code(self):
+        if self._open_code and self._open_code[1] > time.monotonic():
+            return self._open_code[0]
+        self._open_code = None
+        return None
 
     def origin_allowed(self, origin):
         return bool(origin) and (origin in self.origins or local_origin(origin))
@@ -1617,7 +1647,10 @@ class TerminalBridge:
                 f"Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
             ).encode("ascii"))
             socket_ = WebSocket(reader, writer)
-            if not token_ok:
+            granted = "token" if token_ok else None
+            if not token_ok and not any(item.startswith(TOKEN_PREFIX) for item in self._offered(headers)):
+                granted = await self._authenticate(socket_)
+            if not granted:
                 await self._deny(socket_, "token", CLOSE_BAD_CODE,
                                  "Ce code n'est pas celui du pont : colle celui qu'affiche sa fenêtre.")
                 self._refusal("token", "Refusé : ce navigateur a un ancien code. Colle dans Kenobi le code ci-dessous :",
@@ -1629,7 +1662,9 @@ class TerminalBridge:
                 self._refusal("origin", f"Refusé : la page {origin} n'est pas sur ce réseau. Si c'est bien ton Kenobi, "
                               f"relance le pont avec --kenobi {origin}", always=True)
                 return
-            await self._serve(socket_, origin)
+            if granted == "code":
+                self._open_code = None  # à usage unique
+            await self._serve(socket_, origin, paired=granted == "code")
         finally:
             if not writer.is_closing():
                 writer.close()
@@ -1655,9 +1690,44 @@ class TerminalBridge:
         expected = self.current_token() or ""
         return bool(expected) and hmac.compare_digest(token.encode(), expected.encode())
 
+    async def _authenticate(self, socket_):
+        """Preuve mutuelle, sans que le jeton circule : la page envoie un nonce (`hello`), le pont répond par le sien et
+        par sa preuve (`challenge`) ; la page la vérifie avec son code avant d'envoyer la sienne (`auth`). Un processus
+        qui occupe le port sans connaître le code ne reçoit donc rien. Le code peut être le jeton ou le code d'ouverture
+        du lien (un seul est en cours : le pont donne une preuve pour chacun). Renvoie « token », « code » ou None."""
+        try:
+            opcode, payload = await asyncio.wait_for(socket_.receive(), timeout=AUTH_TIMEOUT)
+            hello = json.loads(payload.decode("utf-8")) if opcode == 0x1 else None
+            page_nonce = hello.get("nonce") if isinstance(hello, dict) and hello.get("t") == "hello" else None
+            if not isinstance(page_nonce, str) or not NONCE_RE.fullmatch(page_nonce):
+                return None
+            known = [("token", self.current_token() or "")]
+            open_code = self._live_open_code()
+            if open_code:
+                known.append(("code", open_code))
+            bridge_nonce = secrets.token_hex(16)
+            socket_.send_json({
+                "t": "challenge", "nonce": bridge_nonce, "version": VERSION, "protocol": PROTOCOL,
+                "proofs": [auth_proof("bridge", secret, self.port, page_nonce, bridge_nonce) for _, secret in known if secret],
+            })
+            opcode, payload = await asyncio.wait_for(socket_.receive(), timeout=AUTH_TIMEOUT)
+            answer = json.loads(payload.decode("utf-8")) if opcode == 0x1 else None
+            proof = answer.get("proof") if isinstance(answer, dict) and answer.get("t") == "auth" else None
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ProtocolError, UnicodeDecodeError,
+                ValueError):
+            return None
+        if not isinstance(proof, str):
+            return None
+        for kind, secret in known:
+            if secret and hmac.compare_digest(proof.encode("utf-8"), auth_proof("page", secret, self.port, page_nonce,
+                                                                                bridge_nonce).encode("utf-8")):
+                return kind
+        return None
+
     async def _deny(self, socket_, reason, code, message):
         """Refus expliqué à la page : elle sait alors s'il faut un nouveau code ou une autre adresse."""
-        socket_.send_json({"t": "denied", "reason": reason, "message": message, "version": VERSION})
+        socket_.send_json({"t": "denied", "reason": reason, "message": message, "version": VERSION,
+                           "protocol": PROTOCOL})
         socket_.send_frame(0x8, struct.pack("!H", code) + (b"Code faux" if reason == "token" else b"Adresse refusee"))
 
         async def closing_reply():
@@ -1689,7 +1759,7 @@ class TerminalBridge:
         for line in lines:
             self._say(line, always=always)
 
-    async def _serve(self, socket_, origin=""):
+    async def _serve(self, socket_, origin="", paired=False):
         previous = self.client
         self.client = socket_
         if previous:
@@ -1711,6 +1781,9 @@ class TerminalBridge:
             # Le navigateur qui arrive lit le shell depuis le début : la pause posée pour l'ancien ne le concerne pas.
             self._paused = None
             session.resume_reading()
+        if paired:
+            # Entré avec le code d'ouverture : la page garde le jeton pour ses connexions suivantes.
+            socket_.send_json({"t": "paired", "token": self.current_token()})
         socket_.send_json(self.ready_payload())
         if session.replay:
             socket_.send_binary(bytes(session.replay))
@@ -2072,12 +2145,14 @@ def _announce(bridge, kenobi, args, open_browser, page=None):
     print()
     print(f"Pont prêt sur {bridge.host}:{bridge.port} : il n'écoute que cet ordinateur.")
     print("Garde cette fenêtre ouverte pendant que tu codes ; ferme-la (ou Ctrl+C) pour débrancher le terminal.")
-    link = f"{page or kenobi + '/'}#terminal={bridge.pairing_code}" if kenobi else ""
+    # Le lien passe dans la ligne de commande du navigateur : il ne porte que le code d'ouverture (à usage unique,
+    # valable deux minutes), jamais le jeton.
+    link = f"{page or kenobi + '/'}#terminal={bridge.port}-{bridge.issue_open_code()}" if kenobi else ""
     opened = _open_browser(link) if link and open_browser and not args.sans_navigateur and _can_open_browser() else ""
     if opened:
         print(f"Kenobi s'ouvre dans {opened}, déjà branché.")
     elif link:
-        print(f"Lien qui ouvre Kenobi déjà branché : {link}")
+        print(f"Lien qui ouvre Kenobi déjà branché (une seule fois, dans les {OPEN_CODE_TTL // 60} minutes) : {link}")
     print()
     print("Code à coller dans Kenobi (Terminal › Brancher), si la page le demande :")
     print(f"  {bridge.pairing_code}", flush=True)
