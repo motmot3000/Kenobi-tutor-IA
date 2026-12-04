@@ -33,10 +33,10 @@ function saveState(server, init) {
   return jsonResponse({ ok: true, tag: String(server.tag) }, { tag: String(server.tag) });
 }
 
-// Long delays run fast: 10 s and more (the request limit) in 30 ms, 2 s and more (the stop button, the toast) in
-// 150 ms; short ones keep their length.
+// Long delays run fast: 10 s and more (the request limit) in 30 ms, 1.5 s and more (the copy label, the stop button,
+// the toast) in 150 ms; short ones keep their length.
 const fastTimeout = (fn, ms, ...args) => {
-  const timer = setTimeout(fn, ms >= 10000 ? 30 : ms >= 2000 ? 150 : ms, ...args);
+  const timer = setTimeout(fn, ms >= 10000 ? 30 : ms >= 1500 ? 150 : ms, ...args);
   timer.unref?.();
   return timer;
 };
@@ -69,9 +69,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     if (method === "GET" && url === "api/settings") return Promise.resolve(jsonResponse({ mode: backend, ai: { provider: "test" } }));
     if (method === "GET" && url.startsWith("api/memory")) {
       if (control.memoryFails) return Promise.reject(new TypeError("Failed to fetch"));
-      const answer = () => (control.memory.status === 200
-        ? jsonResponse(control.memory.body)
-        : jsonResponse({ error: control.memory.body }, { status: control.memory.status }));
+      const { status, body } = control.memory;
+      const answer = () => (status === 200 ? jsonResponse(body) : jsonResponse({ error: body }, { status }));
       if (control.memoryHeld) return new Promise((resolve) => control.memoryHeld.push({ url, release: () => resolve(answer()) }));
       return Promise.resolve(answer());
     }
@@ -120,4 +119,12 @@ function terminalStub(overrides = {}) {
   };
 }
 
-module.exports = { bootApp, createServer, addCourse, terminalStub, sleep, sseResponse, jsonResponse, clone, demoState };
+// The settings panel, reduced to what app.js calls: confirm() answers yes and keeps what it was asked.
+function settingsStub(asked = []) {
+  return {
+    init() {}, open() {}, openImport() {}, pairVoice: async () => {}, asked,
+    confirm(options) { asked.push(options); return Promise.resolve(true); }
+  };
+}
+
+module.exports = { bootApp, createServer, addCourse, terminalStub, settingsStub, sleep, sseResponse, jsonResponse, clone, demoState };

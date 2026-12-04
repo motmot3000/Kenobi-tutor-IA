@@ -38,6 +38,7 @@ let currentView = "overview";
 let activeSessionId = null;
 let renderedChatSessionId = null;
 let memoryText = "";
+let memoryError = "";
 let memoryRequest = 0;
 let saveQueue = Promise.resolve();
 let toastTimer = null;
@@ -1111,32 +1112,54 @@ function renderSessions() {
     </section>`;
 }
 
+// Where the data lives depends on the version: a file of the server's data folder, or this browser's storage.
+function memoryNote(courseId) {
+  const backend = window.KENOBI_BACKEND;
+  if (backend === "browser") return "La mémoire est gardée dans ce navigateur, régénérée à chaque enregistrement. « Exporter » en fait un fichier Markdown. Les bilans de Kenobi la mettent à jour.";
+  if (backend === "cloud") return "Document de mémoire du cours, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.";
+  return `Fichier <code>data/runtime/${e(courseId)}/MEMORY.md</code>, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.`;
+}
+
 function renderMemory() {
   const body = memoryText.replace(/^---\n[\s\S]*?\n---\n/, "");
+  const preview = memoryText ? `<div class="memory-rendered">${C.renderMarkdown(body)}</div>`
+    : memoryError ? `<div class="error-state" role="alert"><p>${e(memoryError)}</p><button class="button secondary" type="button" data-action="retry-memory">${icon("repeat")}Réessayer</button></div>`
+    : `<div class="loading-state"><span class="loading-line"></span><p>Lecture du document Markdown…</p></div>`;
   return `
     <section class="memory-view" aria-labelledby="memory-title">
-      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : acquis, points fragiles, révisions, ce qu’il a retenu de toi et le fil des séances.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}Copier</button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
-      <div class="markdown-preview">${memoryText ? `<div class="memory-rendered">${C.renderMarkdown(body)}</div>` : `<div class="loading-state"><span class="loading-line"></span><p>Lecture du document Markdown…</p></div>`}</div>
-      <p class="memory-explanation">${icon("info")}<span>Fichier <code>data/runtime/${e(course().id)}/MEMORY.md</code>, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.</span></p>
+      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : acquis, points fragiles, révisions, ce qu’il a retenu de toi et le fil des séances.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}<span>Copier</span></button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
+      <div class="markdown-preview">${preview}</div>
+      <p class="memory-explanation">${icon("info")}<span>${memoryNote(course().id)}</span></p>
     </section>`;
 }
 
 async function loadMemory() {
   const requestId = ++memoryRequest;
   const courseId = course().id;
+  // An answer that arrives after the learner changed course must not fill another course's memory.
+  const stale = () => requestId !== memoryRequest || course()?.id !== courseId;
   try {
     await saveQueue;
-    const response = await fetch(`api/memory?courseId=${encodeURIComponent(courseId)}`);
-    if (!response.ok) throw new Error("Le fichier de mémoire n’est pas encore disponible.");
+    let response;
+    try {
+      response = await fetch(`api/memory?courseId=${encodeURIComponent(courseId)}`);
+    } catch {
+      throw new Error("Le serveur ne répond pas.");
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(response.status === 404 ? "Le fichier de mémoire n’est pas encore disponible." : data.error || `Erreur HTTP ${response.status}`);
+    }
     const text = await response.text();
-    if (requestId !== memoryRequest) return;
+    if (stale()) return;
     memoryText = text;
-    if (currentView === "memory") render();
+    memoryError = "";
   } catch (error) {
-    if (requestId !== memoryRequest) return;
+    if (stale()) return;
     memoryText = "";
-    showToast(error.message);
+    memoryError = error.message;
   }
+  if (currentView === "memory") render();
 }
 
 function openChat(session) {
@@ -1216,6 +1239,8 @@ function leaveCourse() {
   pendingRun = null;
   queuedRun = null;
   memoryText = "";
+  memoryError = "";
+  memoryRequest += 1;
 }
 
 function switchCourse(courseId) {
@@ -1240,13 +1265,24 @@ function addCourse(imported) {
   showToast(`Cours ajouté : ${plural(imported.modules.length, "module")}, ${plural(lessons, "leçon")}.`);
 }
 
+// Where a deleted course goes, by version. The web version keeps TRASH_MAX (browser/backend.js) copies in the
+// browser, and its backup file carries them.
+const WEB_TRASH_SIZE = 20;
+
+function trashNote() {
+  const backend = window.KENOBI_BACKEND;
+  if (backend === "browser") return `Une copie est gardée dans ce navigateur (la corbeille retient les ${WEB_TRASH_SIZE} derniers cours supprimés) et incluse dans la sauvegarde exportée`;
+  if (backend === "cloud") return "Une copie est gardée dans la corbeille de Kenobi";
+  return "Une copie part dans la corbeille du dossier de données (data/runtime/corbeille/)";
+}
+
 async function deleteCourse(courseId) {
   const target = state.courses.find((item) => item.id === courseId);
   if (!target || refuseWhileBusy()) return;
   const sessions = target.sessions.length;
   const confirmed = await settingsUi?.confirm({
     title: `Supprimer « ${C.courseShort(target)} » ?`,
-    text: `Le plan, ${sessions ? `${plural(sessions, "séance")} et ` : ""}la mémoire de ce cours quittent Kenobi. Une copie part dans la corbeille du dossier de données (data/runtime/corbeille) ; tes fichiers de code restent sur ton ordinateur.`,
+    text: `Le plan, ${sessions ? `${plural(sessions, "séance")} et ` : ""}la mémoire de ce cours quittent Kenobi. ${trashNote()} ; tes fichiers de code restent sur ton ordinateur.`,
     confirmLabel: "Supprimer le cours",
     danger: true
   });
@@ -1257,7 +1293,7 @@ async function deleteCourse(courseId) {
   state.activeCourseId = state.courses[0]?.id || "";
   await persist();
   setView("overview");
-  showToast("Cours supprimé. Une copie est dans la corbeille des données.");
+  showToast(window.KENOBI_BACKEND === "browser" ? "Cours supprimé. Une copie est gardée dans ce navigateur." : "Cours supprimé. Une copie est dans la corbeille des données.");
 }
 
 // ── Conversation ────────────────────────────────────────────────────────────
@@ -1780,6 +1816,8 @@ function autoGrow(input) {
   input.style.height = `${Math.min(input.scrollHeight, 260)}px`;
 }
 
+const copyTimers = new WeakMap();
+
 async function copyText(text, button) {
   try {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
@@ -1796,9 +1834,11 @@ async function copyText(text, button) {
     }
     const label = button?.querySelector("span");
     if (label) {
-      const previous = label.textContent;
+      // The resting label is read once: a second click before the end of the delay must not take « Copié » for it.
+      if (!label.dataset.label) label.dataset.label = label.textContent;
       label.textContent = "Copié";
-      setTimeout(() => { label.textContent = previous; }, 1600);
+      clearTimeout(copyTimers.get(label));
+      copyTimers.set(label, setTimeout(() => { label.textContent = label.dataset.label; }, 1600));
     }
   } catch (error) {
     showToast(`Impossible de copier automatiquement : ${error.message}`);
@@ -1864,6 +1904,11 @@ async function handleAction(button) {
   } else if (action === "attach-file") document.getElementById("attach-input")?.click();
   else if (action === "drop-attachment") dropDraft(button.dataset.fileId);
   else if (action === "copy-memory") await copyText(memoryText, button);
+  else if (action === "retry-memory") {
+    memoryError = "";
+    render();
+    loadMemory();
+  }
   else if (action === "suggestion") {
     const input = document.getElementById("message-input");
     if (input) {

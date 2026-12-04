@@ -1,7 +1,7 @@
 // The page shell (app.js) run under Node against a fake server: see tests/support/.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { bootApp, createServer, addCourse, terminalStub, sleep, clone } = require("./support/app_harness.js");
+const { bootApp, createServer, addCourse, terminalStub, settingsStub, sleep, clone } = require("./support/app_harness.js");
 
 // Lets pending promises and zero-delay timers run.
 const settle = () => sleep(15);
@@ -151,4 +151,85 @@ test("blocks of a reply go to the course that owns the session, not the one on s
     ["python", ["Fait propre au cours A"]],
     ["cours-b", []]
   ]);
+});
+
+test("a memory that cannot be read shows the error with a retry, never the loading line", async () => {
+  const app = await bootApp();
+  app.control.memory = { status: 404, body: "MEMORY.md introuvable pour ce cours." };
+  app.run("setView('memory')");
+  await settle();
+  assert.match(app.html(), /pas encore disponible/);
+  assert.match(app.html(), /data-action="retry-memory"/);
+  assert.doesNotMatch(app.html(), /Lecture du document/);
+
+  app.control.memory = { status: 200, body: "# Mémoire\n\nTexte de la mémoire." };
+  app.run("handleAction({ dataset: { action: 'retry-memory' } })");
+  assert.match(app.html(), /Lecture du document/, "loading again while the retry runs");
+  await settle();
+  assert.match(app.html(), /Texte de la mémoire/);
+  assert.doesNotMatch(app.html(), /retry-memory|data-action="copy-memory" disabled/);
+
+  app.control.memory = { status: 500, body: "Disque illisible." };
+  app.run("setView('memory')");
+  await settle();
+  assert.match(app.html(), /Disque illisible/);
+  app.control.memoryFails = true;
+  app.run("handleAction({ dataset: { action: 'retry-memory' } })");
+  await settle();
+  assert.match(app.html(), /Le serveur ne répond pas/);
+});
+
+test("a memory answer that comes after a change of course is dropped", async () => {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const app = await bootApp({ server });
+  app.control.memoryHeld = [];
+  app.control.memory = { status: 200, body: "# Mémoire du cours python" };
+  app.run("setView('memory')");
+  app.run("switchCourse('cours-b')");
+  app.control.memory = { status: 200, body: "# Mémoire du cours B" };
+  app.run("setView('memory')");
+  await settle();
+  assert.equal(app.control.memoryHeld.length, 2);
+  app.control.memoryHeld[0].release();
+  await settle();
+  assert.equal(app.run("memoryText"), "", "the old course's memory is not shown for the new one");
+  assert.doesNotMatch(app.html(), /cours python/);
+  app.control.memoryHeld[1].release();
+  await settle();
+  assert.match(app.html(), /Mémoire du cours B/);
+});
+
+test("« Copier » of the memory gives feedback and keeps its resting label", async () => {
+  const copied = [];
+  const app = await bootApp({ globals: { navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } } } });
+  app.run("memoryText = '# Mémoire'");
+  assert.match(app.run("renderMemory()"), /data-action="copy-memory"[^>]*><svg[^>]*>.*?<\/svg><span>Copier<\/span>/);
+  app.run("globalThis.__label = { textContent: 'Copier', dataset: {} }; globalThis.__button = { querySelector: () => __label }");
+  await app.run("copyText('# Mémoire', __button)");
+  assert.deepEqual(copied, ["# Mémoire"]);
+  assert.equal(app.run("__label.textContent"), "Copié");
+  await sleep(40);
+  await app.run("copyText('# Mémoire', __button)");
+  await sleep(300);
+  assert.equal(app.run("__label.textContent"), "Copier", "two quick clicks do not freeze « Copié »");
+});
+
+test("storage texts name the place of the version in use", async () => {
+  const texts = {};
+  for (const backend of ["server", "browser", "cloud"]) {
+    const asked = [];
+    const server = createServer();
+    addCourse(server, "cours-b");
+    const app = await bootApp({ backend, server, globals: { KenobiSettings: settingsStub(asked) } });
+    await app.run("deleteCourse('cours-b')");
+    texts[backend] = { memory: app.run("memoryNote('python')"), confirm: asked[0].text, toast: app.toastText() };
+  }
+  assert.match(texts.server.memory, /data\/runtime\/python\/MEMORY\.md/);
+  assert.match(texts.server.confirm, /data\/runtime\/corbeille\//);
+  assert.doesNotMatch(texts.browser.memory + texts.browser.confirm + texts.browser.toast, /data\/runtime/);
+  assert.match(texts.browser.memory, /dans ce navigateur/);
+  assert.match(texts.browser.confirm, /dans ce navigateur.*20 derniers cours.*sauvegarde exportée/);
+  assert.match(texts.browser.toast, /ce navigateur/);
+  assert.doesNotMatch(texts.cloud.memory + texts.cloud.confirm, /data\/runtime/);
 });
