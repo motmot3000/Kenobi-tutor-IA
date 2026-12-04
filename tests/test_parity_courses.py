@@ -162,6 +162,10 @@ def build_cases():
         (2.5, None), (True, None), (0, None), ("  \t\n espaces  \x85\u3000", None), ("İstanbul ﬁ ß Æ ø Ł", None),
         ("Ωμέγα", None), ("x\u0301\u0302", None), ("Titre", "Un nom court beaucoup trop long pour la limite"),
         ("Titre", "**court**"), ("Titre", "😀" * 30), ("Titre", ["a"]), ("Titre", 0),
+        ("La ligne de commande et Git : premiers pas", None), ("Git : les bases", None), (": deux-points en tête", None),
+        ("Un très très long titre d'un seul bloc: avec suite", None), ("Python pour les non-informaticiens", None),
+        ("Programmer avec le langage et les outils de", None), ("Module 2 — Introduction à la programmation objet", None),
+        ("à et " * 8, None), ("Cœur de métier : œuvres", None), ("😀 " * 9 + "fin", None), ("Un deux trois quatre cinq six", None),
     ]
     for title, short in titles:
         raw = {"title": title, "modules": [one]}
@@ -194,7 +198,9 @@ def build_cases():
     durations = [None, True, False, 0, 5, 10, 15.9, 120, 121, -5, 1e300, -1e300, "20", " 25 ", "1_5", "_15", "15_",
                  "1__5", "٣٠", "１２", "abc", "", " ", "nan", "NaN", "-nan", "1e3", "1E-3", ".5", "5.", "+7", "-7",
                  "0x10", "20 min", [], {}, [20], {"a": 1}, 2.5, -0.5, "\u00a020\u2003", "\x1c20", "20\x7f", "1e1_0",
-                 "١_٢", "inf", "-Infinity", "+INF"]
+                 "١_٢", "inf", "-Infinity", "+INF", "45 min", "1 h", "1,5 h", "20 minutes", "5 min", "45 mn", "45min",
+                 " 30 MIN. ", "2 heures", "٤٥ min", "9" * 400 + " min", "1e400", 10 ** 400, "45 minutes de plus", "min",
+                 "45 sec", "1.5 min", "0 min", "120 min", "200 min", "1\u00a0h", 45.0, 1e16]
     for value in durations:
         cases.append(({"title": "Durées", "modules": [{"title": "M", "lessons": [{"title": "L", "duration": value}]}]},
                       opts))
@@ -214,7 +220,10 @@ def build_cases():
              {"terminal": True, "file": "archive.tar.gz"}, {"terminal": True, "file": "é.py"},
              {"terminal": True, "language": 5, "file": 7}, {"terminal": True, "language": " JavaScript\x85", "file": "x.json"},
              {"terminal": False, "language": "python", "file": "x.py"},
-             {"terminal": True, "language": ["python"], "file": ["x.py"]}]
+             {"terminal": True, "language": ["python"], "file": ["x.py"]}, {"terminal": "Oui", "language": "python"},
+             {"terminal": " TRUE "}, {"terminal": "0"}, {"terminal": "1"}, {"terminal": "non"}, {"terminal": "False"},
+             {"terminal": "vrai", "language": "git"}, {"terminal": ["x"]}, {"terminal": {"a": 1}}, {"terminal": 2.5},
+             {"terminal": "yes"}, {"terminal": ""}]
     for value in tools:
         cases.append(({"title": "Outils", "tools": value, "modules": [one]}, opts))
     headings = ["Module 1 — Premiers commits", "Les branches"]
@@ -444,7 +453,8 @@ class BuildParityTests(unittest.TestCase):
             calls.append(("courses", "_internal.strings", [values, limit, count]))
             expected.append(outcome(lambda: courses._strings(values, limit, count)))
         for value in [None, True, False, 0, 5, 10, 15.9, 120, 121, -5, 1e300, "20", " 25 ", "1_5", "٣٠", "abc", "nan",
-                      "inf", "-inf", "1e3", [], {}, "20 min", "\u00a020\u2003", "\x1c20", "1e1_0", "Infinity"]:
+                      "inf", "-inf", "1e3", [], {}, "20 min", "\u00a020\u2003", "\x1c20", "1e1_0", "Infinity",
+                      "45 min", "1,5 h", "9" * 400 + " min", 10 ** 400, "45 mn"]:
             calls.append(("courses", "_internal.duration", [value]))
             expected.append(outcome(lambda: courses._duration(value)))
         answers = js_many(calls, timeout=300)

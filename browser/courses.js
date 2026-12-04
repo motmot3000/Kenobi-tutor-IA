@@ -447,16 +447,35 @@
     return result;
   }
 
-  // courses._duration: minutes between 10 and 120. Like Python, an infinite value raises OverflowError.
-  function duration(value, fallback = 20) {
+  const DEFAULT_DURATION = 20;
+  const PROJECT_DURATION = 45;
+  const MINUTES = new RegExp(`^${S}*([0-9]+(?:[.,][0-9]+)?)${S}*(min|mins|minute|minutes|mn|m|h|heure|heures)\\.?${S}*$`, "u");
+
+  // courses._written_minutes: "45 min", "1 h": the minutes of a duration written with its unit, or null.
+  function writtenMinutes(value) {
+    const match = typeof value === "string" ? MINUTES.exec(asciiFold(value)) : null;
+    if (!match) return null;
+    const minutes = Number(match[1].replace(",", ".")) * (match[2].startsWith("h") ? 60 : 1);
+    return Number.isFinite(minutes) ? Math.trunc(minutes) : null;
+  }
+
+  // courses._duration: minutes between 10 and 120; an unusable duration (text, infinite, huge) takes the default.
+  function duration(value, fallback = DEFAULT_DURATION) {
     let number;
     try {
       number = truncate(toFloat(value));
     } catch (error) {
-      if (error.name === "TypeError" || error.name === "ValueError") return fallback;
-      throw error;
+      if (!["TypeError", "ValueError", "OverflowError"].includes(error.name)) throw error;
+      number = writtenMinutes(value);
+      if (number === null) return fallback;
     }
     return Math.max(10, Math.min(120, number));
+  }
+
+  // courses._flag: a model's boolean; "false" is not true because the string is not empty.
+  function flag(value) {
+    if (typeof value === "string") return ["true", "oui", "yes", "vrai", "1"].includes(strip(value).toLowerCase());
+    return truthy(value);
   }
 
   function checkDocument(markdown) {
@@ -678,9 +697,27 @@
     return candidate;
   }
 
+  const SHORT_STOP_WORDS = new Set(["et", "ou", "de", "du", "des", "la", "le", "les", "un", "une", "à", "au", "aux", "en",
+    "pour", "sur", "avec", "dans", "par"]);
+
+  // courses._short_name: the short name of a title without "shortTitle": what precedes the colon, cut at a whole word
+  // (24 characters at most).
+  function shortName(title) {
+    const name = title.replace(NUMBERING, "");
+    const before = strip(name.split(":")[0]) || strip(name);
+    if (length(before) <= 24) return before;
+    const kept = [];
+    for (const word of before.split(" ")) {
+      if (length([...kept, word].join(" ")) > 24) break;
+      kept.push(word);
+    }
+    while (kept.length > 1 && SHORT_STOP_WORDS.has(kept[kept.length - 1].toLowerCase())) kept.pop();
+    return kept.length ? kept.join(" ") : strip(head(before, 24));
+  }
+
   function tools(raw) {
     const source = isDict(raw) ? raw : {};
-    const terminal = truthy(get(source, "terminal"));
+    const terminal = flag(get(source, "terminal"));
     let language = strip(str(truthy(get(source, "language")) ? get(source, "language") : "")).toLowerCase();
     const aliases = { bash: "shell", sh: "shell", zsh: "shell", git: "shell", js: "javascript", node: "javascript", py: "python" };
     if (hasOwn(aliases, language)) language = aliases[language];
@@ -738,7 +775,7 @@
     if (!isDict(raw)) throw new CourseError("Structure de cours illisible.");
     const moment = isNone(now) ? new Date() : now;
     const title = text(get(raw, "title"), 120) || "Cours importé";
-    const short = text(get(raw, "shortTitle"), 24) || strip(head(title.replace(NUMBERING, ""), 24)) || head(title, 24);
+    const short = text(get(raw, "shortTitle"), 24) || shortName(title) || head(title, 24);
     const courseId = unique(slugify(short, 24) || slugify(title, 24), new Set(valuesOf(existingIds)), 24);
     const known = new Set(valuesOf(truthy(headings) ? headings : []).map(plain));
     const modules = [];
@@ -746,7 +783,8 @@
     let total = 0;
     const rawModules = get(raw, "modules");
     for (const entry of Array.isArray(rawModules) ? rawModules : []) {
-      if (modules.length >= MAX_MODULES || total >= MAX_LESSONS || !isDict(entry)) break;
+      if (modules.length >= MAX_MODULES || total >= MAX_LESSONS) break;
+      if (!isDict(entry)) continue;
       const moduleTitle = text(get(entry, "title"), 140);
       if (!moduleTitle) continue;
       const lessons = [];

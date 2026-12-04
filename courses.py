@@ -166,12 +166,38 @@ def _strings(values, limit, count):
     return result
 
 
-def _duration(value, default=20):
+DEFAULT_DURATION = 20
+PROJECT_DURATION = 45
+_MINUTES = re.compile(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*(min|mins|minute|minutes|mn|m|h|heure|heures)\.?\s*")
+
+
+def _written_minutes(value):
+    """« 45 min », « 1 h » : les minutes d'une durée écrite avec son unité, ou None."""
+    match = _MINUTES.fullmatch(_fold(value)) if isinstance(value, str) else None
+    if not match:
+        return None
+    try:
+        return int(float(match.group(1).replace(",", ".")) * (60 if match.group(2).startswith("h") else 1))
+    except OverflowError:
+        return None
+
+
+def _duration(value, default=DEFAULT_DURATION):
+    """Minutes entre 10 et 120 ; une durée inexploitable (texte, infinie, énorme) prend la valeur par défaut."""
     try:
         number = int(float(value))
-    except (TypeError, ValueError):
-        return default
+    except (TypeError, ValueError, OverflowError):
+        number = _written_minutes(value)
+        if number is None:
+            return default
     return max(10, min(120, number))
+
+
+def _flag(value):
+    """Un booléen du modèle : « false » ne vaut pas vrai parce que la chaîne n'est pas vide."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "oui", "yes", "vrai", "1")
+    return bool(value)
 
 
 def check_document(markdown):
@@ -361,9 +387,29 @@ def _unique(base, taken, limit):
     return candidate
 
 
+_SHORT_STOP_WORDS = {"et", "ou", "de", "du", "des", "la", "le", "les", "un", "une", "à", "au", "aux", "en", "pour", "sur",
+                     "avec", "dans", "par"}
+
+
+def _short_name(title):
+    """Nom court d'un titre sans « shortTitle » : ce qui précède les deux-points, coupé à un mot entier (24 au plus)."""
+    name = _NUMBERING.sub("", title)
+    name = name.split(":", 1)[0].strip() or name.strip()
+    if len(name) <= 24:
+        return name
+    kept = []
+    for word in name.split(" "):
+        if len(" ".join(kept + [word])) > 24:
+            break
+        kept.append(word)
+    while len(kept) > 1 and kept[-1].lower() in _SHORT_STOP_WORDS:
+        kept.pop()
+    return " ".join(kept) if kept else name[:24].strip()
+
+
 def _tools(raw):
     raw = raw if isinstance(raw, dict) else {}
-    terminal = bool(raw.get("terminal"))
+    terminal = _flag(raw.get("terminal"))
     language = str(raw.get("language") or "").strip().lower()
     language = {"bash": "shell", "sh": "shell", "zsh": "shell", "git": "shell", "js": "javascript", "node": "javascript",
                 "py": "python"}.get(language, language)
@@ -384,13 +430,15 @@ def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", h
         raise CourseError("Structure de cours illisible.")
     now = now or datetime.now(timezone.utc)
     title = _text(raw.get("title"), 120) or "Cours importé"
-    short = _text(raw.get("shortTitle"), 24) or _NUMBERING.sub("", title)[:24].strip() or title[:24]
+    short = _text(raw.get("shortTitle"), 24) or _short_name(title) or title[:24]
     course_id = _unique(slugify(short, 24) or slugify(title, 24), set(existing_ids), 24)
     known = {_plain(heading) for heading in headings or []}
     modules, lesson_ids, total = [], set(), 0
     for item in raw.get("modules") if isinstance(raw.get("modules"), list) else []:
-        if len(modules) >= MAX_MODULES or total >= MAX_LESSONS or not isinstance(item, dict):
+        if len(modules) >= MAX_MODULES or total >= MAX_LESSONS:
             break
+        if not isinstance(item, dict):
+            continue
         module_title = _text(item.get("title"), 140)
         if not module_title:
             continue

@@ -174,6 +174,48 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(course["memory"]["facts"], [])
         self.assertEqual(course["source"]["analysis"], "ia")
 
+    def test_an_entry_that_is_not_an_object_is_skipped_and_the_next_ones_are_kept(self):
+        module = {"title": "A", "lessons": ["a"]}
+        for modules in ([module, "texte", None, 3, ["x"], {"title": "B", "lessons": ["b"]}],
+                        ["texte", module, {"title": "B", "lessons": ["b"]}]):
+            with self.subTest(modules=str(modules)[:30]):
+                course = courses.build_course({"title": "T", "modules": modules})
+                self.assertEqual([item["title"] for item in course["modules"]], ["A", "B"])
+        many = [{"title": f"M{index}", "lessons": ["l"]} for index in range(courses.MAX_MODULES + 5)]
+        course = courses.build_course({"title": "T", "modules": ["texte"] + many})
+        self.assertEqual(len(course["modules"]), courses.MAX_MODULES)  # the limit still stops the loop
+
+    def test_unusable_durations_take_the_default(self):
+        for value in (float("inf"), float("-inf"), float("nan"), 10 ** 400, "9" * 400, "9" * 400 + " min", "abc", None, [], "45 sec"):
+            with self.subTest(value=str(value)[:12]):
+                self.assertEqual(courses._duration(value), 20)
+
+    def test_a_duration_written_with_its_unit_is_read(self):
+        for value, expected in (("45 min", 45), ("45min", 45), (" 30 MIN. ", 30), ("20 minutes", 20), ("45 mn", 45),
+                                ("1 h", 60), ("1,5 h", 90), ("2 heures", 120), ("5 min", 10), ("200 min", 120), ("45", 45)):
+            with self.subTest(value=value):
+                self.assertEqual(courses._duration(value), expected)
+
+    def test_a_false_flag_does_not_open_the_terminal(self):
+        for value in ("false", "False", "non", "0", "", " "):
+            with self.subTest(value=value):
+                self.assertFalse(courses._tools({"terminal": value, "language": "python"})["terminal"])
+        for value in (True, "true", " TRUE ", "oui", "Oui", 1):
+            with self.subTest(value=value):
+                self.assertEqual(courses._tools({"terminal": value, "language": "python"}),
+                                 {"terminal": True, "language": "python", "file": "exercice.py"})
+
+    def test_the_short_name_ends_on_a_whole_word(self):
+        for title, expected in (("La ligne de commande et Git : premiers pas", "La ligne de commande"),
+                                ("Git : les bases", "Git"), ("Module 2 — Les boucles", "Les boucles"),
+                                ("Un titre très long qui dépasse largement vingt-quatre caractères", "Un titre très long qui"),
+                                ("Anticonstitutionnellement parlant", "Anticonstitutionnellemen"),  # one word too long
+                                ("abcdefghijklmnopqrstuvwxyz0123", "abcdefghijklmnopqrstuvwx")):
+            with self.subTest(title=title):
+                course = courses.build_course({"title": title, "modules": [{"title": "M", "lessons": ["L"]}]})
+                self.assertEqual(course["shortTitle"], expected)
+                self.assertLessEqual(len(course["shortTitle"]), 24)
+
     def test_the_state_validator_accepts_an_imported_course(self):
         import memory
         course = courses.build_course(ANALYSIS, filename="git.md")
@@ -213,6 +255,13 @@ class ImportTests(unittest.TestCase):
         request = self.stub.chat_requests()[0]["body"]
         self.assertIn("Kenobi", request["messages"][0]["content"])
         self.assertIn("## Module 1 — Premiers commits", request["messages"][1]["content"])
+
+    def test_an_infinite_duration_from_the_model_does_not_stop_the_import(self):
+        self.stub.say('{"title": "T", "modules": [{"title": "M", "lessons": [{"title": "L", "duration": Infinity}, '
+                      '{"title": "L2", "duration": ' + "9" * 400 + "}]}]}")
+        course, notice = courses.import_course(DOCUMENT, "git.md", ai=self.stub.config())
+        self.assertEqual((course["source"]["analysis"], notice), ("ia", ""))
+        self.assertEqual([lesson["duration"] for lesson in course["modules"][0]["lessons"]], [20, 20])
 
     def test_without_model_or_with_a_bad_answer_the_headings_are_used(self):
         course, notice = courses.import_course(DOCUMENT, "git.md", ai=None)
