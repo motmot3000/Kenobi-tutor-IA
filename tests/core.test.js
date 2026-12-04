@@ -358,6 +358,36 @@ test("the code, output and screens sent to Kenobi are masked too", () => {
   assert.ok(!C.formatAttachedFile({ name: "clef.txt", content: `secret: ${key}`, lines: 1 }).includes(key));
 });
 
+test("the shared terminal screen masks typed commands, not program output or exercise code", () => {
+  const typed = [
+    ['eleve@pc:~/projet$ API_SECRET="hunter2hunter2" node server.js', "hunter2hunter2", "node server.js"],
+    ["eleve@pc projet % export DB_PASSWORD=Short1pw", "Short1pw", "export DB_PASSWORD="],
+    ['PS C:\\Users\\eleve\\projet> $env:API_TOKEN="abc123def"; python app.py', "abc123def", "; python app.py"],
+    ['PS C:\\Users\\eleve\\projet> $env:API_TOKEN = "abc123def"', "abc123def", "$env:API_TOKEN = "],
+    ["eleve@pc:~/projet$ python3 app.py --password hunter2 --verbose", "hunter2", "--verbose"]
+  ];
+  const clean = "Serveur démarré sur http://localhost:3000\npassword = \"abc\"\nif password == \"abc\":\nsecret_number = 7";
+  for (const format of [C.formatTerminalSnapshot, C.formatCheckForKenobi]) {
+    for (const [line, secret, kept] of typed) {
+      const message = format(`${clean}\n${line}\nSuite`);
+      assert.ok(!message.includes(secret), line);
+      assert.ok(message.includes(kept) && message.includes("[masqué]"), line);
+      assert.ok(message.includes(`${clean}\n`), `sortie et code intacts : ${line}`);
+    }
+    const key = "-----BEGIN RSA PRIVATE KEY-----\nabcd\nefgh\n-----END RSA PRIVATE KEY-----";
+    assert.ok(!format(`$ cat clef.pem\n${key}`).includes("abcd"));
+    // A line is masked on its own: an opened quote never swallows the next line.
+    assert.ok(format("$ echo \"PASSWORD=\nmot de passe : oublié").includes("mot de passe : oublié"));
+  }
+  assert.ok(!C.formatTerminalSnapshot(typed[0][0], { selection: true }).includes("hunter2hunter2"));
+  // The same rule holds for the command of a run, whatever the shell.
+  for (const [line, secret] of typed.slice(2, 4)) {
+    const cmd = line.replace(/^PS [^>]*> /, "");
+    assert.ok(!C.runRecord({ ...failingRun, cmd }).cmd.includes(secret), cmd);
+    assert.ok(!C.formatRunForKenobi({ ...failingRun, cmd }).includes(secret), cmd);
+  }
+});
+
 test("a run sent to Kenobi carries the real command, code and output within budget", () => {
   const message = C.formatRunForKenobi(failingRun, { reason: "error" });
   assert.match(message, /^\[Exécution — exécution libre, envoyée seule : le programme s'est arrêté sur une erreur\.\]/);

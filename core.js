@@ -836,7 +836,9 @@
   const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
   const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
   // On a command line nothing is an exercise value: what a secret-looking variable or flag receives is a secret.
-  const COMMAND_VARIABLE = /(\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*=)(?!\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
+  const COMMAND_VARIABLE = /(\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*=)(?!=|\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
+  // PowerShell allows spaces around the sign: `$env:API_TOKEN = "…"`.
+  const COMMAND_POWERSHELL = /(\$env:[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*[ \t]*=[ \t]*)(?!=|\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
   const COMMAND_FLAG = /(--[A-Za-z-]*?(?:api[-_]?key|secret|token|passw(?:or)?d|pwd)(?:=|\s+))(?![-$]|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s;&|]+)/gi;
   const RUN_HEADERS = {
     error: "exécution libre, envoyée seule : le programme s'est arrêté sur une erreur.",
@@ -900,7 +902,7 @@
     return [
       `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}]`,
       "Écran de son terminal, envoyé par lui pour vérification :",
-      fence("text", truncateLines(maskSecrets(text), { max: 7000 }) || "(écran vide)")
+      fence("text", truncateLines(maskScreen(text), { max: 7000 }) || "(écran vide)")
     ].join("\n");
   }
 
@@ -976,8 +978,19 @@
       (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : `${prefix}[masqué]`));
   }
 
+  // The strict command rules alone, so that they can also run line by line on a screen.
+  function maskTyped(line) {
+    return line.replace(COMMAND_VARIABLE, "$1[masqué]").replace(COMMAND_POWERSHELL, "$1[masqué]").replace(COMMAND_FLAG, "$1[masqué]");
+  }
+
   function maskCommand(command) {
-    return maskSecrets(command).replace(COMMAND_VARIABLE, "$1[masqué]").replace(COMMAND_FLAG, "$1[masqué]");
+    return maskTyped(maskSecrets(command));
+  }
+
+  // The terminal screen shows each command the learner typed after the prompt, so it gets the strict rules too: generic
+  // masking on the whole text first (a key block spans lines), then the command rules on each line, never across two.
+  function maskScreen(text) {
+    return maskSecrets(text).split("\n").map((line) => maskTyped(line)).join("\n");
   }
 
   function truncateLines(text, { head = 60, tail = 40, max = 4000 } = {}) {
@@ -1046,7 +1059,7 @@
   function formatTerminalSnapshot(text, { selection = false } = {}) {
     return [
       `[Terminal — ${selection ? "sélection" : "écran"} envoyé par lui depuis l'interface]`,
-      fence("text", truncateLines(maskSecrets(text), { max: 6000 }) || "(écran vide)")
+      fence("text", truncateLines(maskScreen(text), { max: 6000 }) || "(écran vide)")
     ].join("\n");
   }
 
