@@ -147,7 +147,8 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   laptop. The head is the rail's logo (36 px), the favicon and Kenobi's avatar (32 px); while it thinks, it sways
   next to a white bubble with three orange dots. The full body opens an empty session. In the call, the animated head
   replaces the microphone: blinks, head tilted while listening, eyes up while thinking, mouth driven by the voice
-  level (`--voice`). Vector SVG drawn from an illustration made for the project.
+  level (`--voice`; reduced motion: `call.js` keeps it at 0, the head stays still and the state still shows). Vector SVG
+  drawn from an illustration made for the project.
 - Attachments above the input: cream chips with « Envoyer seule » and a cross to remove them.
 
 ## Interaction and accessibility

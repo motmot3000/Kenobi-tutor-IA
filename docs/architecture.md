@@ -75,7 +75,11 @@ lesson on screen with its goals, contract and opening course, and the course mem
 no blocks, no instruction, no correction). It cuts the answer into sentences
 (`speech_text.py` / `browser/speech.js`) and synthesizes them in order while the answer is still being written.
 Speaking over Kenobi lowers then cuts its voice; a short filler (« Voyons voir. ») is played when the answer takes
-more than 1.1 s. Engines: local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).
+more than 1.1 s. A reply cut that way is remembered only as far as it was said, so the next turn does not rely on
+sentences the learner never heard. A turn that sends nothing for a minute is given up with a notice, and its request
+is cancelled; the wait for the pending save before a turn is capped at 8 s. The page creates its audio context in the
+click that starts the call, before any request, because some browsers only allow audio during that gesture. Engines:
+local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).
 
 ## The terminal
 
