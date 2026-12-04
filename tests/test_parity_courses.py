@@ -84,6 +84,9 @@ DOCUMENTS = {
                    "Objectif " * 40 + "\n- " + "é😀" * 120 + "\n"),
 }
 DOCUMENTS.update(REGRESSION_DOCUMENTS)
+DOCUMENTS["plan-linux"] = (ROOT / "data" / "plan-formation-linux.md").read_text(encoding="utf-8")
+DOCUMENTS["plan-git"] = (ROOT / "data" / "plan-formation-git.md").read_text(encoding="utf-8")
+DOCUMENTS["library-course"] = (ROOT / "courses" / "ligne-de-commande-et-git.md").read_text(encoding="utf-8")
 FILENAMES = ("cours.md", "Cours.MARKDOWN", "notes.txt", "x.mdx", "", None, "cours.md\n", "Un nom long " * 15 + ".md")
 ANALYSIS_EMOJI = {**ANALYSIS, "title": "Git 😀 : les bases", "notes": "Évaluation 🚀 sur un projet neuf."}
 
