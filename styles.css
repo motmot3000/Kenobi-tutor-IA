@@ -674,7 +674,7 @@ textarea { caret-color: var(--blue); }
 .terminal-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--rail-muted); }
 .terminal-drawer[data-status="ready"] .terminal-dot { background: #3fbf7f; box-shadow: 0 0 0 3px rgba(63, 191, 127, 0.2); }
 .terminal-drawer[data-status="connecting"] .terminal-dot { background: var(--accent); animation: live-pulse 0.9s ease-in-out infinite alternate; }
-.terminal-drawer:is([data-status="offline"], [data-status="bridge"], [data-status="exited"]) .terminal-dot { background: #e5604f; }
+.terminal-drawer:is([data-status="offline"], [data-status="bridge"], [data-status="exited"], [data-status="failed"], [data-status="stale"]) .terminal-dot { background: #e5604f; }
 .terminal-last { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 46%; min-height: 26px; padding: 0 10px 0 8px; border-radius: 99px; background: rgba(255, 247, 240, 0.07); color: var(--rail-text); font-size: var(--text-xs); white-space: nowrap; }
 .terminal-last .icon { width: 13px; height: 13px; }
 .terminal-last > span { overflow: hidden; text-overflow: ellipsis; }
@@ -823,7 +823,7 @@ textarea { caret-color: var(--blue); }
 .terminal-plug { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px 0 9px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font: 650 var(--text-xs)/1 var(--heading); white-space: nowrap; transition: background 150ms var(--ease); }
 .terminal-plug:hover { background: #ffbb7c; }
 .terminal-plug .icon { width: 13px; height: 13px; }
-.terminal-drawer:is([data-status="unpaired"], [data-status="absent"], [data-status="rekey"]) .terminal-dot { background: var(--accent); }
+.terminal-drawer:is([data-status="unpaired"], [data-status="absent"], [data-status="rekey"], [data-status="outdated"]) .terminal-dot { background: var(--accent); }
 .term-overlay.is-plug { place-items: start center; overflow-y: auto; padding: 22px 24px 26px; background: var(--rail); }
 .plug-panel { width: min(760px, 100%); }
 .plug-head { display: flex; align-items: flex-start; gap: 14px; }

@@ -6,12 +6,16 @@
 // On the computer that runs server.py the server hands over the bridge token; on any other computer (and in the
 // web version) the page pairs once with the
 // bridge downloaded from Kenobi (code or link), then finds it again on 127.0.0.1.
+// The token never travels to the bridge: page and bridge prove to each other that they know it (core.js bridgeProof).
 (function () {
   "use strict";
 
   const C = window.KenobiCore;
   const STORAGE_KEY = "kenobi.terminal.v1";
-  const PAIRING_KEY = "kenobi.terminal.pairing.v1";
+  const LEGACY_PAIRING_KEY = "kenobi.terminal.pairing.v1"; // the code in clear text in localStorage, before 1.4.0
+  const PAIRING_KEY = "kenobi.terminal.pairing.v2"; // this tab's session storage, where the vault is not available
+  const PAIRING_SECRET = "terminal-pairing"; // its name in the vault of the web version
+  const SUBPROTOCOL = "kenobi-terminal.v1";
   const BRIDGE_PORTS = [8194, 8195, 8196, 8197, 8198, 8199];
   const DEFAULT_FILE = "exercice.py";
   const DEFAULTS = { open: false, own: false, height: 360, split: 0.44, fontSize: 13, theme: "kenobi", mode: "coach", editor: true, maximized: false };
@@ -53,19 +57,30 @@
     blocked: "Bloqué par le navigateur",
     bridge: "Pont du terminal arrêté",
     offline: "Pont injoignable",
+    outdated: "Pont à mettre à jour",
+    stale: "Pont à mettre à jour",
+    failed: "Pont en erreur",
     exited: "Terminal fermé",
     replaced: "Ouvert dans un autre onglet"
   };
   // unpaired: no code yet · absent: nothing listens · foreign: something on the port ignores this page (a copy
   // of the bridge from before 1.3.0 set for another address, or another program) · rekey: the bridge refused the
-  // code · blocked: the bridge answers but the browser stops the connection.
-  const NEEDS_PLUG = new Set(["unpaired", "absent", "foreign", "rekey", "blocked"]);
+  // code · blocked: the bridge answers but the browser stops the connection · outdated: the bridge speaks an older
+  // protocol and cannot prove itself (stale: the same for the bridge service of the computer that runs server.py) ·
+  // failed: the bridge could not start the shell.
+  const NEEDS_PLUG = new Set(["unpaired", "absent", "foreign", "rekey", "blocked", "outdated"]);
   // A refused code is not retried by itself: the bridge would print a refusal in its window each time.
-  const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "offline"]);
+  const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "offline", "outdated", "stale", "failed"]);
   const PROBE_TIMEOUT = 2500;
   // After a Run, how long a second one is ignored when the shell has not said yet that the command started.
   const LAUNCH_WINDOW = 1500;
   const UNTRACKED_DELAY = 3000;
+  // A bridge that opens no socket, or that stops answering without closing it, is given up on.
+  const API_TIMEOUT = 5000;
+  const CONNECT_TIMEOUT = 6000;
+  const PING_EVERY = 15000;
+  const PING_TIMEOUT = 5000;
+  const PING_MISSES = 2;
   const OS_NAMES = { windows: "Windows", macos: "macOS", linux: "Linux" };
   // Chrome and Edge refuse a page of the network (http) access to this computer (Local Network Access);
   // Firefox lets it through: checked with Firefox 153 ESR on 2026-11-10.
@@ -126,6 +141,12 @@
   let detectTimer = 0;
   let probeCount = 0;
   let connectSeq = 0;
+  let knownPairing = null;
+  let heartbeat = 0;
+  let missedPings = 0;
+  let announceRestart = false;
+  let exitCode = null;
+  let lastToast = { text: "", at: 0 };
 
   function readJson(key) {
     try {
@@ -145,32 +166,82 @@
 
   // ── Pairing with this computer's bridge ───────────────────────────────────
 
-  function readPairing() {
-    const value = readJson(PAIRING_KEY);
-    return C.parsePairing(`${value.port}-${value.token}`);
+  // The pairing code opens a shell on this computer. It stays in the page's memory; it survives a reload only in the
+  // encrypted vault (web version: « Oublier toutes les clés » empties it) or, where there is no vault, in this tab's
+  // session storage. Never in localStorage, in an address or on a command line.
+  const vault = () => (window.KENOBI_BACKEND === "browser" && window.KenobiVault) || null;
+
+  function sessionGet() {
+    try {
+      return sessionStorage.getItem(PAIRING_KEY) || "";
+    } catch {
+      return "";
+    }
   }
 
-  function storePairing(pairing) {
+  function sessionSet(text) {
     try {
-      localStorage.setItem(PAIRING_KEY, JSON.stringify({ ...pairing, at: new Date().toISOString() }));
+      if (text) sessionStorage.setItem(PAIRING_KEY, text);
+      else sessionStorage.removeItem(PAIRING_KEY);
     } catch {
       /* Without storage the pairing lasts until the page is closed. */
     }
   }
 
-  function forgetPairing() {
+  // An earlier version kept the code in clear text in localStorage: take it over, then wipe it.
+  function takeLegacyPairing() {
+    let value = null;
     try {
-      localStorage.removeItem(PAIRING_KEY);
+      value = readJson(LEGACY_PAIRING_KEY);
+      localStorage.removeItem(LEGACY_PAIRING_KEY);
     } catch {
       /* Nothing stored. */
     }
+    return value?.token ? C.parsePairing(`${value.port}-${value.token}`) : null;
   }
 
-  // The bridge opens Kenobi with #terminal=<port>-<token>: keep it, then clean the address bar.
+  async function loadPairing() {
+    if (knownPairing) return knownPairing;
+    const legacy = takeLegacyPairing();
+    if (legacy) {
+      savePairing(legacy);
+      return knownPairing;
+    }
+    let text = "";
+    try {
+      text = (await vault()?.get(PAIRING_SECRET)) || "";
+    } catch {
+      /* Vault locked, or no Web Crypto on this page: the session storage keeps it for this tab. */
+    }
+    knownPairing = knownPairing || C.parsePairing(text || sessionGet());
+    return knownPairing;
+  }
+
+  async function savePairing(pairing) {
+    knownPairing = pairing;
+    const text = `${pairing.port}-${pairing.token}`;
+    try {
+      if (!vault()) throw new Error("no vault");
+      await vault().set(PAIRING_SECRET, text);
+      sessionSet("");
+    } catch {
+      sessionSet(text);
+    }
+  }
+
+  function forgetPairing() {
+    knownPairing = null;
+    sessionSet("");
+    const keeper = vault();
+    if (keeper) keeper.set(PAIRING_SECRET, "").catch(() => {});
+  }
+
+  // The bridge opens Kenobi with #terminal=<port>-<opening code>: good for one connection only, so it stays in
+  // memory (the bridge then hands over the real code), and the address bar is cleaned.
   function takePairingFromUrl() {
     const pairing = C.parsePairing(location.hash);
     if (!pairing) return false;
-    storePairing(pairing);
+    knownPairing = pairing;
     history.replaceState(null, "", location.pathname + location.search);
     settings.open = true;
     return true;
@@ -179,15 +250,19 @@
   const wsUrl = (port) => `ws://127.0.0.1:${port}/terminal`;
 
   async function loadConfig() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), API_TIMEOUT);
     try {
-      const response = await fetch("api/terminal", { cache: "no-store" });
+      const response = await fetch("api/terminal", { cache: "no-store", signal: controller.signal });
       serverInfo = await response.json();
     } catch {
       serverInfo = { available: false, reason: "offline" };
+    } finally {
+      clearTimeout(timer);
     }
     if (serverInfo.available) config = { ...serverInfo, mode: "local" };
     else if (serverInfo.reason === "remote") {
-      const pairing = readPairing();
+      const pairing = await loadPairing();
       config = pairing ? { available: true, mode: "paired", ...pairing, url: wsUrl(pairing.port) } : { available: false, mode: "paired", reason: "unpaired" };
     } else config = { available: false, mode: "local", reason: serverInfo.reason || "offline" };
     // A plug panel stays until connect() knows better: rebuilding it would wipe the code being pasted.
@@ -249,43 +324,72 @@
       return;
     }
     if (!NEEDS_PLUG.has(status)) setStatus("connecting");
-    if (config.mode !== "paired") return openSocket([{ url: config.url, health: null }]);
+    if (config.mode !== "paired") return connectLocal(attempt);
     const found = await findBridge(config.port);
     if (attempt !== connectSeq || !settings.open || socket) return;
     // Without a bridge of ours: what holds the paired port, if anything, says what to do.
     const missing = found.foreign.includes(config.port) ? "foreign" : "absent";
-    if (!found.bridges.length) {
+    // A bridge older than this page cannot prove it knows the code: the page sends it nothing and says so.
+    const usable = found.bridges.filter((item) => !C.bridgeTooOld(item.health));
+    if (!usable.length) {
+      const old = found.bridges[0];
+      if (old) return retryLater("outdated", { port: old.port, version: old.health.version });
       if (found.held) return retryLater("blocked", { held: true });
       // Chrome and Edge stop these requests before they leave the page: the bridge may well be running.
       if (missing === "absent" && BLOCKS_LOCAL_ACCESS) return retryLater("blocked", { chrome: true });
       return retryLater(missing, { port: config.port });
     }
-    openSocket(found.bridges.map((item) => ({ ...item, url: wsUrl(item.port) })), { missing, pairedRefused: false });
+    openSocket(usable.map((item) => ({ ...item, url: wsUrl(item.port) })), { missing, pairedRefused: false });
+  }
+
+  // The bridge service of the computer that runs server.py: its port comes with the token. Its health answer tells
+  // whether it is too old to prove itself; without an answer, the socket itself will tell.
+  async function connectLocal(attempt) {
+    const address = new URL(config.url);
+    const port = Number(address.port) || (address.protocol === "wss:" ? 443 : 80);
+    const { health } = await probe(port);
+    if (attempt !== connectSeq || !settings.open || socket) return;
+    if (health && C.bridgeTooOld(health)) return retryLater("stale", { version: health.version });
+    openSocket([{ url: config.url, port, health: health || null }]);
   }
 
   // Plug into the first candidate; if it refuses the code, the next bridge that answered (two bridges on this
   // computer) before saying the code is wrong. The port that lets the page in is remembered with the code.
+  // Nothing is sent to a bridge before it has proved that it knows the code, and nothing it says is believed.
   function openSocket(candidates, chain = { missing: "absent", pairedRefused: false }) {
     const paired = config.mode === "paired";
     const [target, ...others] = candidates;
-    const health = target.health;
     let opened;
     try {
-      opened = new WebSocket(target.url, ["kenobi-terminal.v1", `token.${config.token}`]);
+      opened = new WebSocket(target.url, [SUBPROTOCOL]);
     } catch {
       return retryLater(paired ? "blocked" : "offline");
     }
     socket = opened;
     let ready = false;
+    let proven = false;
     let denied = null;
+    let mismatch = false;
+    let fatal = "";
+    let pageNonce = "";
     opened.binaryType = "arraybuffer";
+    // A bridge that answered /health yet never opens the socket, or never says ready, would leave « Connexion… » for good.
+    const timer = setTimeout(() => {
+      if (socket !== opened) return;
+      socket = null;
+      opened.close();
+      if (others.length) return openSocket(others, chain);
+      retryLater("offline", { port: target.port });
+    }, CONNECT_TIMEOUT);
     opened.addEventListener("open", () => {
-      if (socket === opened) sendResize();
+      if (socket !== opened) return;
+      pageNonce = C.randomHex(16);
+      opened.send(JSON.stringify({ t: "hello", nonce: pageNonce }));
     });
     opened.addEventListener("message", (event) => {
       if (socket !== opened) return;
       if (typeof event.data !== "string") {
-        term?.write(new Uint8Array(event.data));
+        if (ready) term?.write(new Uint8Array(event.data));
         return;
       }
       let data;
@@ -298,29 +402,65 @@
         denied = data;
         return;
       }
+      if (data?.t === "challenge") {
+        if (proven || !pageNonce) return;
+        const expected = C.bridgeProof("bridge", config.token, target.port, pageNonce, data.nonce);
+        if (!Array.isArray(data.proofs) || !data.proofs.some((proof) => C.sameText(proof, expected))) {
+          // Not the bridge that made this code (someone else on the port, or a new code): it gets nothing.
+          mismatch = true;
+          opened.close();
+          return;
+        }
+        proven = true;
+        opened.send(JSON.stringify({ t: "auth", proof: C.bridgeProof("page", config.token, target.port, pageNonce, data.nonce) }));
+        return;
+      }
+      if (!proven) return;
+      if (data?.t === "paired") {
+        // Let in with the opening code of the link: from now on, the bridge's own code.
+        if (paired && /^[0-9a-f]{48}$/.test(String(data.token))) {
+          config.token = data.token;
+          savePairing({ port: target.port, token: data.token });
+        }
+        return;
+      }
+      if (data?.t === "fatal") fatal = String(data.message || "");
       if (data?.t === "ready") {
         ready = true;
+        clearTimeout(timer);
+        opened.isReady = true;
         reconnectDelay = 1500;
         probeCount = 0;
         plugDetail = {};
         plugError = "";
         typedCode = "";
         pasted = false;
+        // The port of a bridge that has proved itself is the one to look for next time.
         if (paired && target.port !== config.port) {
           Object.assign(config, { port: target.port, url: target.url });
-          storePairing({ port: target.port, token: config.token });
+          savePairing({ port: target.port, token: config.token });
         }
+        sendResize();
+        startHeartbeat();
       }
       handleEvent(data);
     });
     opened.addEventListener("close", (event) => {
+      clearTimeout(timer);
       // An older socket closing after a new one was opened (new code, retry, unplug) changes nothing.
       if (socket !== opened) return;
       socket = null;
+      stopHeartbeat();
       rejectPending("Le terminal s’est déconnecté.");
       if (event.code === 4000) return setStatus("replaced");
+      // The bridge could not start the shell: its own words, not « le navigateur bloque ».
+      if (fatal) return retryLater("failed", { message: fatal });
+      // A bridge from before protocol 3 answers a page that sends no code with a refusal that carries no protocol.
+      if (denied && C.bridgeTooOld(denied)) {
+        return retryLater(paired ? "outdated" : "stale", { port: target.port, version: denied.version });
+      }
       // A refusal on another port than the paired one comes from someone else's bridge: ours is not there (yet).
-      if (denied || event.code === 4401 || event.code === 4403) {
+      if (denied || mismatch || event.code === 4401 || event.code === 4403) {
         // On the computer that runs the server, the token comes from it: ask again, it may have been renewed.
         if (!paired) return retryLater("offline");
         if (denied?.reason === "origin" || event.code === 4403) return settle("foreign", { origin: true, message: denied?.message || "" });
@@ -330,13 +470,9 @@
         return settle("rekey", { port: config.port });
       }
       if (!ready && paired) {
-        // The bridge answered /health, yet the socket fell before a word from it. A bridge from before 1.3.0
-        // refuses a wrong code that way; a newer one always says why, so the browser stopped the connection.
-        const oldBridge = (health?.protocol || 1) < 2;
-        if (oldBridge && target.port === config.port) chain.pairedRefused = true;
+        // The bridge answered /health, yet the socket fell before a word from it: the browser stopped the connection.
         if (others.length) return openSocket(others, chain);
-        if (chain.pairedRefused) return settle("rekey", { port: config.port });
-        if (oldBridge || target.port !== config.port) return retryLater(chain.missing, { port: config.port });
+        if (target.port !== config.port) return retryLater(chain.missing, { port: config.port });
         return retryLater("blocked", {});
       }
       retryLater(paired ? "absent" : "offline", { port: config?.port });
@@ -391,8 +527,38 @@
   function dropSocket() {
     const closing = socket;
     socket = null;
+    stopHeartbeat();
     closing?.close();
     rejectPending("Le terminal est débranché.");
+  }
+
+  // A frozen bridge keeps its socket open and says nothing. A ping every few seconds, and two missing answers in a
+  // row, tell the page the bridge is lost: « Pont injoignable », with « Réessayer » and the usual reconnection.
+  function startHeartbeat() {
+    stopHeartbeat();
+    missedPings = 0;
+    heartbeat = setInterval(ping, PING_EVERY);
+  }
+
+  function stopHeartbeat() {
+    clearInterval(heartbeat);
+    heartbeat = 0;
+  }
+
+  async function ping() {
+    const current = socket;
+    if (!connected()) return;
+    try {
+      await request({ t: "ping" }, PING_TIMEOUT);
+      missedPings = 0;
+    } catch {
+      if (socket !== current) return; /* The socket closed meanwhile: its closing handles it. */
+      missedPings += 1;
+      if (missedPings < PING_MISSES) return;
+      dropSocket();
+      busy = false;
+      retryLater("offline", { port: config?.port });
+    }
   }
 
   function reconnectNow() {
@@ -404,7 +570,8 @@
     connect();
   }
 
-  function pairWith(text) {
+  // `link`: the opening code of a bridge's link (one connection, kept in memory), not a code the learner pasted.
+  function pairWith(text, { link = false } = {}) {
     const pairing = C.parsePairing(text);
     if (!pairing) {
       plugError = "Code illisible : copie toute la ligne que le pont affiche, par exemple 8194-3f9a…";
@@ -415,7 +582,8 @@
     plugError = "";
     plugBusy = true;
     pasted = true;
-    storePairing(pairing);
+    if (link) knownPairing = pairing;
+    else savePairing(pairing);
     config = { available: true, mode: "paired", ...pairing, url: wsUrl(pairing.port) };
     clearTimeout(reconnectTimer);
     reconnectDelay = 1500;
@@ -459,7 +627,12 @@
     // An old copy takes the first port, 8194: another program may well hold the next ones, it is not reported.
     const found = await findBridge(BRIDGE_PORTS[0], { scan: true });
     if (status !== "unpaired") return;
-    const next = { port: found.bridges[0]?.port || 0, foreign: found.foreign[0] || 0, held: found.held };
+    const next = {
+      port: found.bridges.find((item) => !C.bridgeTooOld(item.health))?.port || 0,
+      old: found.bridges.find((item) => C.bridgeTooOld(item.health))?.port || 0,
+      foreign: found.foreign[0] || 0,
+      held: found.held
+    };
     if (JSON.stringify(next) !== JSON.stringify(detected)) {
       detected = next;
       updateOverlay();
@@ -467,8 +640,9 @@
     updateDetection();
   }
 
+  // Open and proved: before that, the bridge is not told anything but the proof.
   function connected() {
-    return Boolean(socket && socket.readyState === WebSocket.OPEN);
+    return Boolean(socket && socket.readyState === WebSocket.OPEN && socket.isReady);
   }
 
   function send(message) {
@@ -500,13 +674,22 @@
       else entry.resolve(event);
       return;
     }
-    if (event.t === "ready") {
+    if (event.t === "error") {
+      // A refusal with no request to answer (input, resize, interrupt, restart): shown, not lost.
+      announceRestart = false;
+      toastOnce(event.message || "Le pont du terminal a refusé la demande.");
+    } else if (event.t === "ready") {
       // The bridge replays the end of the screen right after: start from a clean screen, not a double one.
       term?.reset();
       info = event;
       busy = Boolean(event.busy);
       offlineNoted = false;
+      exitCode = null;
       setStatus("ready");
+      if (announceRestart) {
+        announceRestart = false;
+        hooks.toast("Terminal relancé.");
+      }
       updateTitle();
       updateMenu();
       resumeDocument();
@@ -537,13 +720,26 @@
     } else if (event.t === "exit") {
       endLaunch();
       busy = false;
+      exitCode = event.code;
       setStatus("exited");
     } else if (event.t === "restarted") {
       endLaunch();
       term?.reset();
-    } else if (event.t === "fatal") {
-      hooks.toast(event.message);
     }
+  }
+
+  // The same refusal repeated by a stuck terminal (each keystroke) is shown once in a while, not on every key.
+  function toastOnce(text) {
+    const now = Date.now();
+    if (lastToast.text === text && now - lastToast.at < 4000) return;
+    lastToast = { text, at: now };
+    hooks.toast(text);
+  }
+
+  function restartTerminal() {
+    if (!connected()) return hooks.toast("Le terminal n’est pas branché.");
+    announceRestart = true;
+    send({ t: "restart" });
   }
 
   function commandDone(event) {
@@ -614,6 +810,7 @@
       absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
       foreign: ["Le pont lancé ne répond pas à cette page", `Sur le port ${port} tourne une ancienne copie du pont, réglée pour une autre adresse de Kenobi, ou un autre programme. Ferme la fenêtre de ce pont, puis lance celui que tu télécharges ici : il se branche tout seul.`],
       rekey: ["Le pont a changé de code", "Ce navigateur garde un ancien code : pont relancé avec --nouveau-jeton, ou code d’un autre ordinateur. Colle celui qu’affiche la fenêtre du pont."],
+      outdated: ["Le pont est trop ancien", `Télécharge la nouvelle version du pont${plugDetail.version ? ` (ton pont est en version ${plugDetail.version})` : ""}, ferme la fenêtre de l’ancien, puis lance le nouveau : il se branche tout seul.`],
       blocked: ["Le navigateur bloque la connexion au pont", plugDetail.chrome
         ? "Chrome et Edge interdisent à une page du réseau de joindre cet ordinateur. Ouvre Kenobi dans Firefox, à la même adresse, puis colle le code du pont : le pont, lui, peut rester lancé."
         : plugDetail.held
@@ -627,6 +824,7 @@
     if (status !== "unpaired" || !detected) return "";
     const notes = [];
     if (detected.port) notes.push(`<p class="plug-found">${icon("check")}Pont détecté sur le port ${e(detected.port)} : colle le code qu’affiche sa fenêtre.</p>`);
+    if (detected.old) notes.push(`<p class="plug-warning">${icon("info")}Le pont du port ${e(detected.old)} est une ancienne version : télécharge la nouvelle, ferme la fenêtre de l’ancien, puis lance celle-ci.</p>`);
     if (detected.foreign) notes.push(`<p class="plug-warning">${icon("info")}Le port ${e(detected.foreign)} est pris par une ancienne copie du pont ou un autre programme. Si c’est un ancien pont, ferme sa fenêtre et lance celui que tu télécharges ici.</p>`);
     if (detected.held) notes.push(`<p class="plug-warning">${icon("info")}Le navigateur demande ton accord pour joindre cet ordinateur : accepte-le (icône à gauche de l’adresse).</p>`);
     return notes.join("");
@@ -636,7 +834,7 @@
     const launch = C.bridgeLaunch(plugOs);
     const download = `${serverInfo?.download || "api/terminal/pont"}?kenobi=${encodeURIComponent(location.origin)}`;
     const copy = plugCopy();
-    const fresh = status === "unpaired" || (status === "foreign" && !plugDetail.origin);
+    const fresh = status === "unpaired" || status === "outdated" || (status === "foreign" && !plugDetail.origin);
     const steps = [];
     if (fresh) {
       steps.push(`
@@ -690,8 +888,12 @@
     let view = "";
     if (NEEDS_PLUG.has(status)) view = plugOverlay();
     else if (status === "bridge") view = simpleOverlay("Le pont du terminal est arrêté", "Relance-le sur l’ordinateur qui fait tourner Kenobi : python3 terminal_bridge.py --service (ou son service, par exemple systemctl --user restart kenobi-terminal.service)", "retry", "Réessayer");
-    else if (status === "offline") view = simpleOverlay("Le pont du terminal ne répond pas", "Nouvelle tentative automatique dans quelques secondes. S’il reste arrêté, relance-le : python3 terminal_bridge.py --service (ou son service).", "retry", "Réessayer");
-    else if (status === "exited") view = simpleOverlay("Le terminal s’est fermé", "Le shell a quitté (commande exit).", "restart", "Relancer le terminal");
+    else if (status === "offline") view = simpleOverlay("Le pont du terminal ne répond pas", config?.mode === "paired"
+      ? "Nouvelle tentative automatique dans quelques secondes. S’il reste muet, ferme la fenêtre du pont et relance-le."
+      : "Nouvelle tentative automatique dans quelques secondes. S’il reste arrêté, relance-le : python3 terminal_bridge.py --service (ou son service).", "retry", "Réessayer");
+    else if (status === "stale") view = simpleOverlay("Le pont du terminal est trop ancien", "Mets Kenobi à jour sur l’ordinateur qui le fait tourner, puis relance le pont : systemctl --user restart kenobi-terminal.service (ou python3 terminal_bridge.py --service).", "retry", "Réessayer");
+    else if (status === "failed") view = simpleOverlay("Le pont n’a pas pu lancer le terminal", plugDetail.message || "Le détail est dans la fenêtre du pont.", "retry", "Réessayer");
+    else if (status === "exited") view = simpleOverlay("Le terminal s’est fermé", exitCode === 0 ? "Le shell a quitté (commande exit)." : exitCode ? `Le shell s’est arrêté avec le code ${exitCode}.` : "Le shell s’est arrêté.", "restart", "Relancer le terminal");
     else if (status === "replaced") view = simpleOverlay("Terminal ouvert dans un autre onglet", "Un seul onglet à la fois pilote le terminal.", "retry", "Le reprendre ici");
     if (view === overlayView) return;
     overlayView = view;
@@ -1603,10 +1805,8 @@
       if (!snapshot.text.trim()) hooks.toast("L’écran du terminal est vide.");
       else hooks.onShow(snapshot);
     } else if (action === "show-reply") hooks.onShowReply?.();
-    else if (action === "restart") {
-      send({ t: "restart" });
-      hooks.toast("Terminal relancé.");
-    } else if (action === "font-up") setFontSize(1);
+    else if (action === "restart") restartTerminal();
+    else if (action === "font-up") setFontSize(1);
     else if (action === "font-down") setFontSize(-1);
     else if (action === "theme") toggleTheme();
     else if (action === "editor") {
@@ -1637,7 +1837,7 @@
         .then(() => hooks.toast("Commande copiée : colle-la dans ton terminal."))
         .catch(() => hooks.toast("Copie refusée : sélectionne la commande à la main."));
     } else if (action === "retry") reconnectNow();
-    else if (action === "restart") send({ t: "restart" });
+    else if (action === "restart") restartTerminal();
   }
 
   function init(options = {}) {
@@ -1752,7 +1952,7 @@
       if (!pairing) return;
       history.replaceState(null, "", location.pathname + location.search);
       setOpen(true);
-      pairWith(`${pairing.port}-${pairing.token}`);
+      pairWith(`${pairing.port}-${pairing.token}`, { link: true });
     });
 
     loadConfig().then(() => {

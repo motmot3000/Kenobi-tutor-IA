@@ -1,5 +1,6 @@
 // A bench for terminal.js: the real core.js, editor.js and terminal.js run in a fake DOM, against a fake bridge that
-// speaks the open / save / run messages (modification dates and conflicts included). No network, no browser.
+// proves that it knows the pairing code, then speaks the open / save / run messages (modification dates and conflicts
+// included). No network, no browser.
 // Timers are virtual: bench.advance(ms) moves the clock, so nothing here waits for a real 700 ms or 3 s.
 "use strict";
 const { createRealm, loadScript, jsonResponse } = require("./dom.js");
@@ -8,6 +9,8 @@ const LESSON = { id: "boucles-1", course: "python", title: "Boucles", language: 
 const LESSON_2 = { id: "boucles-2", course: "python", title: "Boucles 2", language: "python", file: "exercice.py", terminal: true };
 const NO_TERMINAL = { id: "theorie-1", course: "python", title: "Théorie", language: "python", file: "exercice.py", terminal: false };
 const READY = { t: "ready", shellLabel: "bash", host: "poste-test", osLabel: "Linux", sep: "/", workspace: "/tmp/kenobi-ws", root: "/tmp/kenobi-ws", cwd: "/tmp/kenobi-ws", integration: true, busy: false };
+
+const TOKEN = "t".repeat(48);
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -45,6 +48,7 @@ class FakeBridge {
       this.files.set(key, { code: message.code, mtime: this.clock });
       return this.saveReplies ? { t: "saved", file: message.file, mtime: this.clock } : null;
     }
+    if (message.t === "ping") return { t: "pong" };
     if (message.t === "run") {
       return { t: "run-started", runId: `run${message.id}`, command: `python3 ${message.file}`, captured: this.captured };
     }
@@ -76,6 +80,17 @@ async function boot({
     clearTimeout(id) {
       const at = timers.findIndex((timer) => timer.id === id);
       if (at >= 0) timers.splice(at, 1);
+    },
+    // The heartbeat of the page is an interval: virtual too, so that no real timer outlives a test.
+    setInterval(callback, delay = 0) {
+      timerId += 1;
+      const id = timerId;
+      const arm = () => timers.push({ id, at: now + Math.max(1, delay), callback: () => { arm(); callback(); } });
+      arm();
+      return id;
+    },
+    clearInterval(id) {
+      virtual.clearTimeout(id);
     }
   };
 
@@ -124,9 +139,10 @@ async function boot({
 
   const realm = createRealm({
     fetch: async (url) => (url === "api/terminal"
-      ? jsonResponse({ available: true, url: "ws://127.0.0.1:18200/terminal", token: "t".repeat(48) })
+      ? jsonResponse({ available: true, url: "ws://127.0.0.1:18200/terminal", token: TOKEN })
       : jsonResponse({ error: "unknown test route" }, { status: 404 })),
-    globals: { WebSocket: FakeSocket, setTimeout: virtual.setTimeout, clearTimeout: virtual.clearTimeout }
+    globals: { WebSocket: FakeSocket, crypto: require("node:crypto").webcrypto,
+      setTimeout: virtual.setTimeout, clearTimeout: virtual.clearTimeout, setInterval: virtual.setInterval, clearInterval: virtual.clearInterval }
   });
   loadScript(realm, "core.js");
   loadScript(realm, "editor.js");
@@ -193,6 +209,13 @@ async function boot({
     async ready(socket = sockets[sockets.length - 1], extra = {}) {
       socket.readyState = FakeSocket.OPEN;
       socket.emit("open", {});
+      // The page says hello with a nonce; the bridge proves it knows the code, and the page believes nothing before.
+      const hello = sent.filter((message) => message.t === "hello" && message.socket === socket.index).pop();
+      if (hello) {
+        const bridgeNonce = "b".repeat(32);
+        const proof = realm.sandbox.KenobiCore.bridgeProof("bridge", TOKEN, Number(new URL(socket.url).port), hello.nonce, bridgeNonce);
+        socket.emit("message", { data: JSON.stringify({ t: "challenge", nonce: bridgeNonce, proofs: [proof] }) });
+      }
       socket.emit("message", { data: JSON.stringify({ ...READY, ...extra }) });
       await settle();
     },

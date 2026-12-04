@@ -16,10 +16,15 @@ A web page cannot open a terminal on its own: a small program, the **terminal br
    - macOS: `python3 "$(ls -t ~/Downloads/kenobi-terminal*.py | head -n 1)"`
    - Windows (PowerShell): `py "$((ls $HOME\Downloads\kenobi-terminal*.py | sort LastWriteTime | select -Last 1).FullName)"`,
      or a double-click. On first launch it offers to install `pywinpty` (needed for a real Windows console).
-4. On its first launch it **opens Kenobi already paired**. Otherwise, paste in the panel the code printed under
-   « Code à coller dans Kenobi » (`8194-…`).
+4. On its first launch it **opens Kenobi already paired**: the link carries an *opening code* that is good for one
+   connection and for two minutes (the bridge then hands the page its real code). Otherwise, paste in the panel the
+   code printed under « Code à coller dans Kenobi » (`8194-…`).
 
 Keep the bridge's window open while you code; close it (or Ctrl+C) to unplug the terminal.
+
+If the bridge you run is older than the page (bridge before 1.4.0, protocol 3), the page sends it nothing and says
+« Télécharge la nouvelle version du pont »: download it again from the panel, close the old window, run the new file.
+On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
 
 ## What you get
 
@@ -52,10 +57,28 @@ python3 kenobi-terminal.py [--port N] [--shell PATH] [--dossier DIR] [--kenobi A
 
 ## Security
 
-The bridge listens on `127.0.0.1` only, refuses foreign `Host` headers, and requires the pairing code. Pages from
-your computer, your local network or your tailnet are accepted with the code; a page from the Internet only if it is
-the page you downloaded the bridge from, or one you allowed with `--kenobi`. Refusals are explained in the page and
-in the bridge's window. See [SECURITY.md](../SECURITY.md).
+The bridge listens on `127.0.0.1` only, refuses foreign `Host` headers (on `/health` as well as on the terminal), and
+requires the pairing code. The code is never sent: page and bridge prove to each other that they know it (HMAC over
+two fresh numbers and the bridge's port), the bridge first, so another program on the port learns nothing. It is not in
+the address or in the browser's command line either, only the one-time opening code is. The page keeps it in memory,
+in the encrypted vault (web version, emptied by « Oublier toutes les clés ») or in the tab's session storage, never in
+`localStorage`. Pages from your computer, your local network or your tailnet are accepted with the code; a page from
+the Internet only if it is the page you downloaded the bridge from, or one you allowed with `--kenobi`. Refusals are
+explained in the page and in the bridge's window. See [SECURITY.md](../SECURITY.md).
+
+Only the commands you type are followed: the shell integration signs each of its marks with a key that only the
+bridge's shell knows, so text printed by a program or a file cannot pass for a command. A typed script
+(`python3 exercice.py`, also after `cd lecon &&`) is sent to Kenobi only when it lies in your `~/Kenobi` folders.
+
+## Protocol
+
+Bridge 1.4.0 speaks protocol 3 (`PROTOCOL` in `terminal_bridge.py`, `BRIDGE_PROTOCOL_MIN` in `core.js`): the page opens
+the WebSocket with the sub-protocol `kenobi-terminal.v1`, sends `{t: "hello", nonce}`, receives `{t: "challenge",
+nonce, proofs, protocol, version}`, checks a proof, answers `{t: "auth", proof}`, and gets `ready` (and `paired` with
+the real code first, when it came in with the opening code). `/health` tells the protocol, which lets the page warn
+about an old bridge before it connects. A page that still sends the code as a `token.<code>` sub-protocol is accepted.
+The bridge answers an `input`, `resize`, `interrupt` or `restart` it cannot do with `{t: "error", message, for}` (and
+the `id` of the request, if any).
 
 ## Browsers
 

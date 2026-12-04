@@ -10,10 +10,12 @@ un pseudo-terminal et le relie au panneau « Terminal » de Kenobi par WebSocket
   lancement, il ouvre Kenobi déjà branché ; sinon il affiche un code à coller dans Kenobi (Terminal › Brancher).
 
 Sécurité : il n'écoute que la boucle locale, refuse tout hôte autre qu'elle (rebond DNS) et toute connexion sans le
-jeton. Le jeton est la preuve du jumelage : une page de cet ordinateur, du réseau local ou du tailnet qui le présente
-est acceptée, quelle que soit l'adresse par laquelle Kenobi a été ouvert ; une page d'Internet ne l'est que si elle a
-téléchargé ce pont ou si on l'a donnée avec --kenobi. L'intégration du shell, incluse dans ce fichier, marque chaque
-commande (séquences OSC 633) : le pont en tire la commande, sa sortie et son code de retour. Kenobi ne tape jamais rien.
+jeton. Le jeton est la preuve du jumelage, et il ne circule pas : la page et le pont se prouvent l'un à l'autre qu'ils
+le connaissent. Une page de cet ordinateur, du réseau local ou du tailnet qui le prouve est acceptée, quelle que soit
+l'adresse par laquelle Kenobi a été ouvert ; une page d'Internet ne l'est que si elle a téléchargé ce pont ou si on
+l'a donnée avec --kenobi. Le lien qui ouvre Kenobi ne porte qu'un code d'ouverture à usage unique. L'intégration du
+shell, incluse dans ce fichier, marque chaque commande (séquences OSC 633, signées d'une clé que seul le shell du
+pont connaît) : le pont en tire la commande, sa sortie et son code de retour. Kenobi ne tape jamais rien.
 
 Un seul fichier, bibliothèque standard, Python 3.8 ou plus. Windows : module `pywinpty` en plus (proposé au premier
 lancement).
@@ -51,9 +53,13 @@ if not WINDOWS:
     import pwd
     import termios
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 # 2 : un refus est expliqué dans la WebSocket (code faux, adresse refusée) ; toute page locale entre avec le jeton.
-PROTOCOL = 2
+# 3 : le jeton ne circule plus. Page et pont se prouvent l'un à l'autre qu'ils le connaissent (message `hello`, puis
+#     `challenge`, puis `auth`) ; le lien qui ouvre Kenobi porte un code d'ouverture à usage unique, que le pont
+#     échange contre le jeton (message `paired`). Une page qui présente encore le jeton en sous-protocole (« token.… »)
+#     entre comme avant.
+PROTOCOL = 3
 # Remplie par Kenobi au téléchargement (Terminal › Brancher) : l'adresse de la page qui l'a téléchargé.
 EMBEDDED_KENOBI_URL = ""
 HOST = "127.0.0.1"
@@ -70,8 +76,11 @@ CGNAT = ipaddress.ip_network("100.64.0.0/10")
 LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
 CLOSE_BAD_CODE = 4401
 CLOSE_BAD_ORIGIN = 4403
+AUTH_TIMEOUT = 10
+OPEN_CODE_TTL = 120
+PROOF_LABEL = "kenobi-terminal.v3"
+NONCE_RE = re.compile(r"[0-9a-f]{16,64}")
 MAX_FRAME = 2 * 1024 * 1024
-MAX_INPUT = 64 * 1024
 MAX_FILE = 512 * 1024
 MAX_SCRIPT = 200 * 1024
 MAX_PENDING_WRITE = 1024 * 1024
@@ -107,7 +116,9 @@ _ANSI_RE = re.compile(
     r"|\x1b"
 )
 _CONTROL_RE = re.compile(r"[\x00-\x07\x0b\x0c\x0e-\x1f\x7f]")
-_BACKSPACE_RE = re.compile(r"[^\n\x08]\x08")
+# Ce que clean_output lit dans la sortie : l'effacement de ligne (ESC [ K) compte, les autres séquences sont ignorées ;
+# le reste est du texte, ou l'un des trois caractères qui bougent le curseur.
+_OUTPUT_RE = re.compile(r"\x1b\[([012]?)K|" + _ANSI_RE.pattern + r"|([^\x1b\n\r\x08]+)|([\n\r\x08])")
 
 
 class BridgeError(Exception):
@@ -141,6 +152,10 @@ unset __kenobi_zdotdir
 """
 
 ZSH_RC = r"""# Kenobi : configuration habituelle de zsh, puis repérage des commandes (marques OSC 633).
+# La clé de ce terminal signe chaque marque : seul le shell du pont la connaît. Elle reste dans une variable du shell
+# (pas dans l'environnement) pour que les programmes lancés d'ici ne puissent pas en forger.
+__kenobi_tail="${KENOBI_MARK_KEY:+;$KENOBI_MARK_KEY}"
+unset KENOBI_MARK_KEY
 ZDOTDIR="${KENOBI_USER_ZDOTDIR:-$HOME}"
 unset KENOBI_USER_ZDOTDIR
 if [[ -f "$ZDOTDIR/.zshrc" ]]; then
@@ -157,19 +172,19 @@ __kenobi_escape() {
 __kenobi_precmd() {
   local kenobi_status=$?
   if [[ -n "${__kenobi_running-}" ]]; then
-    builtin printf '\e]633;D;%s\a' "$kenobi_status"
+    builtin printf '\e]633;D;%s%s\a' "$kenobi_status" "$__kenobi_tail"
     __kenobi_running=
   fi
   __kenobi_escape "$PWD"
-  builtin printf '\e]633;P;Cwd=%s\a' "$__kenobi_reply"
-  builtin printf '\e]633;A\a'
+  builtin printf '\e]633;P;Cwd=%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  builtin printf '\e]633;A%s\a' "$__kenobi_tail"
 }
 
 __kenobi_preexec() {
   __kenobi_running=1
   __kenobi_escape "$1"
-  builtin printf '\e]633;E;%s\a' "$__kenobi_reply"
-  builtin printf '\e]633;C\a'
+  builtin printf '\e]633;E;%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  builtin printf '\e]633;C%s\a' "$__kenobi_tail"
 }
 
 autoload -Uz add-zsh-hook
@@ -178,6 +193,9 @@ add-zsh-hook preexec __kenobi_preexec
 """
 
 BASH_RC = r"""# Kenobi : configuration habituelle de bash, puis repérage des commandes (marques OSC 633).
+# La clé de ce terminal signe chaque marque (voir ZSH_RC) : elle reste dans une variable du shell, pas dans l'environnement.
+__kenobi_tail="${KENOBI_MARK_KEY:+;$KENOBI_MARK_KEY}"
+unset KENOBI_MARK_KEY
 if [ -f "$HOME/.bashrc" ]; then
   . "$HOME/.bashrc"
 fi
@@ -199,12 +217,12 @@ __kenobi_status() {
 
 __kenobi_precmd() {
   if [ -n "$__kenobi_running" ]; then
-    printf '\e]633;D;%s\a' "$__kenobi_last"
+    printf '\e]633;D;%s%s\a' "$__kenobi_last" "$__kenobi_tail"
     __kenobi_running=""
   fi
   __kenobi_escape "$PWD"
-  printf '\e]633;P;Cwd=%s\a' "$__kenobi_reply"
-  printf '\e]633;A\a'
+  printf '\e]633;P;Cwd=%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  printf '\e]633;A%s\a' "$__kenobi_tail"
   __kenobi_ready=1
 }
 
@@ -220,8 +238,8 @@ __kenobi_preexec() {
     line="$BASH_COMMAND"
   fi
   __kenobi_escape "$line"
-  printf '\e]633;E;%s\a' "$__kenobi_reply"
-  printf '\e]633;C\a'
+  printf '\e]633;E;%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  printf '\e]633;C%s\a' "$__kenobi_tail"
   __kenobi_running=1
 }
 
@@ -235,6 +253,9 @@ if (-not $Global:__KenobiTerminal) {
   $Global:__KenobiTerminal = $true
   $Global:__KenobiRunning = $false
   $Global:__KenobiPrompt = $function:prompt
+  # La clé de ce terminal signe chaque marque (voir ZSH_RC) : gardée dans la session, retirée de l'environnement.
+  $Global:__KenobiTail = if ($env:KENOBI_MARK_KEY) { ";$($env:KENOBI_MARK_KEY)" } else { '' }
+  Remove-Item Env:KENOBI_MARK_KEY -ErrorAction SilentlyContinue
 
   function Global:__KenobiEscape([string] $value) {
     if ($null -eq $value) { return '' }
@@ -253,9 +274,9 @@ if (-not $Global:__KenobiTerminal) {
       if ($kenobiOk) { $code = 0 }
       elseif ($kenobiCode -is [int] -and $kenobiCode -ne 0) { $code = $kenobiCode }
       else { $code = 1 }
-      $marks += "$e]633;D;$code$b"
+      $marks += "$e]633;D;$code$($Global:__KenobiTail)$b"
     }
-    $marks += "$e]633;P;Cwd=$(__KenobiEscape $PWD.ProviderPath)$b$e]633;A$b"
+    $marks += "$e]633;P;Cwd=$(__KenobiEscape $PWD.ProviderPath)$($Global:__KenobiTail)$b$e]633;A$($Global:__KenobiTail)$b"
     if ($Global:__KenobiPrompt) { $text = & $Global:__KenobiPrompt } else { $text = "PS $($PWD.ProviderPath)> " }
     $global:LASTEXITCODE = $kenobiCode
     return $marks + $text
@@ -267,7 +288,7 @@ if (-not $Global:__KenobiTerminal) {
       $line = & $Global:__KenobiReadLine
       if ($line -and $line.Trim()) {
         $Global:__KenobiRunning = $true
-        [Console]::Write("$([char]27)]633;E;$(__KenobiEscape $line)$([char]7)$([char]27)]633;C$([char]7)")
+        [Console]::Write("$([char]27)]633;E;$(__KenobiEscape $line)$($Global:__KenobiTail)$([char]7)$([char]27)]633;C$($Global:__KenobiTail)$([char]7)")
       }
       return $line
     }
@@ -370,7 +391,10 @@ def kenobi_page(value):
     origin = normalize_origin(text)
     if origin:
         return origin, origin + "/"
-    parts = urlsplit(text)
+    try:
+        parts = urlsplit(text)
+    except ValueError:  # crochet IPv6 non fermé…
+        return None, None
     if parts.query or parts.fragment or parts.username or parts.password:
         return None, None
     origin = normalize_origin(f"{parts.scheme}://{parts.netloc}") if parts.scheme and parts.netloc else None
@@ -378,7 +402,9 @@ def kenobi_page(value):
         return None, None
     path = parts.path or "/"
     if not path.endswith("/"):
-        path = path.rsplit("/", 1)[0] + "/" if "." in path.rsplit("/", 1)[-1] else path + "/"
+        # Seul un nom de page (index.html) se retire : un nom de dépôt peut contenir un point (kenobi.v2).
+        last = path.rsplit("/", 1)[-1]
+        path = path[:-len(last)] if last.lower().endswith((".html", ".htm")) else path + "/"
     return origin, origin + path
 
 
@@ -395,6 +421,14 @@ def local_origin(value):
     if getattr(address, "ipv4_mapped", None):
         address = address.ipv4_mapped
     return address.is_loopback or address.is_private or address.is_link_local or address in CGNAT
+
+
+def auth_proof(role, secret, port, page_nonce, bridge_nonce):
+    """Preuve (HMAC-SHA256) qu'on connaît `secret`, sans le dire. Elle porte le rôle (« bridge » ou « page »), le port
+    du pont et les deux nonces : une preuve ne sert qu'une fois, pour ce pont, et un processus qui ferait relais entre
+    la page et un autre pont ne peut pas la réutiliser."""
+    message = f"{PROOF_LABEL}|{role}|{port}|{page_nonce}|{bridge_nonce}"
+    return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def exit_code(status):
@@ -431,7 +465,8 @@ def powershell_path(path, home=None):
     text = str(path)
     if text.startswith(home + os.sep) and re.fullmatch(r"[A-Za-z0-9_.\\/-]+", text[len(home) + 1:]):
         return "~" + os.sep + text[len(home) + 1:]
-    return "'" + text.replace("'", "''") + "'"
+    # PowerShell prend aussi ‘ ’ ‚ ‛ pour des guillemets simples : on double chacun, comme l'apostrophe.
+    return "'" + re.sub("['\u2018\u2019\u201a\u201b]", lambda match: match.group(0) * 2, text) + "'"
 
 
 def shell_kind(path):
@@ -439,14 +474,36 @@ def shell_kind(path):
     return name[:-4] if name.endswith(".exe") else name
 
 
+def find_executable(name, folders=None):
+    """Chemin absolu d'un programme des dossiers du PATH, jamais celui du dossier courant : sous Windows,
+    shutil.which le cherche d'abord là (un pwsh.exe posé dans Téléchargements serait lancé), et un élément vide ou
+    relatif du PATH y mène aussi."""
+    if folders is None:
+        folders = os.environ.get("PATH", "").split(os.pathsep)
+    names = [name]
+    if WINDOWS:
+        extensions = [item for item in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if item]
+        if not name.lower().endswith(tuple(item.lower() for item in extensions)):
+            names = [name + item for item in extensions]
+    for folder in folders:
+        folder = folder.strip('"')
+        if not folder or not os.path.isabs(folder):
+            continue
+        for candidate in names:
+            path = os.path.join(folder, candidate)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+    return None
+
+
 def detect_shell():
     explicit = os.environ.get("KENOBI_TERMINAL_SHELL")
     if WINDOWS:
         root = os.environ.get("SystemRoot", r"C:\Windows")
         candidates = [
-            explicit,
-            shutil.which("pwsh"),
-            shutil.which("powershell") or os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+            explicit if not explicit or os.path.isabs(explicit) else find_executable(explicit),
+            find_executable("pwsh"),
+            find_executable("powershell") or os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
             os.environ.get("ComSpec") or os.path.join(root, "System32", "cmd.exe"),
         ]
         for candidate in candidates:
@@ -468,14 +525,14 @@ def detect_shell():
 def detect_python():
     """Commande à taper pour lancer Python dans le terminal, et sa version."""
     if WINDOWS:
-        python = shutil.which("python")
+        python = find_executable("python")
         names = ["python"] if python and "windowsapps" not in python.lower() else []
-        names += ["py"] if shutil.which("py") else []
+        names += ["py"] if find_executable("py") else []
     else:
-        names = [name for name in ("python3", "python") if shutil.which(name)]
+        names = [name for name in ("python3", "python") if find_executable(name)]
     for name in names:
         try:
-            result = subprocess.run([shutil.which(name), "--version"], capture_output=True, text=True, timeout=5)
+            result = subprocess.run([find_executable(name), "--version"], capture_output=True, text=True, timeout=5)
             version = (result.stdout or result.stderr).strip()
         except (OSError, subprocess.SubprocessError):
             continue
@@ -488,26 +545,60 @@ def unescape_mark(value):
     return re.sub(r"\\(\\|n)", lambda match: "\\" if match.group(1) == "\\" else "\n", value)
 
 
-def _overwrite_line(line):
-    if "\r" not in line:
-        return line
-    result = ""
-    for part in line.split("\r"):
-        result = part + result[len(part):]
-    return result
+def _command_segments(command):
+    """Mots d'une ligne de commande, coupés aux séparateurs (&&, ||, ;, |, &, redirections…). ValueError si les
+    guillemets sont mal fermés."""
+    lexer = shlex.shlex(command, posix=not WINDOWS, punctuation_chars=True)
+    lexer.whitespace_split = True
+    segments, words = [], []
+    for token in lexer:
+        if set(token) <= set("();<>|&"):
+            if words:
+                segments.append(words)
+            words = []
+        else:
+            words.append(token)
+    if words:
+        segments.append(words)
+    return segments
 
 
 def clean_output(raw, home=None):
-    """Texte lisible d'une sortie de terminal : sans couleurs, retours chariot appliqués, ~ pour le dossier personnel."""
+    """Texte lisible d'une sortie de terminal : sans couleurs, retours chariot et effacements de ligne appliqués,
+    ~ pour le dossier personnel.
+
+    Un seul passage, linéaire : chaque ligne est un tableau de caractères avec un curseur. Un retour arrière en bout
+    de ligne retire le dernier caractère (les shells effacent avec « \\b \\b »), ailleurs il recule seulement le curseur,
+    pour que le texte suivant écrase l'ancien."""
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-    text = _ANSI_RE.sub("", text)
-    previous = None
-    while previous != text:
-        previous = text
-        text = _BACKSPACE_RE.sub("", text)
-    text = text.replace("\x08", "").replace("\r\n", "\n")
-    text = _CONTROL_RE.sub("", text)
-    lines = [_overwrite_line(line).rstrip() for line in text.split("\n")]
+    lines = []
+    line = []
+    column = 0
+    for match in _OUTPUT_RE.finditer(text):
+        erase, run, control = match.groups()
+        if run:
+            run = _CONTROL_RE.sub("", run)
+            if column > len(line):
+                line.extend(" " * (column - len(line)))
+            line[column:column + len(run)] = run
+            column += len(run)
+        elif control == "\n":
+            lines.append("".join(line).rstrip())
+            line, column = [], 0
+        elif control == "\r":
+            column = 0
+        elif control == "\x08":
+            if column and column == len(line):
+                line.pop()
+            column = max(column - 1, 0)
+        elif erase in ("", "0"):
+            del line[column:]
+        elif erase == "1":
+            covered = min(column + 1, len(line))
+            line[:covered] = " " * covered
+        elif erase == "2":
+            line.clear()
+    lines.append("".join(line).rstrip())
     while lines and not lines[-1]:
         lines.pop()
     while lines and not lines[0]:
@@ -565,12 +656,17 @@ class CommandTracker:
 
     A : invite affichée (le shell attend) · P;Cwd=… : dossier courant · E;… : ligne de commande ·
     C : début de l'exécution · D;n : fin, code de retour n.
+
+    Avec une `key`, chaque marque se termine par « ;<key> » : le shell du pont la connaît, pas les programmes qu'il
+    lance. Une marque qui ne la porte pas (texte forgé dans une sortie, fichier affiché) est retirée de l'affichage
+    et ignorée. Sans `key`, toutes les marques sont crues (tests).
     """
 
     MARK = b"\x1b]633;"
 
-    def __init__(self, home=None):
+    def __init__(self, home=None, key=None):
         self.home = home or str(Path.home())
+        self.key = key
         self.pending = b""
         self.seen = False
         self.idle = False
@@ -630,6 +726,11 @@ class CommandTracker:
                 self._truncated = True
 
     def _mark(self, payload):
+        if self.key:
+            suffix = ";" + self.key
+            if not payload.endswith(suffix):
+                return None
+            payload = payload[:-len(suffix)]
         kind, _, value = payload.partition(";")
         self.seen = True
         if kind == "A":
@@ -755,6 +856,16 @@ class WebSocket:
             self.writer.close()
         except Exception:
             pass
+        if self.buffered():
+            # Le navigateur ne lit plus : close() attendrait pour toujours que son tampon se vide.
+            self.abort()
+
+    def abort(self):
+        """Coupe la connexion tout de suite, sans attendre que le navigateur lise ce qui reste à lui envoyer."""
+        self.closed = True
+        transport = self.writer.transport
+        if transport is not None:
+            transport.abort()
 
 
 # ── Pseudo-terminaux ────────────────────────────────────────────────────────
@@ -776,6 +887,11 @@ class PosixPty:
         pid, fd = pty.fork()
         if pid == 0:  # pragma: no cover - processus enfant
             try:
+                # Python ignore SIGPIPE et SIGXFSZ, et l'enfant en hérite : le shell et ses programmes les retrouvent
+                # comme dans un terminal ordinaire (sinon « commande | head » affiche des erreurs d'écriture).
+                for name in ("SIGPIPE", "SIGXFSZ"):
+                    if hasattr(signal, name):
+                        signal.signal(getattr(signal, name), signal.SIG_DFL)
                 os.chdir(cwd)
                 os.execvpe(argv[0], argv, env)
             finally:
@@ -820,10 +936,31 @@ class PosixPty:
     def write(self, data):
         if self.fd is None or not data:
             return
+        if len(data) > MAX_PENDING_WRITE:
+            raise BridgeError("Saisie trop longue pour le terminal : envoie-la en plusieurs fois.")
         if len(self.write_buffer) + len(data) > MAX_PENDING_WRITE:
             raise BridgeError("Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).")
         self.write_buffer += data
         self._flush()
+
+    def interrupt(self):
+        """Ctrl+C. Derrière une saisie que le programme ne lit pas, le caractère n'arriverait jamais : comme le
+        terminal, on jette cette saisie et on signale directement le groupe de premier plan."""
+        if self.fd is None:
+            return
+        if not self.write_buffer:
+            self.write(b"\x03")
+            return
+        self.write_buffer.clear()
+        self.loop.remove_writer(self.fd)
+        try:
+            group = os.tcgetpgrp(self.fd)
+        except OSError:
+            group = self.pid
+        try:
+            os.killpg(group, signal.SIGINT)
+        except OSError:
+            pass
 
     def _flush(self):
         while self.write_buffer and self.fd is not None:
@@ -923,6 +1060,9 @@ class WindowsPty:
         except (EOFError, OSError):
             pass
 
+    def interrupt(self):
+        self.write(b"\x03")
+
     def resize(self, cols, rows):
         if self.process is not None:
             try:
@@ -950,15 +1090,29 @@ class ShellSession:
         self.bridge = bridge
         self.cols = 100
         self.rows = 30
-        self.tracker = CommandTracker(bridge.home)
+        self.mark_key = secrets.token_hex(8)
+        self.tracker = CommandTracker(bridge.home, self.mark_key)
         self.replay = bytearray()
         self.alive = False
         backend = WindowsPty if WINDOWS else PosixPty
         self.pty = backend(bridge.loop, self._on_data, self._on_exit)
 
     def spawn(self):
-        argv, env = self.bridge.shell_command()
-        self.pty.spawn(argv, env, str(self.bridge.workspace), self.cols, self.rows)
+        workspace = self.bridge.workspace
+        try:
+            # Le dossier peut avoir été supprimé depuis le démarrage du pont.
+            workspace.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            _log(f"Dossier de travail inutilisable ({workspace}) : {error}")
+            raise BridgeError("Impossible de lancer le terminal : le dossier de travail est introuvable ou "
+                              "inaccessible.") from error
+        try:
+            argv, env = self.bridge.shell_command(self.mark_key)
+            self.pty.spawn(argv, env, str(workspace), self.cols, self.rows)
+        except Exception as error:
+            _log(f"Terminal non lancé ({self.bridge.shell}) : {error}")
+            raise BridgeError("Impossible de lancer le terminal : le shell ne démarre pas. Le détail est dans le "
+                              "journal du pont.") from error
         self.alive = True
 
     def _on_data(self, data):
@@ -981,6 +1135,10 @@ class ShellSession:
     def write(self, data):
         if self.alive:
             self.pty.write(data)
+
+    def interrupt(self):
+        if self.alive:
+            self.pty.interrupt()
 
     def resize(self, cols, rows):
         self.cols = max(10, min(500, int(cols)))
@@ -1037,7 +1195,8 @@ class TerminalBridge:
         self.session = None
         self.client = None
         self.pending_run = None
-        self._draining = False
+        self._open_code = None  # (code d'ouverture, échéance) du lien qui ouvre Kenobi
+        self._paused = None  # (navigateur, shell) dont la lecture est suspendue tant que le navigateur ne lit pas
 
     # Démarrage et arrêt
 
@@ -1066,6 +1225,19 @@ class TerminalBridge:
             if value:
                 self.token = value
         return self.token
+
+    def issue_open_code(self):
+        """Code d'ouverture pour le lien qui ouvre Kenobi : il vaut une seule connexion et expire vite. Le jeton, lui,
+        ne sort jamais du fichier privé ni de la fenêtre du pont : un lien ou une ligne de commande se lisent."""
+        code = secrets.token_hex(24)
+        self._open_code = (code, time.monotonic() + OPEN_CODE_TTL)
+        return code
+
+    def _live_open_code(self):
+        if self._open_code and self._open_code[1] > time.monotonic():
+            return self._open_code[0]
+        self._open_code = None
+        return None
 
     def origin_allowed(self, origin):
         return bool(origin) and (origin in self.origins or local_origin(origin))
@@ -1108,7 +1280,12 @@ class TerminalBridge:
             self.session = None
         if self.server:
             self.server.close()
-            await self.server.wait_closed()
+            try:
+                # Depuis Python 3.12, wait_closed() attend aussi les connexions ouvertes : un navigateur qui ne lit
+                # plus empêcherait le pont de s'arrêter.
+                await asyncio.wait_for(self.server.wait_closed(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
 
     @property
     def pairing_code(self):
@@ -1126,13 +1303,18 @@ class TerminalBridge:
                 pass
         return folder
 
-    def shell_command(self):
+    def shell_command(self, mark_key=None):
+        """Commande et environnement du shell. `mark_key` signe les marques de l'intégration (voir CommandTracker) :
+        elle ne passe que par l'environnement du shell, qui la retire dès son démarrage."""
         env = dict(os.environ)
-        for name in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "MANAGERPID", "SYSTEMD_EXEC_PID"):
+        for name in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "MANAGERPID", "SYSTEMD_EXEC_PID",
+                     "KENOBI_MARK_KEY"):
             env.pop(name, None)
         env.update(COLORTERM="truecolor", TERM_PROGRAM="kenobi", KENOBI_TERMINAL="1")
         kind = self.shell_kind
         if kind in POWERSHELL_KINDS:
+            if mark_key:
+                env["KENOBI_MARK_KEY"] = mark_key
             encoded = base64.b64encode(POWERSHELL_INTEGRATION.encode("utf-16-le")).decode("ascii")
             return [self.shell, "-NoLogo", "-NoExit", "-EncodedCommand", encoded], env
         if WINDOWS:
@@ -1142,8 +1324,12 @@ class TerminalBridge:
             folder = self.integration_dir()
             env["KENOBI_USER_ZDOTDIR"] = env.get("ZDOTDIR") or env.get("HOME") or self.home
             env["ZDOTDIR"] = str(folder / "zsh")
+            if mark_key:
+                env["KENOBI_MARK_KEY"] = mark_key
             return [self.shell, "-i"], env
         if kind == "bash":
+            if mark_key:
+                env["KENOBI_MARK_KEY"] = mark_key
             return [self.shell, "--rcfile", str(self.integration_dir() / "bash" / "bashrc"), "-i"], env
         return [self.shell, "-i"], env
 
@@ -1158,6 +1344,7 @@ class TerminalBridge:
             self.session.terminate()
         self.session = None
         self.pending_run = None
+        self._paused = None
         return self.ensure_session()
 
     # Évènements du shell
@@ -1168,9 +1355,9 @@ class TerminalBridge:
         client = self.client
         if client and visible:
             client.send_binary(visible)
-            if session.pty.can_pause and client.buffered() > HIGH_WATER and not self._draining:
+            if session.pty.can_pause and client.buffered() > HIGH_WATER and self._paused is None:
                 session.pause_reading()
-                self._draining = True
+                self._paused = (client, session)
                 self.loop.create_task(self._drain(client, session))
         for event in events:
             if event["t"] == "command-done":
@@ -1184,9 +1371,11 @@ class TerminalBridge:
         except Exception:
             pass
         finally:
-            self._draining = False
-            if session is self.session and session.alive:
-                session.resume_reading()
+            # La pause appartient à ce navigateur : remplacé ou parti, il ne retient plus personne.
+            if self._paused == (client, session):
+                self._paused = None
+                if session is self.session and session.alive:
+                    session.resume_reading()
 
     def on_shell_exit(self, session, code):
         if session is not self.session:
@@ -1210,29 +1399,64 @@ class TerminalBridge:
         return event
 
     def _script_of(self, command, cwd):
-        """Fichier lancé par une commande tapée à la main (python, node, bash…), s'il est lisible et court."""
+        """Fichier lancé par une commande tapée à la main (python, node, bash…), s'il est lisible et court.
+
+        La ligne est coupée sur `&&`, `||`, `;`, `|` : `cd lecon && python3 exercice.py` désigne exercice.py, lu dans
+        lecon. Le premier interpréteur qui reçoit un fichier gagne."""
         try:
-            words = shlex.split(command, posix=not WINDOWS)
+            segments = _command_segments(command)
         except ValueError:
             return None
-        while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
-            words.pop(0)
-        program = os.path.basename(words[0].strip("\"'")) if words else ""
-        if PYTHON_PROGRAM_RE.fullmatch(program):
-            suffixes = (".py",)
-        elif SCRIPT_PROGRAM_RE.fullmatch(program):
-            suffixes = tuple(RUNNERS)
-        else:
+        here = cwd or str(self.workspace)
+        for words in segments:
+            while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
+                words = words[1:]
+            program = os.path.basename(words[0].strip("\"'")) if words else ""
+            if program.lower() in ("cd", "chdir", "pushd", "set-location", "sl"):
+                here = self._moved_to(words[1:], here)
+                if here is None:
+                    return None
+                continue
+            if PYTHON_PROGRAM_RE.fullmatch(program):
+                suffixes = (".py",)
+            elif SCRIPT_PROGRAM_RE.fullmatch(program):
+                suffixes = tuple(RUNNERS)
+            else:
+                continue
+            script = next((word.strip("\"'") for word in words[1:] if word.strip("\"'").lower().endswith(suffixes)
+                           and not word.startswith("-")), None)
+            if script:
+                return self._read_script(script, here)
+        return None
+
+    def _moved_to(self, words, here):
+        """Dossier où mène `cd …` depuis `here`, ou None quand on ne peut pas le savoir (`cd -`, variable…)."""
+        folders = [word.strip("\"'") for word in words if not (word.startswith("-") and len(word) > 1)
+                   and not (WINDOWS and word.lower() == "/d")]
+        if not folders:
+            return self.home
+        target = folders[0]
+        if target == "-" or "$" in target or "`" in target:
             return None
-        script = next((word.strip("\"'") for word in words[1:] if word.strip("\"'").lower().endswith(suffixes)
-                       and not word.startswith("-")), None)
-        if not script:
-            return None
+        path = Path(os.path.expanduser(target))
+        return str(path if path.is_absolute() else Path(here) / path)
+
+    def _inside_root(self, path):
+        """Vrai si le fichier, une fois les liens et les `..` résolus, est dans les dossiers de cours."""
+        try:
+            resolved = os.path.normcase(os.path.realpath(path))
+            root = os.path.normcase(str(self.root))
+            return os.path.commonpath([resolved, root]) == root
+        except (OSError, ValueError):
+            return False
+
+    def _read_script(self, script, cwd):
         path = Path(os.path.expanduser(script))
         if not path.is_absolute():
-            path = Path(cwd or self.workspace) / path
+            path = Path(cwd) / path
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_SCRIPT:
+            if path.is_symlink() or not path.is_file() or not self._inside_root(path) \
+                    or path.stat().st_size > MAX_SCRIPT:
                 return None
             return path.name, path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -1409,9 +1633,15 @@ class TerminalBridge:
             method, path, headers = _parse_request(head)
             origin = normalize_origin(headers.get("origin")) or ""
             if path == "/health" and method in ("GET", "OPTIONS"):
+                # Comme /terminal : un autre nom d'hôte (rebond DNS) ne lit rien, même sans CORS.
+                if not self._allowed_host(headers.get("host")):
+                    self._refusal("request", f"Connexion refusée : hôte inattendu ({headers.get('host') or 'absent'}).",
+                                  always=True)
+                    _respond(writer, 403, "Forbidden", b'{"error":"Connexion refusee."}')
+                    return
                 # Seule une page qui a le droit d'entrer lit la réponse (CORS) ; un autre site n'y voit rien.
                 extra = {"Vary": "Origin"}
-                if self.origin_allowed(origin) and self._allowed_host(headers.get("host")):
+                if self.origin_allowed(origin):
                     extra.update({"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Private-Network": "true"})
                 if method == "OPTIONS":
                     extra.update({"Access-Control-Allow-Methods": "GET", "Access-Control-Max-Age": "600"})
@@ -1440,7 +1670,10 @@ class TerminalBridge:
                 f"Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
             ).encode("ascii"))
             socket_ = WebSocket(reader, writer)
-            if not token_ok:
+            granted = "token" if token_ok else None
+            if not token_ok and not any(item.startswith(TOKEN_PREFIX) for item in self._offered(headers)):
+                granted = await self._authenticate(socket_)
+            if not granted:
                 await self._deny(socket_, "token", CLOSE_BAD_CODE,
                                  "Ce code n'est pas celui du pont : colle celui qu'affiche sa fenêtre.")
                 self._refusal("token", "Refusé : ce navigateur a un ancien code. Colle dans Kenobi le code ci-dessous :",
@@ -1452,7 +1685,9 @@ class TerminalBridge:
                 self._refusal("origin", f"Refusé : la page {origin} n'est pas sur ce réseau. Si c'est bien ton Kenobi, "
                               f"relance le pont avec --kenobi {origin}", always=True)
                 return
-            await self._serve(socket_, origin)
+            if granted == "code":
+                self._open_code = None  # à usage unique
+            await self._serve(socket_, origin, paired=granted == "code")
         finally:
             if not writer.is_closing():
                 writer.close()
@@ -1478,9 +1713,44 @@ class TerminalBridge:
         expected = self.current_token() or ""
         return bool(expected) and hmac.compare_digest(token.encode(), expected.encode())
 
+    async def _authenticate(self, socket_):
+        """Preuve mutuelle, sans que le jeton circule : la page envoie un nonce (`hello`), le pont répond par le sien et
+        par sa preuve (`challenge`) ; la page la vérifie avec son code avant d'envoyer la sienne (`auth`). Un processus
+        qui occupe le port sans connaître le code ne reçoit donc rien. Le code peut être le jeton ou le code d'ouverture
+        du lien (un seul est en cours : le pont donne une preuve pour chacun). Renvoie « token », « code » ou None."""
+        try:
+            opcode, payload = await asyncio.wait_for(socket_.receive(), timeout=AUTH_TIMEOUT)
+            hello = json.loads(payload.decode("utf-8")) if opcode == 0x1 else None
+            page_nonce = hello.get("nonce") if isinstance(hello, dict) and hello.get("t") == "hello" else None
+            if not isinstance(page_nonce, str) or not NONCE_RE.fullmatch(page_nonce):
+                return None
+            known = [("token", self.current_token() or "")]
+            open_code = self._live_open_code()
+            if open_code:
+                known.append(("code", open_code))
+            bridge_nonce = secrets.token_hex(16)
+            socket_.send_json({
+                "t": "challenge", "nonce": bridge_nonce, "version": VERSION, "protocol": PROTOCOL,
+                "proofs": [auth_proof("bridge", secret, self.port, page_nonce, bridge_nonce) for _, secret in known if secret],
+            })
+            opcode, payload = await asyncio.wait_for(socket_.receive(), timeout=AUTH_TIMEOUT)
+            answer = json.loads(payload.decode("utf-8")) if opcode == 0x1 else None
+            proof = answer.get("proof") if isinstance(answer, dict) and answer.get("t") == "auth" else None
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ProtocolError, UnicodeDecodeError,
+                ValueError):
+            return None
+        if not isinstance(proof, str):
+            return None
+        for kind, secret in known:
+            if secret and hmac.compare_digest(proof.encode("utf-8"), auth_proof("page", secret, self.port, page_nonce,
+                                                                                bridge_nonce).encode("utf-8")):
+                return kind
+        return None
+
     async def _deny(self, socket_, reason, code, message):
         """Refus expliqué à la page : elle sait alors s'il faut un nouveau code ou une autre adresse."""
-        socket_.send_json({"t": "denied", "reason": reason, "message": message, "version": VERSION})
+        socket_.send_json({"t": "denied", "reason": reason, "message": message, "version": VERSION,
+                           "protocol": PROTOCOL})
         socket_.send_frame(0x8, struct.pack("!H", code) + (b"Code faux" if reason == "token" else b"Adresse refusee"))
 
         async def closing_reply():
@@ -1512,7 +1782,7 @@ class TerminalBridge:
         for line in lines:
             self._say(line, always=always)
 
-    async def _serve(self, socket_, origin=""):
+    async def _serve(self, socket_, origin="", paired=False):
         previous = self.client
         self.client = socket_
         if previous:
@@ -1520,10 +1790,23 @@ class TerminalBridge:
         try:
             session = self.ensure_session()
         except Exception as error:
-            socket_.send_json({"t": "fatal", "message": f"Impossible de lancer le terminal : {error}"})
+            # Un message français fixe pour la page ; le détail (chemin, code système) reste dans le journal.
+            if isinstance(error, BridgeError):
+                message = str(error)
+            else:
+                _log(f"Terminal non lancé : {error!r}")
+                message = "Impossible de lancer le terminal. Le détail est dans le journal du pont."
+            socket_.send_json({"t": "fatal", "message": message})
             socket_.close(1011, "Terminal indisponible")
             self.client = None
             return
+        if previous:
+            # Le navigateur qui arrive lit le shell depuis le début : la pause posée pour l'ancien ne le concerne pas.
+            self._paused = None
+            session.resume_reading()
+        if paired:
+            # Entré avec le code d'ouverture : la page garde le jeton pour ses connexions suivantes.
+            socket_.send_json({"t": "paired", "token": self.current_token()})
         socket_.send_json(self.ready_payload())
         if session.replay:
             socket_.send_binary(bytes(session.replay))
@@ -1534,7 +1817,11 @@ class TerminalBridge:
                 if opcode == 0x8:
                     break
                 if opcode == 0x2:
-                    self.ensure_session().write(payload[:MAX_INPUT])
+                    try:
+                        if self.session and self.session.alive:
+                            self.session.write(payload)
+                    except BridgeError as error:
+                        socket_.send_json({"t": "error", "message": str(error), "for": "input"})
                     continue
                 try:
                     message = json.loads(payload.decode("utf-8"))
@@ -1563,16 +1850,20 @@ class TerminalBridge:
             if kind == "input":
                 session = self.session
                 if session and session.alive:
-                    session.write(str(message.get("d", ""))[:MAX_INPUT].encode("utf-8"))
+                    session.write(str(message.get("d", "")).encode("utf-8"))
             elif kind == "resize":
                 session = self.session
                 if session:
                     session.resize(message.get("cols", 100), message.get("rows", 30))
             elif kind == "interrupt":
                 if self.session and self.session.alive:
-                    self.session.write(b"\x03")
+                    self.session.interrupt()
             elif kind == "restart":
-                session = self.restart()
+                try:
+                    session = self.restart()
+                except BridgeError:
+                    socket_.send_json({"t": "exit", "code": None})  # l'ancien shell est arrêté, pas de nouveau
+                    raise
                 reply({"t": "restarted"})
                 socket_.send_json(self.ready_payload())
                 if session.replay:
@@ -1595,9 +1886,9 @@ class TerminalBridge:
         except FileConflict as conflict:
             reply({"t": "conflict", "file": message.get("file"), "message": str(conflict), "mtime": conflict.mtime})
         except BridgeError as error:
-            reply({"t": "error", "message": str(error)})
+            reply({"t": "error", "message": str(error), "for": kind})
         except (OSError, ValueError, TypeError):
-            reply({"t": "error", "message": "Le pont du terminal n'a pas pu traiter la demande."})
+            reply({"t": "error", "message": "Le pont du terminal n'a pas pu traiter la demande.", "for": kind})
 
 
 def _parse_request(head):
@@ -1879,12 +2170,14 @@ def _announce(bridge, kenobi, args, open_browser, page=None):
     print()
     print(f"Pont prêt sur {bridge.host}:{bridge.port} : il n'écoute que cet ordinateur.")
     print("Garde cette fenêtre ouverte pendant que tu codes ; ferme-la (ou Ctrl+C) pour débrancher le terminal.")
-    link = f"{page or kenobi + '/'}#terminal={bridge.pairing_code}" if kenobi else ""
+    # Le lien passe dans la ligne de commande du navigateur : il ne porte que le code d'ouverture (à usage unique,
+    # valable deux minutes), jamais le jeton.
+    link = f"{page or kenobi + '/'}#terminal={bridge.port}-{bridge.issue_open_code()}" if kenobi else ""
     opened = _open_browser(link) if link and open_browser and not args.sans_navigateur and _can_open_browser() else ""
     if opened:
         print(f"Kenobi s'ouvre dans {opened}, déjà branché.")
     elif link:
-        print(f"Lien qui ouvre Kenobi déjà branché : {link}")
+        print(f"Lien qui ouvre Kenobi déjà branché (une seule fois, dans les {OPEN_CODE_TTL // 60} minutes) : {link}")
     print()
     print("Code à coller dans Kenobi (Terminal › Brancher), si la page le demande :")
     print(f"  {bridge.pairing_code}", flush=True)
