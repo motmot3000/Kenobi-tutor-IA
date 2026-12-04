@@ -303,6 +303,46 @@
     };
   }
 
+  // What the vault holds for the voice, said without opening it: a locked key counts as saved, so the page never
+  // calls a key that is only locked "missing".
+  async function voiceKeys(data) {
+    const own = await secret(SECRET.mistral);
+    const model = data.ai.provider === "mistral" ? await secret(SECRET.ai) : null;
+    const eleven = await secret(SECRET.elevenlabs);
+    const local = await secret(SECRET.local);
+    const saved = (item) => Boolean(item && (item.value || (item.locked && item.known)));
+    return {
+      mistral: saved(own) || saved(model),
+      ownMistral: saved(own),
+      elevenlabs: saved(eleven),
+      // A pairing code makes a paired bridge; any other address is a speech server typed by hand. Locked, the code
+      // cannot be read: the saved secret stands for it.
+      paired: local.locked ? local.known : Boolean(parsePairing(local.value)),
+      locked: [own, model, eleven, local].some((item) => item && item.locked && item.known)
+    };
+  }
+
+  // The voice in use opens with a key that is saved but locked.
+  async function voiceLocked(data) {
+    const engine = VOICE_ENGINES.includes(data.voice.engine) ? data.voice.engine : "local";
+    const names = engine === "mistral" ? [SECRET.mistral, ...(data.ai.provider === "mistral" ? [SECRET.ai] : [])]
+      : engine === "elevenlabs" ? [SECRET.elevenlabs] : [SECRET.local];
+    for (const name of names) {
+      const item = await secret(name);
+      if (item.locked && item.known) return true;
+    }
+    return false;
+  }
+
+  // The voice settings and its state: a locked key is said to be locked, never "missing".
+  async function voiceState(data) {
+    data = data || (await loadSettings());
+    const config = await voiceConfig(data);
+    const status = await lazy.voice().status({ config });
+    if (await voiceLocked(data)) Object.assign(status, { ready: false, problem: LOCKED_TEXT });
+    return { data, config, status };
+  }
+
   async function updateSettings(patch) {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new SettingsError("Réglages illisibles.");
     const data = await loadSettings();
@@ -384,11 +424,13 @@
     data = data || (await loadSettings());
     const ai = await aiConfig(data);
     const voice = await voiceConfig(data);
-    const ownMistral = (await secret(SECRET.mistral)).value;
+    const keys = await voiceKeys(data);
     return {
       mode: "browser",
       editable: true,
       vault: await Vault.status(),
+      // The saved keys that can no longer be read (the browser lost its key): "ai", "voice.mistral", "voice.elevenlabs", "voice.local".
+      keyLost: (await Vault.lost()).map((name) => name.replace(":", ".")),
       learner: { ...data.learner },
       ai: {
         provider: ai.provider, label: ai.label, baseUrl: ai.baseUrl, model: ai.model, reasoning: ai.reasoning,
@@ -396,9 +438,10 @@
       },
       voice: {
         engine: voice.engine,
-        local: { voice: voice.local.voice, url: voice.local.url, paired: Boolean(voice.local.url) },
-        mistral: { hasKey: Boolean(voice.mistral.apiKey), ownKey: Boolean(ownMistral), voice: voice.mistral.voice },
-        elevenlabs: { hasKey: Boolean(voice.elevenlabs.apiKey), voice: voice.elevenlabs.voice,
+        locked: keys.locked,
+        local: { voice: voice.local.voice, url: voice.local.url, paired: keys.paired },
+        mistral: { hasKey: keys.mistral, ownKey: keys.ownMistral, voice: voice.mistral.voice },
+        elevenlabs: { hasKey: keys.elevenlabs, voice: voice.elevenlabs.voice,
           voiceName: data.voice.elevenlabs.voiceName, model: voice.elevenlabs.model },
         swissNumbers: voice.swissNumbers,
         fillers: voice.fillers
@@ -562,7 +605,12 @@
     const data = await loadSettings();
     const base = preset.editableUrl ? (normalizeBaseUrl(wanted.baseUrl) || preset.baseUrl) : preset.baseUrl;
     let key = String(wanted.apiKey || "").trim();
-    if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) key = (await secret(SECRET.ai)).value;
+    if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) {
+      const saved = await secret(SECRET.ai);
+      // A saved key that is only locked is not an absent key: nothing goes out without it.
+      if (saved.locked && saved.known) throw new Vault.VaultLocked();
+      key = saved.value;
+    }
     if (!base) throw new ApiError(400, "Adresse de l'API manquante.");
     if (!key && !(preset.keyless || preset.keyOptional)) throw new ApiError(400, "Colle d'abord la clé d'API.");
     const config = { kind: preset.kind, label: preset.label, baseUrl: base, apiKey: key, model: "" };
@@ -589,8 +637,8 @@
     const { state } = await loadStateRecord();
     const existing = new Set((state.courses || []).map((course) => course.id));
     for (const item of (await Store.get("trash")) || []) if (item?.course?.id) existing.add(item.course.id);
-    const ai = payload.useAi === false ? null : await aiConfig();
-    const usable = ai && ai.configured && !ai.locked ? ai : null;
+    const ai = payload.useAi === false ? null : await requireAi();
+    const usable = ai && ai.configured ? ai : null;
     return sse(async function* (signal) {
       const progress = [];
       let last = 0;
@@ -658,25 +706,30 @@
   // Voice and call
 
   async function voiceStatus() {
-    return json(200, await lazy.voice().status({ config: await voiceConfig() }), { "Cache-Control": "no-store" });
+    return json(200, (await voiceState()).status, { "Cache-Control": "no-store" });
   }
 
   async function voiceTest() {
-    return json(200, await lazy.voice().test({ config: await voiceConfig() }), { "Cache-Control": "no-store" });
+    const data = await loadSettings();
+    if (await voiceLocked(data)) throw new Vault.VaultLocked();
+    return json(200, await lazy.voice().test({ config: await voiceConfig(data) }), { "Cache-Control": "no-store" });
   }
 
   async function elevenVoices(request) {
     const payload = await readJson(request);
-    const key = String(payload.apiKey || "").trim().slice(0, 512) || (await secret(SECRET.elevenlabs)).value;
+    let key = String(payload.apiKey || "").trim().slice(0, 512);
+    if (!key) {
+      const saved = await secret(SECRET.elevenlabs);
+      if (saved.locked && saved.known) throw new Vault.VaultLocked();
+      key = saved.value;
+    }
     if (!key) throw new ApiError(400, "Clé ElevenLabs manquante.");
     return json(200, { voices: await lazy.voice().elevenLabsVoices(key) }, { "Cache-Control": "no-store" });
   }
 
   async function callPhrases() {
     const Voice = lazy.voice();
-    const data = await loadSettings();
-    const config = await voiceConfig(data);
-    const status = await Voice.status({ config });
+    const { data, config, status } = await voiceState();
     const phrases = status.ready ? await Voice.phrases({ config, name: data.learner.name }) : { greetings: [], fillers: [] };
     return json(200, { ...phrases, delayMs: status.fillerDelayMs, ready: status.ready, problem: status.problem,
       engine: status.label }, { "Cache-Control": "no-store" });
@@ -689,9 +742,9 @@
     const data = await loadSettings();
     const textValue = lazy.tutor().callGreeting(state, payload.place, learnerOf(data));
     const value = { text: textValue };
-    const config = await voiceConfig(data);
+    const { config, status } = await voiceState(data);
     const Voice = lazy.voice();
-    if ((await Voice.status({ config })).ready) {
+    if (status.ready) {
       try {
         const { audio, mime } = await Voice.speak({ config, text: textValue });
         Object.assign(value, { audio: Voice.base64(audio), mime });
@@ -725,6 +778,7 @@
     const history = payload.history;
     const data = await loadSettings();
     const ai = await requireAi();
+    if (await voiceLocked(data)) throw new Vault.VaultLocked();
     const config = await voiceConfig(data);
     const documentText = place.courseId ? await courseDocument(place.courseId) : null;
     const terms = voiceTerms(state, place.courseId, data.learner.name);

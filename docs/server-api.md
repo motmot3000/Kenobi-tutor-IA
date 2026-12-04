@@ -32,7 +32,11 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 
 - `GET api/settings` → public settings: `learner`, `ai` (`provider, label, baseUrl, model, reasoning, hasKey,
   keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.**
-  **web**: also `vault {mode, locked}` and `voice.local {url, paired}`.
+  **web**: also `vault {mode, locked, available, persistent}`, `voice.locked` and `voice.local {url, paired}`
+  (`paired` only for a bridge paired by code, not for a speech server typed by hand). A key that is saved but locked
+  by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: the names of saved keys that can
+  no longer be read (`"ai"`, `"voice.mistral"`, `"voice.elevenlabs"`, `"voice.local"`; **web**: the browser lost its
+  device key), `[]` when all is well.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
   is forgotten when the provider or the address changes. **server**: only from the server's computer (loopback client
   and `Host`, `Sec-Fetch-Site` same-origin or none), else 403. **web**: `voice.local.code` pairs the voice bridge
@@ -43,6 +47,11 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/settings/test` → a tiny question to the saved model: `{ok, model, provider, sample, firstToken, elapsed}`.
 - **web** `POST api/settings/vault` `{action}`: `unlock {passphrase}`, `lock`, `mode {mode: device|passphrase|session,
   passphrase?}`, `forget` → public settings.
+  A refused change (passphrase under 8 characters, storage failure) changes nothing. `forget` keeps the chosen mode
+  (a locked passphrase vault goes back to `device`). A route that needs a saved key while the vault is locked
+  (`api/settings/models`, `api/settings/test`, `api/chat…`, `api/courses/import` and `write`, `api/voice/test` and
+  `voices`, `api/call/turn`) answers **423** `{error: "Clés verrouillées…"}` and sends nothing to the provider;
+  `api/voice/status` and `api/call/phrases` answer `ready: false` with that problem.
 
 ## Courses
 
