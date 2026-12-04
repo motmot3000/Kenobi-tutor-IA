@@ -732,7 +732,10 @@
     const limit = new AbortController();
     const timer = setTimeout(() => limit.abort(), READY_TIMEOUT_MS);
     try {
-      const ask = (path) => fetch(path, { cache: "no-store", signal: limit.signal }).then((response) => response.json());
+      const ask = (path) => fetch(path, { cache: "no-store", signal: limit.signal }).then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`); // a server that fails is not « no model plugged »
+        return response.json();
+      });
       const [voice, health] = await Promise.all([ask("api/voice/status"), ask("api/health")]);
       const label = voice.label || "";
       if (!health.agent?.configured) return { problem: "Branche d’abord un modèle d’IA dans les réglages.", label };

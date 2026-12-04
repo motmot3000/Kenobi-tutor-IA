@@ -45,6 +45,17 @@ test("the availability check shows « Vérification… », then gives up and say
   assert.equal(env.api.active(), false);
 });
 
+test("a server error on the availability check is a server problem, not a missing model", async () => {
+  const env = createEnv();
+  env.world.routes["api/health"] = () => ({ ok: false, status: 500, json: async () => ({ error: "Erreur interne de Kenobi." }) });
+  initCall(env);
+  env.api.open();
+  await flushAll();
+  assert.equal(status(env), "Indisponible");
+  assert.match(notice(env), /ne répond pas/);
+  assert.doesNotMatch(notice(env), /Branche d’abord un modèle/);
+});
+
 test("a save queue that never ends does not hold the turn back for ever", async () => {
   const env = createEnv();
   await startCall(env, { beforeTurn: () => new Promise(() => {}) });
