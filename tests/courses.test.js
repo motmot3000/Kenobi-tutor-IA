@@ -76,7 +76,8 @@ test("a provider failure is recognised by its class as well as by its name", asy
   };
   const [course, notice] = await Courses.importCourse(DOCUMENT, "git.md", { ai: { configured: true }, providers });
   assert.equal(course.source.analysis, "titres");
-  assert.equal(notice, "Analyse par le modèle impossible (Clé refusée.) : structure tirée des titres du document.");
+  assert.equal(notice, "Analyse par le modèle impossible (Clé refusée.) : structure tirée des titres du document. " +
+    "Les durées sont indicatives : 20 min par leçon, 45 min pour un projet.");
 });
 
 test("dates are written like Python's isoformat", () => {

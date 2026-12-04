@@ -449,6 +449,7 @@
 
   const DEFAULT_DURATION = 20;
   const PROJECT_DURATION = 45;
+  const DURATIONS_NOTICE = `Les durées sont indicatives : ${DEFAULT_DURATION} min par leçon, ${PROJECT_DURATION} min pour un projet.`;
   const MINUTES = new RegExp(`^${S}*([0-9]+(?:[.,][0-9]+)?)${S}*(min|mins|minute|minutes|mn|m|h|heure|heures)\\.?${S}*$`, "u");
 
   // courses._written_minutes: "45 min", "1 h": the minutes of a duration written with its unit, or null.
@@ -592,7 +593,7 @@
         continue;
       }
       if (fenced) continue;
-      if (!stripped || BLOCK.test(stripped)) {
+      if (!stripped || BLOCK.test(stripped) || field(stripped)) {
         if (paragraph.length) break;
         continue;
       }
@@ -601,16 +602,74 @@
     return text(paragraph.join(" "), 400);
   }
 
+  const PROJECT = /\bprojets?\b/;
+  const MODULE_NUMBER = /^module \d+/;
+  const SECTION_NUMBER = /^\d+ /;
+
+  // courses._lesson: a lesson drawn from the headings: without a duration in the document, 20 min, 45 min for a project.
+  function lesson(title, skills = []) {
+    return { title, objectives: skills, duration: PROJECT.test(plain(title)) ? PROJECT_DURATION : DEFAULT_DURATION };
+  }
+
+  const NO_TERMINAL = /\b(?:sans (?:editeur ni )?terminal|pas de terminal|aucun terminal|theorique)\b/;
+  const TOOL_WORD = new RegExp("\\b(python|javascript|node|js|bash|zsh|shell|powershell|git|linux|terminal|ligne de commande" +
+    "|sql|java|rust|go|php|ruby|typescript|kotlin|swift|cpp)\\b");
+  const OTHER_LANGUAGES = new Set(["sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift", "cpp"]);
+
+  // courses._tools_from_line: the terminal described by the "Langage et outils" line: all but "sans terminal" opens the
+  // terminal, and the first tool named gives the language (as _tools: Git, ligne de commande, bash → shell).
+  function toolsFromLine(value) {
+    const words = plain(value);
+    if (NO_TERMINAL.test(words)) return { terminal: false, language: "", file: "" };
+    const found = TOOL_WORD.exec(words);
+    const word = found ? found[1] : "";
+    let language;
+    if (word === "python") language = "python";
+    else if (["javascript", "node", "js"].includes(word)) language = "javascript";
+    else language = !word || OTHER_LANGUAGES.has(word) ? "autre" : "shell";
+    return { terminal: true, language, file: DEFAULT_FILES[language] };
+  }
+
+  const FIELD_VALUE_START = new RegExp(`^[*_${WS}]+`, "u");
+
+  // courses._field: ["niveau" or "langage et outils", value] for a line such as "**Niveau :** débutant", else null.
+  function field(line) {
+    const colon = line.indexOf(":");
+    const kind = colon === -1 ? "" : plain(line.slice(0, colon));
+    if (kind !== "niveau" && kind !== "langage et outils") return null;
+    const value = text(line.slice(colon + 1).replace(FIELD_VALUE_START, ""), 160);
+    return value ? [kind, value] : null;
+  }
+
+  // courses._preamble: the level and tools written in the document's header ("Niveau" and "Langage et outils" lines).
+  function preamble(body) {
+    let level = "";
+    let toolsLine = null;
+    let fenced = false;
+    for (const line of body) {
+      if (isFence(line)) fenced = !fenced;
+      const entry = fenced ? null : field(line);
+      if (entry === null) continue;
+      if (entry[0] === "niveau") level = level || text(entry[1], 60);
+      else if (toolsLine === null) toolsLine = toolsFromLine(entry[1]);
+    }
+    return [level, toolsLine];
+  }
+
   /** Course from the headings: H1 = course, H2 = modules, H3 (or lists) = lessons. */
   function outline(markdown, filename = "") {
     const lines = markdown.split("\n");
     const found = sections(lines);
     const top = found.reduce((lowest, section) => Math.min(lowest, section.level), found.length ? Infinity : 1);
     const titles = found.filter((section) => section.level === top);
-    const singleTitle = titles.length === 1;
+    // "Module N" as H2 under several H1 ("PARTIE A"…): the first H1 is the course title, the others are parts, and
+    // numbered sections ("1. Philosophie…") are neither modules nor lessons.
+    const numbered = found.some((section) => section.level === top + 1 && MODULE_NUMBER.test(plain(section.title)));
+    const singleTitle = titles.length === 1 || (titles.length > 1 && numbered);
     const title = singleTitle ? titles[0].title : String(truthy(filename) ? filename : "").replace(MARKDOWN_SUFFIX, "");
     const moduleLevel = singleTitle ? top + 1 : top;
     const description = singleTitle ? firstParagraph(titles[0].body) : "";
+    const [levelText, lineTools] = singleTitle ? preamble(titles[0].body) : ["", null];
     const goals = [];
     let modules = [];
     let pending = null;
@@ -625,17 +684,17 @@
           goals.push(...items(section.body, 8));
           continue;
         }
-        if (NOT_MODULE.test(plainName)) continue;
+        if (NOT_MODULE.test(plainName) || (numbered && SECTION_NUMBER.test(plainName))) continue;
         pending = { title: name, source: name, description: firstParagraph(section.body), body: section.body, lessons: [] };
         modules.push(pending);
       } else if (level === moduleLevel + 1 && pending !== null) {
         if (GOALS.test(plainName) || NOT_MODULE.test(plainName)) continue;
-        pending.lessons.push({ title: name, objectives: lessonObjectives(section.body) });
+        pending.lessons.push(lesson(name, lessonObjectives(section.body)));
       }
     }
     for (const module of modules) {
-      if (!module.lessons.length) module.lessons = items(module.body, 12).map((entry) => ({ title: entry, objectives: [] }));
-      if (!module.lessons.length) module.lessons = [{ title: module.title, objectives: [] }];
+      if (!module.lessons.length) module.lessons = items(module.body, 12).map((entry) => lesson(entry));
+      if (!module.lessons.length) module.lessons = [lesson(module.title)];
       module.brief = module.description;
       delete module.body;
     }
@@ -644,7 +703,7 @@
       const name = title || "Cours";
       modules = [{
         title: name, source: "", description: "", brief: "",
-        lessons: entries.length ? entries.map((entry) => ({ title: entry, objectives: [] })) : [{ title: name, objectives: [] }]
+        lessons: entries.length ? entries.map((entry) => lesson(entry)) : [lesson(name)]
       }];
     }
     const code = CODE.test(markdown);
@@ -654,9 +713,11 @@
       const name = first ? first[1].toLowerCase() : "";
       language = hasOwn(LANGUAGE_NAMES, name) ? LANGUAGE_NAMES[name] : "autre";
     }
+    // The "Langage et outils" line decides the terminal; code blocks only serve without this line.
+    const outlineTools = lineTools || { terminal: code, language, file: hasOwn(DEFAULT_FILES, language) ? DEFAULT_FILES[language] : "" };
     return {
-      title: title || "Cours importé", shortTitle: "", description, level: "", goals, notes: "", modules,
-      tools: { terminal: code, language, file: hasOwn(DEFAULT_FILES, language) ? DEFAULT_FILES[language] : "" }
+      title: title || "Cours importé", shortTitle: "", description, level: levelText, goals, notes: "", modules,
+      tools: outlineTools
     };
   }
 
@@ -925,7 +986,7 @@
         notice = `${error.message} Structure tirée des titres du document.`;
       }
     }
-    return [buildCourse(outline(content, filename), { ...options, analysis: "titres" }), notice];
+    return [buildCourse(outline(content, filename), { ...options, analysis: "titres" }), `${notice} ${DURATIONS_NOTICE}`];
   }
 
   // ── Writing a course with the plugged model (courses.write_course) ─────────

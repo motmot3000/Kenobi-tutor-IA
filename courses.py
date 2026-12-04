@@ -168,6 +168,8 @@ def _strings(values, limit, count):
 
 DEFAULT_DURATION = 20
 PROJECT_DURATION = 45
+DURATIONS_NOTICE = (f"Les durées sont indicatives : {DEFAULT_DURATION} min par leçon, {PROJECT_DURATION} min pour un "
+                    "projet.")
 _MINUTES = re.compile(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*(min|mins|minute|minutes|mn|m|h|heure|heures)\.?\s*")
 
 
@@ -305,12 +307,72 @@ def _first_paragraph(body):
             continue
         if fenced:
             continue
-        if not stripped or _BLOCK.match(stripped):
+        if not stripped or _BLOCK.match(stripped) or _field(stripped):
             if paragraph:
                 break
             continue
         paragraph.append(stripped)
     return _text(" ".join(paragraph), 400)
+
+
+_PROJECT = re.compile(r"\bprojets?\b")
+_MODULE_NUMBER = re.compile(r"module \d+")
+_SECTION_NUMBER = re.compile(r"\d+ ")
+
+
+def _lesson(title, objectives=None):
+    """Une leçon tirée des titres : sans durée dans le document, 20 min, et 45 min pour un projet."""
+    duration = PROJECT_DURATION if _PROJECT.search(_plain(title)) else DEFAULT_DURATION
+    return {"title": title, "objectives": objectives or [], "duration": duration}
+
+
+_NO_TERMINAL = re.compile(r"\b(?:sans (?:editeur ni )?terminal|pas de terminal|aucun terminal|theorique)\b")
+_TOOL_WORD = re.compile(r"\b(python|javascript|node|js|bash|zsh|shell|powershell|git|linux|terminal|ligne de commande"
+                        r"|sql|java|rust|go|php|ruby|typescript|kotlin|swift|cpp)\b")
+_OTHER_LANGUAGES = {"sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift", "cpp"}
+
+
+def _tools_from_line(value):
+    """Le terminal décrit par la ligne « Langage et outils » : tout sauf « sans terminal » ouvre le terminal, et le
+    premier outil nommé donne le langage (comme _tools : Git, ligne de commande, bash → shell)."""
+    plain = _plain(value)
+    if _NO_TERMINAL.search(plain):
+        return {"terminal": False, "language": "", "file": ""}
+    found = _TOOL_WORD.search(plain)
+    word = found.group(1) if found else ""
+    if word == "python":
+        language = "python"
+    elif word in ("javascript", "node", "js"):
+        language = "javascript"
+    else:
+        language = "autre" if not word or word in _OTHER_LANGUAGES else "shell"
+    return {"terminal": True, "language": language, "file": DEFAULT_FILES[language]}
+
+
+def _field(line):
+    """('niveau' ou 'langage et outils', valeur) pour une ligne comme « **Niveau :** débutant », sinon None."""
+    label, colon, value = line.partition(":")
+    kind = _plain(label) if colon else ""
+    if kind not in ("niveau", "langage et outils"):
+        return None
+    value = _text(re.sub(r"^[*_\s]+", "", value), 160)
+    return (kind, value) if value else None
+
+
+def _preamble(body):
+    """Le niveau et les outils écrits dans l'en-tête du document (lignes « Niveau » et « Langage et outils »)."""
+    level, tools, fenced = "", None, False
+    for line in body:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        field = None if fenced else _field(line)
+        if field is None:
+            continue
+        if field[0] == "niveau":
+            level = level or _text(field[1], 60)
+        elif tools is None:
+            tools = _tools_from_line(field[1])
+    return level, tools
 
 
 def outline(markdown, filename=""):
@@ -319,10 +381,14 @@ def outline(markdown, filename=""):
     sections = _sections(lines)
     top = min((section["level"] for section in sections), default=1)
     titles = [section for section in sections if section["level"] == top]
-    single_title = len(titles) == 1
+    # Des « Module N » en H2 sous plusieurs H1 (« PARTIE A »…) : le premier H1 est le titre du cours, les autres sont des
+    # parties, et les sections numérotées (« 1. Philosophie… ») ne sont ni des modules ni des leçons.
+    numbered = any(section["level"] == top + 1 and _MODULE_NUMBER.match(_plain(section["title"])) for section in sections)
+    single_title = len(titles) == 1 or (len(titles) > 1 and numbered)
     title = titles[0]["title"] if single_title else re.sub(r"\.(md|markdown|txt)$", "", filename or "", flags=re.I)
     module_level = top + 1 if single_title else top
     description = _first_paragraph(titles[0]["body"]) if single_title else ""
+    level_text, line_tools = _preamble(titles[0]["body"]) if single_title else ("", None)
     goals, modules, pending = [], [], None
     for section in sections:
         level, name = section["level"], section["title"]
@@ -334,7 +400,7 @@ def outline(markdown, filename=""):
             if _GOALS.fullmatch(plain):
                 goals += _items(section["body"], 8)
                 continue
-            if _NOT_MODULE.fullmatch(plain):
+            if _NOT_MODULE.fullmatch(plain) or (numbered and _SECTION_NUMBER.match(plain)):
                 continue
             pending = {"title": name, "source": name, "description": _first_paragraph(section["body"]),
                        "body": section["body"], "lessons": []}
@@ -342,18 +408,18 @@ def outline(markdown, filename=""):
         elif level == module_level + 1 and pending is not None:
             if _GOALS.fullmatch(plain) or _NOT_MODULE.fullmatch(plain):
                 continue
-            pending["lessons"].append({"title": name, "objectives": _objectives(section["body"])})
+            pending["lessons"].append(_lesson(name, _objectives(section["body"])))
     for module in modules:
         if not module["lessons"]:
-            module["lessons"] = [{"title": item, "objectives": []} for item in _items(module["body"], 12)]
+            module["lessons"] = [_lesson(item) for item in _items(module["body"], 12)]
         if not module["lessons"]:
-            module["lessons"] = [{"title": module["title"], "objectives": []}]
+            module["lessons"] = [_lesson(module["title"])]
         module["brief"] = module["description"]
         del module["body"]
     if not modules:
         entries = _items(lines, 30)
         modules = [{"title": title or "Cours", "source": "", "description": "", "brief": "",
-                    "lessons": [{"title": item, "objectives": []} for item in entries] or [{"title": title or "Cours", "objectives": []}]}]
+                    "lessons": [_lesson(item) for item in entries] or [_lesson(title or "Cours")]}]
     # Le langage suit la clôture sur la même ligne : avec « \s », « C'est la chaîne… » après une clôture sans langage
     # ouvrirait le terminal d'un cours théorique.
     code = bool(re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js|sql|c|cpp|java|rust|go)\b", markdown, re.I))
@@ -363,10 +429,11 @@ def outline(markdown, filename=""):
         found = first.group(1).lower() if first else ""
         language = {"py": "python", "python": "python", "js": "javascript", "javascript": "javascript",
                     "bash": "shell", "sh": "shell", "shell": "shell"}.get(found, "autre")
+    # La ligne « Langage et outils » décide du terminal ; les blocs de code ne servent qu'à défaut de cette ligne.
+    tools = line_tools or {"terminal": code, "language": language, "file": DEFAULT_FILES.get(language, "")}
     return {
-        "title": title or "Cours importé", "shortTitle": "", "description": description, "level": "",
-        "goals": goals, "notes": "", "modules": modules,
-        "tools": {"terminal": code, "language": language, "file": DEFAULT_FILES.get(language, "")},
+        "title": title or "Cours importé", "shortTitle": "", "description": description, "level": level_text,
+        "goals": goals, "notes": "", "modules": modules, "tools": tools,
     }
 
 
@@ -573,7 +640,7 @@ def import_course(markdown, filename, *, ai=None, existing_ids=(), on_progress=N
             notice = f"{error} Structure tirée des titres du document."
     course = build_course(outline(text, filename), existing_ids=existing_ids, filename=filename, chars=len(text),
                           analysis="titres", headings=headings)
-    return course, notice
+    return course, f"{notice} {DURATIONS_NOTICE}"
 
 
 # ── Écrire un cours avec le modèle branché ──────────────────────────────────

@@ -1,7 +1,12 @@
 import json
+import re
 import unittest
+from pathlib import Path
 
 import courses
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
 
 try:
     from stub_llm import StubLLM
@@ -79,6 +84,26 @@ REGRESSION_DOCUMENTS = {
         "- Exercice type : afficher le dossier courant.\n\n### Leçon 2 — Lister\n\n- Savoir lire un listing\n"
         "- Objectifs : écrire `ls -la`\n- Exercices : refaire\n- Notion : options\n- Autre idée\n- Un de trop\n\n"
         "### Leçon 3 — Sans objectif\n\n- Notions : a\n- Exercice : b\n"),
+    "parts-and-numbered-sections": (
+        "# Parcours X — apprendre\n\nIntro du parcours.\n\n**Langage et outils :** Python, dans l'éditeur et le terminal\n\n"
+        "## 1. Philosophie\n\n### Règles\n\n1. Une\n2. Deux\n\n## 2. Vue d'ensemble\n\n| a | b |\n|---|---|\n\n---\n\n"
+        "# PARTIE A — FONDATIONS\n\n## Module 0 — Les bases\n\n**Question centrale :** comment commencer ?\n\n"
+        "| # | Leçon |\n|---|---|\n| 1 | Premiers pas |\n\n```markdown\n## Module X — [nom]\n```\n\n"
+        "## Module 1 — Penser\n\n- Un point\n\n# PARTIE B — SUITE\n\n### Titre orphelin\n\n## Module 2 — Algorithmes\n\n"
+        "## 3. Sources\n\n- une source\n"),
+    "field-python": (
+        "# Cours Python\n\nUn cours pour écrire du code.\n**Niveau :** intermédiaire\n"
+        "**Langage et outils :** Python, dans l’éditeur et le terminal\n\n## Module 1 — A\n\n### Leçon 1 — a\n"),
+    "field-no-terminal": (
+        "# Théorie\n\n**Niveau** : avancé\n**Langage et outils :** sans terminal\n\n## Module 1 — A\n\n```python\nx = 1\n```\n"),
+    "field-shell": (
+        "# Linux\n\n- **Niveau :** débutant\n- **Langage et outils :** ligne de commande (bash ou zsh) et Git\n\n"
+        "## Module 1 — A\n\n### Leçon 1 — a\n"),
+    "field-other": (
+        "# Bases de données\n\n*Niveau :* débutant\nLangage et outils : SQL, dans le terminal\n\n## Module 1 — A\n"),
+    "durations-by-title": (
+        "# Projets\n\n## Module 1 — A\n\n### Leçon 1 — Notion\n\n### Leçon 2 — Mini-projet : un jeu\n\n"
+        "### Leçon 3 — Projet final\n\n## Module 2 — B\n\n- Faire un projet\n- Apprendre\n- Les projets de groupe\n"),
     "closing-hash": (
         "# Découvrir C#\n\n## Module 1 — Premiers pas en C#\n\n### Leçon 1 — Écrire Hello World en C#\n\n"
         "## Partie 5 #\n\n### F# ##\n\n## Syntaxe de F#  #\n\n### Rien ###\n"),
@@ -125,6 +150,64 @@ class OutlineTests(unittest.TestCase):
         self.assertEqual(lessons[0]["objectives"], ["dire dans quel dossier on se trouve."])
         self.assertEqual(lessons[1]["objectives"], ["Savoir lire un listing", "écrire ls -la", "Autre idée"])
         self.assertEqual(lessons[2]["objectives"], [])
+
+    def test_numbered_modules_under_several_titles_are_the_modules(self):
+        raw = courses.outline(REGRESSION_DOCUMENTS["parts-and-numbered-sections"], "parcours.md")
+        self.assertEqual(raw["title"], "Parcours X — apprendre")
+        self.assertEqual(raw["description"], "Intro du parcours.")
+        self.assertEqual([module["title"] for module in raw["modules"]],
+                         ["Module 0 — Les bases", "Module 1 — Penser", "Module 2 — Algorithmes"])
+        self.assertEqual(raw["modules"][0]["brief"], "Question centrale : comment commencer ?")
+        self.assertEqual([[lesson["title"] for lesson in module["lessons"]] for module in raw["modules"]],
+                         [["Module 0 — Les bases"], ["Un point"], ["Module 2 — Algorithmes"]])
+        # Without such modules, several titles stay modules and the title is the file name (a document of chapters).
+        raw = courses.outline("# Partie A\n\n## Chapitre 1\n\nTexte.\n\n# Partie B\n\n## Chapitre 2\n", "chapitres.md")
+        self.assertEqual((raw["title"], [module["title"] for module in raw["modules"]]),
+                         ("chapitres", ["Partie A", "Partie B"]))
+
+    def test_the_built_in_plan_documents_give_their_modules_without_a_model(self):
+        for course_id in ("python", "linux", "git"):
+            document = (DATA / f"plan-formation-{course_id}.md").read_text(encoding="utf-8")
+            modules = re.findall(r"^## (Module \d+ .*)$", document, re.M)
+            with self.subTest(course=course_id):
+                course, notice = courses.import_course(document, f"plan-formation-{course_id}.md")
+                self.assertEqual(course["title"], document.split("\n", 1)[0][2:])
+                self.assertEqual([module["title"] for module in course["modules"]], modules)
+                self.assertEqual(course["source"]["analysis"], "titres")
+
+    def test_the_level_and_tools_written_in_the_document_are_read(self):
+        git = courses.outline((ROOT / "courses" / "ligne-de-commande-et-git.md").read_text(encoding="utf-8"), "git.md")
+        self.assertEqual((git["level"], git["tools"]), ("débutant", {"terminal": True, "language": "shell", "file": "exercice.sh"}))
+        self.assertEqual(git["description"][:30], "Un cours court pour se sentir ")
+        template = courses.outline(courses.TEMPLATE, "modele.md")
+        self.assertEqual((template["level"], template["tools"]), ("débutant", {"terminal": True, "language": "python", "file": "exercice.py"}))
+        expected = {
+            "field-python": ("intermédiaire", {"terminal": True, "language": "python", "file": "exercice.py"}),
+            "field-no-terminal": ("avancé", {"terminal": False, "language": "", "file": ""}),  # despite the code block
+            "field-shell": ("débutant", {"terminal": True, "language": "shell", "file": "exercice.sh"}),
+            "field-other": ("débutant", {"terminal": True, "language": "autre", "file": "exercice.txt"}),
+        }
+        for name, (level, tools) in expected.items():
+            with self.subTest(document=name):
+                raw = courses.outline(REGRESSION_DOCUMENTS[name], "c.md")
+                self.assertEqual((raw["level"], raw["tools"]), (level, tools))
+                self.assertEqual(courses.build_course(raw)["level"], level)
+        self.assertEqual(courses.outline(REGRESSION_DOCUMENTS["field-python"], "c.md")["description"], "Un cours pour écrire du code.")
+        # Without the lines, the level stays free and the code blocks decide, as before.
+        raw = courses.outline("# C\n\n## M\n\n```python\nx = 1\n```\n", "c.md")
+        self.assertEqual((raw["level"], raw["tools"]["terminal"]), ("", True))
+        self.assertEqual(courses.build_course(raw)["level"], "Niveau libre")
+
+    def test_lessons_of_the_headings_get_a_duration_and_the_notice_says_so(self):
+        raw = courses.outline(REGRESSION_DOCUMENTS["durations-by-title"], "c.md")
+        self.assertEqual([[lesson["duration"] for lesson in module["lessons"]] for module in raw["modules"]],
+                         [[20, 45, 45], [45, 20, 45]])
+        course, notice = courses.import_course(REGRESSION_DOCUMENTS["durations-by-title"], "c.md")
+        self.assertEqual([lesson["duration"] for lesson in course["modules"][0]["lessons"]], [20, 45, 45])
+        self.assertEqual(notice, "Aucun modèle d'IA branché : structure tirée des titres du document. "
+                                 "Les durées sont indicatives : 20 min par leçon, 45 min pour un projet.")
+        git, _ = courses.import_course((ROOT / "courses" / "ligne-de-commande-et-git.md").read_text(encoding="utf-8"), "git.md")
+        self.assertIn(45, [lesson["duration"] for module in git["modules"] for lesson in module["lessons"]])
 
     def test_a_hash_stuck_to_a_word_belongs_to_the_title(self):
         raw = courses.outline(REGRESSION_DOCUMENTS["closing-hash"], "c.md")
