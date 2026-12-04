@@ -47,7 +47,6 @@
   let nativeFetch = null;
   let basePath = "/";
   const staticCache = new Map();
-  let lastProblem = { ok: null, message: "" };
 
   // ── Errors ────────────────────────────────────────────────────────────────
 
@@ -517,10 +516,8 @@
     }
   }
 
-  function remember(ok, message = "") {
-    lastProblem = { ok, message };
-  }
-
+  // `agent.problem` is the last error of the model, which tutor.js keeps (tutor.py `_remember`): typing errors
+  // (empty message, incomplete setting) are not counted.
   async function health() {
     const ai = await aiConfig();
     let agent;
@@ -533,8 +530,6 @@
     if (ai.locked && ai.configured) {
       agent.problem = "Clés verrouillées : déverrouille-les dans les réglages.";
       agent.detail = agent.problem;
-    } else if (lastProblem.ok === false && !agent.problem) {
-      agent.problem = lastProblem.message;
     }
     return { status: "ok", version: VERSION, mode: "browser", agent };
   }
@@ -564,15 +559,8 @@
     const data = await loadSettings();
     const ai = await requireAi();
     const documentText = await documentForSession(state, String(payload.sessionId || ""));
-    return sse(async function* (signal) {
-      try {
-        yield* lazy.tutor().streamReply(state, payload, { ai, learner: learnerOf(data), signal, documentText });
-        remember(true);
-      } catch (error) {
-        if (error?.code !== "cancelled" && error?.status !== 499) remember(false, errorMessage(error));
-        throw error;
-      }
-    }, request.signal);
+    return sse((signal) => lazy.tutor().streamReply(state, payload, { ai, learner: learnerOf(data), signal, documentText }),
+      request.signal);
   }
 
   async function chatOnce(request) {
@@ -601,14 +589,7 @@
 
   async function testModel() {
     const ai = await requireAi();
-    try {
-      const result = await lazy.tutor().testConnection(ai);
-      remember(true);
-      return json(200, result, { "Cache-Control": "no-store" });
-    } catch (error) {
-      remember(false, errorMessage(error));
-      throw error;
-    }
+    return json(200, await lazy.tutor().testConnection(ai), { "Cache-Control": "no-store" });
   }
 
   async function importCourse(request) {
