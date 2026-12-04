@@ -218,6 +218,35 @@ def scenarios():
             + 'data: {"type": "message_stop"}\n\n' + 'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "C"}}\n\n')],
             claude)],
         "anthropic stop reasons": [call([reply(anthropic_sse("a", stop=stop))], claude) for stop in ("end_turn", "", "stop_sequence")],
+        "no end marker, anthropic": [call([reply(anthropic_sse("a").split("event: message_delta")[0])], claude)],
+        "no end marker": [call([reply(choice(delta={"content": "a"}))]),
+                          call([reply(choice(delta={"content": "a"}) + "data: [DONE]\n\n")]),
+                          call([reply(choice(delta={"content": "a"}, finish_reason="stop"))]),
+                          call([reply(choice(delta={"content": "a"}, finish_reason="length"))])],
+        "anthropic end markers": [
+            call([reply('event: content_block_delta\ndata: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "a"}}\n\n'
+                        + 'event: message_stop\ndata: {"type": "message_stop"}\n\n')], claude),
+            call([reply(anthropic_sse("a").replace('event: message_stop\ndata: {"type": "message_stop"}\n\n', ""))], claude),
+            call([reply(anthropic_sse("a", stop="max_tokens").replace('event: message_stop\ndata: {"type": "message_stop"}\n\n', ""))], claude)],
+        "json error with status 200": [call([reply(body)]) for body in (
+            {"error": {"message": "Rate limit reached for this model."}}, {"error": "quota"}, {"error": {"code": 429}},
+            {"error": True}, {"error": None, "choices": []}, {"message": "pas une erreur"}, {}, [],
+            json.dumps({"error": {"message": "  pretty\tprinted  "}}, indent=2), json.dumps({"error": {"message": "x" * 300}}),
+            b"\xef\xbb\xbf{\"error\": \"bom\"}", '{"error": NaN}', "Gateway error: <html>")],
+        "json error with status 200, anthropic": [
+            call([reply({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})], claude)],
+        "json error after an event": [call([reply(choice(delta={"content": "a"}) + '{"error": {"message": "tard"}}')])],
+        "forbidden": [call([reply(body, 403)]) for body in (
+            {"error": {"message": "Requests from referer <https://lecagibi.ch/> are blocked."}}, {"error": {"message": "The API key is invalid."}},
+            {"error": {"message": "Invalid API_KEY"}}, {"error": {"message": ""}}, b"", b"<html>Forbidden</html>", {"message": "top-level"},
+            {"detail": [{"msg": "no access"}]})],
+        "redirects": [call([reply(b"", status)]) for status in (300, 301, 302, 303, 307, 308)],
+        "redirects, anthropic": [call([reply({"error": {"message": "moved"}}, 307)], claude)],
+        "bad keys": [call([reply(openai_sse("ok"))], config(apiKey=key)) for key in ("cle\u200bfactice", "cle\u2018factice", "clé", "cle factice", "cle\nfactice", "cle\x7f")]
+                    + [call([reply(anthropic_sse("ok"))], config("anthropic", apiKey="cle\u200bfactice"))]
+                    + [call([reply(openai_sse("ok"))], config(apiKey=key)) for key in ("", "sk-" + "a" * 60, "~!")],
+        "bad key and bad address": [call([reply(openai_sse("ok"))], config(baseUrl="v1", apiKey="clé"))],
+        "event too large": [call([reply("data: " + "y" * 900000 + "\n" + ("data: " + "y" * 900000 + "\n") * 4 + "\n")])],
         "anthropic errors": [call([reply(anthropic_sse("a") .replace("event: message_delta", "event: error\ndata: "
                                                                      + json.dumps({"type": "error", "error": error}) + "\n\nevent: message_delta"))],
                                   claude) for error in ({"message": "Overloaded"}, {"message": None}, {}, "texte", {"message": "y" * 300})],
@@ -251,6 +280,12 @@ def model_cases():
         (config(), reply([f"m-{index:03d}" for index in range(600)])),
         (config(), fail(401, "nope")),
         (config(), fail(404, "nope")),
+        (config(), fail(403, "Requests from referer <https://lecagibi.ch/> are blocked.")),
+        (config(), fail(403, "The API key is invalid.")),
+        (config(), reply(b"", 307)),
+        (config(apiKey="cle\u200bfactice"), reply({"data": []})),
+        (config(baseUrl="v1"), reply({"data": []})),
+        (config("anthropic", baseUrl="file:///etc"), reply({"data": []})),
         (config(), fail(400, "bad")),
         (config(), reply(b"", 500)),
         (config(baseUrl=""), reply({"data": []})),
@@ -313,16 +348,16 @@ class ProviderParityTests(unittest.TestCase):
         encoded = [base64.b64encode(body).decode("ascii") for body in bodies]
         self.assertEqual(js(HARNESS, "details", encoded), [providers._error_detail(body) for body in bodies])
 
-    def test_a_relative_address_is_refused_before_any_request(self):
-        # Known divergence: Python raises a bare ValueError (a 500 for the page); the browser must never resolve
-        # the address against its own origin, so it refuses it with a ProviderError instead.
-        item = call([reply(openai_sse("ok"))], config(baseUrl="v1"))
-        with self.assertRaises(ValueError), replaying(item["replies"], []):
-            list(providers.stream_chat(item["config"], "", item["messages"]))
-        result = js(HARNESS, "run", [item])[0]
-        self.assertEqual(result["requests"], [])
-        self.assertEqual(result["error"], {"name": "ProviderError", "status": 503, "code": "unreachable",
-                                           "message": "Stub est injoignable (unknown url type: 'v1/chat/completions')."})
+    def test_an_address_that_is_not_http_is_refused_the_same_way_before_any_request(self):
+        # The browser must never resolve a relative address against its own origin, and urllib would open file:// or
+        # ftp:// addresses: both versions refuse them, as an unreachable provider, without sending anything.
+        items = [call([reply(openai_sse("ok"))], config(baseUrl=base)) for base in ("v1", "", "file:///etc", "ftp://stub.test/v1")]
+        results = js(HARNESS, "run", items)
+        self.assertEqual(results, python_run(items))
+        for result in results:
+            self.assertEqual(result["requests"], [])
+            self.assertEqual(result["error"], {"name": "ProviderError", "status": 503, "code": "unreachable",
+                                               "message": "Stub est injoignable (adresse invalide)."})
 
     def test_messages_are_normalised_the_same(self):
         lists = [[], [{"role": "assistant", "content": "a"}], [{"role": "user", "content": " a "}, {"role": "user", "content": "b"},

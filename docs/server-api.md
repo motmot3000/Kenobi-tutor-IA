@@ -25,7 +25,9 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/chat/stream` `{sessionId, message, terminal}` → server-sent events: `delta {text}`… then
   `done {mode, elapsed, firstToken, truncated, model}` or `error`. The backend reads the **saved** state to build the
   context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. Message ≤ 128 000
-  characters (attached files included). No model: `error` with status 409.
+  characters (attached files included). No model: `error` with status 409. `truncated` is true when the model reached its
+  length limit, and also when the stream ended without a mark of its own end (`[DONE]`, a `finish_reason`,
+  `message_stop`): the reply may be cut.
 - `POST api/chat` → the same without streaming: `{reply, …}`.
 
 ## Settings

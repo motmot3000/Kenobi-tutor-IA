@@ -99,8 +99,10 @@
  "providers": {
   "ANTHROPIC_VERSION": "2023-06-01",
   "CONNECT_TIMEOUT": 30,
+  "MAX_EVENT": 4194304,
   "MAX_LINE": 1048576,
   "MAX_REPLY": 200000,
+  "MAX_STREAM": 33554432,
   "READ_TIMEOUT": 90
  },
  "settings": {

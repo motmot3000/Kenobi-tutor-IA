@@ -5,9 +5,11 @@ Deux protocoles couvrent les services courants : « compatible OpenAI » (`/chat
 
 La clé part dans l'en-tête d'autorisation et nulle part ailleurs : ni journal, ni message d'erreur.
 """
+import http.client
 import json
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -17,12 +19,14 @@ from urllib.parse import urlsplit
 CONNECT_TIMEOUT = 30
 READ_TIMEOUT = 90
 MAX_LINE = 1024 * 1024
+MAX_EVENT = 4 * 1024 * 1024
+MAX_STREAM = 32 * 1024 * 1024
 MAX_REPLY = 200_000
 ANTHROPIC_VERSION = "2023-06-01"
+_ERROR_BODY = 4096
 _NOT_CHAT = re.compile(r"embed|moderation|ocr|tts|transcri|whisper|dall-e|image|rerank|guard|realtime|voxtral", re.I)
 _KEY_PROBLEM = re.compile(r"api[ _-]?key", re.IGNORECASE)
-_OPENER = urllib.request.build_opener()
-_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_HTTP_URL = re.compile(r"https?://", re.IGNORECASE)
 # Ce qu'un couple (adresse, modèle) a déjà refusé : on ne le lui renvoie pas à chaque message.
 _quirks = {}
 _quirks_lock = threading.Lock()
@@ -67,9 +71,125 @@ class Cancel:
                 pass
 
 
+def _shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except Exception:
+        pass
+
+
+class _Call:
+    """Une requête : l'arrêt demandé, l'échéance totale, et les sockets à fermer dès que l'un ou l'autre survient."""
+
+    def __init__(self, cancel, deadline):
+        self.cancel = cancel
+        self.deadline = deadline
+        self.expired = False
+        self._sockets = []
+        self._stopped = False
+        self._lock = threading.Lock()
+        delay = min(max(0.0, deadline - time.monotonic()), threading.TIMEOUT_MAX)
+        self._timer = threading.Timer(delay, self._expire)
+        self._timer.daemon = True
+        self._timer.start()
+        if cancel is not None:
+            cancel.on_set(self.abort)
+
+    def _expire(self):
+        self.expired = True
+        self.abort()
+
+    def track(self, sock):
+        with self._lock:
+            if not self._stopped:
+                self._sockets.append(sock)
+                return
+        _shutdown(sock)
+
+    def abort(self):
+        with self._lock:
+            self._stopped = True
+            sockets, self._sockets = self._sockets, []
+        for sock in sockets:
+            _shutdown(sock)
+
+    def interruption(self):
+        """L'erreur à lever si l'arrêt a été demandé ou si l'échéance est passée, sinon None."""
+        if self.cancel is not None and self.cancel.is_set():
+            return ProviderError(499, "Réponse interrompue.", "cancelled")
+        if self.expired or time.monotonic() > self.deadline:
+            return ProviderError(504, "Le modèle n'a pas terminé à temps.", "timeout")
+        return None
+
+    def close(self):
+        self._timer.cancel()
+
+
+def _check(call):
+    interruption = call.interruption() if call is not None else None
+    if interruption is not None:
+        raise interruption
+
+
+class _Tracked:
+    """Connexion http.client qui confie son socket à la requête dès qu'il existe, et attend les en-têtes à sa façon."""
+    call = None
+    header_wait = None
+
+    def connect(self):
+        super().connect()
+        if self.call is not None:
+            self.call.track(self.sock)
+        if self.header_wait is not None:
+            self.sock.settimeout(self.header_wait)
+
+
+class _TrackedHTTP(_Tracked, http.client.HTTPConnection):
+    pass
+
+
+class _TrackedHTTPS(_Tracked, http.client.HTTPSConnection):
+    pass
+
+
+class _TrackingHandler:
+    def do_open(self, http_class, req, **options):
+        tracked = _TrackedHTTPS if issubclass(http_class, http.client.HTTPSConnection) else _TrackedHTTP
+
+        def connection(host, **kwargs):
+            opened = tracked(host, **kwargs)
+            opened.call = getattr(req, "kenobi_call", None)
+            opened.header_wait = getattr(req, "kenobi_wait", None)
+            return opened
+        return super().do_open(connection, req, **options)
+
+
+class _HttpHandler(_TrackingHandler, urllib.request.HTTPHandler):
+    pass
+
+
+class _HttpsHandler(_TrackingHandler, urllib.request.HTTPSHandler):
+    pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Une redirection est une erreur : la suivre enverrait la clé à un autre hôte (et urllib changerait un POST en GET)."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_HANDLERS = (_NoRedirect, _HttpHandler, _HttpsHandler)
+_OPENER = urllib.request.build_opener(*_HANDLERS)
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), *_HANDLERS)
+
+
+def _is_local(url):
+    return (urlsplit(url).hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+
+
 def _opener(url):
-    host = (urlsplit(url).hostname or "").lower()
-    return _LOCAL_OPENER if host in ("127.0.0.1", "localhost", "::1") else _OPENER
+    return _LOCAL_OPENER if _is_local(url) else _OPENER
 
 
 def _abort(response):
@@ -84,16 +204,41 @@ def _abort(response):
 
 
 def _headers(config, stream=True):
+    key = str(config.get("apiKey") or "")
+    if re.search(r"[^\x21-\x7e]", key):
+        # Un en-tête ne peut pas porter ce caractère : la requête ne partirait pas, et l'erreur passerait pour une panne réseau.
+        label = config.get("label") or "Le fournisseur"
+        raise ProviderError(502, f"Clé illisible pour {label} : elle contient un caractère non permis (espace, "
+                                 "guillemet typographique, caractère invisible). Retape-la dans les réglages.", "auth")
     headers = {"Content-Type": "application/json", "User-Agent": "Kenobi/1.0"}
     if stream:
         headers["Accept"] = "text/event-stream"
     if config["kind"] == "anthropic":
         headers["anthropic-version"] = ANTHROPIC_VERSION
-        if config.get("apiKey"):
-            headers["x-api-key"] = config["apiKey"]
-    elif config.get("apiKey"):
-        headers["Authorization"] = "Bearer " + config["apiKey"]
+        if key:
+            headers["x-api-key"] = key
+    elif key:
+        headers["Authorization"] = "Bearer " + key
     return headers
+
+
+def _reason(error):
+    """Pourquoi une requête a échoué, en une courte phrase française : rien de technique, rien de ce qu'on a envoyé."""
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, (socket.timeout, TimeoutError)):
+        return "délai dépassé"
+    if isinstance(error, ConnectionRefusedError):
+        return "connexion refusée"
+    if isinstance(error, socket.gaierror):
+        return "adresse introuvable"
+    if isinstance(error, ssl.SSLError):
+        return "connexion sécurisée refusée"
+    if isinstance(error, (ConnectionError, http.client.HTTPException)):
+        return "connexion coupée"
+    if isinstance(error, ValueError):
+        return "adresse invalide"
+    return "erreur réseau"
 
 
 def _error_detail(body):
@@ -115,38 +260,67 @@ def _http_error(config, error, body=b""):
     label = config.get("label") or "Le fournisseur"
     detail = _error_detail(body)
     code = error.code
-    if code in (401, 403):
-        return ProviderError(502, f"Clé refusée par {label} : vérifie-la dans les réglages.", "auth")
+    refused = ProviderError(502, f"Clé refusée par {label} : vérifie-la dans les réglages.", "auth")
+    if code == 401:
+        return refused
+    if code == 403:
+        # Le détail dit la cause : clé, mais aussi restriction de référent, API non activée, modèle non accessible.
+        if _KEY_PROBLEM.search(detail):
+            return refused
+        if detail:
+            return ProviderError(502, f"Accès refusé par {label} : {detail}", "forbidden")
+        return ProviderError(502, f"Accès refusé par {label} (erreur 403) : vérifie ta clé, ses droits et le modèle choisi.",
+                             "forbidden")
     if code == 404:
+        if not config.get("model"):  # la liste des modèles : aucun modèle n'est en cause
+            return ProviderError(502, f"Adresse de l’API introuvable chez {label}.", "not_found")
         return ProviderError(502, f"Modèle « {config.get('model')} » ou adresse introuvable chez {label}.", "not_found")
     if code == 429:
         return ProviderError(503, f"Limite ou crédit atteint chez {label} : réessaie dans un instant.", "rate")
     if code in (400, 422):
         # Certains fournisseurs répondent 400, et non 401, à une clé absente ou fausse (Google).
         if _KEY_PROBLEM.search(detail):
-            return ProviderError(502, f"Clé refusée par {label} : vérifie-la dans les réglages.", "auth")
+            return refused
         return ProviderError(502, f"{label} a refusé la demande{' : ' + detail if detail else '.'}", "bad_request")
+    if 300 <= code < 400:
+        return ProviderError(502, f"{label} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé : "
+                                  "vérifie l’adresse de l’API dans les réglages.", "redirect")
     return ProviderError(502, f"{label} a répondu par une erreur {code}{' : ' + detail if detail else '.'}", "upstream")
 
 
-def _open(config, path, payload=None, *, stream=True, timeout=CONNECT_TIMEOUT):
+def _open(config, path, payload=None, *, stream=True, timeout=None, call=None):
+    """La réponse dès l'arrivée de ses en-têtes. `timeout` borne la connexion et l'attente des en-têtes ; un modèle
+    local, qui peut charger avant de répondre, n'est borné que par l'échéance totale de `call`."""
+    label = config.get("label") or "Le fournisseur"
+    headers = _headers(config, stream and payload is not None)
+    _check(call)
+    connect = CONNECT_TIMEOUT if timeout is None else timeout
     url = config["baseUrl"].rstrip("/") + path
+    wait = connect
+    if stream and call is not None and _is_local(url):
+        wait = max(call.deadline - time.monotonic(), 0) + 1
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(url, body, method="POST" if body is not None else "GET",
-                                     headers=_headers(config, stream and body is not None))
     try:
-        return _opener(url).open(request, timeout=timeout)
+        if not _HTTP_URL.match(url):
+            raise ValueError("unknown url type")
+        request = urllib.request.Request(url, body, method="POST" if body is not None else "GET", headers=headers)
+        request.kenobi_call, request.kenobi_wait = call, wait
+        return _opener(url).open(request, timeout=connect)
     except urllib.error.HTTPError as error:
         try:
-            detail = error.read(4096)
+            detail = error.read(_ERROR_BODY)
         except Exception:
             detail = b""
         error.close()
+        if call is not None and call.cancel is not None and call.cancel.is_set():
+            _check(call)
         raise _HttpFailure(error, detail) from None
-    except (urllib.error.URLError, OSError, socket.timeout, ValueError) as error:
-        label = config.get("label") or "Le fournisseur"
-        reason = getattr(error, "reason", error)
-        raise ProviderError(503, f"{label} est injoignable ({str(reason)[:120]}).", "unreachable") from None
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        _check(call)  # un arrêt ou l'échéance a fermé le socket : ce n'est pas une panne
+        raise ProviderError(503, f"{label} est injoignable ({_reason(error)}).", "unreachable") from None
+    except http.client.HTTPException:
+        _check(call)
+        raise ProviderError(502, f"{label} a envoyé une réponse illisible.", "upstream") from None
 
 
 class _HttpFailure(Exception):
@@ -248,35 +422,56 @@ def _adapt(config, failure, payload):
     return False
 
 
-def _sse(response, deadline, cancel):
+def _error_in_body(body):
+    """Un corps de réponse 200 qui est une erreur JSON, et non un flux : même erreur qu'un statut d'échec."""
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return
+    if isinstance(data, dict) and data.get("error"):
+        detail = _error_detail(body)
+        raise ProviderError(502, "Le modèle a signalé une erreur" + (f" : {detail}" if detail else "."), "upstream")
+
+
+def _sse(response, call):
     """Évènements SSE (nom, données) d'une réponse en flux."""
     event, data = None, []
+    seen, stray, event_size, total = False, b"", 0, 0
     while True:
-        if cancel is not None and cancel.is_set():
-            raise ProviderError(499, "Réponse interrompue.", "cancelled")
-        if time.monotonic() > deadline:
-            raise ProviderError(504, "Le modèle n'a pas terminé à temps.", "timeout")
+        _check(call)
         try:
             line = response.readline(MAX_LINE + 1)
-        except (socket.timeout, OSError, ValueError):
-            if cancel is not None and cancel.is_set():
-                raise ProviderError(499, "Réponse interrompue.", "cancelled") from None
+        except (socket.timeout, OSError, ValueError, http.client.HTTPException):
+            _check(call)
             raise ProviderError(504, "Le modèle ne répond plus.", "timeout") from None
         if not line:
+            _check(call)  # un arrêt ou l'échéance a fermé la connexion : ce n'est pas une fin de flux
             if data:
                 yield event, "\n".join(data)
+            elif not seen:
+                _error_in_body(stray)
             return
+        total += len(line)
+        if total > MAX_STREAM:
+            raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")
         text = line.decode("utf-8", "replace").rstrip("\r\n")
         if not text:
             if data:
                 yield event, "\n".join(data)
-            event, data = None, []
+            event, data, event_size = None, [], 0
         elif text.startswith(":"):
             continue
         elif text.startswith("event:"):
+            seen = True
             event = text[6:].strip()
         elif text.startswith("data:"):
+            seen = True
+            event_size += len(line)
+            if event_size > MAX_EVENT:
+                raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")
             data.append(text[5:].lstrip())
+        elif not seen and len(stray) < _ERROR_BODY:
+            stray += line[:_ERROR_BODY - len(stray)]
 
 
 def _text_of(content):
@@ -289,10 +484,11 @@ def _text_of(content):
     return ""
 
 
-def _read_openai(response, deadline, cancel):
-    finished = None
-    for _event, raw in _sse(response, deadline, cancel):
+def _read_openai(response, call):
+    finished, ended = None, False
+    for _event, raw in _sse(response, call):
         if raw == "[DONE]":
+            ended = True
             break
         try:
             chunk = json.loads(raw)
@@ -313,12 +509,13 @@ def _read_openai(response, deadline, cancel):
                 yield "delta", text
             if choice.get("finish_reason"):
                 finished = choice["finish_reason"]
-    yield "finish", finished or "stop"
+    # None : le flux s'est arrêté sans marque de fin ([DONE] ou finish_reason), la réponse est peut-être coupée.
+    yield "finish", finished or ("stop" if ended else None)
 
 
-def _read_anthropic(response, deadline, cancel):
-    finished = None
-    for event, raw in _sse(response, deadline, cancel):
+def _read_anthropic(response, call):
+    finished, ended = None, False
+    for event, raw in _sse(response, call):
         try:
             chunk = json.loads(raw)
         except ValueError:
@@ -338,8 +535,9 @@ def _read_anthropic(response, deadline, cancel):
             if delta.get("stop_reason"):
                 finished = "length" if delta["stop_reason"] == "max_tokens" else "stop"
         elif kind == "message_stop":
+            ended = True
             break
-    yield "finish", finished or "stop"
+    yield "finish", finished or ("stop" if ended else None)
 
 
 def stream_chat(config, system, messages, *, max_tokens=4000, temperature=0.4, timeout=180, cancel=None):
@@ -350,64 +548,67 @@ def stream_chat(config, system, messages, *, max_tokens=4000, temperature=0.4, t
     if not messages:
         raise ProviderError(400, "Message vide.", "empty")
     start = time.monotonic()
-    response = None
-    known = _get_quirks(config)
-    for _attempt in range(4):
-        quirks = _get_quirks(config)
-        if config["kind"] == "anthropic":
-            payload = {
-                "model": config["model"], "stream": True, "messages": messages,
-                "max_tokens": min(max_tokens or 4096, quirks.get("max_cap", 64000)),
-            }
-            if system:
-                payload["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-            if temperature is not None and not quirks.get("no_temperature"):
-                payload["temperature"] = temperature
-            path = "/messages"
-        else:
-            payload = _openai_payload(config, system, messages, max_tokens, temperature, quirks)
-            path = "/chat/completions"
-        try:
-            response = _open(config, path, payload)
-            break
-        except _HttpFailure as failure:
-            if _adapt(config, failure, payload):
-                continue
+    call = _Call(cancel, start + timeout)
+    try:
+        response = None
+        known = _get_quirks(config)
+        for _attempt in range(4):
+            quirks = _get_quirks(config)
+            if config["kind"] == "anthropic":
+                payload = {
+                    "model": config["model"], "stream": True, "messages": messages,
+                    "max_tokens": min(max_tokens or 4096, quirks.get("max_cap", 64000)),
+                }
+                if system:
+                    payload["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+                if temperature is not None and not quirks.get("no_temperature"):
+                    payload["temperature"] = temperature
+                path = "/messages"
+            else:
+                payload = _openai_payload(config, system, messages, max_tokens, temperature, quirks)
+                path = "/chat/completions"
+            try:
+                response = _open(config, path, payload, call=call)
+                break
+            except _HttpFailure as failure:
+                if _adapt(config, failure, payload):
+                    continue
+                _restore(config, known)
+                raise _http_error(config, failure.error, failure.body) from None
+        if response is None:
             _restore(config, known)
-            raise _http_error(config, failure.error, failure.body) from None
-    if response is None:
-        _restore(config, known)
-        raise ProviderError(502, f"{config.get('label') or 'Le fournisseur'} refuse les réglages de la demande.", "bad_request")
+            raise ProviderError(502, f"{config.get('label') or 'Le fournisseur'} refuse les réglages de la demande.", "bad_request")
 
-    if cancel is not None:
-        cancel.on_set(lambda: _abort(response))
-    try:
-        response.fp.raw._sock.settimeout(READ_TIMEOUT)
-    except Exception:
-        pass
-    reader = _read_anthropic if config["kind"] == "anthropic" else _read_openai
-    first, total, finished = None, 0, "stop"
-    try:
-        for kind, value in reader(response, start + timeout, cancel):
-            if kind == "finish":
-                finished = value
-                continue
-            total += len(value)
-            if total > MAX_REPLY:
-                raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")
-            if first is None:
-                first = time.monotonic() - start
-            yield "delta", value
+        try:
+            response.fp.raw._sock.settimeout(READ_TIMEOUT)
+        except Exception:
+            pass
+        reader = _read_anthropic if config["kind"] == "anthropic" else _read_openai
+        first, total, finished = None, 0, None
+        try:
+            for kind, value in reader(response, call):
+                if kind == "finish":
+                    finished = value
+                    continue
+                total += len(value)
+                if total > MAX_REPLY:
+                    raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")
+                if first is None:
+                    first = time.monotonic() - start
+                yield "delta", value
+        finally:
+            _abort(response)
+        if first is None:
+            raise ProviderError(502, "Le modèle a renvoyé une réponse vide.", "empty_reply")
+        yield "done", {
+            "elapsed": round(time.monotonic() - start, 2),
+            "firstToken": round(first, 2),
+            # Sans marque de fin, la réponse a pu être coupée : l'apprenant en est averti comme pour une longueur atteinte.
+            "truncated": finished is None or finished == "length",
+            "model": config["model"],
+        }
     finally:
-        _abort(response)
-    if first is None:
-        raise ProviderError(502, "Le modèle a renvoyé une réponse vide.", "empty_reply")
-    yield "done", {
-        "elapsed": round(time.monotonic() - start, 2),
-        "firstToken": round(first, 2),
-        "truncated": finished == "length",
-        "model": config["model"],
-    }
+        call.close()
 
 
 def complete(config, system, messages, **options):
@@ -429,9 +630,15 @@ def list_models(config):
     path = "/models?limit=200" if config["kind"] == "anthropic" else "/models"
     try:
         with _open(config, path, None, stream=False, timeout=20) as response:
-            raw = response.read(4 * 1024 * 1024)
+            limit = 4 * 1024 * 1024
+            raw = response.read(limit)
+            if len(raw) < limit and getattr(response, "length", None):
+                raise http.client.IncompleteRead(raw)  # le corps annoncé n'est pas arrivé en entier
     except _HttpFailure as failure:
         raise _http_error({**config, "model": ""}, failure.error, failure.body) from None
+    except (OSError, http.client.HTTPException) as error:
+        label = config.get("label") or "Le fournisseur"
+        raise ProviderError(503, f"{label} est injoignable ({_reason(error)}).", "unreachable") from None
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:

@@ -11,6 +11,8 @@
   const CONNECT_TIMEOUT = Shared.providers.CONNECT_TIMEOUT * 1000;
   const READ_TIMEOUT = Shared.providers.READ_TIMEOUT * 1000;
   const MAX_LINE = Shared.providers.MAX_LINE;
+  const MAX_EVENT = Shared.providers.MAX_EVENT;
+  const MAX_STREAM = Shared.providers.MAX_STREAM;
   const MAX_REPLY = Shared.providers.MAX_REPLY;
   const ANTHROPIC_VERSION = Shared.providers.ANTHROPIC_VERSION;
   const MODELS_TIMEOUT = 20000;
@@ -321,13 +323,51 @@
   const silent = () => new ProviderError(504, "Le modèle ne répond plus.", "timeout");
 
   function unreachable(config, reason) {
-    return new ProviderError(503, `${label(config)} est injoignable (${slice(String(reason), 120)}).`, "unreachable");
+    return new ProviderError(503, `${label(config)} est injoignable (${reason}).`, "unreachable");
   }
 
+  const GENERIC_REASON = "erreur réseau";
+  // Why a request failed, as a short French phrase: nothing technical, nothing of what was sent (same words as Python).
+  const REASONS = [
+    [/ECONNREFUSED/, "connexion refusée"],
+    [/ENOTFOUND|EAI_AGAIN|getaddrinfo/, "adresse introuvable"],
+    [/CERT|SSL|TLS|self.signed|certificate/i, "connexion sécurisée refusée"],
+    [/ETIMEDOUT|UND_ERR_(?:CONNECT|HEADERS|BODY)_TIMEOUT|timed out/i, "délai dépassé"],
+    [/ECONNRESET|EPIPE|UND_ERR_SOCKET|socket hang up|terminated|other side closed/, "connexion coupée"],
+    [/ERR_INVALID_URL|Invalid URL/i, "adresse invalide"],
+  ];
+
   function reasonOf(error) {
+    if (error && error.name === "TimeoutError") return "délai dépassé";
     const cause = error && error.cause;
-    const reason = (cause && (cause.message || cause.code)) || (error && error.message) || String(error);
-    return strip(String(reason).replace(WS_RUN, " ")) || "erreur réseau";
+    const text = [cause && cause.code, cause && cause.message, error && error.code, error && error.message].join(" ");
+    for (const [pattern, reason] of REASONS) if (pattern.test(text)) return reason;
+    return GENERIC_REASON;
+  }
+
+  const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
+
+  function isLocal(url) {
+    try {
+      return LOOPBACK.includes(new URL(url).hostname.replace(/^\[|\]$/gu, "").toLowerCase());
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  // A fetch the browser refuses (CORS, or the page's CSP for http:// beyond this computer) rejects with a bare
+  // TypeError, like a server that is down: for the addresses where that is likely, say what to do about it.
+  function blocked(config, url) {
+    const local = isLocal(url);
+    if (/^http:/iu.test(url) && !local) {
+      return new ProviderError(503, `${label(config)} est injoignable : le navigateur bloque une adresse http:// hors de cet `
+        + "ordinateur. Utilise une adresse https:// dans les réglages.", "unreachable");
+    }
+    if (!local) return null;
+    const origin = root.location && /^https?:/u.test(root.location.origin) ? root.location.origin : "";
+    const fix = origin ? `lance-le avec OLLAMA_ORIGINS=${origin} ollama serve` : "règle OLLAMA_ORIGINS sur l’adresse de cette page";
+    return new ProviderError(503, `${label(config)} est injoignable : il est arrêté, ou le navigateur refuse que cette page `
+      + `l’appelle (CORS). Pour Ollama, ${fix}.`, "unreachable");
   }
 
   // The provider's own sentence, if it gives one: short, with nothing of what was sent to it.
@@ -348,8 +388,18 @@
     const name = label(config);
     const detail = errorDetail(body);
     const auth = () => new ProviderError(502, `Clé refusée par ${name} : vérifie-la dans les réglages.`, "auth");
-    if (status === 401 || status === 403) return auth();
+    if (status === 401) return auth();
+    if (status === 403) {
+      // The detail says the cause: the key, but also a referrer restriction, an API not enabled, a model not allowed.
+      if (KEY_PROBLEM.test(detail)) return auth();
+      if (detail) return new ProviderError(502, `Accès refusé par ${name} : ${detail}`, "forbidden");
+      return new ProviderError(502, `Accès refusé par ${name} (erreur 403) : vérifie ta clé, ses droits et le modèle choisi.`,
+        "forbidden");
+    }
     if (status === 404) {
+      if (!truthy(get(config, "model"))) {  // the list of models: no model is at stake
+        return new ProviderError(502, `Adresse de l’API introuvable chez ${name}.`, "not_found");
+      }
       return new ProviderError(502, `Modèle « ${str(get(config, "model"))} » ou adresse introuvable chez ${name}.`, "not_found");
     }
     if (status === 429) return new ProviderError(503, `Limite ou crédit atteint chez ${name} : réessaie dans un instant.`, "rate");
@@ -357,6 +407,11 @@
       // Some providers answer 400, not 401, to a missing or wrong key (Google).
       if (KEY_PROBLEM.test(detail)) return auth();
       return new ProviderError(502, `${name} a refusé la demande${detail ? " : " + detail : "."}`, "bad_request");
+    }
+    // A redirection is never followed (it would take the key to another host); a browser hides its status (0).
+    if (status === 0 || (status >= 300 && status < 400)) {
+      return new ProviderError(502, `${name} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé : `
+        + "vérifie l’adresse de l’API dans les réglages.", "redirect");
     }
     return new ProviderError(502, `${name} a répondu par une erreur ${status}${detail ? " : " + detail : "."}`, "upstream");
   }
@@ -395,14 +450,21 @@
     }
   }
 
-  function interruption(call, config, error) {
+  function interruption(call, config, error, url) {
     if (call.cancelled) return cancelled();
     if (call.why === "deadline") return late();
-    if (call.why === "headers") return unreachable(config, "timed out");
-    return unreachable(config, reasonOf(error));
+    if (call.why === "headers") return unreachable(config, "délai dépassé");
+    const reason = reasonOf(error);
+    const hint = reason === GENERIC_REASON && error && error.name === "TypeError" && url ? blocked(config, url) : null;
+    return hint || unreachable(config, reason);
   }
 
   function headers(config, stream) {
+    if (/[^\x21-\x7e]/u.test(str(truthy(get(config, "apiKey")) ? config.apiKey : ""))) {
+      // A header cannot carry that character: the request would never leave, and the error would pass for a network one.
+      throw new ProviderError(502, `Clé illisible pour ${label(config)} : elle contient un caractère non permis (espace, `
+        + "guillemet typographique, caractère invisible). Retape-la dans les réglages.", "auth");
+    }
     const out = { "Content-Type": "application/json" };
     if (stream) out.Accept = "text/event-stream";
     if (get(config, "kind") === "anthropic") {
@@ -417,18 +479,20 @@
 
   // The response once its headers arrived (2xx), or HttpFailure with the start of the error body.
   async function open(config, path, payload, { stream, call, connectTimeout, fetchImpl }) {
+    const requestHeaders = headers(config, stream && payload != null);
     const url = str(get(config, "baseUrl") ?? "").replace(/\/+$/u, "") + path;
-    if (!/^https?:\/\//iu.test(url)) throw unreachable(config, "unknown url type: " + reprString(url));
-    if (call.why) throw interruption(call, config, null);
-    const init = { method: payload == null ? "GET" : "POST", headers: headers(config, stream && payload != null),
-      signal: call.signal };
+    if (call.why) throw interruption(call, config, null, url);
+    if (!/^https?:\/\//iu.test(url)) throw unreachable(config, "adresse invalide");
+    // redirect "manual": a redirection is an error (see httpError), never followed with the key.
+    const init = { method: payload == null ? "GET" : "POST", headers: requestHeaders, redirect: "manual", signal: call.signal };
     if (payload != null) init.body = JSON.stringify(payload);
-    const timer = setTimeout(() => call.stop("headers"), connectTimeout);
+    // A local model may load before it answers: only the total deadline bounds the wait for its headers.
+    const timer = stream && isLocal(url) ? null : setTimeout(() => call.stop("headers"), connectTimeout);
     let response;
     try {
       response = await abortable(fetcher(fetchImpl)(url, init), call.signal);
     } catch (error) {
-      throw interruption(call, config, error);
+      throw interruption(call, config, error, url);
     } finally {
       clearTimeout(timer);
     }
@@ -547,12 +611,21 @@
     ? () => root.performance.now() / 1000 : () => Date.now() / 1000;
   const round2 = (seconds) => Number(seconds.toFixed(2));
 
+  // A 200 whose body is a JSON error and not a stream: the same error as a failing status.
+  function errorInBody(body) {
+    const data = loads(decode(body));
+    if (!isDict(data) || !truthy(get(data, "error"))) return;
+    const detail = errorDetail(body);
+    throw new ProviderError(502, "Le modèle a signalé une erreur" + (detail ? " : " + detail : "."), "upstream");
+  }
+
   // SSE events (name, data) of a streamed response, read line by line as Python's readline does.
   async function* sse(response, call, deadline, readTimeout) {
     const reader = response.body ? response.body.getReader() : null;
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     let buffer = EMPTY, start = 0, ended = !reader;
     let event = null, data = [];
+    let seen = false, stray = [], strayLength = 0, eventSize = 0, total = 0;
     try {
       while (true) {
         if (call.cancelled) throw cancelled();
@@ -588,19 +661,31 @@
         }
         if (!line.length) {
           if (data.length) yield [event, data.join("\n")];
+          else if (!seen) errorInBody(concat(stray));
           return;
         }
+        total += line.length;
+        if (total > MAX_STREAM) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
         const text = decoder.decode(line).replace(/[\r\n]+$/u, "");
         if (!text) {
           if (data.length) yield [event, data.join("\n")];
           event = null;
           data = [];
+          eventSize = 0;
         } else if (text.startsWith(":")) {
           continue;
         } else if (text.startsWith("event:")) {
+          seen = true;
           event = strip(text.slice(6));
         } else if (text.startsWith("data:")) {
+          seen = true;
+          eventSize += line.length;
+          if (eventSize > MAX_EVENT) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
           data.push(lstrip(text.slice(5)));
+        } else if (!seen && strayLength < ERROR_BODY) {
+          const part = line.subarray(0, ERROR_BODY - strayLength);
+          stray.push(part);
+          strayLength += part.length;
         }
       }
     } finally {
@@ -619,9 +704,12 @@
   }
 
   async function* readOpenai(events) {
-    let finished = null;
+    let finished = null, ended = false;
     for await (const [, raw] of events) {
-      if (raw === "[DONE]") break;
+      if (raw === "[DONE]") {
+        ended = true;
+        break;
+      }
       const chunk = loads(raw);
       if (!isDict(chunk)) continue;
       if (truthy(get(chunk, "error"))) {
@@ -638,11 +726,12 @@
         if (truthy(get(choice, "finish_reason"))) finished = choice.finish_reason;
       }
     }
-    yield ["finish", truthy(finished) ? finished : "stop"];
+    // null: the stream stopped without an end marker ([DONE] or finish_reason), the reply may be cut.
+    yield ["finish", truthy(finished) ? finished : ended ? "stop" : null];
   }
 
   async function* readAnthropic(events) {
-    let finished = null;
+    let finished = null, ended = false;
     for await (const [event, raw] of events) {
       const chunk = loads(raw);
       if (!isDict(chunk)) continue;
@@ -661,10 +750,11 @@
         const delta = isDict(get(chunk, "delta")) ? chunk.delta : {};
         if (truthy(get(delta, "stop_reason"))) finished = delta.stop_reason === "max_tokens" ? "length" : "stop";
       } else if (kind === "message_stop") {
+        ended = true;
         break;
       }
     }
-    yield ["finish", truthy(finished) ? finished : "stop"];
+    yield ["finish", truthy(finished) ? finished : ended ? "stop" : null];
   }
 
   // ── Public API ──────────────────────────────────────────────────────────
@@ -683,7 +773,7 @@
     if (!history.length) throw new ProviderError(400, "Message vide.", "empty");
     const start = clock();
     const call = new Call(signal, timeout);
-    let first = null, finished = "stop";
+    let first = null, finished = null;
     try {
       let response = null;
       const known = getQuirks(config);
@@ -724,7 +814,8 @@
     yield ["done", {
       elapsed: round2(clock() - start),
       firstToken: round2(first),
-      truncated: finished === "length",
+      // Without an end marker the reply may be cut: the learner is warned as for a length reached.
+      truncated: finished === null || finished === "length",
       model: config.model,
     }];
   }

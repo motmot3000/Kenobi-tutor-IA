@@ -186,7 +186,7 @@ test("the Anthropic protocol uses its own headers, body and events", async () =>
 test("HTTP errors are named for the person and never show the key", async () => {
   const cases = [
     [401, "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
-    [403, "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
+    [403, "forbidden", "Accès refusé par Stub : boom"],
     [404, "not_found", "Modèle « stub-fast » ou adresse introuvable chez Stub."],
     [429, "rate", "Limite ou crédit atteint chez Stub : réessaie dans un instant."],
     [500, "upstream", "Stub a répondu par une erreur 500 : boom"],
@@ -280,10 +280,10 @@ test("unconfigured, empty, unreachable and relative addresses are told apart", a
   assert.deepEqual([error.status, error.code, error.message], [400, "empty", "Message vide."]);
   const offline = server(() => { throw new TypeError("Failed to fetch"); });
   error = await failure(P.complete(config(), "", user("a"), { fetchImpl: offline.fetchImpl }));
-  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (Failed to fetch)."]);
+  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (erreur réseau)."]);
   const nowhere = server(openai(["ok"]));
   error = await failure(P.complete(config("openai", { baseUrl: "" }), "", user("a"), { fetchImpl: nowhere.fetchImpl }));
-  assert.equal(error.message, "Stub est injoignable (unknown url type: '/chat/completions').");
+  assert.equal(error.message, "Stub est injoignable (adresse invalide).");
   assert.equal(nowhere.calls.length, 0);
 });
 
@@ -349,7 +349,7 @@ test("timeouts: headers, silence between chunks, and the whole reply", async () 
   reset();
   const hanging = server(() => new Promise(() => {}));
   let error = await failure(P.complete(config(), "", user("a"), { fetchImpl: hanging.fetchImpl, connectTimeout: 30 }));
-  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (timed out)."]);
+  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (délai dépassé)."]);
   const silent = server(raw(['data: {"choices":[{"delta":{"content":"un"}}]}\n\n'], { stall: true }));
   const seen = [];
   error = await failure((async () => {
@@ -432,7 +432,7 @@ test("models are listed without the ones that do not chat, sorted, with their la
 
   const refused = server(fail(404, "nope"));
   let error = await failure(P.listModels(config(), { fetchImpl: refused.fetchImpl }));
-  assert.equal(error.message, "Modèle «  » ou adresse introuvable chez Stub.");
+  assert.equal(error.message, "Adresse de l’API introuvable chez Stub.");
   const broken = server(() => new Response("<html>"));
   error = await failure(P.listModels(config(), { fetchImpl: broken.fetchImpl }));
   assert.deepEqual([error.status, error.code, error.message], [502, "upstream", "Liste des modèles illisible."]);
@@ -440,4 +440,162 @@ test("models are listed without the ones that do not chat, sorted, with their la
   assert.deepEqual([error.status, error.message], [400, "Adresse de l'API manquante."]);
   const many = server(() => new Response(JSON.stringify(Array.from({ length: 600 }, (_, index) => `m-${String(index).padStart(3, "0")}`))));
   assert.equal((await P.listModels(config(), { fetchImpl: many.fetchImpl })).length, 500);
+});
+
+
+// ── The end of a stream, errors in disguise, redirects, keys and timing ───────
+
+const finish = (...parts) => raw(parts);
+const delta = (text, extra = {}) => `data: ${JSON.stringify({ choices: [{ delta: { content: text }, ...extra }] })}\n\n`;
+const claudeDelta = (text) => `event: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text } })}\n\n`;
+
+async function done(fetchImpl, kind = "openai") {
+  const events = await collect(P.streamChat(config(kind), "", user("a"), { fetchImpl }));
+  return events[events.length - 1][1];
+}
+
+test("a stream that ends without any end marker is flagged truncated, one that ends properly is not", async () => {
+  reset();
+  assert.equal((await done(server(finish(delta("Bonjour, je"))).fetchImpl)).truncated, true);
+  assert.equal((await done(server(finish(claudeDelta("Bonjour, je"))).fetchImpl, "anthropic")).truncated, true);
+  assert.equal((await done(server(openai(["ok"])).fetchImpl)).truncated, false);
+  assert.equal((await done(server(finish(delta("a"), "data: [DONE]\n\n")).fetchImpl)).truncated, false);
+  assert.equal((await done(server(finish(delta("a", { finish_reason: "stop" }))).fetchImpl)).truncated, false);
+  assert.equal((await done(server(anthropic(["ok"])).fetchImpl, "anthropic")).truncated, false);
+  assert.equal((await done(server(finish(claudeDelta("a"), 'event: message_stop\ndata: {"type": "message_stop"}\n\n')).fetchImpl, "anthropic")).truncated, false);
+  assert.equal((await done(server(openai(["ok"], { stop: "length" })).fetchImpl)).truncated, true);
+});
+
+test("a JSON error answered with status 200 gives the provider's sentence, not an empty reply", async () => {
+  reset();
+  const body = (value, pretty) => () => new Response(JSON.stringify(value, null, pretty), { status: 200 });
+  let error = await failure(P.complete(config(), "", user("a"),
+    { fetchImpl: server(body({ error: { message: "Rate limit reached for this model." } })).fetchImpl }));
+  assert.deepEqual([error.status, error.code, error.message],
+    [502, "upstream", "Le modèle a signalé une erreur : Rate limit reached for this model."]);
+  error = await failure(P.complete(config("anthropic"), "", user("a"),
+    { fetchImpl: server(body({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, 2)).fetchImpl }));
+  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
+  error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(body({})).fetchImpl }));
+  assert.equal(error.code, "empty_reply");
+});
+
+test("a 403 that is not about the key tells its reason; the key problems stay key problems", async () => {
+  const cases = [
+    ["Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."],
+    ["The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
+    ["", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."],
+  ];
+  for (const [detail, code, message] of cases) {
+    reset();
+    const error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(fail(403, detail)).fetchImpl }));
+    assert.deepEqual([error.status, error.code, error.message], [502, code, message]);
+  }
+});
+
+test("a request the browser blocks says so and gives the remedy; other failures stay plain", async () => {
+  const offline = (url) => server(() => { throw new TypeError("Failed to fetch"); });
+  const ask = (baseUrl) => failure(P.complete(config("openai", { baseUrl }), "", user("a"), { fetchImpl: offline().fetchImpl }));
+  let error = await ask("http://127.0.0.1:11434/v1");
+  assert.deepEqual([error.status, error.code], [503, "unreachable"]);
+  assert.equal(error.message, "Stub est injoignable : il est arrêté, ou le navigateur refuse que cette page l’appelle (CORS). "
+    + "Pour Ollama, règle OLLAMA_ORIGINS sur l’adresse de cette page.");
+  globalThis.location = { origin: "https://lecagibi.ch" };
+  try {
+    error = await ask("http://localhost:11434/v1");
+    assert.match(error.message, /Pour Ollama, lance-le avec OLLAMA_ORIGINS=https:\/\/lecagibi\.ch ollama serve\.$/u);
+    error = await ask("https://[::1]:8443/v1");
+    assert.match(error.message, /OLLAMA_ORIGINS/u);
+  } finally {
+    delete globalThis.location;
+  }
+  error = await ask("http://serveur.example/v1");
+  assert.equal(error.message, "Stub est injoignable : le navigateur bloque une adresse http:// hors de cet ordinateur. "
+    + "Utilise une adresse https:// dans les réglages.");
+  error = await ask("https://api.example/v1");
+  assert.equal(error.message, "Stub est injoignable (erreur réseau).");
+});
+
+test("network causes are told in French, without the raw technical text", async () => {
+  const cases = [
+    ["ECONNREFUSED", "connect ECONNREFUSED 127.0.0.1:9", "connexion refusée"],
+    ["ENOTFOUND", "getaddrinfo ENOTFOUND api.example", "adresse introuvable"],
+    ["ECONNRESET", "read ECONNRESET", "connexion coupée"],
+    ["UND_ERR_CONNECT_TIMEOUT", "Connect Timeout Error", "délai dépassé"],
+    ["CERT_HAS_EXPIRED", "certificate has expired", "connexion sécurisée refusée"],
+  ];
+  for (const [code, text, reason] of cases) {
+    const cause = Object.assign(new Error(text), { code });
+    const offline = server(() => { throw Object.assign(new TypeError("fetch failed"), { cause }); });
+    const error = await failure(P.complete(config(), "", user("a"), { fetchImpl: offline.fetchImpl }));
+    assert.equal(error.message, `Stub est injoignable (${reason}).`);
+  }
+  // A connection cut while the models are read.
+  const cut = server(() => new Response(new ReadableStream({
+    start(controller) { controller.error(Object.assign(new TypeError("terminated"), { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) })); },
+  })));
+  const error = await failure(P.listModels(config(), { fetchImpl: cut.fetchImpl }));
+  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (connexion coupée)."]);
+});
+
+test("a key with a character a header cannot carry is a key problem, before any request", async () => {
+  for (const apiKey of ["cle\u200bfactice", "cle\u2018factice", "clé", "cle factice", "cle\nfactice"]) {
+    for (const kind of ["openai", "anthropic"]) {
+      reset();
+      const { fetchImpl, calls } = server(openai(["ok"]));
+      const error = await failure(P.complete(config(kind, { apiKey }), "", user("a"), { fetchImpl }));
+      assert.deepEqual([error.status, error.code], [502, "auth"]);
+      assert.ok(error.message.startsWith("Clé illisible pour Stub"), error.message);
+      assert.ok(!error.message.includes(apiKey));
+      assert.equal(calls.length, 0);
+    }
+  }
+  const { fetchImpl, calls } = server(() => new Response("[]"));
+  const error = await failure(P.listModels(config("openai", { apiKey: "cle\u200bfactice" }), { fetchImpl }));
+  assert.equal(error.code, "auth");
+  assert.equal(calls.length, 0);
+});
+
+test("a redirection is never followed: the request asks not to, and a redirect answer is an error", async () => {
+  reset();
+  const moved = server((call) => new Response(null, { status: 307, headers: { Location: "http://elsewhere.test/" } }));
+  let error = await failure(P.complete(config("anthropic"), "", user("a"), { fetchImpl: moved.fetchImpl }));
+  assert.equal(moved.calls[0].init.redirect, "manual");
+  assert.deepEqual([error.status, error.code], [502, "redirect"]);
+  assert.match(error.message, /redirection/u);
+  for (const status of [301, 302, 303, 308]) {
+    error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(() => new Response(null, { status })).fetchImpl }));
+    assert.equal(error.code, "redirect");
+  }
+  // What a browser gives back for "manual": an opaque redirect, with status 0 and no body.
+  const opaque = server(() => ({ ok: false, status: 0, type: "opaqueredirect", body: null }));
+  error = await failure(P.complete(config(), "", user("a"), { fetchImpl: opaque.fetchImpl }));
+  assert.equal(error.code, "redirect");
+  error = await failure(P.listModels(config(), { fetchImpl: opaque.fetchImpl }));
+  assert.equal(error.code, "redirect");
+});
+
+test("a local model is bounded by the total deadline only while its headers are awaited, a remote one by the short wait", async () => {
+  reset();
+  const hanging = server(() => new Promise(() => {}));
+  let error = await failure(P.complete(config("openai", { baseUrl: "http://127.0.0.1:11434/v1" }), "", user("a"),
+    { fetchImpl: hanging.fetchImpl, connectTimeout: 20, timeout: 120 }));
+  assert.deepEqual([error.status, error.code, error.message], [504, "timeout", "Le modèle n'a pas terminé à temps."]);
+  const slow = server(() => new Promise((resolve) => setTimeout(() => resolve(openai(["tardif"])({ init: {}, log: {} })), 80)));
+  const [text] = await P.complete(config("openai", { baseUrl: "http://localhost:11434/v1" }), "", user("a"),
+    { fetchImpl: slow.fetchImpl, connectTimeout: 20 });
+  assert.equal(text, "tardif");
+  error = await failure(P.complete(config("openai", { baseUrl: "https://api.example/v1" }), "", user("a"),
+    { fetchImpl: hanging.fetchImpl, connectTimeout: 20, timeout: 2000 }));
+  assert.deepEqual([error.status, error.code], [503, "unreachable"]);
+});
+
+test("an event and a stream have a size limit", async () => {
+  reset();
+  const line = `data: ${"x".repeat(1000000)}\n`;
+  let error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(finish(line, line, line, line, line, "\n")).fetchImpl }));
+  assert.deepEqual([error.code, error.message], ["too_long", "Réponse du modèle trop longue."]);
+  const keepalive = `: ${"k".repeat(1000000)}\n`;
+  error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(finish(...Array(35).fill(keepalive))).fetchImpl }));
+  assert.equal(error.code, "too_long");
 });
