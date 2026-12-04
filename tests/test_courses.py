@@ -54,7 +54,53 @@ ANALYSIS = {
 }
 
 
+# Documents of the regressions below: tests/test_parity_courses.py replays them in the browser version.
+REGRESSION_DOCUMENTS = {
+    "goal-words-in-titles": (
+        "# Cours\n\nUn cours.\n\n## Objectifs du cours\n\n- savoir a\n\n"
+        "## Module 2 — Compétences numériques\n\nLe module.\n\n### Leçon 1 — Clavier\n\n- Objectif : taper\n\n"
+        "### Leçon 2 — Objectifs de la boucle\n\n- Objectif : répéter\n\n"
+        "## Module 3 — Compétence 2 : écrire des fonctions\n\n- def\n- return\n\n"
+        "## Module 4 — Les objectifs de la boucle\n\n### Boucles\n\n"
+        "## Références et copies\n\n### Copier\n\n## Évaluation\n\nUn projet.\n"),
+    "closing-hash": (
+        "# Découvrir C#\n\n## Module 1 — Premiers pas en C#\n\n### Leçon 1 — Écrire Hello World en C#\n\n"
+        "## Partie 5 #\n\n### F# ##\n\n## Syntaxe de F#  #\n\n### Rien ###\n"),
+}
+
+
 class OutlineTests(unittest.TestCase):
+    def test_modules_named_after_goals_or_references_stay_modules(self):
+        raw = courses.outline(REGRESSION_DOCUMENTS["goal-words-in-titles"], "c.md")
+        self.assertEqual([module["title"] for module in raw["modules"]], [
+            "Module 2 — Compétences numériques", "Module 3 — Compétence 2 : écrire des fonctions",
+            "Module 4 — Les objectifs de la boucle", "Références et copies"])
+        self.assertEqual([lesson["title"] for lesson in raw["modules"][0]["lessons"]],
+                         ["Leçon 1 — Clavier", "Leçon 2 — Objectifs de la boucle"])
+        self.assertEqual(raw["goals"], ["savoir a"])  # only the section named like that feeds the goals
+
+    def test_goal_and_non_module_sections_are_recognised_by_their_whole_title(self):
+        for title in ("Objectifs", "Objectifs du cours", "À la fin du cours", "Compétences visées", "1. Objectifs"):
+            self.assertTrue(courses._GOALS.fullmatch(courses._plain(title)), title)
+        for title in ("Module 2 — Compétences avancées", "Compétences numériques", "Les objectifs de la boucle"):
+            self.assertFalse(courses._GOALS.fullmatch(courses._plain(title)), title)
+        for title in ("Évaluation", "Annexe A", "Introduction générale", "Sources et références", "Ressources utiles"):
+            self.assertTrue(courses._NOT_MODULE.fullmatch(courses._plain(title)), title)
+        for title in ("Introduction à Python", "Références et copies", "Évaluation continue des erreurs"):
+            self.assertFalse(courses._NOT_MODULE.fullmatch(courses._plain(title)), title)
+
+    def test_a_hash_stuck_to_a_word_belongs_to_the_title(self):
+        raw = courses.outline(REGRESSION_DOCUMENTS["closing-hash"], "c.md")
+        self.assertEqual(raw["title"], "Découvrir C#")
+        self.assertEqual([module["title"] for module in raw["modules"]],
+                         ["Module 1 — Premiers pas en C#", "Partie 5", "Syntaxe de F#"])
+        self.assertEqual([lesson["title"] for lesson in raw["modules"][0]["lessons"]],
+                         ["Leçon 1 — Écrire Hello World en C#"])
+        self.assertEqual([lesson["title"] for lesson in raw["modules"][1]["lessons"]], ["F#"])
+        self.assertEqual([lesson["title"] for lesson in raw["modules"][2]["lessons"]], ["Rien"])
+        self.assertEqual(courses.document_headings("## Introduction à C#\n\n## Partie 5 #\n"),
+                         ["Introduction à C#", "Partie 5"])
+
     def test_headings_become_modules_and_lessons(self):
         raw = courses.outline(DOCUMENT, "git.md")
         self.assertEqual(raw["title"], "Git : les bases")

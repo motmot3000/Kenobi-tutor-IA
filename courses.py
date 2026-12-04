@@ -162,14 +162,22 @@ def check_document(markdown):
 
 # ── Structure tirée des titres (sans IA) ────────────────────────────────────
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+# Comme en CommonMark, un « # » de fermeture doit être précédé d'une espace : « C# » garde son dièse.
+_HEADING = re.compile(r"^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$")
 _ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.+)$")
-_GOALS = re.compile(r"objectif|competence|but du cours|a la fin|acquis vises|finalite", re.I)
-# Sections qui parlent du cours sans être un module : reconnues au début du titre, ou au titre entier.
+# Sections qui ne sont pas des modules : reconnues au titre entier (sans accents, ponctuation ni casse), jamais à
+# un mot qu'il contient. « Module 2 — Compétences numériques » reste un module.
+_GOALS = re.compile(
+    r"(?:\d+ )?(?:objectifs?(?: generaux| pedagogiques| d apprentissage| du cours| de ce cours| de la formation| du parcours"
+    r"| du module)?|competences?(?: visees| acquises| attendues| a acquerir| du cours)?|but du cours"
+    r"|a la fin(?: du cours| de la formation| du parcours)?|acquis vises|finalites?(?: du cours)?)")
 _NOT_MODULE = re.compile(
-    r"^(?:(?:prerequis|pre requis|ressources?|bibliographie|annexes?|glossaire|licence|sommaire|table des matieres|"
-    r"a propos|references|mode d emploi)\b.*|(?:introduction|presentation|conclusion|evaluation|organisation|"
-    r"fonctionnement)(?: generale| du cours| de la formation)?)$", re.I)
+    r"(?:\d+ )?(?:(?:prerequis|pre requis|ressources?|bibliographie|annexes?|glossaire|licence|sommaire|"
+    r"table des matieres|a propos|references|mode d emploi|introduction|presentation|conclusion|evaluation|"
+    r"organisation|fonctionnement|remerciements|credits)(?: generale?| generaux| du cours| de la formation"
+    r"| du parcours| finale| techniques?| utiles?| complementaires?| [a-z]| \d+)?"
+    r"|pour aller plus loin|sources et references|bibliographie et webographie|liens utiles|materiel necessaire"
+    r"|licence et credits)")
 _NUMBERING = re.compile(r"^(?:module|chapitre|partie|le[cç]on|s[eé]ance|unit[eé]|bloc|[eé]tape)\s*\d+\s*[-—–:.)]*\s*", re.I)
 
 
@@ -237,18 +245,20 @@ def outline(markdown, filename=""):
     for section in sections:
         level, name = section["level"], section["title"]
         plain = _plain(name)
-        if level == module_level:
+        if level < module_level:
             pending = None
-            if _GOALS.search(plain):
+        elif level == module_level:
+            pending = None
+            if _GOALS.fullmatch(plain):
                 goals += _items(section["body"], 8)
                 continue
-            if _NOT_MODULE.match(plain):
+            if _NOT_MODULE.fullmatch(plain):
                 continue
             pending = {"title": name, "source": name, "description": _first_paragraph(section["body"]),
                        "body": section["body"], "lessons": []}
             modules.append(pending)
         elif level == module_level + 1 and pending is not None:
-            if _GOALS.search(plain) or _NOT_MODULE.match(plain):
+            if _GOALS.fullmatch(plain) or _NOT_MODULE.fullmatch(plain):
                 continue
             pending["lessons"].append({"title": name, "objectives": _items(section["body"], 3)})
     for module in modules:

@@ -437,14 +437,22 @@
   // Python's re.IGNORECASE also matches "ı" and "İ" with "i"; its \b is Unicode-aware.
   const I = "[i\\u0131\\u0130]";
   const WORD_END = "(?![\\p{L}\\p{N}_])";
-  const HEADING = new RegExp(`^(#{1,6})${S}+([^\\n]+?)${S}*#*${S}*$`, "u");
+  // As in CommonMark, a closing "#" must be preceded by a space: "C#" keeps its hash.
+  const HEADING = new RegExp(`^(#{1,6})${S}+([^\\n]+?)(?:${S}+#+)?${S}*$`, "u");
   const ITEM = new RegExp(`^${S}{0,3}(?:[-*+]|\\p{Nd}{1,3}[.)])${S}+(?:\\[[ xX]\\]${S}+)?([^\\n]+)$`, "u");
-  const GOALS = /objectif|competence|but du cours|a la fin|acquis vises|finalite/i;
-  // Sections about the course that are not modules: recognised at the start of the title, or as the whole title.
+  // Sections that are not modules: recognised as the whole title (no accents, punctuation or case), never as a word
+  // it contains. "Module 2 — Compétences numériques" stays a module.
+  const GOALS = new RegExp(
+    "^(?:\\d+ )?(?:objectifs?(?: generaux| pedagogiques| d apprentissage| du cours| de ce cours| de la formation| du parcours" +
+    "| du module)?|competences?(?: visees| acquises| attendues| a acquerir| du cours)?|but du cours" +
+    "|a la fin(?: du cours| de la formation| du parcours)?|acquis vises|finalites?(?: du cours)?)$");
   const NOT_MODULE = new RegExp(
-    "^(?:(?:prerequis|pre requis|ressources?|bibliographie|annexes?|glossaire|licence|sommaire|table des matieres|" +
-    "a propos|references|mode d emploi)\\b.*|(?:introduction|presentation|conclusion|evaluation|organisation|" +
-    "fonctionnement)(?: generale| du cours| de la formation)?)$", "i");
+    "^(?:\\d+ )?(?:(?:prerequis|pre requis|ressources?|bibliographie|annexes?|glossaire|licence|sommaire|" +
+    "table des matieres|a propos|references|mode d emploi|introduction|presentation|conclusion|evaluation|" +
+    "organisation|fonctionnement|remerciements|credits)(?: generale?| generaux| du cours| de la formation" +
+    "| du parcours| finale| techniques?| utiles?| complementaires?| [a-z]| \\d+)?" +
+    "|pour aller plus loin|sources et references|bibliographie et webographie|liens utiles|materiel necessaire" +
+    "|licence et credits)$");
   const NUMBERING = new RegExp(`^(?:module|chap${I}tre|part${I}e|le[cç]on|s[eé]ance|un${I}t[eé]|bloc|[eé]tape)` +
     `${S}*\\p{Nd}+${S}*[-—–:.)]*${S}*`, "iu");
   const CODE = new RegExp(`\`\`\`${S}*(python|py|bash|sh|shell|javascr${I}pt|js|sql|c|cpp|java|rust|go)${WORD_END}`, "iu");
@@ -523,7 +531,9 @@
     for (const section of found) {
       const { level, title: name } = section;
       const plainName = plain(name);
-      if (level === moduleLevel) {
+      if (level < moduleLevel) {
+        pending = null;
+      } else if (level === moduleLevel) {
         pending = null;
         if (GOALS.test(plainName)) {
           goals.push(...items(section.body, 8));

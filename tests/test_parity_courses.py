@@ -9,7 +9,7 @@ from unittest import mock
 import courses
 import providers
 from parity_helper import NODE, JsError, js_many
-from test_courses import ANALYSIS, DOCUMENT
+from test_courses import ANALYSIS, DOCUMENT, REGRESSION_DOCUMENTS
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAN = (ROOT / "data" / "plan-formation-python.md").read_text(encoding="utf-8")
@@ -83,6 +83,7 @@ DOCUMENTS = {
     "long-lines": ("# " + "T" * 300 + "\n\n" + "Description " * 100 + "\n\n## " + "Module " * 50 + "\n\n- " +
                    "Objectif " * 40 + "\n- " + "é😀" * 120 + "\n"),
 }
+DOCUMENTS.update(REGRESSION_DOCUMENTS)
 FILENAMES = ("cours.md", "Cours.MARKDOWN", "notes.txt", "x.mdx", "", None, "cours.md\n", "Un nom long " * 15 + ".md")
 ANALYSIS_EMOJI = {**ANALYSIS, "title": "Git 😀 : les bases", "notes": "Évaluation 🚀 sur un projet neuf."}
 
