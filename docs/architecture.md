@@ -34,10 +34,17 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
    - a **system prompt**, stable during a session (good for prompt caching): Kenobi's persona and method
      (`PERSONA`), the session context (date, learner, course, module, lesson and its goals, lesson contract, terminal,
      memory of the course, reviews due, last sessions, excerpt of the course document for the module), and the
-     protocol of the interface blocks (`PROTOCOL_*`);
-   - the **history** of the session, bounded (60 messages, 90 000 characters);
-   - the **message**, followed by a reminder for this turn only (`turn_note`): open the lesson with a course, judge
-     an attempt without correcting it, ask a multiple-choice question after two replies without one, etc.
+     protocol of the interface blocks (`PROTOCOL_*`). Texts that are only data (the excerpt, the lesson read, the
+     statement of the open instruction) sit between two lines of quotes longer than any run of quotes they hold, so
+     they cannot close their frame. A list cut at its limit says how many entries are left. The date is the learner's
+     (`today`, sent by the page), not the server's;
+   - while an instruction is open, its statement, file and expected result are in this context too, outside the history
+     window like the contract (the reminder forbids repeating its block);
+   - the **history** of the session, bounded (60 messages, 90 000 characters; the new message counts for at most half
+     of the budget, so a very big attached file never empties the history);
+   - the **message**, followed by a reminder for this turn only (`turn_note`): open the lesson with a course (a short
+     one when the lesson is already validated), judge an attempt without correcting it — with or without a lesson
+     contract —, ask a multiple-choice question after two replies without one, etc.
 4. The provider client (`providers.py` / `browser/providers.js`) streams the answer (OpenAI-compatible
    `/chat/completions` or Anthropic `/messages`), and learns which optional parameters a model refuses
    (`reasoning_effort`, `temperature`, `max_tokens`) to stop sending them.
@@ -60,7 +67,12 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-memoire` | a fact to remember about the learner's learning |
 
 An instruction stays open until a « réussi » verdict given in answer to an attempt. `tutor.has_open_task` and
-`core.js` (`sessionTasks`) read a session the same way.
+`core.js` (`sessionTasks`) read a session the same way: the same block names and fields (`BLOCK_KINDS`,
+`FIELD_ALIASES`: `kenobi-exercise`, `file:`, `result:`…), the same words for a success (« réussi », « juste »,
+« correct », « valide »…), and **only closed blocks** (a block never closed is « pending »: it hides what follows it and
+counts for nothing; a closed block of an unknown name hides nothing). The tables are written once in `tutor.py`, copied
+to `browser/shared.js`, and kept in `core.js`; `tests/test_parity_tutor.py` compares what the interface and the tutor
+read. A reply cut before its end (`truncated`) is flagged under the message.
 
 ## The voice call
 
@@ -71,7 +83,8 @@ level (`vad.js`), and sends each sentence as a 16 kHz WAV (base64, in JSON) to `
 is (`place`: view, course, lesson) and the exchanges of the call so far (`history`, kept by the page for the call). The
 backend checks the place against the saved state (`tutor.call_place`), transcribes the sentence, and streams the answer
 of the tutor on the phone (`tutor.stream_call_reply`: `CALL_PERSONA` and a context made of the place, the courses, the
-lesson on screen with its goals, contract and opening course, and the course memory — never the written conversation;
+lesson on screen with its goals, contract and opening course (those of the session open on screen), and the course
+memory — never the written conversation;
 no blocks, no instruction, no correction). It cuts the answer into sentences
 (`speech_text.py` / `browser/speech.js`) and synthesizes them in order while the answer is still being written.
 Speaking over Kenobi lowers then cuts its voice; a short filler (« Voyons voir. ») is played when the answer takes
