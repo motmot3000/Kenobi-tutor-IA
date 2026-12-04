@@ -1,9 +1,13 @@
 import base64
 import http.client
+import http.server
 import io
 import json
 import os
+import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -803,6 +807,53 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(headers["content-security-policy"], "frame-ancestors 'none'")
         status, headers, _ = self.raw_request(b"GET /api/state HTTP/1.0\r\nHost: evil.test\r\n\r\n")
         self.assertEqual((status, headers["x-frame-options"]), (403, "DENY"))
+
+    def test_the_port_is_not_shared_on_windows(self):
+        self.assertEqual(server.KenobiServer.allow_reuse_address, os.name != "nt")
+        instance = server.KenobiServer.__new__(server.KenobiServer)
+        instance.socket = mock.Mock()
+        with mock.patch.object(server, "_WINDOWS", True), \
+                mock.patch.object(socket, "SO_EXCLUSIVEADDRUSE", -5, create=True), \
+                mock.patch.object(http.server.HTTPServer, "server_bind") as bind:
+            server.KenobiServer.server_bind(instance)
+        instance.socket.setsockopt.assert_called_once_with(socket.SOL_SOCKET, -5, 1)
+        bind.assert_called_once_with()
+        instance.socket.reset_mock()
+        with mock.patch.object(server, "_WINDOWS", False), mock.patch.object(http.server.HTTPServer, "server_bind"):
+            server.KenobiServer.server_bind(instance)
+        instance.socket.setsockopt.assert_not_called()
+
+
+@unittest.skipIf(os.name == "nt", "SIGTERM does not exist as a signal on Windows")
+class ShutdownTests(unittest.TestCase):
+    def test_sigterm_closes_the_server_and_the_voice_engine_like_ctrl_c(self):
+        root = Path(server.__file__).resolve().parent
+        code = ("import server\n"
+                "close = server.KenobiServer.server_close\n"
+                "def server_close(self):\n"
+                "    close(self)\n"
+                "    print('server_close appelé', flush=True)\n"
+                "server.KenobiServer.server_close = server_close\n"
+                "server.main()\n")
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "data"
+            data.mkdir()
+            (data / "default-state.json").write_text(json.dumps(sample_state()), encoding="utf-8")
+            env = {**os.environ, "KENOBI_HOST": "127.0.0.1", "KENOBI_PORT": "0", "KENOBI_DATA_DIR": str(data), "KENOBI_CONFIG_DIR": folder,
+                   "KENOBI_VOICE_DIR": str(Path(folder) / "voix"), "PYTHONDONTWRITEBYTECODE": "1"}
+            process = subprocess.Popen([sys.executable, "-c", code], cwd=root, env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertIn("Kenobi disponible", process.stdout.readline())
+                process.send_signal(signal.SIGTERM)
+                out, err = process.communicate(timeout=20)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+        self.assertEqual(process.returncode, 0, err)
+        self.assertIn("server_close appelé", out)
+        self.assertNotIn("Traceback", err)
 
 
 if __name__ == "__main__":

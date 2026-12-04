@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import re
+import signal
 import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 BRIDGE_PATH = PROJECT_ROOT / "terminal_bridge.py"
 VERSION = "0.8.0"
 _atomic_write = atomic_write
+_WINDOWS = os.name == "nt"
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 HOST_LABEL = re.compile(r"[a-z0-9_-]+")
@@ -102,6 +104,8 @@ def is_known_host(name):
 
 class KenobiServer(ThreadingHTTPServer, StateStore):
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets another process share the port of a live server and answer in its place.
+    allow_reuse_address = not _WINDOWS
 
     def __init__(self, server_address, data_dir, static_dir, config_dir=None, voice_dir=None):
         ThreadingHTTPServer.__init__(self, server_address, KenobiRequestHandler)
@@ -110,6 +114,11 @@ class KenobiServer(ThreadingHTTPServer, StateStore):
         self.static_dir = Path(static_dir).resolve()
         self.settings = settings_module.Settings(config_dir)
         self.voice = voice_module.VoiceManager(self.settings, voice_dir)
+
+    def server_bind(self):
+        if _WINDOWS and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def server_close(self):
         super().server_close()
@@ -786,11 +795,17 @@ def create_server(port=None, data_dir=None, static_dir=None, config_dir=None, vo
     return KenobiServer((HOST, port), data_dir, static_dir, config_dir, voice_dir)
 
 
+def _stop_on_sigterm(signum, frame):
+    # The same clean way out as Ctrl+C: the `finally` of main() closes the server and the local voice engine.
+    raise KeyboardInterrupt
+
+
 def main():
     server = create_server()
     host, port = server.server_address
-    print(f"Kenobi disponible sur http://{host}:{port}/", flush=True)
     try:
+        signal.signal(signal.SIGTERM, _stop_on_sigterm)
+        print(f"Kenobi disponible sur http://{host}:{port}/", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
