@@ -28,6 +28,12 @@ Keep the bridge's window open while you code; close it (or Ctrl+C) to unplug the
 - Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course).
 - **Run** saves the editor's file and types the real command: `python3 exercice.py`, `node exercice.js`,
   `bash exercice.sh`, `ruby`, `php`, `go run`, `java`.
+- Saving keeps the file's permissions (an executable script stays executable). Each save carries the modification
+  date of the version the editor holds: if the file changed on disk since (another editor, a command of the
+  terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le
+  fichier » instead of overwriting; Run waits for that choice.
+- While the bridge is unplugged, what you type stays in the page, tied to its file: changing lesson or file does
+  not move it, and it is saved in its own file when the terminal is back.
 - What Kenobi sees, in the bar: **Coach** (each run of an open instruction, and errors), **Silencieux** (runs join
   your next message), **Ne regarde pas** (nothing). Closed drawer = Kenobi sees nothing.
 - « Je passe sur mon terminal »: you code elsewhere (VS Code…) and paste your code and output, or attach files.
