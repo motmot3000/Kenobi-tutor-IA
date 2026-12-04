@@ -30,6 +30,9 @@ let stateTag = null;
 let checkingRemote = false;
 const removedCourses = new Set();
 let health = null;
+// The last health check got no answer. The page keeps the previous answer then: a request that fails says nothing
+// about whether a model is plugged.
+let serverDown = false;
 let settingsInfo = null;
 let currentView = "overview";
 let activeSessionId = null;
@@ -1937,30 +1940,33 @@ function updateAgentIndicator() {
   const statusBox = document.getElementById("agent-status");
   if (!label || !button) return;
   const configured = Boolean(info?.configured);
-  const trouble = configured && Boolean(info.problem);
+  const trouble = configured && (Boolean(info.problem) || serverDown);
+  const unreachable = window.KENOBI_BACKEND === "browser" ? "Kenobi ne répond pas dans ce navigateur : le dernier état connu est affiché." : "Le serveur ne répond pas : le dernier état connu est affiché.";
   label.textContent = configured ? shortModel(info.model) : "Brancher un modèle";
   button.classList.toggle("is-online", configured && !trouble);
   button.classList.toggle("is-degraded", trouble);
   button.classList.toggle("is-offline", !configured);
-  button.title = configured ? `${info.model} · ${info.provider}${trouble ? ` — ${info.problem}` : ""}` : "Aucun modèle d’IA branché : ouvrir les réglages";
-  if (statusText) statusText.textContent = configured ? `${shortModel(info.model)} · ${info.provider}` : "Aucun modèle branché";
+  button.title = configured ? `${info.model} · ${info.provider}${trouble ? ` — ${serverDown ? unreachable : info.problem}` : ""}` : serverDown ? unreachable : "Aucun modèle d’IA branché : ouvrir les réglages";
+  if (statusText) statusText.textContent = serverDown ? "Serveur injoignable" : configured ? `${shortModel(info.model)} · ${info.provider}` : "Aucun modèle branché";
   if (statusBox) statusBox.title = button.title;
-  if (statusBadge) statusBadge.textContent = configured ? (trouble ? "Erreur" : "Prêt") : "À régler";
+  if (statusBadge) statusBadge.textContent = serverDown ? "Hors ligne" : configured ? (trouble ? "Erreur" : "Prêt") : "À régler";
   if (statusBox) {
     statusBox.classList.toggle("is-online", configured && !trouble);
     statusBox.classList.toggle("is-trouble", trouble || !configured);
   }
 }
 
+// True when what the indicator shows changed (the page then redraws).
 async function refreshHealth() {
-  const before = Boolean(health?.agent?.configured);
+  const before = `${Boolean(health?.agent?.configured)}|${serverDown}`;
   try {
     health = await requestJson("api/health");
+    serverDown = false;
   } catch {
-    health = { agent: { configured: false, detail: "Le serveur local ne répond pas." } };
+    serverDown = true;
   }
   updateAgentIndicator();
-  return before !== Boolean(health.agent?.configured);
+  return before !== `${Boolean(health?.agent?.configured)}|${serverDown}`;
 }
 
 // Settings saved: the name, the model and the voice may have changed.

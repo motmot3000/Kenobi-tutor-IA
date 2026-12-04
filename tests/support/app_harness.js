@@ -1,0 +1,111 @@
+// Boots the real core.js and app.js in a vm context, against a fake server (state, tag, health, settings, memory,
+// chat stream). No network, no browser. Several pages can share one `server` to play two tabs.
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const { ROOT, createRealm, loadScript, evaluate, jsonResponse, sseResponse, sleep, clone } = require("./fake_dom.js");
+
+const demoState = JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/demo-state.json"), "utf8"));
+
+function createServer(state = demoState) {
+  return { state: clone(state), tag: 1, trash: [] };
+}
+
+// What server.py does with a saved state: version tag checked with If-Match, removed courses go to the trash.
+function saveState(server, init) {
+  const sent = String((init.headers || {})["If-Match"] || "").replace(/"/g, "");
+  if (sent && sent !== String(server.tag)) {
+    return jsonResponse({ error: "L’état a changé ailleurs.", conflict: true, tag: String(server.tag) }, { status: 409 });
+  }
+  const next = JSON.parse(init.body);
+  const kept = new Set(next.courses.map((item) => item.id));
+  for (const item of server.state.courses) if (!kept.has(item.id)) server.trash.push(item.id);
+  server.state = next;
+  server.tag += 1;
+  return jsonResponse({ ok: true, tag: String(server.tag) }, { tag: String(server.tag) });
+}
+
+// Long delays (the 20 s request limit) run in a few milliseconds; short ones keep their length.
+const fastTimeout = (fn, ms, ...args) => {
+  const timer = setTimeout(fn, ms >= 10000 ? 30 : ms, ...args);
+  timer.unref?.();
+  return timer;
+};
+const quietInterval = (fn, ms, ...args) => {
+  const timer = setInterval(fn, ms, ...args);
+  timer.unref?.();
+  return timer;
+};
+
+async function bootApp({ backend = "server", server = createServer(), matches, globals = {} } = {}) {
+  const log = [];
+  const control = {
+    healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], chatStreams: [], chatStatus: 200,
+    memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryRequests: []
+  };
+  const fetch = (url, init = {}) => {
+    const method = String(init.method || "GET").toUpperCase();
+    log.push(`${method} ${url}`);
+    if (method === "GET" && url === "api/state") return Promise.resolve(jsonResponse(clone(server.state), { tag: String(server.tag) }));
+    if (method === "GET" && url === "api/state/tag") return Promise.resolve(jsonResponse({ tag: String(server.tag) }));
+    if (method === "POST" && url === "api/state") {
+      if (control.holdPosts) return new Promise((resolve) => control.heldPosts.push(resolve));
+      return Promise.resolve(saveState(server, init));
+    }
+    if (method === "GET" && url === "api/health") {
+      if (control.healthFails) return Promise.reject(new TypeError("Failed to fetch"));
+      return Promise.resolve(jsonResponse(control.healthAnswer || { mode: backend, agent: { configured: true, model: "modele-test", provider: "Test", problem: "" } }));
+    }
+    if (method === "GET" && url === "api/settings") return Promise.resolve(jsonResponse({ mode: backend, ai: { provider: "test" } }));
+    if (method === "GET" && url.startsWith("api/memory")) {
+      control.memoryRequests.push(url);
+      const answer = () => (control.memory.status === 200
+        ? { ...jsonResponse(control.memory.body), ok: true }
+        : jsonResponse({ error: control.memory.body }, { status: control.memory.status }));
+      if (control.memoryHeld) return new Promise((resolve) => control.memoryHeld.push(() => resolve(answer())));
+      return Promise.resolve(answer());
+    }
+    if (method === "POST" && url === "api/chat/stream") {
+      if (control.chatStatus !== 200) return Promise.resolve(jsonResponse({ error: "Modèle indisponible." }, { status: control.chatStatus }));
+      const stream = sseResponse(init.signal);
+      control.chatStreams.push(stream);
+      return Promise.resolve(stream.response);
+    }
+    return Promise.resolve(jsonResponse({ error: `Unknown test route: ${method} ${url}` }, { status: 404 }));
+  };
+
+  const realm = createRealm({
+    fetch,
+    matches,
+    globals: { KENOBI_BACKEND: backend, setTimeout: fastTimeout, setInterval: quietInterval, ...globals }
+  });
+  loadScript(realm, "core.js");
+  loadScript(realm, "app.js");
+  await sleep(40);
+  const status = realm.byId.get("save-status");
+  if (!status || status.textContent === "Serveur indisponible") {
+    throw new Error(`app.js failed to start: ${status && status.textContent}`);
+  }
+  return {
+    realm,
+    log,
+    server,
+    control,
+    run: (code) => evaluate(realm, code),
+    count: (request) => log.filter((line) => line === request).length,
+    node: (id) => realm.byId.get(id),
+    html: () => realm.byId.get("main-content").innerHTML,
+    toastText: () => realm.byId.get("toast").querySelector("span").textContent
+  };
+}
+
+// A terminal that is plugged, so the page offers its buttons.
+function terminalStub(overrides = {}) {
+  return {
+    init() {}, setLesson() {}, mode: () => "coach", watchState: () => "coach", ready: () => true,
+    open() {}, openFile() {}, loadCode() {}, goToLine() {}, currentFile: () => null, setDelivery() {}, screen: () => ({ text: "" }),
+    ...overrides
+  };
+}
+
+module.exports = { bootApp, createServer, terminalStub, sleep, sseResponse, jsonResponse, clone, demoState };
