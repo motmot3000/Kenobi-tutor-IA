@@ -1,0 +1,280 @@
+// account/account.js (« Mon compte », online version) in Node: a small fake DOM that knows the ids, roles and data-*
+// attributes of the markup the module writes, and a fake fetch. No network, no browser.
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const SOURCE = fs.readFileSync(path.join(__dirname, "..", "account", "account.js"), "utf8");
+const ACCOUNT = { email: "eleve@example.test", name: "Ada", hasPassword: true, google: false, createdAt: "2026-01-01T10:00:00Z" };
+const SENT = { from: "me", body: "Bonjour", at: "2026-12-04T10:00:00Z" };
+const TAB_SELECTOR = "#account-dialog [role=tab]";
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+class FakeElement {
+  constructor(doc, tag, attributes = {}) {
+    Object.assign(this, { doc, tagName: tag.toUpperCase(), id: "", attrs: {}, dataset: {}, hidden: false, disabled: false, isConnected: true, tabIndex: 0, value: "", textContent: "", open: false, owned: [] });
+    for (const [name, value] of Object.entries(attributes)) this.setAttribute(name, value);
+  }
+
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
+    if (name === "id") this.id = String(value);
+    if (name === "hidden") this.hidden = true;
+    if (name.startsWith("data-")) this.dataset[name.slice(5).replace(/-(\w)/g, (_, letter) => letter.toUpperCase())] = String(value);
+  }
+
+  getAttribute(name) {
+    return name in this.attrs ? this.attrs[name] : null;
+  }
+
+  closest(selector) {
+    if (selector === "[data-account]") return this.dataset.account !== undefined ? this : null;
+    if (selector === TAB_SELECTOR) return this.attrs.role === "tab" ? this : null;
+    return null;
+  }
+
+  focus() { this.doc.activeElement = this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  append(node) { this.owned.push(node); }
+  get innerHTML() { return this._html || ""; }
+
+  // Every tag of the markup that carries an id, a role or a data-* attribute becomes an element of the document.
+  set innerHTML(html) {
+    this._html = String(html);
+    this.doc.drop(this);
+    for (const [, tag, rest] of this._html.matchAll(/<(\w+)((?:\s[^<>]*)?)>/g)) {
+      const attributes = {};
+      for (const [, name, value] of rest.matchAll(/([\w:-]+)(?:="([^"]*)")?/g)) attributes[name] = value ?? "";
+      if (!("id" in attributes || "role" in attributes || Object.keys(attributes).some((name) => name.startsWith("data-")))) continue;
+      this.owned.push(this.doc.register(new FakeElement(this.doc, tag, attributes)));
+    }
+  }
+}
+
+class FakeDocument {
+  constructor(baseURI) {
+    Object.assign(this, { baseURI, readyState: "complete", hidden: false, all: [], listeners: {}, activeElement: null });
+    this.body = new FakeElement(this, "body");
+  }
+
+  register(element) {
+    this.all.push(element);
+    return element;
+  }
+
+  // The elements written by an innerHTML go away with it, and the focus falls back on the body like in a browser.
+  drop(owner) {
+    for (const element of owner.owned) {
+      this.drop(element);
+      element.isConnected = false;
+      if (this.activeElement === element) this.activeElement = this.body;
+    }
+    owner.owned = [];
+    this.all = this.all.filter((element) => element.isConnected);
+  }
+
+  createElement(tag) { return this.register(new FakeElement(this, tag)); }
+  getElementById(id) { return this.all.find((element) => element.id === id) || null; }
+  find(match) { return this.all.find(match) || null; }
+  addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); }
+  dispatch(type, event) { for (const handler of this.listeners[type] || []) handler(event); }
+
+  querySelectorAll(selector) {
+    if (selector !== TAB_SELECTOR) throw new Error(`Selector not supported by the fake: ${selector}`);
+    return this.all.filter((element) => element.attrs.role === "tab");
+  }
+}
+
+// `reply(url, init)` answers like the server: { status, body }, or a promise of it.
+function boot({ baseURI = "https://exemple.test/", reply }) {
+  const doc = new FakeDocument(baseURI);
+  const base = new URL(baseURI);
+  const replaced = [];
+  const calls = [];
+  const window = {
+    KENOBI_BACKEND: "cloud",
+    document: doc,
+    history: { replaceState() {} },
+    location: { origin: base.origin, pathname: base.pathname, search: "", replace: (url) => replaced.push(url), reload() {} },
+    fetch: async (input, init = {}) => {
+      const url = String(input);
+      calls.push({ url, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined });
+      const answer = await reply(url, init);
+      return { status: answer.status, ok: answer.status < 400, json: async () => answer.body };
+    },
+    addEventListener() {},
+    dispatchEvent: () => true,
+    URL, URLSearchParams, Request, CustomEvent, Intl, setTimeout, clearTimeout, setInterval: () => 0
+  };
+  window.window = window;
+  vm.runInContext(SOURCE, vm.createContext(window), { filename: "account/account.js" });
+  return { doc, window, replaced, calls };
+}
+
+const ok = (body) => ({ status: 200, body });
+// The usual answers of the server; `extra` overrides them, keyed by « METHOD url » or by url alone.
+const server = (extra = {}) => (url, init = {}) => {
+  const method = init.method || "GET";
+  const key = `${method} ${url}` in extra ? `${method} ${url}` : url;
+  if (key in extra) return typeof extra[key] === "function" ? extra[key]() : extra[key];
+  if (url === "api/account") return ok({ account: ACCOUNT, unread: 0 });
+  if (url === "api/account/sessions") return ok({ sessions: [] });
+  if (url === "api/account/messages" && method === "GET") return ok({ messages: [] });
+  return { status: 404, body: { error: "inconnu" } };
+};
+const later = () => {
+  const gate = {};
+  gate.promise = new Promise((resolve) => { gate.release = resolve; });
+  return gate;
+};
+
+async function opened(options, tab = "account") {
+  const page = boot(options);
+  await tick();
+  await page.window.KenobiAccount.open(tab);
+  await tick();
+  return page;
+}
+
+const click = (doc, target) => doc.dispatch("click", { target, preventDefault() {} });
+const action = (doc, name) => doc.find((element) => element.dataset.account === name);
+const tabs = (doc) => doc.querySelectorAll(TAB_SELECTOR);
+const press = (doc, target, key) => {
+  const event = { target, key, prevented: false, preventDefault() { this.prevented = true; } };
+  doc.dispatch("keydown", event);
+  return event;
+};
+const sentMessages = (calls) => calls.filter((call) => call.method === "POST" && call.url === "api/account/messages").length;
+
+test("a 401 on the API sends the learner back to the home page, whatever the folder the app is served from", async () => {
+  for (const baseURI of ["https://exemple.test/", "https://lecagibi.ch/Kenobi-tutor-IA/"]) {
+    const { replaced } = boot({ baseURI, reply: () => ({ status: 401, body: { error: "Session expirée." } }) });
+    await tick();
+    assert.deepEqual(replaced, ["./?session=expiree"], baseURI);
+  }
+});
+
+test("a 401 on the sign-in routes or on a form that asks for a password does not end the session", async () => {
+  const reply = (url) => (url === "api/account" ? ok({ account: ACCOUNT, unread: 0 }) : { status: 401, body: {} });
+  const { window, replaced } = boot({ baseURI: "https://lecagibi.ch/Kenobi-tutor-IA/", reply });
+  await tick();
+  for (const route of ["api/auth/login", "api/account/password", "api/account/delete"]) await window.fetch(route, { method: "POST" });
+  assert.deepEqual(replaced, []);
+  await window.fetch("api/account/sessions");
+  assert.deepEqual(replaced, ["./?session=expiree"]);
+});
+
+test("a wrong current password is reported in the form, and the learner stays on the page", async () => {
+  const wrong = { status: 401, body: { error: "Mot de passe actuel incorrect." } };
+  const { doc, replaced } = await opened({ reply: server({ "api/account/password": wrong }) });
+  doc.getElementById("account-new").value = "nouveau-mot-de-passe";
+  doc.getElementById("account-current").value = "mauvais";
+  click(doc, action(doc, "save-password"));
+  await tick();
+  assert.deepEqual(replaced, []);
+  assert.equal(doc.getElementById("account-password-status").textContent, "Mot de passe actuel incorrect.");
+});
+
+test("a second click on « Envoyer » while the first message is on its way sends nothing more", async () => {
+  const gate = later();
+  const { doc, calls } = await opened({ reply: server({ "POST api/account/messages": () => gate.promise.then(() => ({ status: 201, body: { message: SENT } })) }) }, "messages");
+  doc.getElementById("account-body").value = "Bonjour, ça ne marche pas.";
+  const send = action(doc, "send-message");
+  click(doc, send);
+  click(doc, send);
+  assert.equal(send.disabled, true);
+  assert.equal(sentMessages(calls), 1);
+  gate.release();
+  await tick();
+  await tick();
+  assert.equal(sentMessages(calls), 1);
+});
+
+test("after a message is sent, the focus is on the emptied message field", async () => {
+  const { doc } = await opened({ reply: server({ "POST api/account/messages": { status: 201, body: { message: SENT } } }) }, "messages");
+  doc.getElementById("account-body").value = "Bonjour";
+  click(doc, action(doc, "send-message"));
+  await tick();
+  await tick();
+  assert.equal(doc.activeElement, doc.getElementById("account-body"));
+  assert.equal(doc.getElementById("account-message-status").textContent, "Message envoyé. L’équipe te répond ici ou par e-mail.");
+});
+
+test("after the password changed, the focus stays in the dialog, on the emptied field", async () => {
+  const { doc } = await opened({ reply: server({ "api/account/password": ok({ account: ACCOUNT }) }) });
+  doc.getElementById("account-new").value = "nouveau-mot-de-passe";
+  click(doc, action(doc, "save-password"));
+  await tick();
+  await tick();
+  assert.equal(doc.activeElement, doc.getElementById("account-new"));
+});
+
+test("the three tabs are reached with the arrow keys, Home and End, and the one reached is selected", async () => {
+  const { doc } = await opened({ reply: server() });
+  const [account, messages, data] = tabs(doc);
+  assert.deepEqual(tabs(doc).map((tab) => tab.tabIndex), [0, -1, -1]);
+
+  assert.equal(press(doc, account, "ArrowRight").prevented, true);
+  await tick();
+  assert.equal(doc.activeElement, messages);
+  assert.deepEqual(tabs(doc).map((tab) => tab.getAttribute("aria-selected")), ["false", "true", "false"]);
+  assert.deepEqual(tabs(doc).map((tab) => tab.tabIndex), [-1, 0, -1]);
+
+  press(doc, messages, "End");
+  await tick();
+  assert.equal(doc.activeElement, data);
+  press(doc, data, "ArrowRight");
+  await tick();
+  assert.equal(doc.activeElement, account, "wraps around to the first tab");
+  press(doc, account, "ArrowLeft");
+  await tick();
+  assert.equal(doc.activeElement, data, "wraps around to the last tab");
+  press(doc, data, "Home");
+  await tick();
+  assert.equal(doc.activeElement, account);
+  assert.equal(press(doc, account, "a").prevented, false);
+  assert.equal(doc.getElementById("account-body-panel").getAttribute("aria-labelledby"), "account-tab-account");
+});
+
+test("the unread count on the « Messages » tab goes away once the messages are read", async () => {
+  const gate = later();
+  const reply = server({
+    "api/account": ok({ account: ACCOUNT, unread: 2 }),
+    "api/account/messages/read": () => gate.promise.then(() => ok({ ok: true }))
+  });
+  const { doc, window } = boot({ reply });
+  await tick();
+  await window.KenobiAccount.open("messages");
+  await tick();
+  assert.equal(doc.getElementById("account-tab-badge").hidden, false);
+  assert.equal(doc.getElementById("account-tab-badge").textContent, "2");
+  gate.release();
+  await tick();
+  await tick();
+  assert.equal(doc.getElementById("account-tab-badge").hidden, true);
+});
+
+test("a sign-out the server did not confirm keeps the learner on the page, with the error", async () => {
+  const { doc, replaced } = await opened({ reply: server({ "api/auth/logout": { status: 500, body: { error: "Erreur serveur." } } }) });
+  click(doc, action(doc, "logout"));
+  await tick();
+  await tick();
+  assert.deepEqual(replaced, []);
+  assert.equal(doc.getElementById("account-devices-status").textContent, "Erreur serveur.");
+  assert.equal(doc.getElementById("account-devices-status").dataset.tone, "error");
+});
+
+test("a confirmed sign-out, or a session that was already over, goes to the farewell page", async () => {
+  for (const answer of [ok({ ok: true }), { status: 401, body: { error: "Session expirée." } }]) {
+    const { doc, replaced } = await opened({ reply: server({ "api/auth/logout": answer }) });
+    click(doc, action(doc, "logout"));
+    await tick();
+    await tick();
+    assert.deepEqual(replaced, ["./?au-revoir=1"]);
+  }
+});
