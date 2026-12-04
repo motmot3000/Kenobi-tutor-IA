@@ -437,8 +437,8 @@ def main(argv=None):
             result = smoke_test(python, root, model)
             report.step("done", f"Voix locale en état : « {result['heard']} »", 100)
             return 0
-        if sys.version_info < (3, 9):
-            raise Failure("Python 3.9 ou plus récent est nécessaire.")
+        if sys.version_info < (3, 10):
+            raise Failure("Python 3.10 ou plus récent est nécessaire.")
         (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
         (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
         python = create_venv(root, report)

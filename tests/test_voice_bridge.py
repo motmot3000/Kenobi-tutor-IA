@@ -778,8 +778,8 @@ class ManifestTests(unittest.TestCase):
 
     def run_installer(self, model="small"):
         """scripts/installer_voix.py from start to end, with its downloads replaced by stand-ins."""
-        if sys.version_info < (3, 9):
-            self.skipTest("installing the local voice requires Python 3.9+")
+        if sys.version_info < (3, 10):
+            self.skipTest("installing the local voice requires Python 3.10+")
         python = vb.venv_python(self.root)
 
         def create_venv(root, report):
@@ -1058,8 +1058,8 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), self.DATA)
 
     def test_the_installation_says_when_the_disk_is_full(self):
-        if sys.version_info < (3, 9):
-            self.skipTest("installing the local voice requires Python 3.9+")
+        if sys.version_info < (3, 10):
+            self.skipTest("installing the local voice requires Python 3.10+")
         root = Path(self.folder.name) / "voice"
         for error, words in ((OSError(errno.ENOSPC, "No space left on device"), "le disque est plein"),
                              (OSError(errno.EACCES, "Permission denied"), "erreur du disque")):
@@ -1628,8 +1628,8 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(process.wait(20), 1)
         text = process.stdout.read().decode("utf-8")
         self.assertIn("La voix locale n'est pas encore installée", text)
-        if sys.version_info < (3, 9):
-            self.assertIn("Python 3.9 ou plus récent", text)
+        if sys.version_info < (3, 10):
+            self.assertIn("Python 3.10 ou plus récent", text)
             self.assertFalse(self.voice.exists())  # nothing downloaded, nothing created
             return
         self.assertIn(f"Au total, environ 1,1 Go, dans {self.voice}", text)

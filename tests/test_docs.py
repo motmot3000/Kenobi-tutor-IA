@@ -47,10 +47,10 @@ class DocumentationMatchesCodeTests(unittest.TestCase):
         self.assertIn(f"« {sentence} »", read(ROOT / "DESIGN.md"))
 
     def test_the_local_voice_install_is_documented_with_its_python_version(self):
-        self.assertIn("(3, 9)", read(ROOT / "voice_bridge.py"))
-        self.assertIn("(3, 9)", read(ROOT / "scripts" / "installer_voix.py"))
+        self.assertIn("(3, 10)", read(ROOT / "voice_bridge.py"))
+        self.assertIn("(3, 10)", read(ROOT / "scripts" / "installer_voix.py"))
         for name in ("README.md", "docs/voice.md", "docs/self-hosting.md"):
-            self.assertRegex(read(ROOT / name), r"Python 3\.9", name)
+            self.assertRegex(read(ROOT / name), r"Python 3\.10", name)
 
     def test_the_environment_variables_of_the_hosting_guide_exist(self):
         source = "\n".join(path.read_text(encoding="utf-8", errors="ignore") for path in code_files() if path.is_file())

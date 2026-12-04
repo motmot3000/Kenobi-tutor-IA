@@ -21,7 +21,7 @@ Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). R
 A web page cannot run Whisper by itself, so a small program does it on your computer: the **voice bridge**,
 `kenobi-voice.py`. It installs Whisper and Piper once, then answers the page on `127.0.0.1` only.
 
-**You need** Python 3.9 or later for the first installation (`python3 --version`; on Windows install it from
+**You need** Python 3.10 or later for the first installation (`python3 --version`; on Windows install it from
 <https://www.python.org>, then use `py`), about 1.5 GB of disk, and a few minutes. With an older Python the bridge
 says so and installs nothing. Once the voice is installed, Python 3.8 is enough to start the bridge again. No
 graphics card needed.
@@ -104,5 +104,5 @@ It must allow your Kenobi page's origin (CORS).
 ## Self-hosted version
 
 With `server.py`, the local voice runs inside the server: `python3 scripts/installer_voix.py` (or the button in
-Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.9 or later). The voice
+Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.10 or later). The voice
 bridge is not needed.

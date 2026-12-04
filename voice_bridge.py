@@ -11,7 +11,7 @@ Windows). One file, three roles:
   on stdin and stdout, as voice_worker.py.
 
 Security: loopback only, Host header checked (DNS rebinding), bearer token on the /v1/ routes, CORS for Kenobi's
-pages only. Audio and text are never logged nor kept. Python 3.8 or later (3.9 or later to install).
+pages only. Audio and text are never logged nor kept. Python 3.8 or later (3.10 or later to install).
 """
 import argparse
 import collections
@@ -1460,8 +1460,8 @@ def build_manifest(python, model, result, now=None):
 
 def install_voice(root, model, report=report):
     """Install or complete the voice in `root`, as scripts/installer_voix.py does; Failure says why it stopped."""
-    if sys.version_info < (3, 9):
-        raise Failure(f"il faut Python 3.9 ou plus récent (ici Python {platform.python_version()}).")
+    if sys.version_info < (3, 10):
+        raise Failure(f"il faut Python 3.10 ou plus récent (ici Python {platform.python_version()}).")
     (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
     (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
     python = create_venv(root, report)
@@ -1481,8 +1481,8 @@ def install_voice(root, model, report=report):
 def offer_install(root, model, reason, assume_yes):
     """Say what will be downloaded and where, ask, then install. True when the voice is ready."""
     _print(reason)
-    if sys.version_info < (3, 9):
-        _print(f"Pour installer la voix, il faut Python 3.9 ou plus récent (ici Python {platform.python_version()}) : "
+    if sys.version_info < (3, 10):
+        _print(f"Pour installer la voix, il faut Python 3.10 ou plus récent (ici Python {platform.python_version()}) : "
                "installe-le depuis python.org, puis relance ce fichier avec.")
         return False
     total = PACKAGES_MB + VOICE_MB + WHISPER_MB[model]

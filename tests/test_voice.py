@@ -559,8 +559,8 @@ class InstallerFetchTests(InstallerCase):
         with mock.patch.object(self.installer, "download", side_effect=OSError(errno.ENOSPC, "No space left")), \
                 mock.patch.object(self.installer, "create_venv", lambda root, report: root / "venv" / "bin" / "python"), \
                 mock.patch.object(self.installer, "install_packages", lambda *arguments: None):
-            if sys.version_info < (3, 9):
-                self.skipTest("installing the local voice requires Python 3.9+")
+            if sys.version_info < (3, 10):
+                self.skipTest("installing the local voice requires Python 3.10+")
             code, lines = self.main()
         self.assertEqual(code, 1)
         self.assertEqual(lines[-1], {"step": "error", "percent": None,

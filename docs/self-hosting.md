@@ -37,7 +37,7 @@ The rest of this page is about `server.py`.
 ## Requirements
 
 Python 3.8 or later, standard library only. The local voice installs its own packages in a separate environment
-(`python3 scripts/installer_voix.py`, about 1.1 GB) and needs Python 3.9 or later for that installation.
+(`python3 scripts/installer_voix.py`, about 1.1 GB) and needs Python 3.10 or later for that installation.
 
 ## Environment variables
 
