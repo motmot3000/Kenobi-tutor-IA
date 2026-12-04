@@ -1,0 +1,344 @@
+// The settings dialog of settings.js (model, voice, keys, tabs, backup), run in Node with a tiny DOM
+// (tests/helpers/settings_dom.js): no browser, no network, the server answered by fake responses.
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  mount, publicInfo, webInfo, tick, json, file, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS
+} = require("./helpers/settings_app.js");
+
+test("the backup is chosen with a button, and replaced only after a confirmation", async () => {
+  const { settings, doc, posted } = mount({ payload: webInfo(), backend: "browser",
+    routes: { "api/backup": () => json(200, { ok: true, tag: "b-1", courses: 2 }) } });
+  await settings.open("data");
+  await tick();
+  const button = q(doc, '[data-settings="pick-backup"]');
+  assert.equal(button.tag, "button");
+  const input = doc.getElementById("backup-file");
+  assert.ok(!("hidden" in input.attrs));
+  button.click();
+  assert.ok(doc.clicks.includes(input), "the button opens the file picker");
+
+  input.files = [file("sauvegarde.json", '{"app":"kenobi"}')];
+  input.emit("change");
+  await tick();
+  assert.equal(doc.getElementById("confirm-dialog").open, true, "a confirmation is asked");
+  assert.match(dialogHtml(doc, "confirm-dialog"), /sauvegarde\.json/);
+  assert.equal(posted("api/backup").length, 0, "nothing is replaced before the answer");
+  q(doc, '[data-confirm="no"]').click();
+  await tick();
+  assert.equal(posted("api/backup").length, 0, "« Annuler » replaces nothing");
+
+  input.files = [file("sauvegarde.json", '{"app":"kenobi"}')];
+  input.emit("change");
+  await tick();
+  q(doc, '[data-confirm="yes"]').click();
+  await tick();
+  assert.equal(posted("api/backup").length, 1, "the backup is sent once it is confirmed");
+});
+
+test("nothing is chosen at first: no provider is shown, and none is sent", async () => {
+  const empty = publicInfo({ ai: { provider: "", label: "", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
+  const { settings, doc, posted } = mount({ payload: empty });
+  await settings.open("ai");
+  await tick();
+  const select = doc.getElementById("ai-provider");
+  assert.equal(select.value, "", "the list shows no provider");
+  assert.match(panelHtml(doc), /Choisis un fournisseur/);
+  doc.getElementById("ai-model").value = "un-modele";
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick();
+  assert.equal(posted("api/settings").length, 0, "nothing is saved without a provider");
+  assert.match(doc.getElementById("ai-status").textContent, /fournisseur/);
+  q(doc, '[data-settings="load-models"]').click();
+  await tick();
+  assert.equal(posted("api/settings/models").length, 0, "no list is asked without a provider");
+  choose(select, "openai");
+  assert.ok(doc.getElementById("ai-key"), "choosing a provider shows its fields");
+});
+
+test("the list of models only asks for the provider, the address and the key", async () => {
+  const { settings, doc, posted } = mount({ routes: { "api/settings/models": () => json(200, { models: [] }) } });
+  await settings.open("ai");
+  await tick();
+  doc.getElementById("ai-key").value = "cle-factice";
+  q(doc, '[data-settings="load-models"]').click();
+  await tick();
+  assert.deepEqual(posted("api/settings/models").map((call) => call.body),
+    [{ ai: { provider: "openai", apiKey: "cle-factice" } }]);
+});
+
+test("a list that arrives for another provider or address is ignored", async () => {
+  for (const change of ["provider", "address"]) {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const payload = publicInfo({ ai: { provider: change === "address" ? "custom" : "openai", baseUrl: "https://llm.test/v1" } });
+    const { settings, doc } = mount({ payload, routes: {
+      "api/settings/models": async () => { await held; return json(200, { models: [{ id: "gpt-4o", label: "" }, { id: "gpt-4.1", label: "" }] }); }
+    } });
+    await settings.open("ai");
+    await tick();
+    doc.getElementById("ai-model").value = ""; // a name typed would filter the list
+    q(doc, '[data-settings="load-models"]').click();
+    await tick(5);
+    if (change === "provider") choose(doc.getElementById("ai-provider"), "mistral");
+    else doc.getElementById("ai-base").value = "https://autre.test/v1";
+    release();
+    await tick();
+    assert.equal(qa(doc, "#ai-model-list [data-model]").length, 0, `${change}: the old list is not shown`);
+    assert.equal(doc.getElementById("ai-model-list").hidden, true);
+  }
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const { settings, doc } = mount({ routes: { "api/settings/models": async () => { await held; return json(200, { models: [{ id: "gpt-4o", label: "" }] }); } } });
+  await settings.open("ai");
+  await tick();
+  doc.getElementById("ai-model").value = "";
+  q(doc, '[data-settings="load-models"]').click();
+  release();
+  await tick();
+  assert.deepEqual(qa(doc, "#ai-model-list [data-model]").map((button) => button.dataset.model), ["gpt-4o"], "unchanged: the list is shown");
+});
+
+test("after a change of provider, the list of the new one can be asked while the old request runs", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const { settings, doc, posted } = mount({ routes: { "api/settings/models": async (method, body) => {
+    if (body.ai.provider === "openai") await held;
+    return json(200, { models: [{ id: `modele-${body.ai.provider}`, label: "" }] });
+  } } });
+  await settings.open("ai");
+  await tick();
+  const button = () => q(doc, '[data-settings="load-models"]');
+  button().click();
+  await tick(3);
+  assert.equal(button().disabled, true, "the button waits for its request");
+  choose(doc.getElementById("ai-provider"), "mistral");
+  assert.equal(button().disabled, false, "a new provider releases it");
+  doc.getElementById("ai-key").value = "cle-factice";
+  button().click();
+  await tick();
+  release();
+  await tick();
+  assert.equal(posted("api/settings/models").length, 2);
+  assert.deepEqual(qa(doc, "#ai-model-list [data-model]").map((item) => item.dataset.model), ["modele-mistral"]);
+});
+
+test("a second click while a model is being saved and tested changes nothing", async () => {
+  const { settings, doc, posted } = mount({ routes: {
+    "api/settings": (method) => json(200, publicInfo()),
+    "api/settings/test": () => json(200, { ok: true, model: "gpt-test", provider: "OpenAI", firstToken: 0.4 })
+  } });
+  await settings.open("ai");
+  await tick();
+  const button = q(doc, '[data-settings="save-ai"]');
+  button.focus();
+  button.click();
+  button.click();
+  assert.equal(button.disabled, true);
+  await tick(60);
+  assert.equal(posted("api/settings").length, 1, "one save");
+  assert.equal(posted("api/settings/test").length, 1, "one test of the model");
+  assert.equal(button.disabled, false, "the button is available again");
+  assert.equal(doc.activeElement, button, "and it keeps the focus");
+  button.click();
+  await tick(60);
+  assert.equal(posted("api/settings").length, 2, "a later click works");
+});
+
+test("the message names what is missing: the address, not a key the service does not ask for", async () => {
+  const custom = publicInfo({ ai: { provider: "custom", label: "Autre", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
+  const missingAddress = { ...custom, ai: { ...custom.ai, model: "m" } };
+  const { settings, doc } = mount({ payload: custom, routes: { "api/settings": () => json(200, missingAddress) } });
+  await settings.open("ai");
+  await tick();
+  doc.getElementById("ai-model").value = "m";
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick(30);
+  assert.match(doc.getElementById("ai-status").textContent, /l’adresse de l’API/);
+  assert.doesNotMatch(doc.getElementById("ai-status").textContent, /clé/);
+
+  const noKey = publicInfo({ ai: { provider: "openai", hasKey: false, keySource: "", configured: false } });
+  const keyless = mount({ payload: noKey, routes: { "api/settings": () => json(200, noKey) } });
+  await keyless.settings.open("ai");
+  await tick();
+  q(keyless.doc, '[data-settings="save-ai"]').click();
+  await tick(30);
+  assert.match(keyless.doc.getElementById("ai-status").textContent, /la clé d’API/);
+});
+
+test("loading the ElevenLabs voices keeps the engine and the keys typed", async () => {
+  const { settings, doc } = mount({ routes: {
+    "api/voice/voices": () => json(200, { voices: [{ id: "v1", name: "Léa", language: "fr", gender: "female" }, { id: "v2", name: "Max" }] })
+  } });
+  await settings.open("voice");
+  await tick();
+  pick(doc, "voice-engine", "elevenlabs");
+  doc.getElementById("voice-eleven-key").value = "cle-factice-eleven";
+  doc.getElementById("voice-swiss").checked = true;
+  const button = q(doc, '[data-settings="load-voices"]');
+  button.focus();
+  button.click();
+  await tick();
+  assert.equal(q(doc, 'input[name="voice-engine"][value="elevenlabs"]').checked, true, "the engine chosen stays chosen");
+  assert.equal(q(doc, '.engine-body[data-engine="elevenlabs"]').hidden, false);
+  assert.equal(q(doc, '.engine-body[data-engine="local"]').hidden, true);
+  assert.equal(doc.getElementById("voice-eleven-key").value, "cle-factice-eleven");
+  assert.equal(doc.getElementById("voice-swiss").checked, true);
+  assert.deepEqual(qa(doc, "#voice-eleven-voice option").map((option) => option.attrs.value), ["v1", "v2"]);
+  assert.equal(doc.getElementById("voice-eleven-voice").value, "v1", "a voice is selected");
+  assert.equal(doc.activeElement, button, "the button that was used keeps the focus");
+});
+
+test("a voice chosen in the list is still chosen after loading the list again", async () => {
+  const { settings, doc } = mount({ routes: {
+    "api/voice/voices": () => json(200, { voices: [{ id: "v1", name: "Léa" }, { id: "v2", name: "Max" }] })
+  } });
+  await settings.open("voice");
+  await tick();
+  q(doc, '[data-settings="load-voices"]').click();
+  await tick();
+  choose(doc.getElementById("voice-eleven-voice"), "v2");
+  q(doc, '[data-settings="load-voices"]').click();
+  await tick();
+  assert.equal(doc.getElementById("voice-eleven-voice").value, "v2");
+});
+
+test("installing the local voice does not undo what was chosen", async () => {
+  const waiting = { ...VOICE_STATUS, ready: false, problem: "Pas installée", local: { installed: false, installing: false, command: "python3 installer" } };
+  const { settings, doc } = mount({ voiceStatus: waiting, routes: {
+    "api/voice/install": () => json(200, { ...waiting, local: { installed: false, installing: true, percent: 5, stepLabel: "Téléchargement…" } })
+  } });
+  await settings.open("voice");
+  await tick();
+  pick(doc, "voice-engine", "mistral");
+  doc.getElementById("voice-mistral-key").value = "cle-factice-mistral";
+  q(doc, '[data-settings="install-voice"]').click();
+  await tick();
+  assert.match(q(doc, '.engine-body[data-engine="local"]').innerHTML, /Téléchargement/, "the progress is shown");
+  assert.equal(q(doc, 'input[name="voice-engine"][value="mistral"]').checked, true);
+  assert.equal(doc.getElementById("voice-mistral-key").value, "cle-factice-mistral");
+  doc.getElementById("settings-dialog").close();
+});
+
+test("what is typed in a tab is still there when the learner comes back to it", async () => {
+  const { settings, doc } = mount();
+  await settings.open("ai");
+  await tick();
+  choose(doc.getElementById("ai-provider"), "mistral");
+  doc.getElementById("ai-model").value = "mistral-small";
+  doc.getElementById("ai-key").value = "cle-factice";
+  choose(doc.getElementById("ai-reasoning"), "high");
+  tabButton(doc, "voice").click();
+  pick(doc, "voice-engine", "mistral");
+  doc.getElementById("voice-mistral-key").value = "cle-voix";
+  tabButton(doc, "profile").click();
+  doc.getElementById("learner-name").value = "Grace";
+  tabButton(doc, "ai").click();
+  assert.equal(doc.getElementById("ai-provider").value, "mistral");
+  assert.equal(doc.getElementById("ai-model").value, "mistral-small");
+  assert.equal(doc.getElementById("ai-key").value, "cle-factice");
+  assert.equal(doc.getElementById("ai-reasoning").value, "high");
+  tabButton(doc, "voice").click();
+  assert.equal(q(doc, 'input[name="voice-engine"][value="mistral"]').checked, true);
+  assert.equal(q(doc, '.engine-body[data-engine="mistral"]').hidden, false);
+  assert.equal(doc.getElementById("voice-mistral-key").value, "cle-voix");
+  tabButton(doc, "profile").click();
+  assert.equal(doc.getElementById("learner-name").value, "Grace");
+});
+
+test("a saved voice shows what was saved, and a new opening starts from the saved settings", async () => {
+  const before = publicInfo();
+  const saved = publicInfo({ voice: { engine: "mistral", mistral: { hasKey: true, ownKey: true, voice: "voice_589" } } });
+  const { settings, doc } = mount({ payload: before, routes: { "api/settings": (method) => json(200, method === "POST" ? saved : before) } });
+  await settings.open("voice");
+  await tick();
+  pick(doc, "voice-engine", "mistral");
+  doc.getElementById("voice-mistral-key").value = "cle-factice";
+  q(doc, '[data-settings="save-voice"]').click();
+  await tick(30);
+  assert.equal(doc.getElementById("voice-mistral-key").value, "", "a key that was saved is not kept in the field");
+  assert.match(panelHtml(doc), /Clé enregistrée/);
+  assert.equal(q(doc, 'input[name="voice-engine"][value="mistral"]').checked, true);
+  doc.getElementById("voice-mistral-key").value = "pas-enregistree";
+  tabButton(doc, "ai").click();
+  tabButton(doc, "voice").click();
+  assert.equal(doc.getElementById("voice-mistral-key").value, "pas-enregistree", "what is not saved stays while the dialog is open");
+  tabButton(doc, "ai").click();
+  doc.getElementById("settings-dialog").close();
+  await settings.open("voice");
+  await tick();
+  assert.equal(doc.getElementById("voice-mistral-key").value, "", "a new opening forgets what was typed");
+});
+
+test("the Mistral key of the server's environment is not presented as the model's key", async () => {
+  const fromEnvironment = { mistral: { hasKey: true, ownKey: false, voice: "voice_589" } };
+  let app = mount({ payload: publicInfo({ voice: fromEnvironment }) });
+  await app.settings.open("voice");
+  await tick();
+  let html = panelHtml(app.doc);
+  assert.doesNotMatch(html, /La clé Mistral du modèle sert aussi à la voix/);
+  assert.doesNotMatch(html, /Celle du modèle Mistral est utilisée/);
+  assert.match(html, /environnement du serveur/);
+
+  app = mount({ payload: publicInfo({ ai: { provider: "mistral", label: "Mistral", baseUrl: "https://api.mistral.ai/v1" }, voice: fromEnvironment }) });
+  await app.settings.open("voice");
+  await tick();
+  html = panelHtml(app.doc);
+  assert.match(html, /La clé Mistral du modèle sert aussi à la voix/);
+  assert.match(html, /Celle du modèle Mistral est utilisée/);
+});
+
+test("when the passphrase mode is already on, the field for a new passphrase is shown", async () => {
+  let app = mount({ payload: webInfo({ vault: { mode: "passphrase", locked: false } }), backend: "browser" });
+  await app.settings.open("ai");
+  await tick();
+  assert.equal(q(app.doc, ".vault-pass").hidden, false);
+
+  app = mount({ payload: webInfo(), backend: "browser" });
+  await app.settings.open("ai");
+  await tick();
+  assert.equal(q(app.doc, ".vault-pass").hidden, true, "hidden while another mode is on");
+  pick(app.doc, "vault-mode", "passphrase");
+  assert.equal(q(app.doc, ".vault-pass").hidden, false);
+  pick(app.doc, "vault-mode", "session");
+  assert.equal(q(app.doc, ".vault-pass").hidden, true);
+});
+
+test("the tabs are reached with the arrow keys, Home and End", async () => {
+  const { settings, doc } = mount({ payload: webInfo(), backend: "browser" });
+  await settings.open("ai");
+  await tick();
+  const states = () => qa(doc, "#settings-dialog [role=tab]").map((button) => `${button.dataset.tab}:${button.tabIndex}:${button.attrs["aria-selected"]}`);
+  assert.deepEqual(states(), ["ai:0:true", "voice:-1:false", "profile:-1:false", "data:-1:false"]);
+  const press = (key) => doc.activeElement.emit("keydown", { key });
+  tabButton(doc, "ai").focus();
+  press("ArrowRight");
+  assert.equal(doc.activeElement.dataset.tab, "voice");
+  assert.deepEqual(states(), ["ai:-1:false", "voice:0:true", "profile:-1:false", "data:-1:false"]);
+  assert.match(dialogHtml(doc, "settings-body"), /voice-engine/, "the panel follows the tab");
+  press("ArrowRight");
+  press("ArrowRight");
+  assert.equal(doc.activeElement.dataset.tab, "data");
+  press("ArrowRight");
+  assert.equal(doc.activeElement.dataset.tab, "ai", "after the last tab, the first");
+  press("ArrowLeft");
+  assert.equal(doc.activeElement.dataset.tab, "data", "before the first tab, the last");
+  press("Home");
+  assert.equal(doc.activeElement.dataset.tab, "ai");
+  press("End");
+  assert.equal(doc.activeElement.dataset.tab, "data");
+  const ignored = doc.activeElement.emit("keydown", { key: "a" });
+  assert.equal(ignored.defaultPrevented, undefined, "other keys are left alone");
+  assert.equal(doc.getElementById("settings-body").attrs["aria-labelledby"], "settings-tab-data");
+});
+
+test("a tab that is not shown is skipped by the arrow keys", async () => {
+  const { settings, doc } = mount();
+  await settings.open("ai");
+  await tick();
+  tabButton(doc, "profile").focus();
+  tabButton(doc, "profile").emit("keydown", { key: "ArrowRight" });
+  assert.equal(doc.activeElement.dataset.tab, "ai", "« Données » is hidden outside the web version");
+});

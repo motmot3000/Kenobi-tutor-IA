@@ -57,7 +57,8 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
   page saves it.
 - `POST api/courses/write` `{wish}` (10 to 4 000 characters: what the learner wants to learn) → events `delta {text}`
   (the course document as the plugged model writes it), then `done {markdown, model, elapsed, truncated}` or `error`.
-  No model plugged: 409. The prompt is `courses.AUTHOR_SYSTEM`, also offered in the interface to copy into any AI.
+  `truncated` is true when the model was cut before the end of the document; a stream that ends with neither `done`
+  nor `error` is a cut connection. In both cases the page keeps the text and marks it as incomplete. No model plugged: 409. The prompt is `courses.AUTHOR_SYSTEM`, also offered in the interface to copy into any AI.
 - `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown).
 - `GET api/courses/template` → the template document.
 

@@ -11,7 +11,9 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
    **« Ajouter ce cours »**. The dialog explains the format and offers the template (« Modèle de document »).
 2. **Write it with your AI** (tab « Écrire avec mon IA »): say what you want to learn — the topic, your level, your
    goal, the time you have. The AI you plugged in writes the course document in Kenobi's format, live; read it, edit
-   it if you want, download it, then **« Créer ce cours »** imports it like a file.
+   it if you want, download it, then **« Créer ce cours »** imports it like a file. If the writing is cut before the
+   end (the model hit its limit, or the connection dropped), Kenobi says so and marks the document as incomplete: finish
+   it by hand, or start again with a shorter request.
 3. **Have another AI write it** (ChatGPT, Claude, Le Chat…): in « Le format d'un cours », **« Copier la consigne
    pour une IA »** copies the exact instructions Kenobi gives its own AI; paste them in the conversation, add what you
    want to learn, save the answer as a `.md` file and import it.

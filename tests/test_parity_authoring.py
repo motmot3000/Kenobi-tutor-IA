@@ -173,3 +173,17 @@ class WriteRouteTests(unittest.TestCase):
         request = self.stub.chat_requests()[-1]["body"]
         self.assertEqual(request["messages"][0]["content"], courses.AUTHOR_SYSTEM)
         self.assertIn("Je veux apprendre Git", request["messages"][1]["content"])
+
+    def test_write_route_tells_the_page_when_the_model_was_cut(self):
+        """The page warns the learner from `done.truncated`: it must reach it, cut or not."""
+        self.server.settings.update({"ai": {"provider": "custom", "baseUrl": self.stub.base_url, "model": "stub-fast"}})
+        wish = {"wish": "Je veux apprendre Git pour mes projets de classe."}
+        flags = []
+        for stop in ("length", "stop"):
+            self.stub.say("# Git en classe\n\n## Module 1 — Dépôt\n", stop=stop)
+            status, body = self.post("/api/courses/write", wish)
+            self.assertEqual(status, 200)
+            last = [block for block in body.split("\n\n") if block.strip()][-1]
+            self.assertTrue(last.startswith("event: done"), last)
+            flags.append(self.json.loads(last.split("data: ", 1)[1])["truncated"])
+        self.assertEqual(flags, [True, False])

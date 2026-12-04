@@ -1223,6 +1223,7 @@ textarea { caret-color: var(--blue); }
 @keyframes progress-slide { from { transform: translateX(-110%); } to { transform: translateX(310%); } }
 .install-command { overflow: hidden; min-width: 0; color: var(--muted); font: var(--text-2xs)/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .drop-zone { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: 16px; padding: 26px 18px; border: 1.5px dashed var(--line-strong); border-radius: 12px; background: var(--surface); color: var(--ink-soft); text-align: center; cursor: pointer; transition: border-color 150ms var(--ease), background 150ms var(--ease); }
+button.drop-zone { width: 100%; }
 .drop-zone:hover, .drop-zone.is-drop, .drop-zone:focus-within { border-color: var(--blue); background: #f3f7fe; }
 .drop-zone.has-file { border-style: solid; }
 .drop-zone .icon { width: 24px; height: 24px; margin-bottom: 5px; color: var(--blue); }
