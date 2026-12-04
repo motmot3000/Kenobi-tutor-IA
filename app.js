@@ -39,6 +39,7 @@ let memoryText = "";
 let memoryRequest = 0;
 let saveQueue = Promise.resolve();
 let toastTimer = null;
+let flashTimer = null;
 // Button that opened the sliding panel now open: the focus returns to it on close.
 let panelOpener = null;
 // A background save that failed was already announced: the next ones stay quiet until a save succeeds.
@@ -1579,6 +1580,10 @@ function showLatestReply() {
     node.classList.remove("is-flash");
     void node.offsetWidth;
     node.classList.add("is-flash");
+    // The animation fades the highlight in 1.8 s; with reduced motion there is none and the highlight is static,
+    // so the class has to go in both cases.
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => node.classList.remove("is-flash"), 1800);
   });
 }
 

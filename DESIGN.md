@@ -19,7 +19,8 @@ The visual language: midnight blue, cream, orange and blue; Sora and Inter typef
 | Secondary text | `#333a4c` | Body content |
 | Muted text | `#545b6c` | Metadata, help (6.4:1 on the cream background) |
 
-Green `#78ba87` is kept for success. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
+Green `#3f8a52` is kept for success (a white check on it reaches 4.2:1); its light tint `#78ba87` marks success on the
+dark terminal. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
 tints give the verdict of a run: pale green (« Bravo, c'est réussi ! »), pale orange (« La sortie est juste, mais ce
 n'est pas encore la consigne »), pale red (« Pas encore réussi »).
 
