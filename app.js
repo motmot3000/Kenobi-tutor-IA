@@ -7,6 +7,7 @@ const saveStatus = document.getElementById("save-status");
 const toast = document.getElementById("toast");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const narrowScreen = window.matchMedia("(max-width: 960px)");
+const sidebarDrawer = window.matchMedia("(max-width: 760px)");
 const phoneScreen = window.matchMedia("(max-width: 560px)");
 const settingsUi = window.KenobiSettings || null;
 const callUi = window.KenobiCall || null;
@@ -38,6 +39,8 @@ let memoryText = "";
 let memoryRequest = 0;
 let saveQueue = Promise.resolve();
 let toastTimer = null;
+// Button that opened the sliding panel now open: the focus returns to it on close.
+let panelOpener = null;
 let scrollChatAfterRender = false;
 // The conversation is read from its bottom: it stays there through every redraw and resize, unless the learner
 // scrolls up to read; sending a message brings it back down.
@@ -109,15 +112,41 @@ function showToast(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5200);
 }
 
-function closePanels() {
-  document.body.classList.remove("sidebar-open", "context-open");
-  document.getElementById("page-backdrop").hidden = true;
-}
+const panelsOpen = () => document.body.classList.contains("sidebar-open") || document.body.classList.contains("context-open");
 
 function syncBackdrop() {
-  const open = document.body.classList.contains("sidebar-open") || document.body.classList.contains("context-open");
-  document.getElementById("page-backdrop").hidden = !open;
+  document.getElementById("page-backdrop").hidden = !panelsOpen();
 }
+
+// A sliding panel hides for good once closed, so the focus it held goes back to the button that opened it.
+function closePanels() {
+  const wasOpen = panelsOpen();
+  document.body.classList.remove("sidebar-open", "context-open");
+  syncBackdrop();
+  if (!wasOpen) return;
+  const active = document.activeElement;
+  const lost = !active || active === document.body || active.closest(".sidebar, .context-panel, #page-backdrop");
+  if (lost && panelOpener?.isConnected) panelOpener.focus({ preventScroll: true });
+  panelOpener = null;
+}
+
+function openPanel(name, opener) {
+  closePanels();
+  panelOpener = opener;
+  document.body.classList.add(`${name}-open`);
+  syncBackdrop();
+  const first = name === "sidebar" ? document.querySelector(".sidebar-close") : contextPanel.querySelector(".context-close");
+  first?.focus({ preventScroll: true });
+}
+
+// A panel left open when the window grows past its breakpoint is a plain column again, but its veil would stay.
+function dropPanelsOutOfRange() {
+  if (!sidebarDrawer.matches) document.body.classList.remove("sidebar-open");
+  if (!narrowScreen.matches) document.body.classList.remove("context-open");
+  syncBackdrop();
+}
+narrowScreen.addEventListener("change", dropPanelsOutOfRange);
+sidebarDrawer.addEventListener("change", dropPanelsOutOfRange);
 
 function transitionRender(update) {
   if (document.startViewTransition && !reducedMotion.matches) document.startViewTransition(update);
@@ -1768,11 +1797,8 @@ async function handleAction(button) {
     layout.sidebar = layout.sidebar === "rail" ? "open" : "rail";
     applyLayout({ store: true });
   } else if (action === "toggle-context") {
-    if (narrowScreen.matches) {
-      closePanels();
-      document.body.classList.add("context-open");
-      syncBackdrop();
-    } else {
+    if (narrowScreen.matches) openPanel("context", button);
+    else {
       layout.context = !layout.context;
       applyLayout({ store: true });
     }
@@ -1822,11 +1848,8 @@ async function handleAction(button) {
       input.setSelectionRange(input.value.length, input.value.length);
       autoGrow(input);
     }
-  } else if (action === "open-sidebar") {
-    closePanels();
-    document.body.classList.add("sidebar-open");
-    syncBackdrop();
-  } else if (["close-sidebar", "close-panels"].includes(action)) closePanels();
+  } else if (action === "open-sidebar") openPanel("sidebar", button);
+  else if (["close-sidebar", "close-panels"].includes(action)) closePanels();
   else if (action === "start-tour") {
     closePanels();
     window.KenobiTour?.start();

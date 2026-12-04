@@ -544,14 +544,16 @@ textarea { caret-color: var(--blue); }
 }
 @media (max-width: 960px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
-  .context-panel { position: fixed; z-index: var(--z-panel); top: 0; right: 0; bottom: 0; width: min(340px, 90vw); padding: 27px 24px; border-left: 1px solid var(--line-strong); box-shadow: -14px 0 40px oklch(0.25 0.04 165 / 0.15); transform: translateX(105%); transition: transform 220ms var(--ease); }
-  body.context-open .context-panel { transform: translateX(0); }
+  /* Closed, a panel is hidden for good, not only moved aside: the keyboard and screen readers skip it. The
+     hiding waits for the slide to end; the shadow only exists while the panel is open. */
+  .context-panel { position: fixed; z-index: var(--z-panel); top: 0; right: 0; bottom: 0; width: min(340px, 90vw); padding: 27px 24px; border-left: 1px solid var(--line-strong); transform: translateX(105%); visibility: hidden; transition: transform 220ms var(--ease), box-shadow 220ms var(--ease), visibility 0s linear 220ms; }
+  body.context-open .context-panel { box-shadow: -14px 0 40px oklch(0.25 0.04 165 / 0.15); transform: translateX(0); visibility: visible; transition: transform 220ms var(--ease), box-shadow 220ms var(--ease), visibility 0s; }
   .context-close { display: inline-grid; }
 }
 @media (max-width: 760px) {
   .app-shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: fixed; inset: 0 auto 0 0; width: min(282px, 88vw); box-shadow: 14px 0 40px oklch(0.20 0.03 165 / 0.22); transform: translateX(-105%); transition: transform 220ms var(--ease); }
-  body.sidebar-open .sidebar { transform: translateX(0); }
+  .sidebar { position: fixed; inset: 0 auto 0 0; width: min(282px, 88vw); transform: translateX(-105%); visibility: hidden; transition: transform 220ms var(--ease), box-shadow 220ms var(--ease), visibility 0s linear 220ms; }
+  body.sidebar-open .sidebar { box-shadow: 14px 0 40px oklch(0.20 0.03 165 / 0.22); transform: translateX(0); visibility: visible; transition: transform 220ms var(--ease), box-shadow 220ms var(--ease), visibility 0s; }
   .sidebar-close, .menu-button { display: inline-grid !important; }
   .topbar { padding: 0 10px; gap: 8px; }
   .topbar-context { gap: 5px; }
