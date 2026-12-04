@@ -107,7 +107,9 @@ _ANSI_RE = re.compile(
     r"|\x1b"
 )
 _CONTROL_RE = re.compile(r"[\x00-\x07\x0b\x0c\x0e-\x1f\x7f]")
-_BACKSPACE_RE = re.compile(r"[^\n\x08]\x08")
+# Ce que clean_output lit dans la sortie : l'effacement de ligne (ESC [ K) compte, les autres séquences sont ignorées ;
+# le reste est du texte, ou l'un des trois caractères qui bougent le curseur.
+_OUTPUT_RE = re.compile(r"\x1b\[([012]?)K|" + _ANSI_RE.pattern + r"|([^\x1b\n\r\x08]+)|([\n\r\x08])")
 
 
 class BridgeError(Exception):
@@ -480,26 +482,42 @@ def unescape_mark(value):
     return re.sub(r"\\(\\|n)", lambda match: "\\" if match.group(1) == "\\" else "\n", value)
 
 
-def _overwrite_line(line):
-    if "\r" not in line:
-        return line
-    result = ""
-    for part in line.split("\r"):
-        result = part + result[len(part):]
-    return result
-
-
 def clean_output(raw, home=None):
-    """Texte lisible d'une sortie de terminal : sans couleurs, retours chariot appliqués, ~ pour le dossier personnel."""
+    """Texte lisible d'une sortie de terminal : sans couleurs, retours chariot et effacements de ligne appliqués,
+    ~ pour le dossier personnel.
+
+    Un seul passage, linéaire : chaque ligne est un tableau de caractères avec un curseur. Un retour arrière en bout
+    de ligne retire le dernier caractère (les shells effacent avec « \\b \\b »), ailleurs il recule seulement le curseur,
+    pour que le texte suivant écrase l'ancien."""
     text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-    text = _ANSI_RE.sub("", text)
-    previous = None
-    while previous != text:
-        previous = text
-        text = _BACKSPACE_RE.sub("", text)
-    text = text.replace("\x08", "").replace("\r\n", "\n")
-    text = _CONTROL_RE.sub("", text)
-    lines = [_overwrite_line(line).rstrip() for line in text.split("\n")]
+    lines = []
+    line = []
+    column = 0
+    for match in _OUTPUT_RE.finditer(text):
+        erase, run, control = match.groups()
+        if run:
+            run = _CONTROL_RE.sub("", run)
+            if column > len(line):
+                line.extend(" " * (column - len(line)))
+            line[column:column + len(run)] = run
+            column += len(run)
+        elif control == "\n":
+            lines.append("".join(line).rstrip())
+            line, column = [], 0
+        elif control == "\r":
+            column = 0
+        elif control == "\x08":
+            if column and column == len(line):
+                line.pop()
+            column = max(column - 1, 0)
+        elif erase in ("", "0"):
+            del line[column:]
+        elif erase == "1":
+            covered = min(column + 1, len(line))
+            line[:covered] = " " * covered
+        elif erase == "2":
+            line.clear()
+    lines.append("".join(line).rstrip())
     while lines and not lines[-1]:
         lines.pop()
     while lines and not lines[0]:

@@ -58,6 +58,37 @@ class HelperTests(unittest.TestCase):
             "Erreur\nprogress 99%\nac\n~/x.py\nok",
         )
 
+    def test_clean_output_applies_line_erasures_like_a_terminal(self):
+        cases = (
+            (b"Compilation 100%\r\x1b[2KTermine\n", "Termine"),
+            (b"Telechargement 42%\r\x1b[K", ""),
+            (b"Ligne longue de test\r\x1b[K\nok\n", "ok"),
+            (b"Compilation 100%\rTermine\x1b[K\n", "Termine"),
+            (b"abcdef\x1b[3D\x1b[K\n", "abcdef"),  # un déplacement du curseur reste ignoré
+            (b"\x1b[0Kseul\n", "seul"),
+            (b"un\ndeux\r\x1b[2Ktrois\n", "un\ntrois"),
+            (b"abc\rX\x08Y\n", "Ybc"),
+            (b"abc\x08 \x08\n", "ab"),
+            (b"abc\x08\x08\n", "a"),
+            (b"\x08\x08ok\n", "ok"),
+            (b"|\x08/\x08-\x08\\\n", "\\"),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(clean_output(raw, home="/home/t"), expected)
+
+    def test_clean_output_stays_linear_on_long_backspace_runs(self):
+        # 64 Kio de lettres puis 64 Kio de retours arrière : la boucle d'avant mettait plus de 18 s.
+        size = 64 * 1024
+        for raw in (b"a" * size + b"\x08" * size, (b"a\x08" * size), b"ab\x08\x08" * (size // 2)):
+            started = time.monotonic()
+            self.assertEqual(clean_output(raw), "")
+            self.assertLess(time.monotonic() - started, 1.5)
+        started = time.monotonic()
+        text = clean_output(b"\r\x1b[2Kprogress\r" * size + b"fin\n")
+        self.assertEqual(text, "fingress")
+        self.assertLess(time.monotonic() - started, 1.5)
+
     def test_mark_escapes_are_decoded(self):
         self.assertEqual(unescape_mark(r"a\\b\nc"), "a\\b\nc")
 
