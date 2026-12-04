@@ -45,6 +45,7 @@ let scrollChatAfterRender = false;
 // The conversation is read from its bottom: it stays there through every redraw and resize, unless the learner
 // scrolls up to read; sending a message brings it back down.
 let chatPinned = true;
+// The reply being written: { controller, messageId, sessionId, stoppable }. One at a time, whatever the session.
 let streaming = null;
 let pendingFrame = 0;
 // Terminal: last run not yet seen by Kenobi, the run waiting for him to finish, and the editor code he last received.
@@ -103,6 +104,10 @@ function course() {
 
 function activeSession() {
   return course()?.sessions.find((item) => item.id === activeSessionId) || null;
+}
+
+function courseOf(session) {
+  return state.courses.find((item) => item.sessions.includes(session)) || null;
 }
 
 function showToast(message) {
@@ -204,6 +209,7 @@ async function postState(snapshot) {
   return { conflict: false };
 }
 
+// Resolves to true once the state is saved, false when the save failed (the queue goes on either way).
 function persist({ silent = false } = {}) {
   if (!state) return saveQueue;
   const timestamp = new Date().toISOString();
@@ -222,10 +228,12 @@ function persist({ silent = false } = {}) {
       }
       saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
+      return true;
     } catch (error) {
       saveStatus.textContent = "Échec de l’enregistrement";
       saveStatus.className = "save-status is-error";
       if (!silent) showToast(`Modification conservée à l’écran, mais non enregistrée : ${error.message}`);
+      return false;
     }
   });
   return saveQueue;
@@ -670,7 +678,36 @@ function codeFence() {
   return language === "javascript" ? "javascript" : language === "shell" ? "bash" : language === "python" ? "python" : "text";
 }
 
-function renderComposer(session, tools, busy) {
+// « Envoyer » turns into « Arrêter » only once the reply has started (or takes long): a double click on « Envoyer »
+// must not land on « Arrêter ». Only the session that is answering shows it; the others keep « Envoyer ».
+const STOP_AFTER_MS = 3000;
+
+function renderSendButton(session) {
+  const answering = streaming?.sessionId === session.id;
+  if (answering && streaming.stoppable) return `<button class="button secondary stop-button" type="button" data-action="stop" aria-label="Arrêter la réponse">${icon("stop")}<span>Arrêter</span></button>`;
+  return `<button class="button primary send-button" type="submit" aria-label="Envoyer" ${answering ? "disabled" : ""}><span>Envoyer</span>${icon("send")}</button>`;
+}
+
+function syncSendButton() {
+  const session = currentView === "chat" ? activeSession() : null;
+  const button = mainContent.querySelector(".send-button, .stop-button");
+  if (session && button) button.outerHTML = renderSendButton(session);
+}
+
+function armStop(current) {
+  if (streaming !== current || current.stoppable) return;
+  current.stoppable = true;
+  syncSendButton();
+}
+
+// One reply at a time: an action refused meanwhile says why instead of doing nothing.
+function refuseWhileBusy() {
+  if (!streaming) return false;
+  showToast(streaming.sessionId === activeSessionId ? "Kenobi répond encore : réessaie dans un instant." : "Kenobi répond encore, dans une autre séance : réessaie dans un instant.");
+  return true;
+}
+
+function renderComposer(session, tools) {
   if (health && !health.agent?.configured) {
     return `
       <div class="composer-setup">
@@ -691,7 +728,7 @@ function renderComposer(session, tools, busy) {
             </div>
             <label class="sr-only" for="message-input">Ta réponse ou ta question</label>
             <textarea id="message-input" rows="1" maxlength="12000" placeholder="${phoneScreen.matches ? "Écris à Kenobi…" : "Réponds à Kenobi ou pose ta question…"}" title="Entrée : envoyer · Maj + Entrée : nouvelle ligne${terminal ? " · Ctrl + J : terminal" : ""}"></textarea>
-            ${streaming ? `<button class="button secondary stop-button" type="button" data-action="stop" aria-label="Arrêter la réponse">${icon("stop")}<span>Arrêter</span></button>` : `<button class="button primary send-button" type="submit" aria-label="Envoyer" ${busy ? "disabled" : ""}><span>Envoyer</span>${icon("send")}</button>`}
+            ${renderSendButton(session)}
           </div>
         </form>`;
 }
@@ -714,7 +751,7 @@ function renderChat(session) {
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
         ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
-        ${renderComposer(session, tools, busy)}
+        ${renderComposer(session, tools)}
       </div>
     </section>`;
 }
@@ -1205,7 +1242,7 @@ function addCourse(imported) {
 
 async function deleteCourse(courseId) {
   const target = state.courses.find((item) => item.id === courseId);
-  if (!target || isBusy()) return;
+  if (!target || refuseWhileBusy()) return;
   const sessions = target.sessions.length;
   const confirmed = await settingsUi?.confirm({
     title: `Supprimer « ${C.courseShort(target)} » ?`,
@@ -1311,6 +1348,7 @@ async function streamReply(session, reply, text, controller) {
         reply.content += event.data.text || "";
         reply.status = "";
         signalVerdict(session, reply);
+        if (streaming) armStop(streaming);
       }
       else if (event.type === "done") {
         Object.assign(reply, { elapsed: event.data.elapsed, firstToken: event.data.firstToken, mode: event.data.mode });
@@ -1337,7 +1375,9 @@ function signalVerdict(session, reply) {
 // Interface blocks from Kenobi: lesson contract, bilan (memory), reviews done and facts to remember.
 function applyReplyBlocks(message, session) {
   if (message.blocksApplied) return [];
-  const currentCourse = course();
+  // The course that owns the session, not the one on screen: the learner may have moved on during the reply.
+  const currentCourse = courseOf(session);
+  if (!currentCourse) return [];
   const notes = [];
   for (const block of C.extractKenobiBlocks(message.content).blocks) {
     if (block.type === "lecon" && block.fields.objectif) {
@@ -1506,7 +1546,7 @@ async function sendRun(run, reason, task) {
 async function checkTask() {
   const session = currentView === "chat" ? activeSession() : null;
   const task = session ? C.openTask(session) : null;
-  if (!session || !task || isBusy()) return;
+  if (!session || !task || refuseWhileBusy()) return;
   if (!terminal?.ready()) return showToast("Ouvre d’abord le terminal : Kenobi vérifie ce qui s’y affiche.");
   const snapshot = terminal.screen();
   if (!snapshot.text.trim()) return showToast("L’écran du terminal est vide : fais d’abord la consigne.");
@@ -1532,7 +1572,7 @@ function flushQueuedRun() {
 function handleShow(snapshot) {
   const session = currentView === "chat" ? activeSession() : null;
   if (!session) return showToast("Ouvre une séance pour montrer ton terminal à Kenobi.");
-  if (isBusy()) return showToast("Kenobi répond encore : réessaie dans un instant.");
+  if (refuseWhileBusy()) return;
   sendMessage(C.formatTerminalSnapshot(snapshot.text, { selection: snapshot.selection }), { attach: false, background: true });
 }
 
@@ -1551,7 +1591,10 @@ function showLatestReply() {
 
 // Sends a message to Kenobi and resolves with his reply (null when nothing left).
 async function sendMessage(override, extra = {}) {
-  if (isBusy()) return null;
+  if (isBusy()) {
+    if (override === undefined) refuseWhileBusy();
+    return null;
+  }
   const input = document.getElementById("message-input");
   const fromComposer = override === undefined;
   const typed = String(fromComposer ? input?.value || "" : override).trim();
@@ -1610,10 +1653,13 @@ async function sendMessage(override, extra = {}) {
   const reply = { id: newId("message"), role: "tutor", createdAt: new Date().toISOString(), content: "", pending: true };
   session.messages.push(reply);
   const controller = new AbortController();
-  streaming = { controller, messageId: reply.id };
+  const current = { controller, messageId: reply.id, sessionId: session.id, stoppable: false };
+  streaming = current;
+  const stopTimer = setTimeout(() => armStop(current), STOP_AFTER_MS);
   render();
   try {
-    await persist();
+    // The backend builds its context from the saved state: no save, no call.
+    if (!(await persist())) throw Object.assign(new Error("Ton message n’a pas pu être enregistré, il n’est donc pas parti vers Kenobi."), { notSaved: true });
     await streamReply(session, reply, text, controller);
   } catch (error) {
     if (controller.signal.aborted) {
@@ -1621,10 +1667,11 @@ async function sendMessage(override, extra = {}) {
       reply.stopped = true;
     } else {
       reply.error = true;
-      reply.content = `Kenobi n’a pas pu répondre : ${error.message}`;
-      showToast(error.message);
+      reply.content = error.notSaved ? error.message : `Kenobi n’a pas pu répondre : ${error.message}`;
+      if (!error.notSaved) showToast(error.message);
     }
   } finally {
+    clearTimeout(stopTimer);
     reply.pending = false;
     delete reply.status;
     streaming = null;
@@ -1669,7 +1716,7 @@ function openCall() {
 
 function retryMessage(messageId) {
   const session = activeSession();
-  if (!session || isBusy()) return;
+  if (!session || refuseWhileBusy()) return;
   const index = session.messages.findIndex((item) => item.id === messageId);
   const previous = session.messages[index - 1];
   if (index < 1 || C.normalizeRole(previous.role) !== "user") return;
@@ -1683,7 +1730,7 @@ function retryMessage(messageId) {
 
 // A one-click answer under Kenobi's last message (« C'est parti ! », kenobi-boutons), sent as if typed.
 function sendQuickReply(label) {
-  if (!label || !activeSession() || isBusy()) return;
+  if (!label || !activeSession() || refuseWhileBusy()) return;
   sendMessage(label, { attach: false });
 }
 
@@ -1691,7 +1738,7 @@ function sendQuickReply(label) {
 // carries on.
 function answerQuiz(messageId, index) {
   const session = activeSession();
-  if (!session || isBusy() || C.quizAnswer(session, messageId) || C.latestQuiz(session) !== messageId) return;
+  if (!session || C.quizAnswer(session, messageId) || C.latestQuiz(session) !== messageId || refuseWhileBusy()) return;
   const quiz = C.messageQuiz(session.messages.find((item) => item.id === messageId));
   const option = quiz?.options[index];
   if (!option) return;
@@ -1794,7 +1841,7 @@ async function handleAction(button) {
   else if (action === "quiz-answer") answerQuiz(button.dataset.messageId, Number(button.dataset.choice));
   else if (action === "validate-lesson") validateLesson();
   else if (action === "retry-message") retryMessage(button.dataset.messageId);
-  else if (action === "stop") streaming?.controller.abort();
+  else if (action === "stop") { if (streaming?.stoppable) streaming.controller.abort(); }
   else if (action === "insert-code") insertBlock(codeFence(), "ton code");
   else if (action === "insert-output") insertBlock("text", "ce que ton programme affiche");
   else if (action === "copy-code") {
@@ -1807,7 +1854,7 @@ async function handleAction(button) {
   else if (action === "check-task") checkTask();
   else if (action === "goto-line") terminal?.goToLine(button.dataset.file, Number(button.dataset.line), button.dataset.lesson);
   else if (action === "send-run") {
-    if (pendingRun && !isBusy()) sendRun(pendingRun, "manual", null);
+    if (pendingRun && !refuseWhileBusy()) sendRun(pendingRun, "manual", null);
   } else if (action === "drop-run") {
     pendingRun = null;
     updateAttachments();

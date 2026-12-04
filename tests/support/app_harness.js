@@ -11,6 +11,14 @@ function createServer(state = demoState) {
   return { state: clone(state), tag: 1, trash: [] };
 }
 
+// A second course, copied from the first one: same module ids, no session, an empty memory.
+function addCourse(server, id, changes = {}) {
+  const copy = clone(server.state.courses[0]);
+  Object.assign(copy, { id, title: `Cours ${id}`, shortTitle: id, sessions: [], memory: { facts: [] } }, changes);
+  server.state.courses.push(copy);
+  return copy;
+}
+
 // What server.py does with a saved state: version tag checked with If-Match, removed courses go to the trash.
 function saveState(server, init) {
   const sent = String((init.headers || {})["If-Match"] || "").replace(/"/g, "");
@@ -25,9 +33,10 @@ function saveState(server, init) {
   return jsonResponse({ ok: true, tag: String(server.tag) }, { tag: String(server.tag) });
 }
 
-// Long delays (the 20 s request limit) run in a few milliseconds; short ones keep their length.
+// Long delays run fast: 10 s and more (the request limit) in 30 ms, 2 s and more (the stop button, the toast) in
+// 150 ms; short ones keep their length.
 const fastTimeout = (fn, ms, ...args) => {
-  const timer = setTimeout(fn, ms >= 10000 ? 30 : ms, ...args);
+  const timer = setTimeout(fn, ms >= 10000 ? 30 : ms >= 2000 ? 150 : ms, ...args);
   timer.unref?.();
   return timer;
 };
@@ -40,8 +49,8 @@ const quietInterval = (fn, ms, ...args) => {
 async function bootApp({ backend = "server", server = createServer(), matches, globals = {} } = {}) {
   const log = [];
   const control = {
-    healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], chatStreams: [], chatStatus: 200,
-    memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryRequests: []
+    healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], failPosts: false, chatStreams: [], chatStatus: 200,
+    memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryFails: false
   };
   const fetch = (url, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
@@ -50,6 +59,7 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     if (method === "GET" && url === "api/state/tag") return Promise.resolve(jsonResponse({ tag: String(server.tag) }));
     if (method === "POST" && url === "api/state") {
       if (control.holdPosts) return new Promise((resolve) => control.heldPosts.push(resolve));
+      if (control.failPosts) return Promise.resolve(jsonResponse({ error: "Disque plein." }, { status: 500 }));
       return Promise.resolve(saveState(server, init));
     }
     if (method === "GET" && url === "api/health") {
@@ -58,11 +68,11 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     }
     if (method === "GET" && url === "api/settings") return Promise.resolve(jsonResponse({ mode: backend, ai: { provider: "test" } }));
     if (method === "GET" && url.startsWith("api/memory")) {
-      control.memoryRequests.push(url);
+      if (control.memoryFails) return Promise.reject(new TypeError("Failed to fetch"));
       const answer = () => (control.memory.status === 200
-        ? { ...jsonResponse(control.memory.body), ok: true }
+        ? jsonResponse(control.memory.body)
         : jsonResponse({ error: control.memory.body }, { status: control.memory.status }));
-      if (control.memoryHeld) return new Promise((resolve) => control.memoryHeld.push(() => resolve(answer())));
+      if (control.memoryHeld) return new Promise((resolve) => control.memoryHeld.push({ url, release: () => resolve(answer()) }));
       return Promise.resolve(answer());
     }
     if (method === "POST" && url === "api/chat/stream") {
@@ -92,6 +102,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     server,
     control,
     run: (code) => evaluate(realm, code),
+    // The value of an expression, copied out of the page's realm so that deepEqual compares plain objects.
+    json: (code) => JSON.parse(evaluate(realm, `JSON.stringify(${code})`)),
     count: (request) => log.filter((line) => line === request).length,
     node: (id) => realm.byId.get(id),
     html: () => realm.byId.get("main-content").innerHTML,
@@ -108,4 +120,4 @@ function terminalStub(overrides = {}) {
   };
 }
 
-module.exports = { bootApp, createServer, terminalStub, sleep, sseResponse, jsonResponse, clone, demoState };
+module.exports = { bootApp, createServer, addCourse, terminalStub, sleep, sseResponse, jsonResponse, clone, demoState };
