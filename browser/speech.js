@@ -41,9 +41,15 @@
   const REPEATED_PUNCT = re("([.!?…])\\1+");
   const WS_RUN = re(`[${WS}]+`);
   const STRIP = re(`^[${WS}]+|[${WS}]+$`);
-  const PIECES = re(`(?<=[,;:])[${WS}]+|[${WS}]+`);
+  const EMPHASIS_OPEN = re(`\\*\\*|__|~~|(?<![${WORD}*])[*_](?![${WS}])`, "u");
   const HOUR = re(`(?<![${WORD}])(\\p{Nd}{1,2})[${WS}]*h(?:[${WS}]*(\\p{Nd}{2}))?(?![${WORD}])`);
-  const NUMBER = re(`(?<![${WORD}])\\p{Nd}{1,6}(?![${WORD}])`);
+  // A number of up to 6 digits, read as one: "2 500" and "1'000" (groups of three after a space or an apostrophe),
+  // "0,5" (a decimal), "12.05.2026" and "192.168.1.1" (two separators or more: said part by part).
+  // A dot is no thousands separator: it also writes versions and addresses.
+  const NUMBER = re(`(?<![${WORD}])(?:(\\p{Nd}{1,6}(?:[.,]\\p{Nd}{1,6}){2,})`
+    + `|(\\p{Nd}{1,3}(?:[ \\u00a0\\u202f\\u2009'’]\\p{Nd}{3})+)(?:[.,](\\p{Nd}+))?`
+    + `|(\\p{Nd}{1,6})(?:[.,](\\p{Nd}+))?)(?![${WORD}])`);
+  const NON_DIGITS = /\P{Nd}/gu;
   const DIGIT = /^\p{Nd}$/u;
   const SURROGATE = /[\ud800-\udfff]/;
 
@@ -97,7 +103,8 @@
     return strip(text.replace(WS_RUN, " "));
   }
 
-  function numberFr(n) {
+  // `final` is false when "mille" follows: "deux cent mille", but "deux cents".
+  function numberFr(n, final = true) {
     if (n < 17) return UNITS[n];
     if (n < 20) return "dix-" + UNITS[n - 10];
     if (n < 100) {
@@ -108,12 +115,18 @@
     }
     if (n < 1000) {
       const hundreds = Math.floor(n / 100), rest = n % 100;
-      const head = hundreds === 1 ? "cent" : UNITS[hundreds] + " cent";
+      const head = hundreds === 1 ? "cent" : UNITS[hundreds] + (rest === 0 && final ? " cents" : " cent");
       return rest === 0 ? head : head + " " + numberFr(rest);
     }
     const thousands = Math.floor(n / 1000), rest = n % 1000;
-    const head = thousands === 1 ? "mille" : numberFr(thousands) + " mille";
+    const head = thousands === 1 ? "mille" : numberFr(thousands, false) + " mille";
     return rest === 0 ? head : head + " " + numberFr(rest);
+  }
+
+  // "vingt et une": hours and minutes are feminine (11 stays "onze").
+  function feminine(n) {
+    const words = numberFr(n);
+    return n % 10 === 1 && n % 100 !== 11 && n < 100 ? words.slice(0, -2) + "une" : words;
   }
 
   // Value of a run of Unicode decimal digits, like Python's int(): every script encodes 0-9 contiguously.
@@ -130,25 +143,68 @@
   }
 
   function hour(hours, minutes) {
-    let spoken = (hours === 1 ? "une" : numberFr(hours)) + (hours <= 1 ? " heure" : " heures");
-    if (minutes && decimal(minutes)) spoken += " " + numberFr(decimal(minutes));
+    let spoken = feminine(hours) + (hours <= 1 ? " heure" : " heures");
+    if (minutes && decimal(minutes)) spoken += " " + feminine(decimal(minutes));
     return spoken;
+  }
+
+  // Leading zeros one by one, then the rest as a number (3 digits at most) or digit by digit.
+  function fractionFr(digits) {
+    const values = Array.from(digits, (char) => decimal(char));
+    const words = [];
+    while (values.length && values[0] === 0) {
+      words.push(UNITS[0]);
+      values.shift();
+    }
+    if (values.length > 3) words.push(...values.map((value) => UNITS[value]));
+    else if (values.length) words.push(numberFr(Number(values.join(""))));
+    return words.join(" ");
+  }
+
+  function spokenNumber(text, chain, group, groupFraction, whole, fraction) {
+    if (chain) {
+      return chain.split(/([.,])/).map((part) => (part === "." ? "point" : part === "," ? "virgule" : numberFr(decimal(part)))).join(" ");
+    }
+    let value = 0, decimals = fraction;
+    if (group) {
+      value = decimal(group.replace(NON_DIGITS, ""));
+      decimals = groupFraction;
+      if (value > 999999) return text;  // the same limit as for a number written without separators
+    } else {
+      value = decimal(whole);
+    }
+    return numberFr(value) + (decimals ? " virgule " + fractionFr(decimals) : "");
   }
 
   function spokenFr(text) {
     return requireString(text)
       .replace(HOUR, (_match, hours, minutes) => hour(decimal(hours), minutes))
-      .replace(NUMBER, (digits) => numberFr(decimal(digits)));
+      .replace(NUMBER, spokenNumber);
   }
 
   function sentences(text) {
     return requireString(text).split(SENTENCE_END).map(strip).filter(Boolean);
   }
 
+  // The words of a sentence; an hour ("10 h 30") stays in one piece: cut, it would no longer read as an hour.
+  function pieces(sentence) {
+    const spans = Array.from(sentence.matchAll(HOUR), (match) => [match.index, match.index + match[0].length]);
+    const out = [];
+    let start = 0;
+    for (const space of sentence.matchAll(WS_RUN)) {
+      const from = space.index, to = from + space[0].length;
+      if (spans.some(([begin, end]) => begin < from && to < end)) continue;
+      out.push(sentence.slice(start, from));
+      start = to;
+    }
+    out.push(sentence.slice(start));
+    return out;
+  }
+
   function cutLong(sentence, limit) {
     const parts = [];
     let current = "";
-    for (const piece of sentence.split(PIECES)) {
+    for (const piece of pieces(sentence)) {
       const candidate = strip(current + " " + piece);
       if (current && length(candidate) > limit) {
         parts.push(current);
@@ -183,6 +239,12 @@
     return segments;
   }
 
+  // True if the last line of `text` opens a bold or an italic and does not close it (it closes on its line).
+  function insideEmphasis(text) {
+    const lines = text.split(LINE_BREAK);
+    return EMPHASIS_OPEN.test(lines[lines.length - 1].replace(STRONG, "$2").replace(EMPHASIS, "$1"));
+  }
+
   // Releases pieces to say from the model's stream, sentence by sentence.
   class StreamSegmenter {
     constructor() {
@@ -191,13 +253,18 @@
     }
 
     _ready() {
-      if ((this.buffer.split("```").length - 1) % 2) return [];  // inside a code or interface block: wait for its end
-      let cut = -1;
-      for (const match of this.buffer.matchAll(SENTENCE_END)) cut = match.index + match[0].length;
-      if (cut < 0) return [];
-      const ready = this.buffer.slice(0, cut);
-      this.buffer = this.buffer.slice(cut);
-      return this._emit(ready);
+      // The last sentence end outside a code or interface block (an even number of ``` before it) and outside an
+      // open bold or italic: normalize() strips the Markdown piece by piece, a cut asterisk would leak.
+      const matches = Array.from(this.buffer.matchAll(SENTENCE_END));
+      for (let index = matches.length - 1; index >= 0; index -= 1) {
+        const cut = matches[index].index + matches[index][0].length;
+        const before = this.buffer.slice(0, cut);
+        if ((before.split("```").length - 1) % 2 === 0 && !insideEmphasis(before)) {
+          this.buffer = this.buffer.slice(cut);
+          return this._emit(before);
+        }
+      }
+      return [];
     }
 
     _emit(raw) {

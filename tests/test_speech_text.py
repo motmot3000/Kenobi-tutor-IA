@@ -1,0 +1,82 @@
+"""What is said by the voice: pieces released from the stream, numbers, hours (speech_text.py).
+
+The same cases as tests/speech.test.js for browser/speech.js; tests/test_parity_speech.py proves both agree.
+"""
+import unittest
+
+import speech_text
+
+
+class SpeechFlowTests(unittest.TestCase):
+    def released(self, chunks):
+        segmenter = speech_text.StreamSegmenter()
+        pieces = [piece for chunk in chunks for piece in segmenter.feed(chunk)]
+        return pieces + segmenter.finish()
+
+    def test_a_sentence_end_inside_a_code_block_is_not_a_cut(self):
+        chunks = ["Voici :\n", "```python\n", 'print("Bonjour, je suis Kenobi.")\n', "```", "\nFin de l'exemple."]
+        self.assertEqual(self.released(chunks), ["Voici: Fin de l'exemple."])
+        segmenter = speech_text.StreamSegmenter()
+        # What comes before an open block is already said: only the block waits for its end.
+        self.assertEqual(segmenter.feed("Regarde ce code.\n```python\nx = 1. \n"), ["Regarde ce code."])
+        self.assertEqual(segmenter.feed("```\nVoilà. "), ["Voilà."])
+
+    def test_a_bold_or_italic_is_not_cut_in_two(self):
+        for opening, closing in (("**", "**"), ("__", "__"), ("*", "*"), ("~~", "~~")):
+            with self.subTest(marker=opening):
+                chunks = [f"{opening}Attention. Il faut", f"{closing} lire la suite. Voilà la fin. "]
+                pieces = self.released(chunks)
+                self.assertEqual(pieces, ["Attention. Il faut lire la suite.", "Voilà la fin."])
+        segmenter = speech_text.StreamSegmenter()
+        self.assertEqual(segmenter.feed("Bonjour. **Attention. Il faut"), ["Bonjour."])  # the sentence before is free
+        self.assertEqual(segmenter.feed("** lire. Fin. "), ["Attention. Il faut lire. Fin."])
+        # A bullet, a product and a snake_case name open nothing.
+        for text in ("Un point. * Puce. Suite. ", "Prix 2*3. Puis 4 * 5. ", "snake_case_name. Fin. "):
+            with self.subTest(text=text):
+                self.assertTrue(speech_text.StreamSegmenter().feed(text))  # said at once, nothing held back
+
+    def test_a_number_with_separators_is_read_as_one(self):
+        for text, spoken in (("2 500 euros", "deux mille cinq cents euros"), ("1 000 lignes", "mille lignes"),
+                             ("999 999 grains", "neuf cent nonante-neuf mille neuf cent nonante-neuf grains"),
+                             ("1'000", "mille"), ("1’000", "mille"), ("1\u00a0000", "mille"), ("12\u202f345", "douze mille trois cent quarante-cinq"),
+                             ("1 000 000", "1 000 000"), ("1000000", "1000000"),
+                             ("12 3456", "douze trois mille quatre cent cinquante-six")):
+            with self.subTest(text=text):
+                self.assertEqual(speech_text.spoken_fr(text), spoken)
+
+    def test_decimals_say_virgule_and_chains_say_each_part(self):
+        for text, spoken in (("0,5 seconde", "zéro virgule cinq seconde"), ("0,05", "zéro virgule zéro cinq"),
+                             ("3.14", "trois virgule quatorze"), ("3.14159", "trois virgule un quatre un cinq neuf"),
+                             ("2 500,50 €", "deux mille cinq cents virgule cinquante €"), ("1,0", "un virgule zéro"),
+                             ("12.05.2026", "douze point cinq point deux mille vingt-six"),
+                             ("192.168.1.1", "cent nonante-deux point cent soixante-huit point un point un"),
+                             ("1,2,3", "un virgule deux virgule trois"), ("Fin 5.", "Fin cinq."), ("5, 6", "cinq, six")):
+            with self.subTest(text=text):
+                self.assertEqual(speech_text.spoken_fr(text), spoken)
+
+    def test_cents_take_an_s_only_when_the_number_ends_there(self):
+        for n, spoken in ((200, "deux cents"), (300, "trois cents"), (100, "cent"), (201, "deux cent un"),
+                          (1200, "mille deux cents"), (200000, "deux cent mille"), (201000, "deux cent un mille"),
+                          (999999, "neuf cent nonante-neuf mille neuf cent nonante-neuf"), (80, "huitante")):
+            with self.subTest(n=n):
+                self.assertEqual(speech_text.spoken_fr(str(n)), spoken)
+        self.assertEqual(speech_text.spoken_fr("200 élèves"), "deux cents élèves")
+
+    def test_hours_and_minutes_are_feminine(self):
+        for text, spoken in (("à 21 h", "à vingt et une heures"), ("1h", "une heure"), ("31 h 01", "trente et une heures une"),
+                             ("14h21", "quatorze heures vingt et une"), ("11 h 11", "onze heures onze"),
+                             ("91 h 71", "nonante et une heures septante et une"), ("14h30", "quatorze heures trente")):
+            with self.subTest(text=text):
+                self.assertEqual(speech_text.spoken_fr(text), spoken)
+
+    def test_an_hour_is_not_cut_between_two_pieces(self):
+        for hour in ("10 h30", "10 h 30", "10h 30"):
+            with self.subTest(hour=hour):
+                parts = speech_text._cut_long("x" * 47 + f" {hour} suite.", 50)
+                self.assertEqual(parts, ["x" * 47, f"{hour} suite."])
+                self.assertEqual(speech_text.spoken_fr(parts[1]), "dix heures trente suite.")
+        self.assertEqual(speech_text._cut_long("a b  c", 1), ["a", "b", "c"])
+
+
+if __name__ == "__main__":
+    unittest.main()
