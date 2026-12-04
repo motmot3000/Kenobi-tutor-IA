@@ -66,7 +66,8 @@ _URL_RE = re.compile(r"(https?)://(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5})
 # la CSP de la page ne sait pas nommer une adresse IPv6, donc la page ne pourrait pas l'appeler.
 _PLAIN_HTTP_HOSTS = ("localhost", "127.0.0.1")
 _lock = threading.RLock()
-KEY_SLOTS = ("ai", "mistral", "elevenlabs")
+# Dotted paths of the saved keys, sorted: the web and the hosted versions name them the same way in `keyLost`.
+KEY_SLOTS = ("ai.apiKey", "voice.elevenlabs.apiKey", "voice.mistral.apiKey")
 
 _FILE_PROBLEMS = {
     "link": "Le fichier de réglages est un lien, ou n’est pas un fichier ordinaire : Kenobi ne l’utilise pas et "

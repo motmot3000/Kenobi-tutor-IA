@@ -1,10 +1,14 @@
 // Shared set-up of the web-version tests on settings and state (browser/backend.js): the page address, a fake fetch that
-// serves the repository's files and two providers, and helpers to call the routes. No IndexedDB (the store falls back
-// to memory), no network.
+// serves the repository's files and two providers, and helpers to call the routes. A fake IndexedDB (a store without
+// IndexedDB refuses to write), no network.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
+
+const { createFakeIDB } = require("./idb_fake.js");
+
+globalThis.indexedDB = createFakeIDB({ latency: 0 });
 
 const ROOT = path.join(__dirname, "..");
 const PAGE = "https://example.github.io/Kenobi-tutor-IA/";

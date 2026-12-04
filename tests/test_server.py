@@ -507,7 +507,7 @@ class ServerTests(unittest.TestCase):
         original = stored.read_bytes()
         status, _, raw = self.request("GET", "/api/settings")
         value = json.loads(raw)
-        self.assertEqual((status, value["keyLost"], value["ai"]["hasKey"]), (200, ["ai", "mistral", "elevenlabs"], False))
+        self.assertEqual((status, value["keyLost"], value["ai"]["hasKey"]), (200, ["ai.apiKey", "voice.elevenlabs.apiKey", "voice.mistral.apiKey"], False))
         status, _, raw = self.post("/api/settings", {"learner": {"name": "Alex"}})
         self.assertEqual(status, 400)
         self.assertIn("refuse de l’écraser", json.loads(raw)["error"])

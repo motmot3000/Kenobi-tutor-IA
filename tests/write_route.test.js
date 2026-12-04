@@ -7,6 +7,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
+const { createFakeIDB } = require("./idb_fake.js");
+
+globalThis.indexedDB = createFakeIDB({ latency: 0 });
+
 const ROOT = path.join(__dirname, "..");
 const PAGE = "https://example.github.io/Kenobi-tutor-IA/";
 globalThis.document = { baseURI: PAGE };
