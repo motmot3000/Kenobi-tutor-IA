@@ -40,7 +40,9 @@ for f in *.js browser/*.js; do node --check "$f"; done
 
 The tests never call a real service: `tests/stub_llm.py` is a fake AI provider (OpenAI and Anthropic protocols),
 and the voice is faked too. The terminal bridge tests start a real zsh and bash (and PowerShell 7 if it is in your
-`PATH`). The continuous integration runs the same commands on every pull request.
+`PATH`). The continuous integration runs the same commands on every pull request, and the whole Python suite on
+Python 3.8, 3.9 and 3.12. The wording of CPython's own error messages changes with the version: the parity tests
+bring them to one text (`cpython_message` in `tests/parity_helper.py`), so never compare such a message exactly.
 
 ## The one rule of this code base: two versions, one behaviour
 

@@ -8,7 +8,7 @@ from unittest import mock
 
 import courses
 import providers
-from parity_helper import NODE, JsError, js_many
+from parity_helper import NODE, JsError, cpython_message, js_many, parse_moment
 from test_courses import ANALYSIS, DOCUMENT
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,7 +88,7 @@ ANALYSIS_EMOJI = {**ANALYSIS, "title": "Git 😀 : les bases", "notes": "Évalua
 
 
 def fixed_datetime(value):
-    moment = datetime.fromisoformat(value)
+    moment = parse_moment(value)
 
     class Fixed(datetime):
         @classmethod
@@ -101,7 +101,7 @@ def outcome(run):
     try:
         return ("ok", run())
     except Exception as error:  # the JS port throws the same names and messages
-        return ("error", type(error).__name__, str(error))
+        return ("error", type(error).__name__, cpython_message(str(error)))
 
 
 def js_outcome(answer):
@@ -130,14 +130,14 @@ def py_import(markdown, filename, script, ai=AI, existing_ids=(), now=NOW):
                                                    on_progress=progress.append)
             return {"course": course, "notice": notice, "calls": calls, "progress": progress}
         except Exception as error:
-            return {"error": [type(error).__name__, str(error)], "calls": calls, "progress": progress}
+            return {"error": [type(error).__name__, cpython_message(str(error))], "calls": calls, "progress": progress}
 
 
 def py_build(raw, options):
     return outcome(lambda: courses.build_course(
         raw, existing_ids=options.get("existingIds", ()), filename=options.get("filename", ""),
         chars=options.get("chars", 0), analysis=options.get("analysis", "ia"), headings=options.get("headings"),
-        now=datetime.fromisoformat(options.get("now", NOW))))
+        now=parse_moment(options.get("now", NOW))))
 
 
 def build_cases():
