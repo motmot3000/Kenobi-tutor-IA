@@ -914,9 +914,9 @@
     for (let position = index; position >= 0; position -= 1) {
       const frame = lines[position].match(/^\s*File "([^"]+)", line (\d+)/);
       if (!frame) continue;
-      const name = frame[1].split("/").pop();
+      const name = programName(frame[1]);
       if (!where) { where = name; line = Number(frame[2]); }
-      if (file && name === file) { where = name; line = Number(frame[2]); break; }
+      if (file && name === programName(file)) { where = name; line = Number(frame[2]); break; }
     }
     return { type, message, line, file: where || null };
   }

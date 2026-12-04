@@ -224,6 +224,17 @@ test("tracebacks give the error type, message and the line in the learner's file
   assert.equal(C.runLabel(C.summarizeRun(failingRun), 1), "AttributeError · ligne 2");
 });
 
+test("a Windows traceback still gives the line in the learner's file, not the library's", () => {
+  const windows = "Traceback (most recent call last):\n  File \"C:\\Users\\Tom\\Kenobi\\python\\exercice.py\", line 7, in <module>\n    main()\n  File \"C:\\Python313\\Lib\\json\\decoder.py\", line 355, in raw_decode\n    raise JSONDecodeError(\"Expecting value\", s, err.value) from None\njson.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)";
+  for (const file of ["exercice.py", "C:\\Users\\Tom\\Kenobi\\python\\exercice.py"]) {
+    const parsed = C.parseTraceback(windows, file);
+    assert.deepEqual([parsed.type, parsed.line, parsed.file], ["JSONDecodeError", 7, "exercice.py"]);
+  }
+  assert.equal(C.runLabel(C.summarizeRun({ exit: 1, file: "exercice.py", output: windows }), 1), "JSONDecodeError · ligne 7");
+  // Without the learner's file among the frames, the deepest one is still reported.
+  assert.equal(C.parseTraceback(windows, "autre.py").line, 355);
+});
+
 test("secrets are masked but ordinary exercise values are kept", () => {
   const text = "OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234\ntoken = \"a8f9c7e6d5b4a3928171\"\npassword = input('Mot de passe : ')\nif password == \"1234\":\nAuthorization: Bearer abcdef123456789xyz";
   const masked = C.maskSecrets(text);
