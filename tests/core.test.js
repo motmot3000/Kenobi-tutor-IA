@@ -16,12 +16,13 @@ test("default course exposes its linear progress and current lesson", () => {
   assert.equal(progress.current.moduleTitle, "Construire avec des fonctions");
 });
 
-test("message parser separates prose and fenced code without losing content", () => {
-  const blocks = C.parseContent("Voici un exemple :\n\n```python\nprint('bonjour')\n```\n\nÀ toi de jouer.");
-  assert.deepEqual(blocks.map((block) => block.type), ["text", "code", "text"]);
-  assert.equal(blocks[1].language, "python");
-  assert.equal(blocks[1].content, "print('bonjour')");
-  assert.equal(blocks[2].content, "À toi de jouer.");
+test("markdown separates prose and fenced code without losing content", () => {
+  const seen = [];
+  const html = C.renderMarkdown("Voici un exemple :\n\n```python\nprint('bonjour')\n```\n\nÀ toi de jouer.", {
+    code: (content, language) => { seen.push([content, language]); return "<pre>code</pre>"; }
+  });
+  assert.deepEqual(seen, [["print('bonjour')", "python"]]);
+  assert.equal(html, "<p>Voici un exemple :</p><pre>code</pre><p>À toi de jouer.</p>");
 });
 
 test("Python highlighting escapes markup and classifies useful tokens", () => {
@@ -34,7 +35,7 @@ test("Python highlighting escapes markup and classifies useful tokens", () => {
 });
 
 test("inline message text escapes HTML and keeps inline code", () => {
-  const html = C.textToHtml("Utilise `print` et pas <b>ceci</b>.");
+  const html = C.renderMarkdown("Utilise `print` et pas <b>ceci</b>.");
   assert.match(html, /<code>print<\/code>/);
   assert.match(html, /&lt;b&gt;/);
   assert.doesNotMatch(html, /<b>/);
@@ -352,7 +353,7 @@ const verdictMessage = (id, verdict, more = "") => ({ id, role: "tutor", content
 test("an instruction stays open until Kenobi says it is passed, whatever the runs", () => {
   const session = { messages: [exerciseMessage, { id: "m2", role: "user", content: "…", run: { status: "error" } }] };
   assert.deepEqual(C.openTask(session), { messageId: "m1", file: "prenom.py", expected: "TOM", attempts: 1, verdict: null, done: false, open: true });
-  assert.equal(C.exerciseSubmitted(session, "m1"), false);
+  assert.equal(C.taskState(session, "m1").done, false);
   // A run that ends without error is not a pass: only the verdict closes the instruction.
   session.messages.push(verdictMessage("m3", "pas-encore"), { id: "m4", role: "user", content: "…", run: { status: "ok" } });
   assert.equal(C.openTask(session).attempts, 2);
@@ -361,9 +362,7 @@ test("an instruction stays open until Kenobi says it is passed, whatever the run
   assert.equal(C.openTask(session).attempts, 3);
   session.messages.push(verdictMessage("m7", "réussi"));
   assert.equal(C.openTask(session), null);
-  assert.equal(C.pendingExercise(session), null);
   assert.deepEqual(C.taskState(session, "m1"), { messageId: "m1", file: "prenom.py", expected: "TOM", attempts: 3, verdict: "reussi", done: true, open: false });
-  assert.equal(C.exerciseSubmitted(session, "m1"), true);
   // Later runs belong to no instruction.
   session.messages.push({ id: "m8", role: "user", content: "…", run: { status: "ok" } });
   assert.equal(C.taskState(session, "m1").attempts, 3);

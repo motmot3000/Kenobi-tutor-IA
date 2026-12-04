@@ -63,16 +63,6 @@
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
 
-  function inlineText(value) {
-    return escapeHtml(value).replace(/`([^`\n]+)`/g, "<code>$1</code>");
-  }
-
-  function textToHtml(value) {
-    return String(value ?? "").trim().split(/\n{2,}/).filter(Boolean).map((paragraph) =>
-      `<p>${inlineText(paragraph).replace(/\n/g, "<br>")}</p>`
-    ).join("");
-  }
-
   // Inline Markdown on escaped text: code spans first, then emphasis and safe links.
   function inlineMarkdown(value) {
     const spans = [];
@@ -197,24 +187,6 @@
     }
     flush();
     return out.join("");
-  }
-
-  function parseContent(value) {
-    const source = String(value ?? "");
-    const blocks = [];
-    const fence = /```([a-zA-Z0-9_+-]*)[^\S\r\n]*\r?\n?([\s\S]*?)```/g;
-    let cursor = 0;
-    let match;
-    while ((match = fence.exec(source)) !== null) {
-      const before = source.slice(cursor, match.index).trim();
-      if (before) blocks.push({ type: "text", content: before });
-      blocks.push({ type: "code", language: match[1] || "", content: match[2].replace(/^\n|\n$/g, "") });
-      cursor = match.index + match[0].length;
-    }
-    const rest = source.slice(cursor).trim();
-    if (rest) blocks.push({ type: "text", content: rest });
-    if (!blocks.length && source.trim()) blocks.push({ type: "text", content: source.trim() });
-    return blocks;
   }
 
   function highlightCode(value, language) {
@@ -1052,15 +1024,6 @@
     ].join("\n");
   }
 
-  // Kept for the cards: the open instruction, and whether an exercise has been passed.
-  function pendingExercise(session) {
-    return openTask(session);
-  }
-
-  function exerciseSubmitted(session, messageId) {
-    return Boolean(taskState(session, messageId)?.done);
-  }
-
   // ── Fichiers joints à un message (code écrit ailleurs : VS Code, son propre terminal) ──
 
   const ATTACH_LIMITS = { files: 5, fileChars: 60000, totalChars: 100000, bytes: 512 * 1024 };
@@ -1188,11 +1151,8 @@
 
   return {
     escapeHtml,
-    inlineText,
     inlineMarkdown,
-    textToHtml,
     renderMarkdown,
-    parseContent,
     highlightCode,
     languageLabel,
     isOutputLanguage,
@@ -1232,8 +1192,6 @@
     formatRunForKenobi,
     formatFileForKenobi,
     formatTerminalSnapshot,
-    pendingExercise,
-    exerciseSubmitted,
     awaitingFix,
     runDelivery,
     VERDICTS,
