@@ -26,7 +26,7 @@ python3 -m http.server 8000        # the web version: http://localhost:8000
 python3 server.py                  # or the self-hosted version: http://127.0.0.1:8192
 ```
 
-To test without spending anything, plug a local model (Ollama, LM Studio…) in Settings › Modèle d'IA, provider
+To test without spending anything, plug a local model (Ollama, LM Studio…) in Réglages › Modèle d’IA, provider
 « Autre service compatible OpenAI ».
 
 ## Run the tests
