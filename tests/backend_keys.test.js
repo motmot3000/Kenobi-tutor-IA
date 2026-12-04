@@ -75,6 +75,33 @@ const lockWithPassphrase = async (tab) => {
   assert.equal((await tab.post("settings/vault", { action: "lock" })).status, 200);
 };
 
+test("forgetting the keys of a passphrase vault keeps the passphrase mode, and says so in the settings it returns", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  assert.equal((await tab.post("settings/vault", { action: "mode", mode: "passphrase", passphrase: PASSPHRASE })).status, 200);
+  const info = await tab.json(await tab.post("settings/vault", { action: "forget" }));
+  assert.equal(info.vault.mode, "passphrase");
+  assert.equal(info.vault.locked, false);
+  assert.equal(info.ai.hasKey, false);
+  await tab.post("settings", { ai: { apiKey: KEY } });
+  const later = openTab();
+  assert.equal((await later.json(await later.api("settings"))).vault.locked, true, "the next key is protected by the phrase");
+  await later.post("settings/vault", { action: "lock" });
+  const reset = await later.json(await later.post("settings/vault", { action: "forget" }));
+  assert.equal(reset.vault.mode, "device", "a locked vault cannot be emptied under its phrase: it goes back to the default mode");
+});
+
+test("a failed change of mode answers an error and leaves the visit as it was", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings/vault", { action: "mode", mode: "session" });
+  await tab.post("settings", { ai: { provider: "custom", baseUrl: "https://llm.test/v1", model: "stub-fast", apiKey: KEY } });
+  const refused = await tab.post("settings/vault", { action: "mode", mode: "passphrase", passphrase: "court" });
+  assert.equal(refused.status, 400);
+  const info = await tab.json(await tab.api("settings"));
+  assert.equal(info.vault.mode, "session");
+  assert.equal(info.ai.hasKey, true);
+});
+
 test("a full browser storage is a 507 with a French message, and is not logged as a bug", async (context) => {
   const { idb, tab } = freshProfile();
   const state = await tab.json(await tab.api("state"));

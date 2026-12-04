@@ -31,10 +31,14 @@ Settings › Modèle d'IA › « Où garder tes clés »:
   files or a synced copy of the profile; not against a script running in the page itself.
 - **Locked by a passphrase**: AES-GCM 256 with a key derived from your passphrase (PBKDF2-SHA-256, 600 000
   iterations, random salt). The derived key lives in memory only, for the current visit. For shared computers.
-- **For this visit only**: nothing is written; keys are forgotten when the tab is closed or reloaded.
+- **For this visit only**: the keys are never written; they are forgotten when the tab is closed or reloaded. Only
+  the choice itself is remembered, so that a reload does not start saving them.
 
-« Oublier toutes les clés » erases them. Key names (never values) stay readable so a locked vault can say which keys
-exist.
+« Oublier toutes les clés » erases them and keeps the chosen mode. A passphrase vault that is locked cannot keep its
+passphrase (nothing proves it) and goes back to the default mode. Key names (never values) stay readable so a locked
+vault can say which keys exist. Several tabs share one vault: every write reads what is stored first, so a tab never
+erases the keys another one saved, and a passphrase chosen in one tab locks the others. A key that was saved and
+cannot be decrypted any more (the browser lost its key) is reported, never silently replaced by an empty vault.
 
 ### The page
 

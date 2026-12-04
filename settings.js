@@ -540,8 +540,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         .then(() => { renderPanel(); setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok"); })
         .catch((error) => setStatus("vault-status", error.message, "error"));
     } else if (action === "vault-forget") {
-      confirm({ title: "Oublier toutes les clés ?", text: "Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.", confirmLabel: "Oublier les clés", danger: true })
-        .then((yes) => (yes ? vault("forget").then(() => { renderPanel(); setStatus("vault-status", "Clés oubliées.", "ok"); }) : null))
+      const before = info.vault?.mode;
+      const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
+      confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true })
+        .then((yes) => (yes ? vault("forget").then(() => {
+          renderPanel();
+          const kept = info.vault?.mode === before;
+          setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
+        }) : null))
         .catch((error) => setStatus("vault-status", error.message, "error"));
     }
   }

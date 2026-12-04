@@ -808,12 +808,12 @@
     const action = String(payload.action || "");
     if (action === "unlock") {
       if (!(await Vault.unlock(String(payload.passphrase || "")))) throw new ApiError(403, "Phrase secrète incorrecte.");
-    } else if (action === "lock") Vault.lock();
+    } else if (action === "lock") await Vault.lock();
     else if (action === "mode") {
       try {
         await Vault.setMode(String(payload.mode || ""), payload.passphrase);
       } catch (error) {
-        if (error.name === "VaultLocked") throw error;
+        if (error.name === "VaultLocked" || error.name === "StorageError") throw error;
         throw new SettingsError(error.message);
       }
     } else if (action === "forget") await Vault.clearAll();
