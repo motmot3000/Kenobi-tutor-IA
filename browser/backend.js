@@ -445,6 +445,22 @@
     Memory.syncBuiltinPlan(state, defaults);
     Memory.validateState(state);
     if (JSON.stringify(state).length > MAX_STATE_CHARS) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    return withStateLock(() => writeState(state, expectedTag));
+  }
+
+  // One writer at a time, across tabs (Web Locks, where the browser has them) and inside this page: the tag check
+  // and the writes of writeState are one block, as under `state_lock` in state_store.py.
+  let stateQueue = Promise.resolve();
+
+  function withStateLock(action) {
+    const locks = root.navigator?.locks;
+    if (locks?.request) return locks.request("kenobi-state", action);
+    const turn = stateQueue.then(action);
+    stateQueue = turn.catch(() => {});
+    return turn;
+  }
+
+  async function writeState(state, expectedTag) {
     const previous = await Store.get("state");
     if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
       const conflict = new ApiError(409, "L'état a changé ailleurs (appel, autre onglet) : la page le relit.");
@@ -453,16 +469,25 @@
     }
     const kept = new Set(state.courses.map((course) => course.id));
     const removed = (previous?.state?.courses || []).filter((course) => course && !kept.has(course.id));
+    // A removed course is copied to the trash first and its document leaves only after the state is written: if the
+    // state cannot be written, the trash goes back as it was and nothing else has moved.
+    const trashBefore = removed.length ? ((await Store.get("trash")) || []) : null;
     if (removed.length) {
-      const trash = (await Store.get("trash")) || [];
+      const entries = [];
       for (const course of removed) {
-        trash.unshift({ removedAt: new Date().toISOString(), course, document: (await Store.get(`doc:${course.id}`)) || null });
-        await Store.remove(`doc:${course.id}`);
+        entries.unshift({ removedAt: new Date().toISOString(), course, document: (await Store.get(`doc:${course.id}`)) || null });
       }
-      await Store.set("trash", trash.slice(0, TRASH_MAX));
+      await Store.set("trash", [...entries, ...trashBefore].slice(0, TRASH_MAX));
     }
     const tag = newTag();
-    await Store.set("state", { state, tag });
+    try {
+      await Store.set("state", { state, tag });
+    } catch (error) {
+      if (removed.length) await Store.set("trash", trashBefore).catch(() => {});
+      throw error;
+    }
+    // The save is done: a document that cannot be removed now stays under its key (the trash has its copy).
+    for (const course of removed) await Store.remove(`doc:${course.id}`).catch(() => {});
     return tag;
   }
 
@@ -974,7 +999,7 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, cleanText, setBasePath: (value) => { basePath = value; },
+      loadStateRecord, cleanText, withStateLock, setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }
     }
   };
