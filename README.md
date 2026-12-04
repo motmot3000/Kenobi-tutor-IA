@@ -171,7 +171,8 @@ courses: **share yours with a pull request**.
 - Your API keys are encrypted in the browser (AES-GCM, with a non-extractable key or a passphrase of your choice)
   or kept for the current visit only, and sent only to the provider they belong to.
 - What you write, your code and, with a voice API, your voice are sent to the providers you chose, and nowhere else.
-- The terminal and voice bridges listen on `127.0.0.1` only and require a pairing code.
+- The terminal and voice bridges listen on `127.0.0.1` only and require a pairing code (the terminal bridge's code is
+  proved, never sent).
 
 Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 

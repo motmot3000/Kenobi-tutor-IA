@@ -10,10 +10,12 @@ un pseudo-terminal et le relie au panneau « Terminal » de Kenobi par WebSocket
   lancement, il ouvre Kenobi déjà branché ; sinon il affiche un code à coller dans Kenobi (Terminal › Brancher).
 
 Sécurité : il n'écoute que la boucle locale, refuse tout hôte autre qu'elle (rebond DNS) et toute connexion sans le
-jeton. Le jeton est la preuve du jumelage : une page de cet ordinateur, du réseau local ou du tailnet qui le présente
-est acceptée, quelle que soit l'adresse par laquelle Kenobi a été ouvert ; une page d'Internet ne l'est que si elle a
-téléchargé ce pont ou si on l'a donnée avec --kenobi. L'intégration du shell, incluse dans ce fichier, marque chaque
-commande (séquences OSC 633) : le pont en tire la commande, sa sortie et son code de retour. Kenobi ne tape jamais rien.
+jeton. Le jeton est la preuve du jumelage, et il ne circule pas : la page et le pont se prouvent l'un à l'autre qu'ils
+le connaissent. Une page de cet ordinateur, du réseau local ou du tailnet qui le prouve est acceptée, quelle que soit
+l'adresse par laquelle Kenobi a été ouvert ; une page d'Internet ne l'est que si elle a téléchargé ce pont ou si on
+l'a donnée avec --kenobi. Le lien qui ouvre Kenobi ne porte qu'un code d'ouverture à usage unique. L'intégration du
+shell, incluse dans ce fichier, marque chaque commande (séquences OSC 633, signées d'une clé que seul le shell du
+pont connaît) : le pont en tire la commande, sa sortie et son code de retour. Kenobi ne tape jamais rien.
 
 Un seul fichier, bibliothèque standard, Python 3.8 ou plus. Windows : module `pywinpty` en plus (proposé au premier
 lancement).

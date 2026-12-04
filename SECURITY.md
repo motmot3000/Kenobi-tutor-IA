@@ -18,7 +18,7 @@ There is no Kenobi server. The page is a set of static files; everything else ha
 | Courses, sessions, memory, settings | IndexedDB of the site, in your browser profile | Nowhere. « Exporter mes données » writes a backup file on your computer. |
 | AI API key | The vault (below) | Only to the provider you chose, in the `Authorization` (or `x-api-key`) header of its own API, directly from your browser |
 | Voice API key (Mistral, ElevenLabs) | The vault | Only to that provider |
-| Pairing codes of the bridges | The vault | Only to `127.0.0.1` |
+| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | Never sent: the page proves it knows the code to `127.0.0.1` |
 | Your messages, code, files you attach, terminal runs Kenobi sees | Your browser, then the AI provider | The AI provider, to answer |
 | Your voice | Your browser | The voice provider if you use an API key; your own computer with the local voice bridge |
 
@@ -54,7 +54,11 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
 - They listen on `127.0.0.1` only and refuse any `Host` header other than loopback (protection against DNS
   rebinding).
 - They require a **pairing code** (`<port>-<token>`, 32 random bytes) that only the page you paired knows; it is
-  stored in a private file (0600) and can be renewed with `--nouveau-jeton`.
+  stored in a private file (0600) and can be renewed with `--nouveau-jeton`. The terminal bridge never receives it:
+  page and bridge prove to each other that they know it (the bridge first), and the link that opens Kenobi carries
+  a one-time code, valid two minutes, instead of the token, so it is in no address or command line.
+- The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only reads
+  typed scripts under the `~/Kenobi` folders.
 - They only answer pages whose origin is allowed: the address of the Kenobi page you downloaded them from, the local
   ones, and `--kenobi <address>`. CORS answers include `Access-Control-Allow-Private-Network` for that origin only.
 - The terminal bridge never types anything by itself: Kenobi reads runs, the learner types. Obvious secrets are
