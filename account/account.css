@@ -2,8 +2,11 @@
 .account-nav { position: relative; }
 .account-nav .nav-count.account-badge { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .account-nav .nav-count.account-badge[hidden] { display: none; }
-/* Folded rail: styles.css hides every `.nav-count` and every direct `span` of a `.nav-item`, so the badge has to set its own `display`. */
-body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; right: 6px; display: inline-grid; place-items: center; min-width: 18px; margin: 0; padding: 0 4px; }
+/* Folded rail (only from 761 px, like the rail itself): styles.css hides every `.nav-count` and every direct `span`
+   of a `.nav-item`, so the badge has to set its own `display`. */
+@media (min-width: 761px) {
+  body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; right: 6px; display: inline-grid; place-items: center; min-width: 18px; margin: 0; padding: 0 4px; }
+}
 
 .account-dialog .sheet-tabs [role="tab"] { position: relative; }
 .account-tab-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 700; }

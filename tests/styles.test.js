@@ -134,7 +134,8 @@ test("the failed-save mark stays visible under 1180 px", () => {
 });
 
 test("the folded rail shows the unread badge of « Mon compte »", () => {
-  const badge = rule(ACCOUNT, "body.sidebar-rail .account-nav .account-badge");
+  // Like the rail itself, only from 761 px.
+  const badge = rule(media(ACCOUNT, "min-width: 761px"), "body.sidebar-rail .account-nav .account-badge");
   assert.match(declaration(badge, "display"), /^(inline-)?(grid|block|flex)$/);
 });
 
