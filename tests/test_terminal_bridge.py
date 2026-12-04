@@ -716,6 +716,16 @@ class LiveBridgeMixin:
         for options in ({"origin": "http://evil.test"}, {"origin": ORIGIN, "host": "evil.test"}, {}):
             with self.subTest(**options):
                 self.assertNotIn("access-control-allow-origin", health(**options)[1])
+        # Un autre nom d'hôte (rebond DNS) ne lit rien : refusé comme /terminal, avec ou sans origine, sans jeton.
+        for host in ("evil.test", f"evil.test:{self.bridge.port}", "127.0.0.1", f"[::2]:{self.bridge.port}", ""):
+            for method, origin in (("GET", None), ("GET", ORIGIN), ("OPTIONS", ORIGIN)):
+                with self.subTest(host=host, method=method, origin=origin):
+                    status, headers, body = health(method, origin=origin, host=host or "-")
+                    self.assertEqual(status, 403)
+                    self.assertNotIn("access-control-allow-origin", headers)
+                    self.assertNotIn(b"kenobi-terminal", body)
+        self.assertEqual(health(host=f"localhost:{self.bridge.port}")[0], 200)
+        self.assertEqual(health(host=f"[::1]:{self.bridge.port}")[0], 200)
         status, headers, _ = health("OPTIONS", origin=ORIGIN)
         self.assertEqual((status, headers["access-control-allow-origin"]), (204, ORIGIN))
         self.assertEqual(headers["access-control-allow-private-network"], "true")
@@ -739,6 +749,111 @@ class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
 
     shell = "pwsh"
     echo = 'echo "kenobi-$(40+2)"'
+
+
+class RobustnessTests(unittest.TestCase):
+    """Un navigateur qui ne lit plus, une saisie énorme, un dossier supprimé : le pont reste utilisable."""
+
+    def setUp(self):
+        shell = shutil.which("bash")
+        if not shell:
+            self.skipTest("bash absent")
+        self.bridge = BridgeProcess(shell)
+        self.addCleanup(self.bridge.stop)
+
+    def connect(self):
+        client = Client(self.bridge.port, token=self.bridge.token)
+        client.wait_for(lambda event: event["t"] == "ready")
+        client.wait_for(lambda event: event["t"] == "state" and event.get("integration"), timeout=30)
+        return client
+
+    def type(self, client, command, until="command-done"):
+        client.send({"t": "input", "d": command + "\r"})
+        return client.wait_for(lambda event: event["t"] == until)
+
+    def test_a_long_paste_is_written_whole(self):
+        client = self.connect()
+        self.type(client, "stty -icanon -echo")
+        self.type(client, "head -c 70000 > recu.bin", until="command-start")
+        client.send({"t": "input", "d": "a" * 70000})
+        client.wait_for(lambda event: event["t"] == "command-done")
+        self.assertEqual((self.bridge.workspace / "recu.bin").read_bytes(), b"a" * 70000)
+        client.close()
+
+    def test_a_refused_input_is_reported_and_stop_still_works(self):
+        client = self.connect()
+        self.type(client, "stty -icanon -echo")
+        self.type(client, "sleep 60", until="command-start")
+        # Une trame binaire trop grande : une erreur, et la connexion reste ouverte.
+        client.sock.sendall(encode_frame(0x2, b"x" * (bridge_module.MAX_PENDING_WRITE + 10), mask=os.urandom(4)))
+        refused = client.wait_for(lambda event: event["t"] == "error")
+        self.assertEqual((refused["for"], "trop longue" in refused["message"]), ("input", True))
+        # Une rafale que le programme ne lit pas : l'erreur arrive, et « Arrêter » passe quand même.
+        for _ in range(150):
+            client.send({"t": "input", "d": "y" * 16384})
+        error = client.wait_for(lambda event: event["t"] == "error" and "ne lit plus" in event["message"], timeout=30)
+        self.assertEqual(error["for"], "input")
+        client.send({"t": "interrupt"})
+        done = client.wait_for(lambda event: event["t"] == "command-done", timeout=15)
+        self.assertNotEqual(done["exit"], 0)
+        client.send({"t": "ping", "id": "p1"})
+        self.assertEqual(client.wait_for(lambda event: event.get("id") == "p1")["t"], "pong")
+        client.close()
+
+    def flood(self, client):
+        """Un programme qui écrit sans fin, et un navigateur qui ne lit plus : le pont suspend la lecture du shell."""
+        self.type(client, "yes", until="command-start")
+        time.sleep(2.5)
+
+    def test_the_browser_that_takes_over_gets_the_output(self):
+        first = self.connect()
+        self.flood(first)
+        second = Client(self.bridge.port, token=self.bridge.token)
+        second.wait_for(lambda event: event["t"] == "ready")
+        second.send({"t": "interrupt"})
+        second.send({"t": "input", "d": "echo MARK-$((40+2))\r"})
+        second.wait_for(lambda event: event["t"] == "command-done" and event["cmd"].startswith("echo MARK"), timeout=30)
+        self.assertIn(b"MARK-42", bytes(second.output))
+        second.close()
+        first.close()
+
+    def test_the_bridge_stops_even_when_a_browser_does_not_read(self):
+        client = self.connect()
+        self.flood(client)
+        started = time.monotonic()
+        self.bridge.process.terminate()
+        self.assertEqual(self.bridge.process.wait(timeout=10), 0)
+        self.assertLess(time.monotonic() - started, 6)
+        client.close()
+
+    def test_a_deleted_workspace_is_created_again_for_the_next_shell(self):
+        client = self.connect()
+        shutil.rmtree(self.bridge.workspace)
+        client.send({"t": "restart", "id": "r1"})
+        self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "restarted")
+        client.wait_for(lambda event: event["t"] == "ready")
+        client.wait_for(lambda event: event["t"] == "state" and event.get("integration"), timeout=30)
+        self.assertEqual(self.type(client, "echo apres-$((40+2))")["output"], "apres-42")
+        self.assertTrue(self.bridge.workspace.is_dir())
+        self.assertNotIn("exit", [event["t"] for event in client.events])
+        client.close()
+
+    def test_a_terminal_that_cannot_start_says_so_in_plain_french(self):
+        client = self.connect()
+        shutil.rmtree(self.bridge.workspace)
+        self.bridge.workspace.write_text("un fichier à la place du dossier", encoding="utf-8")
+        client.send({"t": "restart", "id": "r1"})
+        failure = client.wait_for(lambda event: event.get("id") == "r1")
+        self.assertEqual(failure["t"], "error")
+        self.assertIn("dossier de travail", failure["message"])
+        self.assertIn("exit", [event["t"] for event in client.events])  # l'ancien shell est arrêté : la page le sait
+        other = Client(self.bridge.port, token=self.bridge.token)
+        fatal = other.wait_for(lambda event: event["t"] == "fatal")
+        for message in (failure["message"], fatal["message"]):
+            self.assertNotIn(str(self.bridge.workspace), message)
+            self.assertNotIn("Errno", message)
+        other.close()
+        client.close()
 
 
 def read_line_matching(stream, pattern, timeout=15):

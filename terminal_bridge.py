@@ -71,7 +71,6 @@ LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".inter
 CLOSE_BAD_CODE = 4401
 CLOSE_BAD_ORIGIN = 4403
 MAX_FRAME = 2 * 1024 * 1024
-MAX_INPUT = 64 * 1024
 MAX_FILE = 512 * 1024
 MAX_SCRIPT = 200 * 1024
 MAX_PENDING_WRITE = 1024 * 1024
@@ -831,6 +830,16 @@ class WebSocket:
             self.writer.close()
         except Exception:
             pass
+        if self.buffered():
+            # Le navigateur ne lit plus : close() attendrait pour toujours que son tampon se vide.
+            self.abort()
+
+    def abort(self):
+        """Coupe la connexion tout de suite, sans attendre que le navigateur lise ce qui reste à lui envoyer."""
+        self.closed = True
+        transport = self.writer.transport
+        if transport is not None:
+            transport.abort()
 
 
 # ── Pseudo-terminaux ────────────────────────────────────────────────────────
@@ -901,10 +910,31 @@ class PosixPty:
     def write(self, data):
         if self.fd is None or not data:
             return
+        if len(data) > MAX_PENDING_WRITE:
+            raise BridgeError("Saisie trop longue pour le terminal : envoie-la en plusieurs fois.")
         if len(self.write_buffer) + len(data) > MAX_PENDING_WRITE:
             raise BridgeError("Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).")
         self.write_buffer += data
         self._flush()
+
+    def interrupt(self):
+        """Ctrl+C. Derrière une saisie que le programme ne lit pas, le caractère n'arriverait jamais : comme le
+        terminal, on jette cette saisie et on signale directement le groupe de premier plan."""
+        if self.fd is None:
+            return
+        if not self.write_buffer:
+            self.write(b"\x03")
+            return
+        self.write_buffer.clear()
+        self.loop.remove_writer(self.fd)
+        try:
+            group = os.tcgetpgrp(self.fd)
+        except OSError:
+            group = self.pid
+        try:
+            os.killpg(group, signal.SIGINT)
+        except OSError:
+            pass
 
     def _flush(self):
         while self.write_buffer and self.fd is not None:
@@ -1004,6 +1034,9 @@ class WindowsPty:
         except (EOFError, OSError):
             pass
 
+    def interrupt(self):
+        self.write(b"\x03")
+
     def resize(self, cols, rows):
         if self.process is not None:
             try:
@@ -1039,8 +1072,21 @@ class ShellSession:
         self.pty = backend(bridge.loop, self._on_data, self._on_exit)
 
     def spawn(self):
-        argv, env = self.bridge.shell_command(self.mark_key)
-        self.pty.spawn(argv, env, str(self.bridge.workspace), self.cols, self.rows)
+        workspace = self.bridge.workspace
+        try:
+            # Le dossier peut avoir été supprimé depuis le démarrage du pont.
+            workspace.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            _log(f"Dossier de travail inutilisable ({workspace}) : {error}")
+            raise BridgeError("Impossible de lancer le terminal : le dossier de travail est introuvable ou "
+                              "inaccessible.") from error
+        try:
+            argv, env = self.bridge.shell_command(self.mark_key)
+            self.pty.spawn(argv, env, str(workspace), self.cols, self.rows)
+        except Exception as error:
+            _log(f"Terminal non lancé ({self.bridge.shell}) : {error}")
+            raise BridgeError("Impossible de lancer le terminal : le shell ne démarre pas. Le détail est dans le "
+                              "journal du pont.") from error
         self.alive = True
 
     def _on_data(self, data):
@@ -1063,6 +1109,10 @@ class ShellSession:
     def write(self, data):
         if self.alive:
             self.pty.write(data)
+
+    def interrupt(self):
+        if self.alive:
+            self.pty.interrupt()
 
     def resize(self, cols, rows):
         self.cols = max(10, min(500, int(cols)))
@@ -1119,7 +1169,7 @@ class TerminalBridge:
         self.session = None
         self.client = None
         self.pending_run = None
-        self._draining = False
+        self._paused = None  # (navigateur, shell) dont la lecture est suspendue tant que le navigateur ne lit pas
 
     # Démarrage et arrêt
 
@@ -1190,7 +1240,12 @@ class TerminalBridge:
             self.session = None
         if self.server:
             self.server.close()
-            await self.server.wait_closed()
+            try:
+                # Depuis Python 3.12, wait_closed() attend aussi les connexions ouvertes : un navigateur qui ne lit
+                # plus empêcherait le pont de s'arrêter.
+                await asyncio.wait_for(self.server.wait_closed(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
 
     @property
     def pairing_code(self):
@@ -1249,6 +1304,7 @@ class TerminalBridge:
             self.session.terminate()
         self.session = None
         self.pending_run = None
+        self._paused = None
         return self.ensure_session()
 
     # Évènements du shell
@@ -1259,9 +1315,9 @@ class TerminalBridge:
         client = self.client
         if client and visible:
             client.send_binary(visible)
-            if session.pty.can_pause and client.buffered() > HIGH_WATER and not self._draining:
+            if session.pty.can_pause and client.buffered() > HIGH_WATER and self._paused is None:
                 session.pause_reading()
-                self._draining = True
+                self._paused = (client, session)
                 self.loop.create_task(self._drain(client, session))
         for event in events:
             if event["t"] == "command-done":
@@ -1275,9 +1331,11 @@ class TerminalBridge:
         except Exception:
             pass
         finally:
-            self._draining = False
-            if session is self.session and session.alive:
-                session.resume_reading()
+            # La pause appartient à ce navigateur : remplacé ou parti, il ne retient plus personne.
+            if self._paused == (client, session):
+                self._paused = None
+                if session is self.session and session.alive:
+                    session.resume_reading()
 
     def on_shell_exit(self, session, code):
         if session is not self.session:
@@ -1522,9 +1580,15 @@ class TerminalBridge:
             method, path, headers = _parse_request(head)
             origin = normalize_origin(headers.get("origin")) or ""
             if path == "/health" and method in ("GET", "OPTIONS"):
+                # Comme /terminal : un autre nom d'hôte (rebond DNS) ne lit rien, même sans CORS.
+                if not self._allowed_host(headers.get("host")):
+                    self._refusal("request", f"Connexion refusée : hôte inattendu ({headers.get('host') or 'absent'}).",
+                                  always=True)
+                    _respond(writer, 403, "Forbidden", b'{"error":"Connexion refusee."}')
+                    return
                 # Seule une page qui a le droit d'entrer lit la réponse (CORS) ; un autre site n'y voit rien.
                 extra = {"Vary": "Origin"}
-                if self.origin_allowed(origin) and self._allowed_host(headers.get("host")):
+                if self.origin_allowed(origin):
                     extra.update({"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Private-Network": "true"})
                 if method == "OPTIONS":
                     extra.update({"Access-Control-Allow-Methods": "GET", "Access-Control-Max-Age": "600"})
@@ -1633,10 +1697,20 @@ class TerminalBridge:
         try:
             session = self.ensure_session()
         except Exception as error:
-            socket_.send_json({"t": "fatal", "message": f"Impossible de lancer le terminal : {error}"})
+            # Un message français fixe pour la page ; le détail (chemin, code système) reste dans le journal.
+            if isinstance(error, BridgeError):
+                message = str(error)
+            else:
+                _log(f"Terminal non lancé : {error!r}")
+                message = "Impossible de lancer le terminal. Le détail est dans le journal du pont."
+            socket_.send_json({"t": "fatal", "message": message})
             socket_.close(1011, "Terminal indisponible")
             self.client = None
             return
+        if previous:
+            # Le navigateur qui arrive lit le shell depuis le début : la pause posée pour l'ancien ne le concerne pas.
+            self._paused = None
+            session.resume_reading()
         socket_.send_json(self.ready_payload())
         if session.replay:
             socket_.send_binary(bytes(session.replay))
@@ -1647,7 +1721,11 @@ class TerminalBridge:
                 if opcode == 0x8:
                     break
                 if opcode == 0x2:
-                    self.ensure_session().write(payload[:MAX_INPUT])
+                    try:
+                        if self.session and self.session.alive:
+                            self.session.write(payload)
+                    except BridgeError as error:
+                        socket_.send_json({"t": "error", "message": str(error), "for": "input"})
                     continue
                 try:
                     message = json.loads(payload.decode("utf-8"))
@@ -1676,16 +1754,20 @@ class TerminalBridge:
             if kind == "input":
                 session = self.session
                 if session and session.alive:
-                    session.write(str(message.get("d", ""))[:MAX_INPUT].encode("utf-8"))
+                    session.write(str(message.get("d", "")).encode("utf-8"))
             elif kind == "resize":
                 session = self.session
                 if session:
                     session.resize(message.get("cols", 100), message.get("rows", 30))
             elif kind == "interrupt":
                 if self.session and self.session.alive:
-                    self.session.write(b"\x03")
+                    self.session.interrupt()
             elif kind == "restart":
-                session = self.restart()
+                try:
+                    session = self.restart()
+                except BridgeError:
+                    socket_.send_json({"t": "exit", "code": None})  # l'ancien shell est arrêté, pas de nouveau
+                    raise
                 reply({"t": "restarted"})
                 socket_.send_json(self.ready_payload())
                 if session.replay:
@@ -1706,9 +1788,9 @@ class TerminalBridge:
             elif kind == "ping":
                 reply({"t": "pong"})
         except BridgeError as error:
-            reply({"t": "error", "message": str(error)})
+            reply({"t": "error", "message": str(error), "for": kind})
         except (OSError, ValueError, TypeError):
-            reply({"t": "error", "message": "Le pont du terminal n'a pas pu traiter la demande."})
+            reply({"t": "error", "message": "Le pont du terminal n'a pas pu traiter la demande.", "for": kind})
 
 
 def _parse_request(head):
