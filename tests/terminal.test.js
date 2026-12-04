@@ -1,0 +1,313 @@
+// The terminal drawer's connection to the bridge: real terminal.js and core.js, fake DOM, fake WebSocket, virtual clock.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { boot } = require("./fixtures/terminal-harness.js");
+
+const TOKEN = "a".repeat(48);
+const OTHER = "c".repeat(48);
+const SESSION_KEY = "kenobi.terminal.pairing.v2";
+const LEGACY_KEY = "kenobi.terminal.pairing.v1";
+const health = (protocol = 3) => ({ ok: true, app: "kenobi-terminal", protocol, version: protocol >= 3 ? "1.4.0" : "1.3.0", shell: "bash", host: "poste", service: false, attached: false });
+
+// A page of another computer (or the web version), already paired with a bridge on 8194.
+const paired = (options = {}) => boot({
+  routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } },
+  session: { [SESSION_KEY]: `8194-${TOKEN}` },
+  ...options
+});
+// The page opened on the computer that runs server.py: the server hands over the token.
+const local = (options = {}) => boot({
+  routes: { terminal: { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN }, health: { 8194: health() } },
+  ...options
+});
+const click = (h, action) => {
+  const button = { dataset: { term: action }, closest: () => null };
+  h.el("terminal-drawer").dispatchEvent({ type: "click", target: { closest: () => button } });
+};
+
+test("a bridge that answers /health but never opens the socket is given up on", async () => {
+  const h = paired();
+  await h.settle();
+  assert.equal(h.sockets().length, 1);
+  assert.equal(h.status(), "connecting");
+  await h.clock.advance(5900);
+  assert.equal(h.status(), "connecting");
+  await h.clock.advance(200);
+  assert.equal(h.status(), "offline");
+  assert.equal(h.statusText(), "Pont injoignable");
+  assert.match(h.overlay(), /Réessayer/);
+  assert.equal(h.sockets()[0].readyState, 3);
+  await h.clock.advance(2000); // the usual reconnection takes over
+  assert.equal(h.sockets().length, 2);
+});
+
+test("a bridge that opens the socket but never says ready is given up on too, in the local mode as well", async () => {
+  const h = local();
+  await h.settle();
+  const first = h.last();
+  first.open();
+  assert.equal(first.messages("hello").length, 1);
+  await h.clock.advance(6100);
+  assert.equal(h.status(), "offline");
+  await h.clock.advance(2000);
+  assert.equal(h.sockets().length, 2);
+});
+
+test("the « Branchement… » button does not stay stuck when the bridge never answers", async () => {
+  const h = boot({ routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await h.settle();
+  assert.equal(h.status(), "unpaired");
+  h.el("term-overlay").dispatchEvent({
+    type: "submit",
+    target: { matches: () => true, elements: { code: { value: `Code : 8194-${TOKEN}` } } },
+    preventDefault() {}
+  });
+  await h.settle();
+  assert.match(h.overlay(), /Branchement…/);
+  await h.clock.advance(6100);
+  assert.doesNotMatch(h.overlay(), /Branchement…/);
+  assert.equal(h.status(), "offline");
+});
+
+test("a page whose api/terminal never answers stops waiting", async () => {
+  const h = boot({ routes: { terminal: "hang" } });
+  await h.settle();
+  await h.clock.advance(5100);
+  assert.equal(h.status(), "offline");
+});
+
+test("a frozen bridge is detected by its missing pongs and the usual reconnection starts", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  const socket = h.last();
+  for (let round = 1; round <= 2; round += 1) {
+    await h.clock.advance(15000);
+    assert.equal(socket.messages("ping").length, round);
+    socket.replies("ping", { t: "pong" });
+    await h.clock.settle();
+  }
+  assert.equal(h.status(), "ready");
+  await h.clock.advance(15000); // third ping: no answer
+  assert.equal(socket.messages("ping").length, 3);
+  await h.clock.advance(5000);
+  assert.equal(h.status(), "ready", "one missing answer is not a loss");
+  await h.clock.advance(10000);
+  assert.equal(socket.messages("ping").length, 4);
+  await h.clock.advance(5000);
+  assert.equal(h.status(), "offline");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(h.toasts, []);
+  await h.clock.advance(2000);
+  assert.equal(h.sockets().length, 2);
+});
+
+test("an error of the bridge with no request to answer is shown, and « Terminal relancé. » waits for ready", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  const socket = h.last();
+  const refused = "Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).";
+  socket.says({ t: "error", message: refused, for: "input" });
+  socket.says({ t: "error", message: refused, for: "input" });
+  assert.deepEqual(h.toasts, [refused], "the same refusal is not repeated at each key");
+  // A restart the bridge cannot do: its words, and no « relancé ».
+  click(h, "restart");
+  assert.equal(socket.messages("restart").length, 1);
+  assert.ok(!h.toasts.includes("Terminal relancé."));
+  socket.says({ t: "exit", code: null });
+  socket.says({ t: "error", message: "Impossible de lancer le terminal : le dossier de travail est introuvable ou inaccessible.", for: "restart" });
+  assert.equal(h.status(), "exited");
+  assert.equal(h.toasts.length, 2);
+  assert.match(h.toasts[1], /dossier de travail/);
+  assert.ok(!h.toasts.includes("Terminal relancé."));
+  // A restart that works: announced when the bridge says ready.
+  click(h, "restart");
+  socket.says({ t: "restarted" });
+  assert.ok(!h.toasts.includes("Terminal relancé."));
+  socket.says({ t: "ready", protocol: 3, shellLabel: "bash", host: "poste-test", integration: true, busy: false });
+  assert.equal(h.toasts.filter((text) => text === "Terminal relancé.").length, 1);
+  assert.equal(h.status(), "ready");
+});
+
+test("a shell that stops says why, with its exit code", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  h.last().says({ t: "exit", code: 127 });
+  assert.equal(h.status(), "exited");
+  assert.match(h.overlay(), /code 127/);
+  assert.doesNotMatch(h.overlay(), /commande exit/);
+  h.last().says({ t: "exit", code: 0 });
+  assert.match(h.overlay(), /commande exit/);
+});
+
+test("a bridge that cannot start the shell is a bridge in error, not a browser that blocks", async () => {
+  const h = paired();
+  await h.settle();
+  const socket = h.last();
+  socket.open();
+  const hello = socket.messages("hello")[0];
+  socket.says({ t: "challenge", nonce: "b".repeat(32), protocol: 3, proofs: [h.core.bridgeProof("bridge", TOKEN, 8194, hello.nonce, "b".repeat(32))] });
+  socket.says({ t: "fatal", message: "Impossible de lancer le terminal : le dossier de travail est introuvable ou inaccessible." });
+  socket.fall(1011);
+  assert.equal(h.status(), "failed");
+  assert.equal(h.statusText(), "Pont en erreur");
+  assert.match(h.overlay(), /dossier de travail est introuvable/);
+  assert.doesNotMatch(h.overlay(), /bloque/);
+  assert.deepEqual(h.toasts, []);
+});
+
+test("the token never goes to the bridge: it is proved, and the bridge proves itself first", async () => {
+  const h = paired();
+  await h.settle();
+  const socket = h.last();
+  assert.deepEqual(Array.from(socket.protocols), ["kenobi-terminal.v1"]);
+  assert.ok(!socket.url.includes(TOKEN));
+  socket.open();
+  assert.equal(socket.sent.length, 1);
+  const hello = socket.sent[0];
+  assert.equal(hello.t, "hello");
+  assert.match(hello.nonce, /^[0-9a-f]{32}$/);
+  assert.equal(socket.messages("auth").length, 0, "nothing but hello before the bridge has proved itself");
+  socket.says({ t: "challenge", nonce: "b".repeat(32), protocol: 3, proofs: [h.core.bridgeProof("bridge", TOKEN, 8194, hello.nonce, "b".repeat(32))] });
+  const auth = socket.messages("auth");
+  assert.equal(auth.length, 1);
+  assert.equal(auth[0].proof, h.core.bridgeProof("page", TOKEN, 8194, hello.nonce, "b".repeat(32)));
+  assert.ok(!JSON.stringify(socket.sent).includes(TOKEN));
+});
+
+test("a process on the port that does not know the code gets nothing and the page asks for the code", async () => {
+  const h = paired();
+  await h.settle();
+  const socket = h.last();
+  socket.open();
+  const hello = socket.messages("hello")[0];
+  socket.says({ t: "challenge", nonce: "b".repeat(32), protocol: 3, proofs: [h.core.bridgeProof("bridge", OTHER, 8194, hello.nonce, "b".repeat(32))] });
+  assert.equal(socket.messages("auth").length, 0);
+  assert.equal(socket.readyState, 3);
+  assert.equal(h.status(), "rekey");
+  // The same proof computed for another port is no proof either (a relay between the page and another bridge).
+  const h2 = paired();
+  await h2.settle();
+  const relayed = h2.last();
+  relayed.open();
+  const hello2 = relayed.messages("hello")[0];
+  relayed.says({ t: "challenge", nonce: "b".repeat(32), protocol: 3, proofs: [h2.core.bridgeProof("bridge", TOKEN, 8195, hello2.nonce, "b".repeat(32))] });
+  assert.equal(relayed.messages("auth").length, 0);
+  assert.equal(h2.status(), "rekey");
+});
+
+test("a bridge that says ready before it has proved itself is not believed", async () => {
+  const h = paired();
+  await h.settle();
+  const socket = h.last();
+  socket.open();
+  socket.says({ t: "ready", protocol: 3, shellLabel: "bash", host: "intrus" });
+  socket.says({ t: "paired", token: OTHER });
+  assert.equal(h.status(), "connecting");
+  assert.equal(h.tab.get(SESSION_KEY), `8194-${TOKEN}`);
+  assert.equal(socket.messages("auth").length, 0);
+});
+
+test("a bridge older than the page is not sent anything and the learner is asked to download the new one", async () => {
+  const h = paired({ routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health(2) } } });
+  await h.settle();
+  assert.equal(h.sockets().length, 0);
+  assert.equal(h.status(), "outdated");
+  assert.equal(h.statusText(), "Pont à mettre à jour");
+  assert.match(h.overlay(), /Télécharge la nouvelle version du pont/);
+  assert.match(h.overlay(), /version 1\.3\.0/);
+  assert.match(h.overlay(), /kenobi-terminal\.py/);
+  // The service of the computer that runs the server says how to update it instead.
+  const service = local({ routes: { terminal: { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN }, health: { 8194: health(2) } } });
+  await service.settle();
+  assert.equal(service.sockets().length, 0);
+  assert.equal(service.status(), "stale");
+  assert.match(service.overlay(), /trop ancien/);
+  assert.match(service.overlay(), /systemctl --user restart kenobi-terminal\.service/);
+});
+
+test("an old bridge that could not be asked first is recognised by its refusal", async () => {
+  const h = local({ routes: { terminal: { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN }, health: {} } });
+  await h.settle();
+  const socket = h.last();
+  socket.open();
+  socket.says({ t: "denied", reason: "token", message: "Ce code n'est pas celui du pont.", version: "1.3.0" });
+  socket.fall(4401);
+  assert.equal(h.status(), "stale");
+  // A bridge of this protocol that refuses the code is not an old one.
+  const h2 = paired();
+  await h2.settle();
+  const fresh = h2.last();
+  fresh.open();
+  fresh.says({ t: "denied", reason: "token", message: "x", version: "1.4.0", protocol: 3 });
+  fresh.fall(4401);
+  assert.equal(h2.status(), "rekey");
+});
+
+test("the opening code of the link stays in memory until the bridge hands over its own code", async () => {
+  const code = "d".repeat(48);
+  const h = boot({ hash: `#terminal=8194-${code}`, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await h.settle();
+  assert.equal([...h.local.values(), ...h.tab.values()].some((value) => value.includes(code)), false);
+  const socket = h.last();
+  await h.plug(socket, { token: code, port: 8194, extra: [{ t: "paired", token: OTHER }] });
+  assert.equal(h.status(), "ready");
+  assert.equal(h.tab.get(SESSION_KEY), `8194-${OTHER}`);
+  assert.equal([...h.local.values()].some((value) => value.includes(OTHER) || value.includes(code)), false);
+  // The next connection proves with the bridge's own code.
+  socket.fall(1006);
+  await h.clock.advance(2000);
+  const again = h.last();
+  again.open();
+  const hello = again.messages("hello")[0];
+  again.says({ t: "challenge", nonce: "e".repeat(32), protocol: 3, proofs: [h.core.bridgeProof("bridge", OTHER, 8194, hello.nonce, "e".repeat(32))] });
+  assert.equal(again.messages("auth")[0].proof, h.core.bridgeProof("page", OTHER, 8194, hello.nonce, "e".repeat(32)));
+});
+
+test("the code of an earlier version, in clear text in localStorage, is moved and wiped", async () => {
+  const h = boot({
+    stored: { [LEGACY_KEY]: JSON.stringify({ port: 8194, token: TOKEN, at: "2026-11-01T10:00:00Z" }) },
+    routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } }
+  });
+  await h.settle();
+  assert.equal(h.local.has(LEGACY_KEY), false);
+  assert.equal([...h.local.values()].some((value) => value.includes(TOKEN)), false);
+  assert.equal(h.tab.get(SESSION_KEY), `8194-${TOKEN}`);
+  assert.equal(h.sockets().length, 1);
+});
+
+test("in the web version the code goes to the encrypted vault, and « Oublier » empties it", async () => {
+  const secrets = {};
+  const vault = {
+    get: async (name) => secrets[name] || "",
+    set: async (name, value) => { if (value) secrets[name] = value; else delete secrets[name]; }
+  };
+  const h = boot({ backend: "browser", vault, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await h.settle();
+  h.el("term-overlay").dispatchEvent({
+    type: "submit",
+    target: { matches: () => true, elements: { code: { value: `8194-${TOKEN}` } } },
+    preventDefault() {}
+  });
+  await h.settle();
+  assert.equal(secrets["terminal-pairing"], `8194-${TOKEN}`);
+  assert.equal(h.tab.size + [...h.local.keys()].filter((key) => key.includes("pairing")).length, 0);
+  // « Oublier toutes les clés » clears the vault; the page finds no code the next time.
+  delete secrets["terminal-pairing"];
+  const again = boot({ backend: "browser", vault, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await again.settle();
+  assert.equal(again.status(), "unpaired");
+});
+
+test("« Débrancher » forgets the code everywhere", async () => {
+  const h = paired();
+  await h.settle();
+  assert.equal(h.sockets().length, 1);
+  click(h, "unplug");
+  assert.equal(h.status(), "unpaired");
+  assert.equal(h.tab.size, 0);
+  assert.equal(h.local.has(LEGACY_KEY), false);
+});
