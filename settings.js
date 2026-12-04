@@ -772,11 +772,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (file.size > 600 * 1024) importState.error = "Fichier trop gros : 300 000 caractères au plus.";
     else {
       try {
-        const text = (await file.text()).replace(/\r\n?/g, "\n");
+        // Strict decoding: a Windows-1252 file would otherwise give « � » for every accented letter.
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
         if (text.includes("\u0000")) importState.error = "Ce fichier n’est pas un document texte.";
         else Object.assign(importState, { name: file.name, text, lines: text.split("\n").length });
-      } catch {
-        importState.error = "Lecture du fichier impossible.";
+      } catch (error) {
+        importState.error = error instanceof TypeError
+          ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+          : "Lecture du fichier impossible.";
       }
     }
     renderImport();

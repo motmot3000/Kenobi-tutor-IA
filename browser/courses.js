@@ -483,6 +483,8 @@
     if (typeof markdown !== "string") throw new CourseError("Document illisible.");
     const content = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/^\ufeff+/, "");
     if (content.includes("\x00")) throw new CourseError("Ce fichier n'est pas un document texte.");
+    // A file read as UTF-8 while it is Windows-1252 gives "�" for every accented letter (courses.NOT_UTF8).
+    if (content.includes("\ufffd")) throw new CourseError("Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.");
     if (length(strip(content)) < MIN_DOCUMENT) throw new CourseError("Document trop court pour en tirer un cours.");
     if (length(content) > MAX_DOCUMENT) {
       throw new CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.");
@@ -1006,10 +1008,30 @@
     return value;
   }
 
+  const WRAPPER_OPENING = /^```[ \t]*(?:markdown|md)?[ \t]*\n/iu;
+  const FENCE_LINE = /^[ \t]*```/u;
+  const BARE_FENCE = new RegExp(`^${S}*\`\`\`${S}*$`, "u");
+
+  // courses.clean_document: the document written by the model, without the code block it sometimes put around it
+  // (even followed by a sentence).
   function cleanDocument(value) {
-    const content = strip(str(value == null ? "" : value));
-    const fenced = /^```[ \t]*(?:markdown|md)?[ \t]*\n([\s\S]*?)\n?```$/i.exec(content);
-    return `${strip(fenced ? fenced[1] : content)}\n`;
+    let content = strip(str(value == null ? "" : value));
+    const opening = WRAPPER_OPENING.exec(content);
+    if (opening) {
+      content = content.slice(opening[0].length);
+      if (rstrip(content).endsWith("```")) {
+        content = rstrip(content).slice(0, -3);
+      } else {
+        // A sentence follows the closing: the document's code blocks come in pairs of fences, so the wrapper's
+        // closing is the last fence, when their number is odd.
+        const lines = content.split("\n");
+        const fences = lines.flatMap((line, index) => (FENCE_LINE.test(line) ? [index] : []));
+        if (fences.length % 2 === 1 && BARE_FENCE.test(lines[fences[fences.length - 1]])) {
+          content = lines.slice(0, fences[fences.length - 1]).join("\n");
+        }
+      }
+    }
+    return `${strip(content)}\n`;
   }
 
   async function* writeCourse(wish, ai, { signal = null, providers = null } = {}) {

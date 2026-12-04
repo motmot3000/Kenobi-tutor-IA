@@ -110,6 +110,10 @@ class CourseError(ValueError):
     """Document refusé : le message est destiné à la personne qui importe."""
 
 
+# Un fichier lu en UTF-8 alors qu'il est en Windows-1252 donne « � » à la place de chaque lettre accentuée.
+NOT_UTF8 = "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+
+
 # ── Outils ──────────────────────────────────────────────────────────────────
 
 
@@ -208,6 +212,8 @@ def check_document(markdown):
     text = markdown.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     if "\x00" in text:
         raise CourseError("Ce fichier n'est pas un document texte.")
+    if "\ufffd" in text:
+        raise CourseError(NOT_UTF8)
     if len(text.strip()) < MIN_DOCUMENT:
         raise CourseError("Document trop court pour en tirer un cours.")
     if len(text) > MAX_DOCUMENT:
@@ -715,10 +721,21 @@ def check_wish(wish):
 
 
 def clean_document(text):
-    """Le document écrit par le modèle, sans le bloc de code qu'il a parfois mis autour."""
+    """Le document écrit par le modèle, sans le bloc de code qu'il a parfois mis autour (même suivi d'une phrase)."""
     text = str(text or "").strip()
-    fenced = re.fullmatch(r"```[ \t]*(?:markdown|md)?[ \t]*\n([\s\S]*?)\n?```", text, re.IGNORECASE)
-    return (fenced.group(1) if fenced else text).strip() + "\n"
+    opening = re.match(r"```[ \t]*(?:markdown|md)?[ \t]*\n", text, re.IGNORECASE)
+    if opening:
+        text = text[opening.end():]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+        else:
+            # Une phrase suit la fermeture : les blocs de code du document viennent par paires de clôtures, la fermeture
+            # de l'enveloppe est donc la dernière clôture, quand leur nombre est impair.
+            lines = text.split("\n")
+            fences = [index for index, line in enumerate(lines) if re.match(r"[ \t]*```", line)]
+            if len(fences) % 2 == 1 and re.fullmatch(r"\s*```\s*", lines[fences[-1]]):
+                text = "\n".join(lines[:fences[-1]])
+    return text.strip() + "\n"
 
 
 def write_course(wish, ai, *, cancel=None):

@@ -343,7 +343,8 @@ class DocumentParityTests(unittest.TestCase):
         values = [None, 5, ["x"], "court", "a\x00b" * 30, "x" * 300_000, "x" * 300_001, "\ufeff\ufeff" + "x" * 50,
                   "\ufeff" + " " * 50, "😀" * 39 + " \n", "😀" * 40, "😀" * 150_000, "😀" * 150_001,
                   "\r\n" * 10 + "y" * 39, "a\rb\r\nc" * 20, "\x1c\x1d\x1e\x1f\x85" * 20 + "z", "\ufeff" * 45,
-                  " " * 39 + "\ufeffx", "\u00a0" * 50 + "y" * 39, DOCUMENT]
+                  " " * 39 + "\ufeffx", "\u00a0" * 50 + "y" * 39, DOCUMENT, "# Premi\ufffdre le\ufffdon\n\n" + "x" * 50,
+                  "\ufffd", "ok " * 20 + "\ufffd", "\ufffd" * 50, "a\x00b\ufffd" * 20]
         answers = js_many([("courses", "checkDocument", [value]) for value in values], timeout=300)
         for value, answer in zip(values, answers):
             with self.subTest(value=repr(value)[:40]):

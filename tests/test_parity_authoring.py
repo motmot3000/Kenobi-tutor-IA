@@ -74,7 +74,12 @@ class AuthoringParityTests(unittest.TestCase):
 
     def test_messages_and_cleaning(self):
         texts = ["# Titre\n", "```markdown\n# Titre\n```", "```MD\n# T\n\n## M\n```", "  ```\n# T\n```  ",
-                 "Avant\n```markdown\n# T\n```", "", "   ", "# T\n```python\nprint(1)\n```"]
+                 "Avant\n```markdown\n# T\n```", "", "   ", "# T\n```python\nprint(1)\n```",
+                 "```markdown\n# T\n\n## Module 1 — A\n```\nVoilà le cours, bon courage !",
+                 "```markdown\n# T\n\n```python\nprint(1)\n```\n\n## M\n```\n\nFini.\n",
+                 "```markdown\n# T\n\n```\nbrut\n```\n\n## M\n```", "```markdown\n# T\n\n## M\n", "```md\n# T\n```\r\nMerci",
+                 "```markdown\n# T\n\n```python\nprint(1)\n```\nPhrase finale.", "```\n```\n", "```markdown\n```", "```markdown\n",
+                 "```MARKDOWN\n# T\n```  \nFin", "```markdown\n# T\n  ```  \nFin\n```", "```markdown # T\n```"]
         calls = [("courses", "cleanDocument", [text]) for text in texts]
         calls += [("courses", "authorMessages", [wish]) for wish in WISHES[:3]]
         results = js_many(calls)

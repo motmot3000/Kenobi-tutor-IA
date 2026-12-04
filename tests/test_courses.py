@@ -240,6 +240,34 @@ class OutlineTests(unittest.TestCase):
                 with self.assertRaises(courses.CourseError):
                     courses.check_document(bad)
 
+    def test_a_file_that_is_not_utf8_is_refused_with_a_clear_message(self):
+        windows_1252 = "# Première leçon\n\nUn cours écrit en Windows-1252.\n".encode("cp1252").decode("utf-8", "replace")
+        self.assertIn("\ufffd", windows_1252)
+        with self.assertRaises(courses.CourseError) as raised:
+            courses.check_document(windows_1252)
+        self.assertEqual(str(raised.exception), "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.")
+        with self.assertRaises(courses.CourseError):
+            courses.import_course(windows_1252, "cp1252.md")
+        self.assertEqual(courses.check_document("# Première leçon\n\nUn cours écrit en UTF-8, avec des accents.\n")[:9], "# Premièr")
+
+
+class CleanDocumentTests(unittest.TestCase):
+    def test_the_wrapper_goes_even_when_a_sentence_follows_it(self):
+        document = "# Cours\n\n## Module 1 — Bases\n\n### Leçon 1 — a\n"
+        for text in (f"```markdown\n{document}```", f"```markdown\n{document}```\nVoilà le cours, bon courage !",
+                     f"```md\n{document}\n```\n\nDis-moi si tu veux des changements.\n", f"```\n{document}```\r\nMerci"):
+            with self.subTest(text=text[-30:]):
+                self.assertEqual(courses.clean_document(text), document)
+        raw = courses.outline(courses.clean_document(f"```markdown\n{document}```\nBonne séance."), "cours.md")
+        self.assertEqual([module["title"] for module in raw["modules"]], ["Module 1 — Bases"])
+
+    def test_the_code_blocks_of_the_document_are_kept(self):
+        inner = "# T\n\n## M\n\n```python\nprint(1)\n```\n\n```\nbrut\n```\n"
+        self.assertEqual(courses.clean_document(f"```markdown\n{inner}```\nFini."), inner)
+        self.assertEqual(courses.clean_document(f"```markdown\n{inner}```"), inner)
+        self.assertEqual(courses.clean_document(inner), inner)  # no wrapper: nothing to remove
+        self.assertEqual(courses.clean_document("```markdown\n# T\n\n## M\n"), "# T\n\n## M\n")  # never closed
+
 
 class TextTests(unittest.TestCase):
     def test_emphasis_goes_but_the_content_of_code_stays(self):
