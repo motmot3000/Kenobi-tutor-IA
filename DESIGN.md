@@ -157,5 +157,5 @@ have labels, a visible focus and suitable touch targets. Content stays visible w
 
 ## Visual evidence
 
-Review captures (`.impeccable/review/`) stay on the development computer and are not published. Public screenshots:
-`docs/images/`.
+The design tool's working folder (`.impeccable/`: review captures, mockups, decision records) stays on the development
+computer: it is neither versioned nor published. Public screenshots: `docs/images/`.
