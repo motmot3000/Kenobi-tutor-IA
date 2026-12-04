@@ -135,6 +135,10 @@ unset __kenobi_zdotdir
 """
 
 ZSH_RC = r"""# Kenobi : configuration habituelle de zsh, puis repérage des commandes (marques OSC 633).
+# La clé de ce terminal signe chaque marque : seul le shell du pont la connaît. Elle reste dans une variable du shell
+# (pas dans l'environnement) pour que les programmes lancés d'ici ne puissent pas en forger.
+__kenobi_tail="${KENOBI_MARK_KEY:+;$KENOBI_MARK_KEY}"
+unset KENOBI_MARK_KEY
 ZDOTDIR="${KENOBI_USER_ZDOTDIR:-$HOME}"
 unset KENOBI_USER_ZDOTDIR
 if [[ -f "$ZDOTDIR/.zshrc" ]]; then
@@ -151,19 +155,19 @@ __kenobi_escape() {
 __kenobi_precmd() {
   local kenobi_status=$?
   if [[ -n "${__kenobi_running-}" ]]; then
-    builtin printf '\e]633;D;%s\a' "$kenobi_status"
+    builtin printf '\e]633;D;%s%s\a' "$kenobi_status" "$__kenobi_tail"
     __kenobi_running=
   fi
   __kenobi_escape "$PWD"
-  builtin printf '\e]633;P;Cwd=%s\a' "$__kenobi_reply"
-  builtin printf '\e]633;A\a'
+  builtin printf '\e]633;P;Cwd=%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  builtin printf '\e]633;A%s\a' "$__kenobi_tail"
 }
 
 __kenobi_preexec() {
   __kenobi_running=1
   __kenobi_escape "$1"
-  builtin printf '\e]633;E;%s\a' "$__kenobi_reply"
-  builtin printf '\e]633;C\a'
+  builtin printf '\e]633;E;%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  builtin printf '\e]633;C%s\a' "$__kenobi_tail"
 }
 
 autoload -Uz add-zsh-hook
@@ -172,6 +176,9 @@ add-zsh-hook preexec __kenobi_preexec
 """
 
 BASH_RC = r"""# Kenobi : configuration habituelle de bash, puis repérage des commandes (marques OSC 633).
+# La clé de ce terminal signe chaque marque (voir ZSH_RC) : elle reste dans une variable du shell, pas dans l'environnement.
+__kenobi_tail="${KENOBI_MARK_KEY:+;$KENOBI_MARK_KEY}"
+unset KENOBI_MARK_KEY
 if [ -f "$HOME/.bashrc" ]; then
   . "$HOME/.bashrc"
 fi
@@ -193,12 +200,12 @@ __kenobi_status() {
 
 __kenobi_precmd() {
   if [ -n "$__kenobi_running" ]; then
-    printf '\e]633;D;%s\a' "$__kenobi_last"
+    printf '\e]633;D;%s%s\a' "$__kenobi_last" "$__kenobi_tail"
     __kenobi_running=""
   fi
   __kenobi_escape "$PWD"
-  printf '\e]633;P;Cwd=%s\a' "$__kenobi_reply"
-  printf '\e]633;A\a'
+  printf '\e]633;P;Cwd=%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  printf '\e]633;A%s\a' "$__kenobi_tail"
   __kenobi_ready=1
 }
 
@@ -214,8 +221,8 @@ __kenobi_preexec() {
     line="$BASH_COMMAND"
   fi
   __kenobi_escape "$line"
-  printf '\e]633;E;%s\a' "$__kenobi_reply"
-  printf '\e]633;C\a'
+  printf '\e]633;E;%s%s\a' "$__kenobi_reply" "$__kenobi_tail"
+  printf '\e]633;C%s\a' "$__kenobi_tail"
   __kenobi_running=1
 }
 
@@ -229,6 +236,9 @@ if (-not $Global:__KenobiTerminal) {
   $Global:__KenobiTerminal = $true
   $Global:__KenobiRunning = $false
   $Global:__KenobiPrompt = $function:prompt
+  # La clé de ce terminal signe chaque marque (voir ZSH_RC) : gardée dans la session, retirée de l'environnement.
+  $Global:__KenobiTail = if ($env:KENOBI_MARK_KEY) { ";$($env:KENOBI_MARK_KEY)" } else { '' }
+  Remove-Item Env:KENOBI_MARK_KEY -ErrorAction SilentlyContinue
 
   function Global:__KenobiEscape([string] $value) {
     if ($null -eq $value) { return '' }
@@ -247,9 +257,9 @@ if (-not $Global:__KenobiTerminal) {
       if ($kenobiOk) { $code = 0 }
       elseif ($kenobiCode -is [int] -and $kenobiCode -ne 0) { $code = $kenobiCode }
       else { $code = 1 }
-      $marks += "$e]633;D;$code$b"
+      $marks += "$e]633;D;$code$($Global:__KenobiTail)$b"
     }
-    $marks += "$e]633;P;Cwd=$(__KenobiEscape $PWD.ProviderPath)$b$e]633;A$b"
+    $marks += "$e]633;P;Cwd=$(__KenobiEscape $PWD.ProviderPath)$($Global:__KenobiTail)$b$e]633;A$($Global:__KenobiTail)$b"
     if ($Global:__KenobiPrompt) { $text = & $Global:__KenobiPrompt } else { $text = "PS $($PWD.ProviderPath)> " }
     $global:LASTEXITCODE = $kenobiCode
     return $marks + $text
@@ -261,7 +271,7 @@ if (-not $Global:__KenobiTerminal) {
       $line = & $Global:__KenobiReadLine
       if ($line -and $line.Trim()) {
         $Global:__KenobiRunning = $true
-        [Console]::Write("$([char]27)]633;E;$(__KenobiEscape $line)$([char]7)$([char]27)]633;C$([char]7)")
+        [Console]::Write("$([char]27)]633;E;$(__KenobiEscape $line)$($Global:__KenobiTail)$([char]7)$([char]27)]633;C$($Global:__KenobiTail)$([char]7)")
       }
       return $line
     }
@@ -510,6 +520,24 @@ def unescape_mark(value):
     return re.sub(r"\\(\\|n)", lambda match: "\\" if match.group(1) == "\\" else "\n", value)
 
 
+def _command_segments(command):
+    """Mots d'une ligne de commande, coupés aux séparateurs (&&, ||, ;, |, &, redirections…). ValueError si les
+    guillemets sont mal fermés."""
+    lexer = shlex.shlex(command, posix=not WINDOWS, punctuation_chars=True)
+    lexer.whitespace_split = True
+    segments, words = [], []
+    for token in lexer:
+        if set(token) <= set("();<>|&"):
+            if words:
+                segments.append(words)
+            words = []
+        else:
+            words.append(token)
+    if words:
+        segments.append(words)
+    return segments
+
+
 def clean_output(raw, home=None):
     """Texte lisible d'une sortie de terminal : sans couleurs, retours chariot et effacements de ligne appliqués,
     ~ pour le dossier personnel.
@@ -603,12 +631,17 @@ class CommandTracker:
 
     A : invite affichée (le shell attend) · P;Cwd=… : dossier courant · E;… : ligne de commande ·
     C : début de l'exécution · D;n : fin, code de retour n.
+
+    Avec une `key`, chaque marque se termine par « ;<key> » : le shell du pont la connaît, pas les programmes qu'il
+    lance. Une marque qui ne la porte pas (texte forgé dans une sortie, fichier affiché) est retirée de l'affichage
+    et ignorée. Sans `key`, toutes les marques sont crues (tests).
     """
 
     MARK = b"\x1b]633;"
 
-    def __init__(self, home=None):
+    def __init__(self, home=None, key=None):
         self.home = home or str(Path.home())
+        self.key = key
         self.pending = b""
         self.seen = False
         self.idle = False
@@ -668,6 +701,11 @@ class CommandTracker:
                 self._truncated = True
 
     def _mark(self, payload):
+        if self.key:
+            suffix = ";" + self.key
+            if not payload.endswith(suffix):
+                return None
+            payload = payload[:-len(suffix)]
         kind, _, value = payload.partition(";")
         self.seen = True
         if kind == "A":
@@ -993,14 +1031,15 @@ class ShellSession:
         self.bridge = bridge
         self.cols = 100
         self.rows = 30
-        self.tracker = CommandTracker(bridge.home)
+        self.mark_key = secrets.token_hex(8)
+        self.tracker = CommandTracker(bridge.home, self.mark_key)
         self.replay = bytearray()
         self.alive = False
         backend = WindowsPty if WINDOWS else PosixPty
         self.pty = backend(bridge.loop, self._on_data, self._on_exit)
 
     def spawn(self):
-        argv, env = self.bridge.shell_command()
+        argv, env = self.bridge.shell_command(self.mark_key)
         self.pty.spawn(argv, env, str(self.bridge.workspace), self.cols, self.rows)
         self.alive = True
 
@@ -1169,13 +1208,18 @@ class TerminalBridge:
                 pass
         return folder
 
-    def shell_command(self):
+    def shell_command(self, mark_key=None):
+        """Commande et environnement du shell. `mark_key` signe les marques de l'intégration (voir CommandTracker) :
+        elle ne passe que par l'environnement du shell, qui la retire dès son démarrage."""
         env = dict(os.environ)
-        for name in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "MANAGERPID", "SYSTEMD_EXEC_PID"):
+        for name in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "MANAGERPID", "SYSTEMD_EXEC_PID",
+                     "KENOBI_MARK_KEY"):
             env.pop(name, None)
         env.update(COLORTERM="truecolor", TERM_PROGRAM="kenobi", KENOBI_TERMINAL="1")
         kind = self.shell_kind
         if kind in POWERSHELL_KINDS:
+            if mark_key:
+                env["KENOBI_MARK_KEY"] = mark_key
             encoded = base64.b64encode(POWERSHELL_INTEGRATION.encode("utf-16-le")).decode("ascii")
             return [self.shell, "-NoLogo", "-NoExit", "-EncodedCommand", encoded], env
         if WINDOWS:
@@ -1185,8 +1229,12 @@ class TerminalBridge:
             folder = self.integration_dir()
             env["KENOBI_USER_ZDOTDIR"] = env.get("ZDOTDIR") or env.get("HOME") or self.home
             env["ZDOTDIR"] = str(folder / "zsh")
+            if mark_key:
+                env["KENOBI_MARK_KEY"] = mark_key
             return [self.shell, "-i"], env
         if kind == "bash":
+            if mark_key:
+                env["KENOBI_MARK_KEY"] = mark_key
             return [self.shell, "--rcfile", str(self.integration_dir() / "bash" / "bashrc"), "-i"], env
         return [self.shell, "-i"], env
 
@@ -1253,29 +1301,64 @@ class TerminalBridge:
         return event
 
     def _script_of(self, command, cwd):
-        """Fichier lancé par une commande tapée à la main (python, node, bash…), s'il est lisible et court."""
+        """Fichier lancé par une commande tapée à la main (python, node, bash…), s'il est lisible et court.
+
+        La ligne est coupée sur `&&`, `||`, `;`, `|` : `cd lecon && python3 exercice.py` désigne exercice.py, lu dans
+        lecon. Le premier interpréteur qui reçoit un fichier gagne."""
         try:
-            words = shlex.split(command, posix=not WINDOWS)
+            segments = _command_segments(command)
         except ValueError:
             return None
-        while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
-            words.pop(0)
-        program = os.path.basename(words[0].strip("\"'")) if words else ""
-        if PYTHON_PROGRAM_RE.fullmatch(program):
-            suffixes = (".py",)
-        elif SCRIPT_PROGRAM_RE.fullmatch(program):
-            suffixes = tuple(RUNNERS)
-        else:
+        here = cwd or str(self.workspace)
+        for words in segments:
+            while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
+                words = words[1:]
+            program = os.path.basename(words[0].strip("\"'")) if words else ""
+            if program.lower() in ("cd", "chdir", "pushd", "set-location", "sl"):
+                here = self._moved_to(words[1:], here)
+                if here is None:
+                    return None
+                continue
+            if PYTHON_PROGRAM_RE.fullmatch(program):
+                suffixes = (".py",)
+            elif SCRIPT_PROGRAM_RE.fullmatch(program):
+                suffixes = tuple(RUNNERS)
+            else:
+                continue
+            script = next((word.strip("\"'") for word in words[1:] if word.strip("\"'").lower().endswith(suffixes)
+                           and not word.startswith("-")), None)
+            if script:
+                return self._read_script(script, here)
+        return None
+
+    def _moved_to(self, words, here):
+        """Dossier où mène `cd …` depuis `here`, ou None quand on ne peut pas le savoir (`cd -`, variable…)."""
+        folders = [word.strip("\"'") for word in words if not (word.startswith("-") and len(word) > 1)
+                   and not (WINDOWS and word.lower() == "/d")]
+        if not folders:
+            return self.home
+        target = folders[0]
+        if target == "-" or "$" in target or "`" in target:
             return None
-        script = next((word.strip("\"'") for word in words[1:] if word.strip("\"'").lower().endswith(suffixes)
-                       and not word.startswith("-")), None)
-        if not script:
-            return None
+        path = Path(os.path.expanduser(target))
+        return str(path if path.is_absolute() else Path(here) / path)
+
+    def _inside_root(self, path):
+        """Vrai si le fichier, une fois les liens et les `..` résolus, est dans les dossiers de cours."""
+        try:
+            resolved = os.path.normcase(os.path.realpath(path))
+            root = os.path.normcase(str(self.root))
+            return os.path.commonpath([resolved, root]) == root
+        except (OSError, ValueError):
+            return False
+
+    def _read_script(self, script, cwd):
         path = Path(os.path.expanduser(script))
         if not path.is_absolute():
-            path = Path(cwd or self.workspace) / path
+            path = Path(cwd) / path
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_SCRIPT:
+            if path.is_symlink() or not path.is_file() or not self._inside_root(path) \
+                    or path.stat().st_size > MAX_SCRIPT:
                 return None
             return path.name, path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):

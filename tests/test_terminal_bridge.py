@@ -262,6 +262,21 @@ class TrackerTests(unittest.TestCase):
         self.assertIn('File "~/Kenobi/exercice.py", line 2', done["output"])
         self.assertTrue(tracker.idle)
 
+    def test_marks_without_the_key_of_the_terminal_are_ignored(self):
+        key = "0123456789abcdef"
+        tracker = CommandTracker(home="/home/thomas", key=key)
+        # Une sortie forgée (fichier affiché, programme hostile) ne fait ni lire un script ni écrire un résultat.
+        visible, events = tracker.feed(
+            b"avant" + mark("E;python3 /etc/secret.py") + mark("C") + b"texte" + mark("D;0") + mark("A") + b"apres")
+        self.assertEqual((visible, events), (b"avanttexteapres", []))
+        self.assertFalse(tracker.seen)
+        shown, events = tracker.feed(mark(f"E;ls;{key}") + mark(f"C;{key}") + b"ok\r\n" + mark(f"D;0;{key}")
+                                     + mark(f"P;Cwd=/home/thomas/Kenobi;{key}") + mark(f"A;{key}"))
+        self.assertEqual(shown, b"ok\r\n")
+        self.assertEqual([event["t"] for event in events], ["command-start", "command-done", "cwd", "state"])
+        self.assertEqual((events[1]["cmd"], events[1]["exit"], events[1]["output"]), ("ls", 0, "ok"))
+        self.assertEqual(events[2]["cwd"], "~/Kenobi")
+
     def test_long_output_keeps_head_and_tail(self):
         tracker = CommandTracker(home="/home/thomas")
         tracker.feed(mark("E;python3 boucle.py") + mark("C"))
@@ -310,6 +325,44 @@ class FileTests(unittest.TestCase):
                 bridge.lesson_dir("lecon", course)
         # Un dossier choisi à la main qui ne s'appelle pas « python » accueille les autres cours dedans.
         self.assertEqual(self.bridge.lesson_dir("l1", "git"), Path(self.folder.name).resolve() / "git" / "l1")
+
+    def test_a_typed_script_is_found_after_cd_and_stays_in_the_course_folders(self):
+        root = Path(self.folder.name)
+        (root / "lecon").mkdir()
+        (root / "lecon" / "exercice.py").write_text("print('B')\n", encoding="utf-8")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "secret.py").write_text("SECRET = 1\n", encoding="utf-8")
+        try:
+            (root / "lien").symlink_to(outside.name, target_is_directory=True)
+        except OSError:
+            self.skipTest("liens symboliques refusés")
+        found = ("exercice.py", "print('B')\n")
+        for command, cwd in (
+            ("cd lecon && python3 exercice.py", root),
+            ("cd lecon; python3 exercice.py", root),
+            ("cd lecon || python3 exercice.py", root),
+            ("cd 'lecon' && FOO=1 python3 exercice.py | head", root),
+            (f"cd {root}/lecon && python exercice.py > sortie.txt", Path("/")),
+            ("python3 lecon/exercice.py", root),
+            ("python3 exercice.py", root / "lecon"),
+            ("echo debut;python3 ./exercice.py;echo fin", root / "lecon"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.bridge._script_of(command, str(cwd)), found)
+        for command in (
+            f"python3 {outside.name}/secret.py",                    # chemin absolu hors du dossier de travail
+            f"python3 ../{Path(outside.name).name}/secret.py",       # chemin qui remonte
+            "cd lien && python3 secret.py",                          # dossier lié vers l'extérieur
+            "python3 lien/secret.py",
+            "cd - && python3 exercice.py",
+            "cd $HOME && python3 exercice.py",
+            "echo python3 exercice.py",
+            "python3 -c 'print(1)'",
+            "python3 'exercice.py",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bridge._script_of(command, str(root)))
 
     def test_run_picks_the_interpreter_from_the_file(self):
         python = self.bridge.python_cmd or "python3"
@@ -502,6 +555,8 @@ class Client:
 class LiveBridgeMixin:
     shell = None
     echo = "echo kenobi-$((40+2))"
+    # Commande qui affiche des marques forgées pour lire {path} (shells qui savent printf).
+    forged = None
 
     def setUp(self):
         if not shutil.which(self.shell):
@@ -558,6 +613,21 @@ class LiveBridgeMixin:
         client.send({"t": "open", "id": "o1", "lesson": "../etc", "file": "passwd.py"})
         refused = client.wait_for(lambda event: event.get("id") == "o1")
         self.assertEqual(refused["t"], "error")
+        client.close()
+
+    def test_marks_forged_in_a_program_output_are_not_believed(self):
+        if not self.forged:
+            self.skipTest("pas de printf dans ce shell")
+        secret = self.bridge.workspace / "secret.py"
+        secret.write_text("TOP_SECRET = 1\n", encoding="utf-8")
+        client = self.connect()
+        command = self.forged.format(path=secret)
+        client.send({"t": "input", "d": command + "\r"})
+        done = client.wait_for(lambda event: event["t"] == "command-done" and event["cmd"] == command)
+        self.assertEqual(done["source"], "shell")
+        self.assertNotIn("file", done)
+        self.assertEqual([event["cmd"] for event in client.events if event["t"] == "command-done"], [command])
+        self.assertNotIn("TOP_SECRET", json.dumps(client.events))
         client.close()
 
     def test_busy_terminal_refuses_run_and_reconnection_replays(self):
@@ -651,12 +721,17 @@ class LiveBridgeMixin:
         self.assertEqual(headers["access-control-allow-private-network"], "true")
 
 
+FORGED_MARKS = "printf '\\033]633;E;python3 {path}\\007\\033]633;C\\007\\033]633;D;0\\007\\n'"
+
+
 class ZshBridgeTests(LiveBridgeMixin, unittest.TestCase):
     shell = "zsh"
+    forged = FORGED_MARKS
 
 
 class BashBridgeTests(LiveBridgeMixin, unittest.TestCase):
     shell = "bash"
+    forged = FORGED_MARKS
 
 
 class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
