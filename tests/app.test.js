@@ -233,3 +233,41 @@ test("storage texts name the place of the version in use", async () => {
   assert.match(texts.browser.toast, /ce navigateur/);
   assert.doesNotMatch(texts.cloud.memory + texts.cloud.confirm, /data\/runtime/);
 });
+
+const moduleTag = (html, key) => html.match(new RegExp(`<details[^>]*data-module="${key}"[^>]*>`))[0];
+const unfold = (app, key, current, open) => app.node("main-content").dispatchEvent({
+  type: "toggle", target: { dataset: { module: key, current: current ? "1" : "0" }, open }
+});
+
+test("a module folded or unfolded by hand keeps its state when a lesson is ticked", async () => {
+  const app = await bootApp();
+  app.run("setView('overview')");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/data-structures"), /\sopen/);
+  assert.match(moduleTag(app.html(), "python\\/functions"), /\sopen/, "the module of the next lesson starts open");
+
+  unfold(app, "python/data-structures", false, true);
+  unfold(app, "python/functions", true, false);
+  app.run("toggleLesson('lists')");
+  assert.match(moduleTag(app.html(), "python\\/data-structures"), /\sopen/, "unfolded by hand: still open");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/functions"), /\sopen/, "folded by hand: still folded");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/foundations"), /\sopen/);
+  assert.equal(
+    app.realm.focused,
+    app.node("main-content").querySelector('[data-action="toggle-lesson"][data-lesson-id="lists"]'),
+    "the focus stays on the box that was ticked"
+  );
+
+  unfold(app, "python/data-structures", false, false);
+  app.run("render()");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/data-structures"), /\sopen/, "folded again by hand");
+});
+
+test("a module choice belongs to its course", async () => {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const app = await bootApp({ server });
+  app.run("setView('overview')");
+  unfold(app, "python/data-structures", false, true);
+  app.run("switchCourse('cours-b')");
+  assert.doesNotMatch(moduleTag(app.html(), "cours-b\\/data-structures"), /\sopen/);
+});

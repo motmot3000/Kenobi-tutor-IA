@@ -543,12 +543,27 @@ function renderOverview() {
     </section>`;
 }
 
+// Modules the learner folded or unfolded by hand, by course and module: a redraw keeps them as they were left.
+// Without a choice, only the module that holds the next lesson is open.
+const moduleChoices = new Map();
+
+// « toggle » does not bubble: caught on its way down.
+mainContent.addEventListener("toggle", (event) => {
+  const details = event.target;
+  const key = details?.dataset?.module;
+  if (!key) return;
+  if (details.open === (details.dataset.current === "1")) moduleChoices.delete(key);
+  else moduleChoices.set(key, details.open);
+}, true);
+
 function renderModule(module, next) {
   const done = module.lessons.filter((lesson) => lesson.status === "done").length;
   const complete = done === module.lessons.length;
   const current = module.lessons.some((lesson) => lesson.id === next?.id);
+  const key = `${course().id}/${module.id}`;
+  const open = moduleChoices.has(key) ? moduleChoices.get(key) : current;
   return `
-    <details class="module ${complete ? "is-complete" : ""} ${current ? "is-current" : ""}" ${current ? "open" : ""}>
+    <details class="module ${complete ? "is-complete" : ""} ${current ? "is-current" : ""}" data-module="${e(key)}" data-current="${current ? 1 : 0}" ${open ? "open" : ""}>
       <summary class="module-summary">
         <span class="module-state">${icon(complete ? "check" : current ? "play" : "book")}</span>
         <span class="module-heading"><span class="module-title">${e(module.title)}</span><span class="module-description">${e(module.description)}</span></span>
@@ -1228,6 +1243,8 @@ function toggleLesson(lessonId) {
   }
   C.normalizeCourseProgress(currentCourse);
   render();
+  // The plan is drawn again: the keyboard focus goes back to the box that was just ticked.
+  mainContent.querySelector(`[data-action="toggle-lesson"][data-lesson-id="${CSS.escape(lessonId)}"]`)?.focus({ preventScroll: true });
   persist();
   showToast("Plan du cours mis à jour.");
 }
