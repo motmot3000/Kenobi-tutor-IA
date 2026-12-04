@@ -40,7 +40,9 @@ for f in *.js browser/*.js; do node --check "$f"; done
 
 The tests never call a real service: `tests/stub_llm.py` is a fake AI provider (OpenAI and Anthropic protocols),
 and the voice is faked too. The terminal bridge tests start a real zsh and bash (and PowerShell 7 if it is in your
-`PATH`). The continuous integration runs the same commands on every pull request.
+`PATH`). `tests/app.test.js` runs the real `app.js` under Node against a fake server and a minimal fake DOM
+(`tests/support/`): use it for what the page shell does. The continuous integration runs the same commands on every
+pull request.
 
 ## The one rule of this code base: two versions, one behaviour
 
