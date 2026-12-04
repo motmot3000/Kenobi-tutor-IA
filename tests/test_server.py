@@ -985,6 +985,18 @@ class ServerTests(unittest.TestCase):
             _, _, raw = self.post("/api/chat/stream", {"sessionId": "session-1", "message": "Salut"})
         self.assertEqual([kind for kind, _ in sse_events(raw)], ["delta", "done"])
 
+    def test_course_document_is_shown_in_a_tab_and_downloaded_as_markdown(self):
+        status, _, raw = self.post("/api/courses/import", {"filename": "git.md", "markdown": COURSE_DOCUMENT})
+        course_id = sse_events(raw)[-1][1]["course"]["id"]
+        status, headers, body = self.request("GET", f"/api/courses/source?courseId={course_id}")
+        self.assertEqual((status, headers["content-type"]), (200, "text/plain; charset=utf-8"))
+        self.assertNotIn("content-disposition", headers)
+        self.assertEqual(body.decode("utf-8"), COURSE_DOCUMENT)
+        status, headers, body = self.request("GET", f"/api/courses/source?courseId={course_id}&download=1")
+        self.assertEqual(headers["content-type"], "text/markdown; charset=utf-8")
+        self.assertEqual(headers["content-disposition"], f'attachment; filename="{course_id}.md"')
+        self.assertEqual(body.decode("utf-8"), COURSE_DOCUMENT)
+
     def test_the_port_is_not_shared_on_windows(self):
         self.assertEqual(server.KenobiServer.allow_reuse_address, os.name != "nt")
         instance = server.KenobiServer.__new__(server.KenobiServer)

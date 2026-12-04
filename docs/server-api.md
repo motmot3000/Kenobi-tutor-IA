@@ -52,7 +52,9 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/courses/write` `{wish}` (10 to 4 000 characters: what the learner wants to learn) → events `delta {text}`
   (the course document as the plugged model writes it), then `done {markdown, model, elapsed, truncated}` or `error`.
   No model plugged: 409. The prompt is `courses.AUTHOR_SYSTEM`, also offered in the interface to copy into any AI.
-- `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown).
+- `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown). Without `download`, it is
+  sent as `text/plain` so that a new tab shows it (a Markdown type is saved by some browsers); with `download=1`,
+  as `text/markdown` with a `Content-Disposition`.
 - `GET api/courses/template` → the template document.
 
 ## Voice and call

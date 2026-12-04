@@ -653,9 +653,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if not path:
             raise ApiError(404, "Ce cours n'a pas de document Markdown.")
         headers = {}
+        content_type = "text/plain; charset=utf-8"  # the page opens it in a tab: a Markdown type would be downloaded
         if query.get("download") == ["1"]:
             headers["Content-Disposition"] = f'attachment; filename="{course_id}.md"'
-        self._send_bytes(200, path.read_bytes(), "text/markdown; charset=utf-8", headers)
+            content_type = "text/markdown; charset=utf-8"
+        self._send_bytes(200, path.read_bytes(), content_type, headers)
 
     def _get_memory(self):
         course_id, query = self._course_id_param()
