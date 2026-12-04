@@ -176,9 +176,9 @@
           <span class="terminal-last" id="terminal-last" role="status" aria-live="polite" hidden></span>
           <div class="terminal-bar-actions">
             <button class="terminal-mode" id="terminal-mode-button" type="button" popovertarget="terminal-mode-popover" title="Choisir ce que Kenobi voit de ton terminal">
-              <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>Kenobi : <strong id="terminal-mode-label">Coach</strong></span><svg class="icon terminal-mode-caret" aria-hidden="true"><use href="#i-down"/></svg>
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>Kenobi : <strong id="terminal-mode-label">Coach</strong></span><svg class="icon terminal-mode-caret" aria-hidden="true"><use href="#i-down"/></svg>
             </button>
-            <button class="terminal-own" id="terminal-own" type="button" title="Fermer et désactiver ce terminal : tu codes dans le tien (VS Code…) et tu envoies ton code, ce qu’il affiche ou tes fichiers dans la discussion">
+            <button class="terminal-own" id="terminal-own" type="button" title="Fermer et désactiver ce terminal : tu codes dans le tien (VS Code…) et tu envoies ton code, ce qu’il affiche ou tes fichiers dans la discussion">
               <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg><span class="own-long">Je passe sur mon terminal</span><span class="own-short">Mon terminal</span>
             </button>
             <button class="terminal-icon" id="terminal-maximize" type="button" aria-pressed="false" aria-label="Agrandir le terminal" title="Agrandir ou réduire" hidden><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
@@ -194,7 +194,7 @@
               <button class="run-button" id="run-button" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Run</span></button>
             </div>
             <div class="file-conflict" id="file-conflict" role="alert" hidden>
-              <span>Ce fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.</span>
+              <span>Ce fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.</span>
               <button class="text-button" type="button" data-conflict="keep">Garder ma version</button>
               <button class="text-button" type="button" data-conflict="reload">Recharger le fichier</button>
             </div>
@@ -221,7 +221,7 @@
   </div>
 
   <div class="terminal-popover" id="terminal-mode-popover" popover>
-    <div class="popover-head"><div><strong>Ce que Kenobi voit</strong><span id="terminal-mode-scope">Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. Fermé : il ne voit rien. Il ne tape jamais dans ton terminal.</span></div></div>
+    <div class="popover-head"><div><strong>Ce que Kenobi voit</strong><span id="terminal-mode-scope">Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. Fermé : il ne voit rien. Il ne tape jamais dans ton terminal.</span></div></div>
     <div class="mode-options" id="mode-options" role="radiogroup" aria-label="Mode de Kenobi"></div>
   </div>
 
@@ -263,7 +263,7 @@
 
   <dialog class="call-panel" id="call-panel" aria-labelledby="call-title">
     <div class="call-head"><h2 id="call-title">Appel avec Kenobi</h2><span class="call-timer" id="call-timer" aria-hidden="true"></span><button class="icon-button" id="call-minimize" type="button" data-action="minimize-call" aria-label="Réduire le panneau, l’appel continue" title="Réduire le panneau, l’appel continue" hidden><svg class="icon"><use href="#i-minimize"/></svg></button><button class="icon-button" type="button" data-action="close-call" aria-label="Raccrocher et fermer" title="Raccrocher et fermer"><svg class="icon"><use href="#i-close"/></svg></button></div>
-    <p class="call-place" id="call-place" title="Kenobi sait où tu es dans l’application" hidden><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="sr-only">Kenobi sait que tu es sur : </span><span data-place></span></p>
+    <p class="call-place" id="call-place" title="Kenobi sait où tu es dans l’application" hidden><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="sr-only">Kenobi sait que tu es sur : </span><span data-place></span></p>
     <div class="voice-stage">
       <div class="voice-orb" id="voice-orb" data-state="off" aria-hidden="true"><span class="orb-wave"></span><span class="orb-wave second"></span><span class="orb-core"><svg class="kenobi-live" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 80 80" aria-hidden="true">
         <!-- Kenobi, tête de la mascotte : Arrow 2 de QuiverAI (https://quiver.ai), 2026-11-10 -->
@@ -360,7 +360,7 @@
       <p class="voice-caption" id="voice-caption"></p>
     </div>
     <section class="call-thread" id="call-thread" aria-label="Ce qui s’est dit pendant l’appel" hidden></section>
-    <p class="call-intro">Pose tes questions à voix haute : Kenobi t’explique les notions et t’aide à comprendre. Les exercices continuent dans la discussion.</p>
+    <p class="call-intro">Pose tes questions à voix haute : Kenobi t’explique les notions et t’aide à comprendre. Les exercices continuent dans la discussion.</p>
     <p class="call-notice" id="call-notice" role="status" aria-live="polite"></p>
     <div class="voice-actions">
       <button class="button secondary" id="call-mute" type="button" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"/></svg><span>Couper le micro</span></button>
