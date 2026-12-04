@@ -23,6 +23,9 @@
   const BEFORE_TURN_MS = 8000;     // longest wait for the pending save: the turn then goes out anyway
   const TURN_IDLE_MS = 60000;      // a turn silent this long is given up (the server's own limit is 90 s)
   const READY_TIMEOUT_MS = 8000;   // availability check
+  const FOLLOW_PX = 40;            // the thread follows the reply while it is this close to the bottom
+  const QUIET_NOTICE = "Je ne t’entends pas. Vérifie le micro.";
+  const OFFLINE_NOTICE = "Réseau perdu. L’appel attend…";
   const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
   const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
   const THREAD_MAX = 40;
@@ -113,6 +116,12 @@
     if (text && call && panel && !panel.open) hooks.toast(text);
   }
 
+  // Removes a notice that has become false, but only while it is the one on screen.
+  function clearNotice(text) {
+    const box = $("call-notice");
+    if (box && box.textContent === text) notice("");
+  }
+
   function caption(text) {
     const box = $("voice-caption");
     if (box) box.textContent = text || "";
@@ -139,11 +148,14 @@
     });
   }
 
-  function renderThread() {
+  // `follow` forces the thread to the bottom (a new line); otherwise it only follows a reader who is already there.
+  function renderThread(follow = false) {
     cancelAnimationFrame(threadFrame);
     threadFrame = 0;
     const box = $("call-thread");
     if (!box) return;
+    const atBottom = follow || box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_PX;
+    const top = box.scrollTop;
     box.hidden = !thread.length;
     box.innerHTML = thread.map((item) => {
       const kenobi = item.role === "assistant";
@@ -151,18 +163,18 @@
         : item.pending ? `<span class="call-dots" role="status" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
       return `<div class="call-line ${kenobi ? "is-kenobi" : "is-learner"}"><span class="call-who">${kenobi ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}</span><div class="call-text">${body}</div></div>`;
     }).join("");
-    box.scrollTop = box.scrollHeight;
+    box.scrollTop = atBottom ? box.scrollHeight : top;
   }
 
   function scheduleThread() {
-    if (!threadFrame) threadFrame = requestAnimationFrame(renderThread);
+    if (!threadFrame) threadFrame = requestAnimationFrame(() => renderThread());
   }
 
   function addLine(role, text, extra = {}) {
     const item = { id: ++threadSerial, role, text, ...extra };
     thread.push(item);
     if (thread.length > THREAD_MAX) thread = thread.slice(-THREAD_MAX);
-    renderThread();
+    renderThread(true);
     return item;
   }
 
@@ -234,6 +246,13 @@
     if (label) label.textContent = `${liveWord()} · ${text}`;
   }
 
+  let motionQuery;
+
+  function reducedMotion() {
+    if (motionQuery === undefined) motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    return Boolean(motionQuery && motionQuery.matches); // live: follows the system setting
+  }
+
   // La bouche de Kenobi suit sa voix (niveau du son joué), l'anneau d'écoute suit le micro.
   function animate() {
     cancelAnimationFrame(levelFrame);
@@ -254,7 +273,8 @@
       }
       const level = Math.min(1, Math.sqrt(sum / data.length) * 5);
       smooth += (level - smooth) * 0.4;
-      orb.style.setProperty("--voice", smooth.toFixed(3));
+      // The voice level moves the head and the mouth: with reduced motion the orb keeps still, its state still shows.
+      orb.style.setProperty("--voice", reducedMotion() ? "0" : smooth.toFixed(3));
       orb.style.setProperty("--mic", (muted ? 0 : Math.min(1, micLevel * 14)).toFixed(3));
       levelFrame = requestAnimationFrame(step);
     };
@@ -320,6 +340,7 @@
 
   function beginUtterance(barge) {
     heardSpeech = true;
+    clearNotice(QUIET_NOTICE);
     utt = { frames: [...ring], ms: ringMs, rate: call.ctx.sampleRate, barge, confirmed: !barge };
     if (barge) player.level(0.2); // sa voix baisse le temps de savoir si c'est bien une parole
     display();
@@ -600,7 +621,10 @@
     t.finished = true;
     clearTimeout(fillerTimer);
     clearTimeout(t.idleTimer);
-    if (result.voiceError && !t.received) notice(`${result.voiceError} La réponse est dans le fil de l’appel.`, 6000);
+    if (result.voiceError) {
+      if (!t.received) notice(`${result.voiceError} La réponse est dans le fil de l’appel.`, 6000);
+      else if (!t.silenced) notice("La voix s’est arrêtée. La suite est dans le fil de l’appel.", 6000);
+    }
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
     t.resolve(t.reply);
@@ -824,7 +848,7 @@
           if (call !== owned || heardSpeech || muted) return;
           const quietFor = performance.now() - Math.max(player.lastEnd, owned.startedAt);
           if (player.playing() || turn || quietFor < 9000) watchQuiet(player.playing() || turn ? 3000 : 9000 - quietFor);
-          else notice("Je ne t’entends pas. Vérifie le micro.");
+          else notice(QUIET_NOTICE);
         }, Math.max(500, delay));
       };
       watchQuiet(9000);
@@ -926,7 +950,8 @@
     $("call-skip").addEventListener("click", interrupt);
     $("call-mute").addEventListener("click", toggleMute);
     orb.addEventListener("click", () => { if (phase() === "speak") interrupt(); });
-    window.addEventListener("offline", () => { if (call) notice("Réseau perdu. L’appel attend…"); });
+    window.addEventListener("offline", () => { if (call) notice(OFFLINE_NOTICE); });
+    window.addEventListener("online", () => clearNotice(OFFLINE_NOTICE));
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && call) { keepAwake(true); if (suspended || call.ctx.state !== "running") resumeMic(); }
     });
