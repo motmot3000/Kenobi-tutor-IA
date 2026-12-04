@@ -345,6 +345,19 @@ test("durations read in seconds, and an almost instant reply says so", () => {
   for (const none of [0, -1, NaN, undefined, null, "x"]) assert.equal(C.formatSeconds(none), "", String(none));
 });
 
+test("the code, output and screens sent to Kenobi are masked too", () => {
+  const key = "sk-proj-abcdefghijklmnop1234";
+  const run = { ...failingRun, exit: 0, code: `API_KEY = "${key}"\nprint("ok")\n`, output: `clé : ${key}\nok` };
+  const message = C.formatRunForKenobi(run, { reason: "manual" });
+  assert.ok(!message.includes(key));
+  assert.match(message, /API_KEY = "\[masqué\]"\nprint\("ok"\)/);
+  assert.match(message, /clé : \[masqué\]\nok/);
+  assert.ok(!C.formatFileForKenobi({ file: "exercice.py", code: `token = "${key}"` }).includes(key));
+  assert.ok(!C.formatTerminalSnapshot(`export OPENAI_API_KEY=${key}`).includes(key));
+  assert.ok(!C.formatCheckForKenobi(`$ echo ${key}\n${key}`).includes(key));
+  assert.ok(!C.formatAttachedFile({ name: "clef.txt", content: `secret: ${key}`, lines: 1 }).includes(key));
+});
+
 test("a run sent to Kenobi carries the real command, code and output within budget", () => {
   const message = C.formatRunForKenobi(failingRun, { reason: "error" });
   assert.match(message, /^\[Exécution — exécution libre, envoyée seule : le programme s'est arrêté sur une erreur\.\]/);
