@@ -257,6 +257,26 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("TypeError", stderr.getvalue())
         self.assertNotIn("SECRET-BUG", stderr.getvalue())
 
+    def test_body_over_the_gateway_limit_is_refused(self):
+        gateway.create_token(self.token_file)
+        status, _, raw = self.call("x " * (gateway.MAX_BODY // 2))
+        error = json.loads(raw)["error"]
+        self.assertEqual((status, error["type"]), (413, "invalid_request_error"))
+        self.assertIn("512 Kio", error["message"])
+        self.assertEqual(self.stub.chat_requests(), [], "nothing is asked to the model")
+        # Just under the limit it is served, and only the first sentence-worth of it is kept.
+        self.stub.say("D'accord.")
+        status, _, body = self.call("mot " * (gateway.MAX_BODY // 4 - 100), stream=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["choices"][0]["message"]["content"], "D'accord.")
+
+    def test_a_body_that_is_not_an_object_is_refused_in_the_openai_shape(self):
+        gateway.create_token(self.token_file)
+        token = gateway.read_token(self.token_file)
+        status, _, raw = self.request("POST", "/v1/chat/completions", b"[]",
+                                      {"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+        self.assertEqual((status, json.loads(raw)["error"]["message"]), (400, "Un objet JSON est attendu."))
+
     def test_a_foreign_host_gets_the_gateway_error_shape(self):
         gateway.create_token(self.token_file)
         status, _, raw = self.call("Bonjour", host="evil.test")

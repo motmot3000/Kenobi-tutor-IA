@@ -28,6 +28,8 @@ import voice as voice_module
 HOST = os.environ.get("KENOBI_HOST", "127.0.0.1")
 DEFAULT_PORT = 8192
 MAX_STATE_BYTES = 16 * 1024 * 1024  # la conversation garde les fichiers joints aux messages
+# A refused body is still read (and dropped) up to this size after the 413, so that the client can read it.
+MAX_DISCARD_BYTES = 64 * 1024 * 1024
 PROJECT_ROOT = Path(__file__).resolve().parent
 BRIDGE_PATH = PROJECT_ROOT / "terminal_bridge.py"
 VERSION = "0.8.0"
@@ -35,7 +37,14 @@ _atomic_write = atomic_write
 _WINDOWS = os.name == "nt"
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+# A JSON escape of half a UTF-16 pair: valid in JSON, but not text that UTF-8 can hold.
+_ESCAPED_SURROGATE = re.compile(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+_ESCAPED_PAIR_OR_LONE = re.compile(
+    r"(?<!\\)((?:\\\\)*)(?:(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|"
+    r"\\u[dD][89a-fA-F][0-9a-fA-F]{2})")
 HOST_LABEL = re.compile(r"[a-z0-9_-]+")
+# A client that left (or stopped reading for the whole timeout) while the answer was written: nothing to report.
+CLIENT_GONE = (ConnectionError, socket.timeout)
 # What http.server would write as an HTML page, said in the language of the API.
 HTTP_ERRORS = {
     400: "Requête illisible.",
@@ -74,6 +83,21 @@ VOICE_TERMS = {
 
 def _reject_json_constant(value):
     raise ValueError(f"Valeur JSON non standard : {value}")
+
+
+def _repair_surrogates(text):
+    """JSON text with every escaped half of a UTF-16 pair replaced by U+FFFD (whole pairs are kept).
+
+    `json.loads` turns such a half into a lone surrogate, which then fails to encode when the state is written: one
+    cut emoji would make every later save fail.
+    """
+    if not _ESCAPED_SURROGATE.search(text):
+        return text
+    return _ESCAPED_PAIR_OR_LONE.sub(lambda match: match.group(0) if match.group(2) else match.group(1) + "\\ufffd", text)
+
+
+def _size_label(size):
+    return f"{size // (1024 * 1024)} Mio" if size >= 1024 * 1024 else f"{size // 1024} Kio"
 
 
 def _host_without_port(value):
@@ -140,6 +164,10 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     backend_name = "server"
     # Une clé d'API de l'environnement du serveur peut servir à lister les modèles (jamais en ligne, avec comptes).
     allow_env_keys = True
+    # Seconds a connection may stay silent (no request, or a body that stops coming) before it is closed. Streams
+    # are not concerned: they write, and the server waits for the model, not for the socket.
+    timeout = 30
+    unread_body = 0  # bytes of a refused body still to come
 
     @property
     def space(self):
@@ -187,6 +215,14 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         gateway.log_error(f"erreur interne sur {self.command} {urlsplit(self.path).path[:120]}", error)
 
     def _handle_errors(self, action):
+        try:
+            self._answer_errors(action)
+        except CLIENT_GONE:
+            pass  # the client left while the error was being written: nothing more to say
+        finally:
+            self._discard_unread()
+
+    def _answer_errors(self, action):
         try:
             action()
         except ApiError as error:
@@ -432,7 +468,10 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if not self._local_page():
             raise gateway.GatewayError(403, "Passerelle réservée aux applications de cet ordinateur.", "permission_error")
         gateway.check_token(self.headers.get("Authorization"))
-        payload = self._read_json_body()
+        try:
+            payload = self._read_json_body(gateway.MAX_BODY)
+        except ApiError as error:  # the call application reads errors in the OpenAI shape
+            raise gateway.GatewayError(error.status, error.message) from None
         gateway.heard_text(payload)  # une demande invalide reçoit son code d'erreur avant le flux
         if not payload.get("stream"):
             self._send_json(200, gateway.complete(self.server, payload))
@@ -451,7 +490,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
         try:
             gateway.stream(self.server, payload, write, cancel=gateway.new_cancel())
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass
 
     # ── Discussion ──────────────────────────────────────────────────────────
@@ -487,7 +526,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                 emit(kind, data)
         except (tutor.ChatError, providers.ProviderError, voice_module.VoiceError) as error:
             self._emit_quietly(emit, {"message": error.message, "status": error.status})
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass
         except Exception as error:
             self._log_unexpected(error)
@@ -579,7 +618,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             emit("done", {"course": course, "notice": notice})
         except (courses.CourseError, providers.ProviderError) as error:
             self._emit_quietly(emit, {"message": getattr(error, "message", str(error)), "status": 400})
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass
         except Exception as error:
             self._log_unexpected(error)
@@ -729,19 +768,44 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "Content-Length invalide.")
         if length > limit:
             self.close_connection = True
-            raise ApiError(413, f"Le corps de la requête ne doit pas dépasser {limit // (1024 * 1024)} Mio.")
-        body = self.rfile.read(length)
+            self.unread_body = length  # dropped once the 413 is sent, see _discard_unread
+            raise ApiError(413, f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
+        try:
+            body = self.rfile.read(length)
+        except socket.timeout as error:
+            self.close_connection = True
+            raise ApiError(408, "Le corps de la requête n’est pas arrivé à temps.") from error
         if len(body) != length:
             raise ApiError(400, "Corps de requête incomplet.")
         return body
 
-    def _read_json_body(self):
+    def _discard_unread(self):
+        """Reads and drops the body of a refused request, in small blocks, once the answer is sent.
+
+        A client that sends its whole body before reading would otherwise get a broken connection instead of the
+        413. A body past MAX_DISCARD_BYTES, or one that stops coming (the timeout), is not waited for.
+        """
+        remaining, self.unread_body = self.unread_body, 0
+        if not remaining:
+            return
+        try:
+            # The answer is complete: a client that waits for the end of it can stop waiting.
+            self.connection.shutdown(socket.SHUT_WR)
+            while 0 < remaining <= MAX_DISCARD_BYTES:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
+    def _read_json_body(self, limit=MAX_STATE_BYTES):
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             raise ApiError(415, "Content-Type application/json requis.")
-        body = self._read_body(MAX_STATE_BYTES)
+        body = self._read_body(limit)
         try:
-            value = json.loads(body.decode("utf-8"), parse_constant=_reject_json_constant)
+            value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant)
         except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise ApiError(400, "Corps JSON invalide.") from error
         if not isinstance(value, dict):

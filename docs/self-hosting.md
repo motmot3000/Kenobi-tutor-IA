@@ -82,6 +82,8 @@ computer (DNS rebinding). Accepted: an IP address, `localhost`, the name of the 
 KENOBI_ALLOWED_HOSTS=kenobi.home.example,kenobi.example.org python3 server.py
 ```
 
+A connection that stays silent, or a body that stops coming, is closed after 30 seconds.
+
 ## Voice gateway
 
 `gateway.py` lets an outside voice-call application running on the same computer (a phone line, for example) talk
@@ -98,7 +100,8 @@ The call application then uses:
 
 - `GET http://127.0.0.1:8192/health` → `{"status": "ok", "app": "kenobi", "gateway": true}`;
 - `POST http://127.0.0.1:8192/v1/chat/completions` with `Authorization: Bearer <token>`, `"model": "kenobi"`,
-  `"stream": true` and the caller's sentence as the last user message. Only loopback requests are served. Leading
+  `"stream": true` and the caller's sentence as the last user message (body ≤ 512 KiB, else 413). Only loopback
+  requests are served. Leading
   bracketed instruction lines that a call application may add (`[Mode appel vocal …]`) are dropped: Kenobi has its
   own phone rules.
 

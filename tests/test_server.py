@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -902,6 +903,87 @@ class ServerTests(unittest.TestCase):
                 mock.patch.object(server.tutor, "call_greeting", side_effect=RuntimeError(secret)):
             status, _, raw = self.post("/api/call/greeting", {"place": {"view": "home"}})
         self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+
+    def test_a_lone_surrogate_in_a_text_does_not_block_saving(self):
+        state = sample_state()
+        state["courses"][0]["sessions"][0]["messages"][0]["content"] = "coupé au milieu \ud83d"
+        state["courses"][0]["memory"]["notes"] = "\ude00 seule, puis une paire \U0001f600, puis \\ud83d écrit à la main"
+        body = json.dumps(state).encode("ascii")  # ensure_ascii: the lone halves travel as \ud83d / \ude00 escapes
+        self.assertIn(b"\\ud83d", body)
+        for attempt in range(2):
+            status, _, raw = self.request("POST", "/api/state", body=body, headers={"Content-Type": "application/json"})
+            self.assertEqual(status, 200, raw)
+        saved = json.loads(self.request("GET", "/api/state")[2])
+        self.assertEqual(saved["courses"][0]["sessions"][0]["messages"][0]["content"], "coupé au milieu \ufffd")
+        self.assertEqual(saved["courses"][0]["memory"]["notes"],
+                         "\ufffd seule, puis une paire \U0001f600, puis \\ud83d écrit à la main")
+        (self.data_dir / "runtime" / "state.json").read_bytes().decode("utf-8")  # the file is valid UTF-8
+
+    def test_escaped_surrogates_are_repaired_without_touching_the_rest(self):
+        repair = server._repair_surrogates
+        self.assertEqual(repair('{"a": "\\ud83d"}'), '{"a": "\\ufffd"}')
+        self.assertEqual(repair('"\\ud83d\\ude00"'), '"\\ud83d\\ude00"')  # a whole pair stays
+        self.assertEqual(repair('"\\ude00\\ud83d"'), '"\\ufffd\\ufffd"')  # reversed: two halves
+        self.assertEqual(repair('"\\ud83d\\ud83d\\ude00"'), '"\\ufffd\\ud83d\\ude00"')
+        self.assertEqual(repair('"\\\\ud83d"'), '"\\\\ud83d"')  # an escaped backslash then text
+        self.assertEqual(repair('"\\\\\\ud83d"'), '"\\\\\\ufffd"')  # an escaped backslash then a half
+        self.assertEqual(repair('"\\uD83D"'), '"\\ufffd"')
+        self.assertEqual(repair('"é\\u00e9\\ud7ff\\ue000"'), '"é\\u00e9\\ud7ff\\ue000"')
+        self.assertEqual(json.loads(repair('"x\\ud83d"')), "x\ufffd")
+
+    def test_a_refused_body_still_gets_its_413(self):
+        message = "Le corps de la requête ne doit pas dépasser 16 Mio."
+        big = b" " * (MAX_STATE_BYTES + 1)
+        for attempt in range(2):  # the whole body is sent before the answer is read, as a page's fetch does
+            status, _, raw = self.request("POST", "/api/state", body=big, headers={"Content-Type": "application/json"})
+            self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        # Announced and never sent: answered at once, the connection is not held for it.
+        started = time.monotonic()
+        status, _, raw = self.request("POST", "/api/state", headers={"Content-Type": "application/json",
+                                                                     "Content-Length": str(10 * MAX_STATE_BYTES)})
+        self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        self.assertLess(time.monotonic() - started, 3)
+        # The same for a client that reads to the end of the answer: it is not kept waiting for the missing body.
+        started = time.monotonic()
+        status, _, raw = self.raw_request(
+            b"POST /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            b"Content-Length: %d\r\n\r\n" % (MAX_STATE_BYTES + 1))
+        self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_a_client_that_leaves_during_an_error_leaves_no_trace(self):
+        handler = server.KenobiRequestHandler.__new__(server.KenobiRequestHandler)
+        for error in (BrokenPipeError(), ConnectionResetError(), ConnectionAbortedError(), socket.timeout()):
+            handler._send_error_json = mock.Mock(side_effect=error)
+
+            def refuse():
+                raise server.ApiError(413, "trop grand")
+
+            handler._handle_errors(refuse)  # nothing escapes: http.server would print a traceback
+            handler._send_error_json.assert_called_once()
+
+    def test_silent_connections_are_closed(self):
+        with mock.patch.object(server.KenobiRequestHandler, "timeout", 0.3):
+            with socket.create_connection((HOST, self.port), timeout=5) as connection:
+                started = time.monotonic()
+                self.assertEqual(connection.recv(10), b"")  # closed by the server, nothing sent
+                self.assertLess(time.monotonic() - started, 3)
+            status, _, raw = self.raw_request(
+                b"POST /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                b"Content-Length: 100\r\n\r\n{\"a\"")
+            self.assertEqual((status, "à temps" in json.loads(raw)["error"]), (408, True))
+        # A normal request is unaffected, and so is a stream whose model takes longer than the timeout to answer.
+        self.assertEqual(self.request("GET", "/api/health")[0], 200)
+
+        def slow(*args, **kwargs):
+            time.sleep(0.8)
+            yield "delta", {"text": "Bon"}
+            yield "done", {}
+
+        with mock.patch.object(server.KenobiRequestHandler, "timeout", 0.3), \
+                mock.patch.object(server.tutor, "stream_reply", slow):
+            _, _, raw = self.post("/api/chat/stream", {"sessionId": "session-1", "message": "Salut"})
+        self.assertEqual([kind for kind, _ in sse_events(raw)], ["delta", "done"])
 
     def test_the_port_is_not_shared_on_windows(self):
         self.assertEqual(server.KenobiServer.allow_reuse_address, os.name != "nt")
