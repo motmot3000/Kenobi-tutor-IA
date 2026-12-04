@@ -490,7 +490,7 @@ function renderOverview() {
   const due = C.dueReviews(currentCourse.memory);
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
-  const hasDocument = Boolean(currentCourse.source) || currentCourse.id === "python";
+  const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
   const objectives = (next?.objectives || []).filter(Boolean);
   const intro = objectives.length
     ? objectives.map((item) => capitalize(item)).join(" · ")

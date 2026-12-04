@@ -43,7 +43,7 @@ course stay readable between sessions and exportable as Markdown.
 - Several courses, each with its plan, sessions and memory. A course is added from a Markdown document: the plugged
   model extracts modules, lessons, goals and tools; without a model, the headings are enough.
 - The domain is computer science and code: Python, JavaScript, command line, other languages, or theory without
-  terminal. A full Python course ships with the application.
+  terminal. Full Python, Linux and Git courses ship with the application.
 - Model plugged with an API key (Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Groq, Ollama, any
   OpenAI-compatible service). No account. Keys are never shown back.
 - The plugged model stays visible in the top bar; without a model, the interface says so and leads to the settings,

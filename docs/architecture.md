@@ -87,8 +87,9 @@ exit code. The Run button saves the editor's file and types the real command. Se
 
 The state holds the courses, their modules and lessons (with status), the sessions (messages, contract, summary) and
 each course's memory (acquired skills, points to review, spaced reviews J+1 → J+7 → J+21, facts, next focus).
-`memory.py` / `browser/memory.js` validate it, align the built-in Python course with `data/default-state.json`
-(titles, durations, goals; renamed lessons keep their progress) and render the course memory as Markdown.
+`memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git) with
+`data/default-state.json` (titles, durations, goals; renamed lessons keep their progress) and render the course memory
+as Markdown.
 
 Several pages can share a state (two tabs, or a call through the voice gateway): each save carries the version it
 started from; a page that saved on an old version gets a conflict, merges the messages it did not have, and saves

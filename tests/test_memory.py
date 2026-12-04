@@ -283,20 +283,50 @@ class BuiltinPlanTests(unittest.TestCase):
 
     def test_the_course_shipped_with_the_application_is_complete(self):
         validate_state(self.default)
+        self.assertEqual([course["id"] for course in self.default["courses"]], ["python", "linux", "git"])
+        self.assertEqual([course["shortTitle"] for course in self.default["courses"]], ["Python", "Linux", "Git"])
         text = (DATA / "default-state.json").read_text(encoding="utf-8") + (DATA / "plan-formation-python.md").read_text(encoding="utf-8")
         self.assertNotIn("mimo", text.lower())
-        lessons = [(module["id"], lesson) for module in self.default["courses"][0]["modules"] for lesson in module["lessons"]]
-        self.assertEqual(len({lesson["id"] for _, lesson in lessons}), len(lessons))
-        for module_id, lesson in lessons:
-            with self.subTest(lesson=lesson["id"]):
-                self.assertTrue(2 <= len(lesson["objectives"]) <= 3)
-                project = "projet" in lesson["id"] or module_id == "module-13-portfolio"
-                self.assertTrue(15 <= lesson["duration"] <= (90 if project else 35))
-                if module_id == "module-0-bases" and not project:
-                    self.assertLessEqual(lesson["duration"], 25)
-        ids = {lesson["id"] for _, lesson in lessons}
-        self.assertEqual(ids & set(FORMER_LESSON_IDS), set())
-        self.assertLessEqual(set(FORMER_LESSON_IDS.values()), ids)
+        for course in self.default["courses"]:
+            course_id = course["id"]
+            self.assertTrue((DATA / f"plan-formation-{course_id}.md").is_file(), f"missing plan document for {course_id}")
+            if course_id in ("linux", "git"):
+                self.assertEqual(course.get("tools"), {"terminal": True, "language": "shell", "file": "exercice.sh"})
+            lessons = [(module["id"], lesson) for module in course["modules"] for lesson in module["lessons"]]
+            self.assertEqual(len({lesson["id"] for _, lesson in lessons}), len(lessons))
+            self.assertEqual(sum(lesson["status"] == "current" for _, lesson in lessons), 1)
+            self.assertEqual(lessons[0][1]["status"], "current")
+            for module_id, lesson in lessons:
+                with self.subTest(course=course_id, lesson=lesson["id"]):
+                    self.assertTrue(2 <= len(lesson["objectives"]) <= 3)
+                    project = "projet" in lesson["id"] or module_id == "module-13-portfolio"
+                    self.assertTrue(15 <= lesson["duration"] <= (90 if project else 35))
+                    if module_id == "module-0-bases" and not project:
+                        self.assertLessEqual(lesson["duration"], 25)
+        python_ids = {lesson["id"] for module in self.default["courses"][0]["modules"] for lesson in module["lessons"]}
+        self.assertEqual(python_ids & set(FORMER_LESSON_IDS), set())
+        self.assertLessEqual(set(FORMER_LESSON_IDS.values()), python_ids)
+
+    def test_sync_builtin_plan_keeps_progress_on_linux_and_git(self):
+        state = copy.deepcopy(self.default)
+        for course_id, first_lesson_id in (("linux", "l0-reperer"), ("git", "g0-modele-mental")):
+            course = next(item for item in state["courses"] if item["id"] == course_id)
+            course["title"] = "Ancien titre"
+            course["modules"][0]["lessons"][0]["status"] = "done"
+            course["modules"][0]["lessons"][0]["duration"] = 99
+        self.assertTrue(sync_builtin_plan(state, self.default))
+        validate_state(state)
+        for course_id, ref_title, second_lesson_id in (
+            ("linux", self.default["courses"][1]["title"], "l0-deplacer"),
+            ("git", self.default["courses"][2]["title"], "g0-premier-commit"),
+        ):
+            course = next(item for item in state["courses"] if item["id"] == course_id)
+            lessons = [lesson for module in course["modules"] for lesson in module["lessons"]]
+            self.assertEqual(course["title"], ref_title)
+            self.assertEqual((lessons[0]["status"], lessons[0]["duration"]), ("done", 20))
+            self.assertEqual(lessons[1]["status"], "current")
+            self.assertEqual(lessons[1]["id"], second_lesson_id)
+        self.assertFalse(sync_builtin_plan(state, self.default))
 
 
 if __name__ == "__main__":

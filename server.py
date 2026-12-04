@@ -54,7 +54,9 @@ VOICE_TERMS = {
     "python": ("Python", "boucle for", "boucle while", "print", "input", "variable", "if", "elif", "else", "def",
                "return", "liste", "dictionnaire", "tuple", "range", "import", "str", "int", "float"),
     "javascript": ("JavaScript", "console.log", "const", "let", "function", "return", "tableau", "objet", "Node"),
-    "shell": ("terminal", "commande", "cd", "ls", "git", "commit", "branche", "dossier", "bash"),
+    "shell": ("Linux", "terminal", "commande", "dossier", "bash", "cd", "ls", "chmod", "sudo", "grep", "pipe",
+              "SSH", "systemd", "journalctl", "Docker", "git", "commit", "branche", "merge", "rebase", "diff",
+              "stash", "reflog", "pull", "push", "remote"),
 }
 
 

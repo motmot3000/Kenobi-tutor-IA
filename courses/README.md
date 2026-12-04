@@ -10,6 +10,8 @@ courses: **add yours with a pull request** (see [CONTRIBUTING.md](../CONTRIBUTIN
 | Course | Level | Tools | Language |
 |---|---|---|---|
 | Parcours Python : apprendre à programmer pour créer — **built into Kenobi** ([document](../data/plan-formation-python.md)) | beginner → intermediate, 14 modules, 86 lessons | Python, editor and terminal | French |
+| Parcours Linux : maîtriser le système, les serveurs et la sécurité — **built into Kenobi** ([document](../data/plan-formation-linux.md)) | beginner → autonomous, 9 modules, 52 lessons | Linux shell, terminal | French |
+| Parcours Git : versionner, collaborer et garder la main — **built into Kenobi** ([document](../data/plan-formation-git.md)) | beginner → autonomous, 8 modules, 43 lessons | Git, terminal | French |
 | [La ligne de commande et Git : premiers pas](ligne-de-commande-et-git.md) | beginner, 3 modules, 11 lessons | shell and Git, terminal | French |
 
 ## Rules for a library course

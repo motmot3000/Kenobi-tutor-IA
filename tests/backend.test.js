@@ -70,12 +70,12 @@ test("health says no model is plugged at first", async () => {
   assert.equal(value.agent.configured, false);
 });
 
-test("the built-in course is served with a version tag", async () => {
+test("the built-in courses are served with a version tag", async () => {
   const response = await api("state");
   assert.equal(response.status, 200);
   const tag = response.headers.get("ETag").replace(/"/g, "");
   const state = await response.json();
-  assert.equal(state.courses[0].id, "python");
+  assert.deepEqual(state.courses.map((item) => item.id), ["python", "linux", "git"]);
   assert.equal((await (await api("state/tag")).json()).tag, tag);
 });
 
@@ -182,6 +182,12 @@ test("documents, memory and template are served as Markdown", async () => {
   const source = await api("courses/source?courseId=python");
   assert.equal(source.status, 200);
   assert.match(await source.text(), /^# Parcours de formation Python/);
+  const linux = await api("courses/source?courseId=linux");
+  assert.equal(linux.status, 200);
+  assert.match(await linux.text(), /^# Parcours de formation Linux/);
+  const git = await api("courses/source?courseId=git");
+  assert.equal(git.status, 200);
+  assert.match(await git.text(), /^# Parcours de formation Git/);
   const memory = await api("memory?courseId=python&download=1");
   assert.match(memory.headers.get("Content-Disposition"), /python-MEMORY\.md/);
   assert.match(await memory.text(), /Page A/);

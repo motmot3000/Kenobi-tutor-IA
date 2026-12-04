@@ -31,9 +31,10 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **A full Python course to start from zero**: 14 modules, 86 lessons with goals and durations, from the first
-  `print` to small web projects. Add your own courses from a Markdown document, or describe what you want to learn
-  and let your AI write the course for you.
+- **Three full built-in courses to start from zero**: **Python** (14 modules, 86 lessons), **Linux** (9 modules, 52
+  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 43 lessons — workflow, rebase, reflog,
+  bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
+  your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
   answer buttons), feedback on every attempt, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
@@ -183,7 +184,7 @@ Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | `server.py`, `tutor.py`, `providers.py`, `courses.py`, `memory.py`, `settings.py`, `voice.py`, `gateway.py` | The self-hosted server (Python standard library) |
 | `terminal_bridge.py` | The terminal bridge (downloaded as `kenobi-terminal.py`) |
 | `voice_bridge.py` | The local voice bridge (downloaded as `kenobi-voice.py`) |
-| `data/` | The built-in Python course (`default-state.json`, `plan-formation-python.md`) |
+| `data/` | The built-in courses: Python, Linux and Git (`default-state.json`, `plan-formation-*.md`) |
 | `courses/` | Community course library |
 | `docs/` | Documentation |
 | `tests/` | Python and Node tests, including the parity tests between both versions |

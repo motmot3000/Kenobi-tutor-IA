@@ -152,6 +152,29 @@ class ContextTests(unittest.TestCase):
             tutor.build_context(state, "inconnue")
         self.assertEqual(caught.exception.status, 404)
 
+    def test_builtin_linux_and_git_courses_resolve_full_excerpts_and_shell_tools(self):
+        state = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        for course_id, expected_snippet in (("linux", "Linux à l'ère de l'IA"), ("git", "Git à l'ère de l'IA")):
+            course = next(item for item in state["courses"] if item["id"] == course_id)
+            for module in course["modules"]:
+                excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
+                with self.subTest(course=course_id, module=module["id"]):
+                    self.assertTrue(excerpt)
+                    self.assertNotIn("[…]", excerpt)
+            last_module = course["modules"][-1]
+            self.assertIn(expected_snippet, tutor.plan_excerpt(course, last_module, data_dir=DATA))
+            first_lesson = course["modules"][0]["lessons"][0]
+            course["sessions"] = [{
+                "id": f"session-{course_id}-0", "title": first_lesson["title"],
+                "startedAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:05:00Z",
+                "duration": 0, "status": "active", "lessonId": first_lesson["id"], "summary": "", "messages": [],
+            }]
+            system = tutor.build_system(state, f"session-{course_id}-0", learner=LEARNER, data_dir=DATA, terminal="coach")
+            self.assertIn("toutes ses commandes", system)
+            self.assertIn("il clique sur « Vérifier »", system)
+            self.assertIn(first_lesson["objectives"][0], system)
+            self.assertIn(course["modules"][0]["title"], system)
+
 
 class HistoryTests(unittest.TestCase):
     def test_history_replays_the_session_and_ends_with_the_new_message_once(self):

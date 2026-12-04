@@ -112,4 +112,4 @@ To try changes without touching your progress, run a second instance with its ow
 KENOBI_PORT=8293 KENOBI_DATA_DIR=/tmp/kenobi/data KENOBI_CONFIG_DIR=/tmp/kenobi/config python3 server.py
 ```
 
-(copy `data/default-state.json` and `data/plan-formation-python.md` into `/tmp/kenobi/data` first).
+(copy `data/default-state.json` and `data/plan-formation-*.md` into `/tmp/kenobi/data` first).

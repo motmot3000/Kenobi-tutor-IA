@@ -1006,6 +1006,1190 @@
         "notes": "",
         "reviews": []
       }
+    },
+    {
+      "id": "linux",
+      "title": "Parcours Linux — maîtriser le système, les serveurs et la sécurité",
+      "shortTitle": "Linux",
+      "description": "Programme progressif et pratique : chaque leçon commence par le cours, puis la pratique dans le terminal. Du premier ls à l'administration serveur, la sécurité, Docker et l'usage réfléchi avec l'IA.",
+      "level": "Débutant → autonome",
+      "createdAt": "2026-12-04T18:00:00.000Z",
+      "goals": [
+        "naviguer, manipuler des fichiers et enchaîner des commandes efficacement dans un terminal Linux",
+        "gérer utilisateurs, groupes, permissions, paquets, disques et processus sans tâtonner",
+        "écrire des scripts Bash propres, sûrs et lisibles pour automatiser des tâches courantes",
+        "administrer des services systemd, lire les journaux et diagnostiquer une panne système ou réseau",
+        "sécuriser un poste et un serveur Linux (SSH, pare-feu, mises à jour, sauvegardes, moindre privilège)",
+        "utiliser Docker à bon escient et travailler avec l'IA sans jamais exécuter une commande aveuglément"
+      ],
+      "tools": {
+        "terminal": true,
+        "language": "shell",
+        "file": "exercice.sh"
+      },
+      "modules": [
+        {
+          "id": "module-0-bases",
+          "title": "Module 0 — Les bases du terminal Linux",
+          "description": "Un premier tour complet des gestes quotidiens, une notion par leçon : le cours d'abord, puis la pratique dans un dossier sûr.",
+          "lessons": [
+            {
+              "id": "l0-reperer",
+              "title": "Se repérer dans l'arborescence",
+              "duration": 20,
+              "objectives": [
+                "afficher le dossier courant avec pwd et lister son contenu avec ls -la",
+                "distinguer la racine /, le dossier personnel ~, . et ..",
+                "repérer les fichiers cachés et interpréter les colonnes de ls -l"
+              ],
+              "status": "current"
+            },
+            {
+              "id": "l0-deplacer",
+              "title": "Naviguer et lire le manuel",
+              "duration": 20,
+              "objectives": [
+                "se déplacer avec cd par chemin relatif ou absolu et revenir au dossier précédent avec cd -",
+                "utiliser la complétion Tab pour éviter les fautes de frappe",
+                "consulter une option précise avec --help ou man"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l0-fichiers",
+              "title": "Créer, copier, déplacer et supprimer",
+              "duration": 20,
+              "objectives": [
+                "créer une arborescence avec mkdir -p et des fichiers avec touch",
+                "copier avec cp -r et déplacer ou renommer avec mv",
+                "supprimer prudemment avec rm et vérifier la cible avant rm -r"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l0-lire",
+              "title": "Lire et inspecter des fichiers",
+              "duration": 20,
+              "objectives": [
+                "afficher tout ou partie d'un fichier avec cat, less, head et tail",
+                "compter lignes et mots avec wc et identifier un format avec file",
+                "ouvrir, modifier et enregistrer un fichier texte dans nano"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l0-flux",
+              "title": "Redirections et tubes",
+              "duration": 25,
+              "objectives": [
+                "rediriger une sortie vers un fichier avec > ou >> et capturer les erreurs avec 2>",
+                "enchaîner des commandes avec un tube | et avec && ou ||",
+                "lire le code de retour $? et dire s'il indique un succès ou un échec"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l0-chercher",
+              "title": "Rechercher des fichiers et du texte",
+              "duration": 25,
+              "objectives": [
+                "retrouver un motif dans des fichiers avec grep -n et grep -r",
+                "localiser des fichiers par nom ou par type avec find",
+                "utiliser les jokers * et ? en prédisant les fichiers correspondants"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l0-projet-tri",
+              "title": "Mini-projet : trier et auditer un dossier en désordre",
+              "duration": 45,
+              "objectives": [
+                "classer un dossier réel dans des sous-dossiers propres par commandes",
+                "repérer les fichiers vides ou contenant un mot-clé et écrire un rapport redirigé",
+                "expliquer chaque commande utilisée et son code de retour"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-1-architecture",
+          "title": "Module 1 — Architecture Linux, droits et utilisateurs",
+          "description": "Comprendre l'arborescence FHS, les utilisateurs, sudo, les permissions et la gestion des paquets.",
+          "lessons": [
+            {
+              "id": "l1-arborescence",
+              "title": "Hiérarchie Linux (FHS) et liens symboliques",
+              "duration": 25,
+              "objectives": [
+                "situer le rôle de /etc, /var, /home, /usr, /tmp et /proc",
+                "créer et inspecter un lien symbolique avec ln -s et ls -l",
+                "expliquer ce qui arrive au lien quand sa cible est déplacée ou supprimée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l1-utilisateurs",
+              "title": "Utilisateurs, groupes et sudo",
+              "duration": 25,
+              "objectives": [
+                "afficher son identité et ses groupes avec whoami, id et groups",
+                "lire une entrée de /etc/passwd et /etc/group",
+                "utiliser sudo ponctuellement et expliquer pourquoi éviter une session root permanente"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l1-permissions",
+              "title": "Lire et modifier les permissions (chmod, chown)",
+              "duration": 30,
+              "objectives": [
+                "traduire une chaîne rwxr-xr-- en droits propriétaire, groupe, autres et en notation octale",
+                "appliquer des droits précis avec chmod en mode symbolique et octal (600, 644, 755)",
+                "expliquer quand changer le propriétaire ou le groupe avec chown"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l1-permissions-pieges",
+              "title": "Droits sur les dossiers, umask et piège du 777",
+              "duration": 25,
+              "objectives": [
+                "distinguer l'effet de r, w et x sur un fichier et sur un dossier",
+                "corriger un refus Permission denied sans jamais utiliser chmod 777",
+                "prédire les droits d'un nouveau fichier à partir de umask"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l1-paquets",
+              "title": "Gérer les logiciels et mises à jour",
+              "duration": 25,
+              "objectives": [
+                "distinguer apt update, apt upgrade, apt install et apt autoremove",
+                "inspecter un paquet installé avec apt show ou dpkg -L",
+                "comparer dépôt officiel, Flatpak, AppImage et binaire téléchargé sur le plan de la maintenance"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l1-projet-acces",
+              "title": "Mini-projet : organiser un espace avec permissions propres",
+              "duration": 45,
+              "objectives": [
+                "construire une arborescence avec fichier secret 600, dossier privé 700, script 755 et lien symbolique",
+                "vérifier chaque permission avec ls -la et stat et justifier chaque choix"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-2-shell",
+          "title": "Module 2 — Maîtriser le shell et traiter du texte",
+          "description": "Variables, guillemets, pipelines, expressions régulières, sed, awk et jq au quotidien.",
+          "lessons": [
+            {
+              "id": "l2-environnement",
+              "title": "Variables d'environnement, PATH et configuration du shell",
+              "duration": 25,
+              "objectives": [
+                "inspecter les variables avec env et distinguer une variable locale d'une variable exportée",
+                "tracer quelle commande est exécutée grâce à $PATH et which",
+                "ajouter un alias utile dans ~/.bashrc ou ~/.zshrc et recharger la configuration"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l2-guillemets",
+              "title": "Guillemets, expansion et noms avec espaces",
+              "duration": 25,
+              "objectives": [
+                "prédire la différence entre guillemets simples '...', doubles \"...\" et absence de guillemets",
+                "utiliser la substitution de commande $(...) proprement",
+                "manipuler sans erreur un fichier dont le nom contient des espaces"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l2-filtres",
+              "title": "Filtrer, trier et agréger des flux",
+              "duration": 25,
+              "objectives": [
+                "combiner sort, uniq -c, cut et tr dans un pipeline lisible",
+                "enregistrer une sortie tout en l'affichant avec tee",
+                "passer une liste de résultats à une commande avec xargs"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l2-grep-regex",
+              "title": "Expressions régulières pratiques avec grep -E",
+              "duration": 30,
+              "objectives": [
+                "écrire des motifs avec ^, $, classes de caractères et quantificateurs sous grep -E",
+                "filtrer utilement avec -i, -v, -n et -C",
+                "choisir une recherche simple quand une regex complique inutilement la commande"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l2-sed-awk-jq",
+              "title": "Transformer du texte et du JSON (sed, awk, jq)",
+              "duration": 30,
+              "objectives": [
+                "effectuer une substitution texte ciblée avec sed avant d'envisager -i",
+                "extraire et filtrer des colonnes structurées avec awk",
+                "interroger des champs et des listes dans un fichier JSON avec jq"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l2-projet-logs",
+              "title": "Mini-projet : analyser un fichier de logs",
+              "duration": 50,
+              "objectives": [
+                "extraire les erreurs les plus fréquentes d'un journal d'accès avec un pipeline complet",
+                "produire un rapport lisible et expliquer le rôle de chaque étape du pipeline"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-3-systeme",
+          "title": "Module 3 — Processus, disques, archives et tâches planifiées",
+          "description": "Surveiller les ressources, maîtriser les signaux, libérer de l'espace, archiver et planifier.",
+          "lessons": [
+            {
+              "id": "l3-processus",
+              "title": "Observer et piloter les processus",
+              "duration": 25,
+              "objectives": [
+                "repérer un processus et son PID avec ps aux ou top",
+                "lancer, suspendre et reprendre une tâche avec &, Ctrl+C, Ctrl+Z, fg et bg",
+                "expliquer la relation processus parent et processus enfant"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l3-signaux",
+              "title": "Signaux d'arrêt et lecture des ressources",
+              "duration": 25,
+              "objectives": [
+                "arrêter proprement un processus avec SIGTERM avant d'envisager SIGKILL (kill, pkill)",
+                "lire la mémoire disponible avec free -h et la charge moyenne avec uptime",
+                "distinguer mémoire utilisée par le cache disque et saturation réelle de la RAM"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l3-disques",
+              "title": "Espace disque, inodes et gros dossiers",
+              "duration": 25,
+              "objectives": [
+                "vérifier l'espace libre et les inodes avec df -h et df -i",
+                "identifier les dossiers les plus lourds avec du -sh * et sort -h",
+                "lister disques et points de montage avec lsblk"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l3-archives",
+              "title": "Archiver, compresser et synchroniser (tar, rsync)",
+              "duration": 25,
+              "objectives": [
+                "créer, lister puis extraire une archive tar.gz sans écraser de fichiers par surprise",
+                "simuler puis exécuter une synchronisation avec rsync -av --dry-run",
+                "prédire l'effet du slash final sur la source d'une commande rsync"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l3-planification",
+              "title": "Planifier des tâches (cron vs timers systemd)",
+              "duration": 25,
+              "objectives": [
+                "lire et écrire une expression cron valide (minute, heure, jour, mois, jour de semaine)",
+                "vérifier la sortie et l'environnement réduit d'une tâche cron",
+                "expliquer quand préférer un timer systemd à crontab"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l3-projet-diagnostic",
+              "title": "Mini-projet : diagnostiquer une machine lente ou pleine",
+              "duration": 45,
+              "objectives": [
+                "repérer un processus coûteux et un dossier volumineux dans un scénario donné",
+                "archiver les anciens fichiers et préparer une synchronisation rsync vérifiée en --dry-run"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-4-bash",
+          "title": "Module 4 — Scripting Bash propre et fiable",
+          "description": "Écrire des scripts Bash lisibles, défensifs et débogués, et savoir quand passer à Python.",
+          "lessons": [
+            {
+              "id": "l4-premier-script",
+              "title": "Structure d'un script propre et mode strict",
+              "duration": 25,
+              "objectives": [
+                "créer un script exécutable avec #!/usr/bin/env bash et chmod +x",
+                "expliquer ce que protège set -euo pipefail",
+                "lire et valider les arguments $1, $@ et $#"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l4-conditions",
+              "title": "Conditions, tests de fichiers et branchements",
+              "duration": 25,
+              "objectives": [
+                "écrire des tests sûrs avec [[ ... ]] (-f, -d, -z, comparaisons de chaînes et nombres)",
+                "brancher selon le résultat d'une commande avec if / elif / else",
+                "traiter plusieurs options propres avec case"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l4-boucles-fonctions",
+              "title": "Boucles sûres et fonctions Bash",
+              "duration": 30,
+              "objectives": [
+                "parcourir des fichiers ou des lignes avec for et while IFS= read -r sans casser sur les espaces",
+                "découper un script en fonctions avec des variables local",
+                "renvoyer un code de retour explicite depuis une fonction"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l4-erreurs-debug",
+              "title": "Déboguer et sécuriser un script Bash",
+              "duration": 25,
+              "objectives": [
+                "vérifier la syntaxe avec bash -n et suivre l'exécution pas à pas avec bash -x",
+                "nettoyer un fichier temporaire créé par mktemp à l'aide de trap",
+                "repérer les avertissements classiques de shellcheck (guillemets, variables non initialisées)"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l4-bonnes-pratiques",
+              "title": "Savoir quand choisir Bash ou Python",
+              "duration": 20,
+              "objectives": [
+                "identifier les tâches idéales pour Bash (colle système, pipelines courts)",
+                "reconnaître les signes qui indiquent qu'il vaut mieux basculer en Python",
+                "ajouter un mode --dry-run à un script qui modifie des fichiers"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l4-projet-sauvegarde",
+              "title": "Mini-projet : script de sauvegarde avec mode simulation",
+              "duration": 60,
+              "objectives": [
+                "écrire un script Bash complet avec set -euo pipefail, validation d'arguments et --dry-run",
+                "tester le cas normal, un dossier inexistant et un nom contenant des espaces"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-5-serveurs",
+          "title": "Module 5 — Administration serveur, services systemd et réseau",
+          "description": "Piloter des services systemd, lire journalctl et diagnostiquer réseau, DNS et ports ouverts.",
+          "lessons": [
+            {
+              "id": "l5-systemd",
+              "title": "Piloter des services avec systemd",
+              "duration": 25,
+              "objectives": [
+                "contrôler un service avec systemctl status, start, stop, restart, enable et disable",
+                "distinguer un service système d'un service utilisateur (--user)",
+                "lire l'état actif, activé au démarrage et les dernières lignes dans systemctl status"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l5-unites",
+              "title": "Lire et écrire une unité de service",
+              "duration": 30,
+              "objectives": [
+                "expliquer les sections [Unit], [Service] et [Install] d'un fichier .service",
+                "écrire une unité minimale avec ExecStart, WorkingDirectory et Restart=on-failure",
+                "recharger systemd avec daemon-reload et associer un fichier .timer"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l5-journalctl",
+              "title": "Enquêter dans les journaux avec journalctl",
+              "duration": 25,
+              "objectives": [
+                "filtrer les journaux par service (-u), niveau de gravité (-p err) et période (--since)",
+                "suivre un journal en direct avec -f et afficher la fin avec -n",
+                "distinguer les journaux systemd des fichiers classiques dans /var/log/"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l5-reseau-bases",
+              "title": "Diagnostiquer le réseau et le DNS",
+              "duration": 25,
+              "objectives": [
+                "lire les interfaces et routes avec ip a et ip r",
+                "tester la connectivité avec ping et la résolution DNS avec dig ou nslookup",
+                "expliquer le rôle de /etc/hosts et isoler un problème réseau d'un problème DNS"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l5-ports-http",
+              "title": "Ports ouverts, écoute locale et tests HTTP",
+              "duration": 30,
+              "objectives": [
+                "lister les ports ouverts et les processus associés avec ss -tulpn",
+                "distinguer une écoute sur 127.0.0.1 d'une exposition sur 0.0.0.0",
+                "interroger un service avec curl -I / -sS et expliquer le rôle d'un reverse proxy"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l5-projet-service",
+              "title": "Mini-projet : déployer et dépanner un service local",
+              "duration": 60,
+              "objectives": [
+                "créer une unité systemd utilisateur pour un petit service local et vérifier son écoute",
+                "diagnostiquer une panne volontaire via systemctl, journalctl, ss et curl puis la corriger"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-6-securite",
+          "title": "Module 6 — SSH, sécurité Linux et durcissement",
+          "description": "Authentification SSH par clés, pare-feu, surface d'attaque, secrets et sauvegardes vérifiées.",
+          "lessons": [
+            {
+              "id": "l6-ssh-cles",
+              "title": "Authentification SSH par clés Ed25519",
+              "duration": 30,
+              "objectives": [
+                "générer une paire de clés Ed25519 avec passphrase et la charger dans ssh-agent",
+                "appliquer les permissions strictes sur ~/.ssh (700) et sur la clé privée (600)",
+                "écrire un bloc hôte lisible dans ~/.ssh/config et copier une clé publique avec ssh-copy-id"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l6-ssh-transferts",
+              "title": "Transferts distants et tunnels SSH",
+              "duration": 25,
+              "objectives": [
+                "copier ou synchroniser des fichiers à distance avec scp et rsync -e ssh",
+                "ouvrir un tunnel local ssh -L pour accéder à un service interne sans l'exposer",
+                "appliquer la règle de la deuxième session SSH avant de modifier la configuration distante"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l6-durcissement",
+              "title": "Durcir un serveur : sshd_config, UFW et fail2ban",
+              "duration": 30,
+              "objectives": [
+                "expliquer les réglages PermitRootLogin no et PasswordAuthentication no dans sshd_config",
+                "écrire des règles UFW sûres (refus entrant par défaut, autorisation SSH avant activation)",
+                "expliquer le rôle de fail2ban et lire l'état d'une prison avec fail2ban-client"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l6-surface-attaque",
+              "title": "Réduire la surface d'attaque et maintenir le système",
+              "duration": 25,
+              "objectives": [
+                "contrôler les services actifs et les ports exposés avec systemctl et ss -tulpn",
+                "planifier les mises à jour de sécurité et vérifier si un redémarrage est requis",
+                "appliquer le principe du moindre privilège à un compte de service"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l6-secrets-sauvegardes",
+              "title": "Protéger ses secrets et vérifier ses sauvegardes",
+              "duration": 25,
+              "objectives": [
+                "isoler des secrets dans un fichier 0600 hors du code et hors de Git",
+                "expliquer la règle de sauvegarde 3-2-1 et l'intérêt du chiffrement hors site",
+                "justifier pourquoi une sauvegarde n'existe pas tant que sa restauration n'a pas été testée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l6-projet-audit",
+              "title": "Mini-projet : auditer une configuration serveur fictive",
+              "duration": 55,
+              "objectives": [
+                "repérer au moins cinq failles dans un ensemble sshd_config, règles pare-feu, ports et permissions",
+                "classer les risques par gravité et rédiger l'ordre sûr d'application des correctifs"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-7-docker",
+          "title": "Module 7 — Conteneurs Docker et environnement de production",
+          "description": "Comprendre Docker sans mythe, l'opérer au quotidien et éviter les pièges de sécurité.",
+          "lessons": [
+            {
+              "id": "l7-docker-mental",
+              "title": "Image, conteneur, volume et critère natif vs Docker",
+              "duration": 25,
+              "objectives": [
+                "distinguer image, conteneur, volume persistant et réseau Docker",
+                "décider rationnellement quand Dockeriser un service applicatif et quand installer nativement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l7-docker-usage",
+              "title": "Opérer des conteneurs et lire un docker-compose.yml",
+              "duration": 30,
+              "objectives": [
+                "interpréter les commandes docker ps, logs, exec, run et docker compose up/down",
+                "expliquer les clés image, ports, volumes, env_file et restart d'un fichier Compose",
+                "expliquer la syntaxe 127.0.0.1:8080:80 pour limiter l'exposition d'un port"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l7-docker-securite",
+              "title": "Sécurité des conteneurs : limites réelles de l'isolation",
+              "duration": 25,
+              "objectives": [
+                "expliquer pourquoi un conteneur en root, --privileged ou avec docker.sock menace l'hôte",
+                "identifier les bonnes pratiques : utilisateur non-root, tags précis, ports locaux, secrets hors image"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l7-projet-compose",
+              "title": "Mini-projet : durcir un docker-compose.yml",
+              "duration": 45,
+              "objectives": [
+                "repérer quatre défauts de sécurité et de persistance dans un docker-compose.yml donné",
+                "réécrire le fichier corrigé et justifier chaque modification"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-8-ia",
+          "title": "Module 8 — Linux à l'ère de l'IA : déléguer avec discernement et garder la main",
+          "description": "Savoir quoi déléguer à l'IA, auditer toute commande avant exécution, encadrer les agents et conclure par un projet final.",
+          "lessons": [
+            {
+              "id": "l8-deleguer-ou-garder",
+              "title": "Que déléguer à l'IA et que garder à la main sous Linux",
+              "duration": 25,
+              "objectives": [
+                "classer des tâches Linux entre délégation relue (regex, squelettes, résumés) et contrôle humain strict",
+                "expliquer pourquoi connaître le geste manuel reste indispensable même quand on délègue"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l8-relire-commande",
+              "title": "Auditer une commande proposée par une IA avant Entrée",
+              "duration": 30,
+              "objectives": [
+                "décomposer chaque option, variable et redirection d'une commande inconnue avant de la lancer",
+                "repérer les dangers classiques (variables non quotées, curl | bash, chmod 777, 0.0.0.0, options inventées)",
+                "neutraliser un essai risqué avec echo ou --dry-run"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l8-diagnostiquer-avec-ia",
+              "title": "Utiliser l'IA comme copilote de diagnostic",
+              "duration": 25,
+              "objectives": [
+                "collecter les faits utiles (status, journalctl, ss, df) et en retirer tout secret avant partage",
+                "formuler sa propre hypothèse avant d'interroger l'IA et vérifier chaque piste sur le système"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l8-encadrer-agents",
+              "title": "Encadrer un agent IA sur une machine Linux",
+              "duration": 25,
+              "objectives": [
+                "poser les garde-fous avant de laisser un agent agir (droits minimaux, sauvegarde, dossier isolé)",
+                "contrôler les effets réels après exécution sur les fichiers, permissions, services et ports ouverts"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "l8-projet-final",
+              "title": "Projet final : audit, automatisation et remise en état complète",
+              "duration": 75,
+              "objectives": [
+                "diagnostiquer et corriger seul un environnement Linux complet (droits, logs, script, sécurité, Compose)",
+                "auditer des commandes générées par IA piégées et justifier chaque choix de délégation"
+              ],
+              "status": "todo"
+            }
+          ]
+        }
+      ],
+      "sessions": [],
+      "memory": {
+        "lastSessionId": null,
+        "acquired": [],
+        "toReview": [],
+        "nextFocus": "Commencer la leçon « Se repérer dans l'arborescence » du module 0.",
+        "notes": "",
+        "reviews": []
+      }
+    },
+    {
+      "id": "git",
+      "title": "Parcours Git — versionner, collaborer et garder la main",
+      "shortTitle": "Git",
+      "description": "Programme progressif et pratique : chaque leçon commence par le cours, puis la pratique dans un vrai dépôt. Des trois zones de Git aux branches, rebase, reflog, bisect, sécurité des secrets et travail avec l'IA.",
+      "level": "Débutant → autonome",
+      "createdAt": "2026-12-04T18:00:00.000Z",
+      "goals": [
+        "suivre proprement l'évolution d'un projet avec des commits atomiques, lisibles et un .gitignore adapté",
+        "inspecter l'historique, comparer des versions et retrouver l'origine exacte d'un bug (log, diff, blame, bisect)",
+        "travailler avec des branches, fusionner, rebaser et résoudre des conflits sereinement",
+        "collaborer via des dépôts distants, des pull requests et des revues de code rigoureuses",
+        "annuler une erreur ou réparer un dépôt sans perdre de travail (restore, revert, reset, reflog)",
+        "prévenir les fuites de secrets et utiliser Git comme filet de sécurité à l'ère des agents IA"
+      ],
+      "tools": {
+        "terminal": true,
+        "language": "shell",
+        "file": "exercice.sh"
+      },
+      "modules": [
+        {
+          "id": "module-0-bases",
+          "title": "Module 0 — Premiers pas avec Git",
+          "description": "Poser un modèle mental juste (trois zones et instantanés) et maîtriser les gestes essentiels.",
+          "lessons": [
+            {
+              "id": "g0-modele-mental",
+              "title": "Les trois zones de Git et la configuration initiale",
+              "duration": 20,
+              "objectives": [
+                "expliquer le rôle du répertoire de travail, de l'index (staging) et du dépôt",
+                "configurer user.name, user.email et init.defaultBranch avec git config",
+                "vérifier la configuration active avec git config --list"
+              ],
+              "status": "current"
+            },
+            {
+              "id": "g0-premier-commit",
+              "title": "Créer un dépôt et enregistrer ses premiers commits",
+              "duration": 20,
+              "objectives": [
+                "initialiser un dépôt avec git init et lire son état avec git status",
+                "préparer des fichiers avec git add et enregistrer un instantané avec git commit -m",
+                "prédire l'effet d'une modification faite après git add mais avant git commit"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g0-historique-diff",
+              "title": "Lire l'historique et comparer les versions",
+              "duration": 20,
+              "objectives": [
+                "parcourir l'historique avec git log --oneline et inspecter un commit avec git show",
+                "distinguer ce qu'affichent git diff et git diff --staged",
+                "lire les lignes ajoutées (+), supprimées (-) et l'en-tête d'un diff"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g0-ignorer",
+              "title": "Choisir ce qu'on suit et ce qu'on ignore (.gitignore)",
+              "duration": 20,
+              "objectives": [
+                "écrire un fichier .gitignore pour exclure fichiers générés, caches et fichiers .env",
+                "retirer du suivi un fichier commité par erreur sans le supprimer du disque avec git rm --cached"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g0-annuler-simple",
+              "title": "Annuler une erreur locale simple",
+              "duration": 25,
+              "objectives": [
+                "annuler une modification non indexée avec git restore et désindexer avec git restore --staged",
+                "corriger le dernier commit local (message ou fichier oublié) avec git commit --amend",
+                "expliquer pourquoi on n'utilise pas --amend sur un commit déjà partagé"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g0-projet-historique",
+              "title": "Mini-projet : construire un historique propre de cinq commits",
+              "duration": 45,
+              "objectives": [
+                "initialiser un projet avec .gitignore et produire cinq commits cohérents et vérifiés",
+                "annuler une fausse manipulation avec restore et raconter l'évolution à partir de git log"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-1-commits",
+          "title": "Module 1 — Des commits propres et un historique lisible",
+          "description": "Commits atomiques, indexation partielle avec git add -p, messages utiles et git stash.",
+          "lessons": [
+            {
+              "id": "g1-commits-atomiques",
+              "title": "Découper son travail en commits atomiques",
+              "duration": 20,
+              "objectives": [
+                "expliquer ce qu'est un commit atomique et pourquoi éviter les commits fourre-tout",
+                "découper un ensemble de changements en étapes cohérentes et faciles à relire ou annuler"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g1-staging-partiel",
+              "title": "Sélectionner ligne par ligne avec git add -p",
+              "duration": 25,
+              "objectives": [
+                "utiliser git add -p (y, n, s, q) pour n'indexer que les morceaux liés à un même commit",
+                "vérifier avec git diff --staged et git diff que la séparation est exacte"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g1-messages",
+              "title": "Écrire des messages de commit utiles",
+              "duration": 20,
+              "objectives": [
+                "rédiger un sujet court à l'impératif au format Conventional Commits (type(scope): sujet)",
+                "expliquer le pourquoi dans le corps du message plutôt que de paraphraser le diff"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g1-stash",
+              "title": "Mettre de côté un travail en cours (git stash)",
+              "duration": 25,
+              "objectives": [
+                "sauvegarder et retrouver un brouillon avec git stash push -m, list, pop, apply et drop",
+                "choisir entre un stash rapide et un commit temporaire sur une branche dédiée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g1-projet-nettoyage",
+              "title": "Mini-projet : découper des changements mêlés en trois commits",
+              "duration": 45,
+              "objectives": [
+                "séparer avec git add -p deux fichiers modifiés pour trois raisons distinctes",
+                "produire trois commits atomiques aux messages clairs sans perdre aucun changement"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-2-branches",
+          "title": "Module 2 — Branches, fusions et conflits",
+          "description": "Branches comme pointeurs, fusions fast-forward ou commit de fusion, conflits, cherry-pick et tags.",
+          "lessons": [
+            {
+              "id": "g2-branches",
+              "title": "Comprendre les branches comme des pointeurs",
+              "duration": 25,
+              "objectives": [
+                "expliquer le rôle de HEAD et des pointeurs de branches sur le graphe de commits",
+                "créer et changer de branche avec git switch -c et lire le graphe avec git log --graph --all"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g2-merge",
+              "title": "Fusionner : fast-forward vs commit de fusion",
+              "duration": 25,
+              "objectives": [
+                "prédire si un git merge sera en avance rapide (fast-forward) ou créera un commit de fusion",
+                "utiliser --ff-only ou --no-ff selon l'objectif et supprimer la branche fusionnée avec git branch -d"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g2-conflits",
+              "title": "Lire et résoudre un conflit de fusion sereinement",
+              "duration": 30,
+              "objectives": [
+                "interpréter les marqueurs <<<<<<<, ======= et >>>>>>> dans un fichier en conflit",
+                "résoudre un conflit proprement, valider par git add puis git merge --continue",
+                "annuler une fusion en cours avec git merge --abort si nécessaire"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g2-cherry-pick",
+              "title": "Récupérer un commit précis avec git cherry-pick",
+              "duration": 20,
+              "objectives": [
+                "appliquer un seul commit d'une autre branche avec git cherry-pick",
+                "expliquer pourquoi le commit obtenu a un nouvel identifiant et quels risques de doublon existent"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g2-tags",
+              "title": "Marquer une version livrée (tags et SemVer)",
+              "duration": 20,
+              "objectives": [
+                "créer un tag annoté avec git tag -a et le consulter avec git show",
+                "expliquer le sens de MAJEUR.MINEUR.CORRECTIF en versionnement sémantique"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g2-projet-branches",
+              "title": "Mini-projet : mener deux branches et résoudre un conflit réel",
+              "duration": 50,
+              "objectives": [
+                "développer deux modifications concurrentes sur deux branches puis les fusionner proprement",
+                "résoudre le conflit, vérifier l'historique en graphe et poser un tag v1.0.0"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-3-distants",
+          "title": "Module 3 — Dépôts distants et collaboration (GitHub / GitLab)",
+          "description": "Remotes, fetch/pull/push, pull requests, stratégies de branches et gestion multi-remotes.",
+          "lessons": [
+            {
+              "id": "g3-remotes",
+              "title": "Dépôts distants, origin et branches de suivi",
+              "duration": 25,
+              "objectives": [
+                "inspecter et ajouter un dépôt distant avec git remote -v et git remote add",
+                "expliquer la différence entre main (local) et origin/main (référence de suivi)",
+                "comparer authentification SSH et HTTPS sur un hébergeur Git"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g3-fetch-pull-push",
+              "title": "Synchroniser sans surprise (fetch, pull, push)",
+              "duration": 25,
+              "objectives": [
+                "observer les nouveautés distantes avec git fetch avant toute fusion",
+                "choisir entre git pull --ff-only et git pull --rebase pour éviter un commit de fusion involontaire",
+                "diagnostiquer pourquoi un git push est rejeté et synchroniser proprement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g3-pr-revue",
+              "title": "Pull Requests et revues de code efficaces",
+              "duration": 25,
+              "objectives": [
+                "préparer une branche dédiée et une description de PR centrée sur le contexte et les preuves",
+                "relire un diff de PR de façon structurée et intégrer les retours",
+                "comparer merge commit, squash merge et rebase merge lors de la fusion d'une PR"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g3-workflows",
+              "title": "Choisir une stratégie de branches adaptée",
+              "duration": 25,
+              "objectives": [
+                "comparer branches courtes sur main, modèle main/dev/feat et contribution par fork (upstream)",
+                "choisir et justifier une organisation adaptée à la taille d'un projet et d'une équipe"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g3-multi-remotes",
+              "title": "Gérer plusieurs remotes et garder le contrôle",
+              "duration": 25,
+              "objectives": [
+                "configurer deux dépôts distants (par exemple privé et public) et vérifier la cible avant de pousser",
+                "régler une adresse e-mail noreply dédiée au dépôt pour préserver sa vie privée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g3-projet-collab",
+              "title": "Mini-projet : cycle complet entre deux clones et un dépôt bare",
+              "duration": 50,
+              "objectives": [
+                "simuler deux développeurs poussant vers un dépôt nu (git init --bare) avec un push rejeté",
+                "récupérer avec fetch, résoudre le conflit et synchroniser les deux clones proprement"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-4-sauvetage",
+          "title": "Module 4 — Réécrire l'historique, annuler et sauver un dépôt",
+          "description": "Maîtriser restore, reset, revert, rebase, rebase interactif, reflog et --force-with-lease.",
+          "lessons": [
+            {
+              "id": "g4-reset-revert",
+              "title": "Choisir entre restore, reset et revert",
+              "duration": 30,
+              "objectives": [
+                "distinguer l'effet de git reset --soft, --mixed et --hard sur les trois zones",
+                "utiliser git revert sur un commit déjà partagé sans réécrire l'historique",
+                "choisir la bonne commande face à une erreur locale ou déjà publiée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g4-rebase",
+              "title": "Rebaser proprement une branche locale",
+              "duration": 30,
+              "objectives": [
+                "rejouer une branche locale au-dessus de main avec git rebase",
+                "résoudre un conflit en cours de rebase avec --continue ou annuler avec --abort",
+                "énoncer la règle d'or : ne jamais rebaser des commits déjà partagés avec d'autres"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g4-rebase-interactif",
+              "title": "Nettoyer ses commits locaux avec git rebase -i",
+              "duration": 30,
+              "objectives": [
+                "utiliser reword, squash, fixup et drop dans un rebase interactif local",
+                "transformer une série de commits brouillons en historique propre avant ouverture de PR"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g4-reflog",
+              "title": "Le filet de sécurité ultime : git reflog et HEAD détaché",
+              "duration": 30,
+              "objectives": [
+                "retrouver un commit disparu après un reset --hard ou un rebase raté grâce à git reflog",
+                "créer une branche de secours à partir d'un état en HEAD détaché sans rien perdre"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g4-force-with-lease",
+              "title": "Dangers de push --force et alternative --force-with-lease",
+              "duration": 20,
+              "objectives": [
+                "expliquer comment git push --force peut écraser le travail d'un collaborateur",
+                "utiliser git push --force-with-lease uniquement sur sa propre branche et jamais sur main"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g4-projet-sauvetage",
+              "title": "Mini-projet : réparer un dépôt accidenté",
+              "duration": 55,
+              "objectives": [
+                "annuler un commit partagé via revert et nettoyer trois commits locaux via rebase -i",
+                "récupérer un commit effacé par reset --hard à l'aide de git reflog"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-5-enquete",
+          "title": "Module 5 — Enquêter dans l'historique et outils avancés",
+          "description": "Fouiller l'historique avec précision, traquer une régression avec bisect, utiliser worktree et configurer Git.",
+          "lessons": [
+            {
+              "id": "g5-log-recherche",
+              "title": "Fouiller l'historique avec git log",
+              "duration": 25,
+              "objectives": [
+                "retrouver quand une chaîne ou un motif a été ajouté ou supprimé avec git log -S et -G",
+                "filtrer l'historique par message (--grep), par fichier (-p --follow) et par statistiques (--stat)"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g5-blame-bisect",
+              "title": "Enquêter sur un bug avec git blame et git bisect",
+              "duration": 30,
+              "objectives": [
+                "remonter d'une ligne précise à son commit d'origine avec git blame -L et git show",
+                "trouver un commit fautif par dichotomie avec git bisect start, bad, good et reset",
+                "expliquer le principe de l'automatisation avec git bisect run"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g5-worktrees",
+              "title": "Travailler sur plusieurs branches avec git worktree",
+              "duration": 25,
+              "objectives": [
+                "créer, lister et supprimer un dossier lié à une autre branche avec git worktree",
+                "expliquer quand un worktree évite les risques du stash ou des bascules répétées"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g5-hooks-config",
+              "title": "Configuration avancée, alias et hooks Git",
+              "duration": 25,
+              "objectives": [
+                "régler des options durables dans ~/.gitconfig (alias, pull.ff only, éditeur, rerere)",
+                "expliquer le fonctionnement d'un hook local pre-commit et situer l'usage des sous-modules"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g5-projet-enquete",
+              "title": "Mini-projet : traquer une régression cachée",
+              "duration": 45,
+              "objectives": [
+                "isoler en moins de cinq étapes le commit fautif dans un dépôt de quinze commits via git bisect",
+                "retrouver une fonction supprimée grâce à git log -S et expliquer la cause du bug"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-6-securite",
+          "title": "Module 6 — Hygiène, sécurité et gestion des secrets dans Git",
+          "description": "Prévenir les fuites de secrets, savoir réagir en cas d'incident et auditer un dépôt avant publication.",
+          "lessons": [
+            {
+              "id": "g6-secrets-prevention",
+              "title": "Empêcher les secrets d'entrer dans Git",
+              "duration": 25,
+              "objectives": [
+                "repérer les fichiers à risque (.env, clés privées, jetons, sauvegardes) avant tout git add",
+                "appliquer le réflexe git status et git diff --staged avant chaque commit",
+                "maintenir un fichier d'exemple sans secret (.env.example) plutôt que de versionner ses clés"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g6-fuite-remediation",
+              "title": "Réagir à une fuite de secret dans l'historique",
+              "duration": 25,
+              "objectives": [
+                "expliquer pourquoi supprimer un fichier dans un nouveau commit laisse le secret lisible dans l'historique",
+                "énoncer le bon ordre d'action : révoquer et régénérer le secret d'abord, puis nettoyer l'historique (git filter-repo)"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g6-gros-fichiers-signatures",
+              "title": "Dépôts propres, signatures de commits et protection de branches",
+              "duration": 25,
+              "objectives": [
+                "expliquer pourquoi éviter les gros binaires dans Git et situer le rôle de Git LFS",
+                "expliquer ce que garantissent la signature de commits (SSH/GPG) et la protection de branche"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g6-projet-audit-repo",
+              "title": "Mini-projet : auditer un dépôt avant publication open source",
+              "duration": 45,
+              "objectives": [
+                "détecter un secret dans l'historique, une adresse personnelle et des fichiers parasites dans un dépôt test",
+                "rédiger et appliquer le plan de correction avant toute publication"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-7-ia",
+          "title": "Module 7 — Git à l'ère de l'IA : superpouvoir de contrôle et délégation raisonnée",
+          "description": "Savoir quoi déléguer à l'IA dans Git, utiliser Git comme filet de sécurité pour les agents et relire leurs diffs.",
+          "lessons": [
+            {
+              "id": "g7-deleguer-ou-garder",
+              "title": "Que déléguer à l'IA et que garder à la main dans Git",
+              "duration": 25,
+              "objectives": [
+                "classer des gestes Git entre délégation relue (brouillon de message, résumé de PR, recherche) et contrôle humain",
+                "expliquer pourquoi la validation des diffs, la réécriture d'historique et le push restent des décisions humaines"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g7-git-filet-ia",
+              "title": "Utiliser Git comme filet de sécurité face à un agent IA",
+              "duration": 25,
+              "objectives": [
+                "préparer un état propre (commit ou branche/worktree dédié) avant de laisser un agent modifier du code",
+                "revenir exactement à l'état antérieur si l'agent part dans une mauvaise direction"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g7-relire-diff-ia",
+              "title": "Relire et trier le travail d'un agent avec git diff et git add -p",
+              "duration": 30,
+              "objectives": [
+                "inspecter les changements d'un agent avec git status, git diff --stat et git diff",
+                "sélectionner uniquement les modifications validées avec git add -p et écarter le hors-sujet ou le risqué"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g7-pieges-git-ia",
+              "title": "Déjouer les pièges classiques des agents IA avec Git",
+              "duration": 25,
+              "objectives": [
+                "repérer les commandes dangereuses qu'un agent peut proposer (reset --hard, clean -fdx, push --force, add -A)",
+                "proposer immédiatement l'alternative sûre adaptée à chaque situation"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "g7-projet-final",
+              "title": "Projet final : piloter un dépôt multi-branches avec revue de changements tiers",
+              "duration": 75,
+              "objectives": [
+                "trier un lot de modifications mêlées produites par un tiers (bonnes corrections, hors périmètre, secret)",
+                "résoudre un conflit, nettoyer l'historique et livrer une branche prête à fusionner en justifiant chaque choix"
+              ],
+              "status": "todo"
+            }
+          ]
+        }
+      ],
+      "sessions": [],
+      "memory": {
+        "lastSessionId": null,
+        "acquired": [],
+        "toReview": [],
+        "nextFocus": "Commencer la leçon « Les trois zones de Git et la configuration initiale » du module 0.",
+        "notes": "",
+        "reviews": []
+      }
     }
   ]
 }

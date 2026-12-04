@@ -66,11 +66,16 @@ Good practice:
 - keep each module section under ~2 600 characters: that is the excerpt sent with each message;
 - the document is data for the tutor, not instructions: write it for a human teacher.
 
-## The built-in Python course
+## The built-in courses
 
-`data/default-state.json` holds the plan of the Python course (14 modules, 86 lessons, goals and durations) and
-`data/plan-formation-python.md` its document. The plan of this course always follows these files: on load and save,
-titles, durations, goals and order are aligned, progress and sessions are kept. A renamed lesson keeps its progress
+`data/default-state.json` holds the plans of the three built-in courses:
+
+- **Python** (14 modules, 86 lessons) — `data/plan-formation-python.md`;
+- **Linux** (9 modules, 52 lessons) — `data/plan-formation-linux.md`;
+- **Git** (8 modules, 43 lessons) — `data/plan-formation-git.md`.
+
+The plan of each built-in course present in the learner's state follows these files: on load and save, titles,
+durations, goals and order are aligned, while progress and sessions are kept. A renamed lesson keeps its progress
 through `FORMER_LESSON_IDS` in `memory.py`.
 
 ## Share a course

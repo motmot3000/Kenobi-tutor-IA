@@ -342,6 +342,20 @@ def context_cases():
             cases.append((f"default {item['id']} {today}", real, item["id"],
                           {"learner": CAMILLE, "terminal": "coach", "document": PLAN, "today": today}))
 
+    # The built-in Linux and Git courses with their plan documents.
+    for index, filename in ((1, "plan-formation-linux.md"), (2, "plan-formation-git.md")):
+        doc = (DATA / filename).read_bytes().decode("utf-8")
+        built = copy.deepcopy(DEFAULT)
+        target = built["courses"][index]
+        built["activeCourseId"] = target["id"]
+        target["sessions"] = [
+            session(f"session-{target['id']}-first", target["modules"][0]["lessons"][0]["id"], [ask("On commence ?")]),
+            session(f"session-{target['id']}-ai", target["modules"][-1]["lessons"][0]["id"], [ask("On commence ?")]),
+        ]
+        for item in target["sessions"]:
+            cases.append((f"builtin {item['id']}", built, item["id"],
+                          {"learner": CAMILLE, "terminal": "coach", "document": doc, "today": TODAY}))
+
     # Synthetic Git and theory courses.
     variants = [
         ("git base", None, {}),

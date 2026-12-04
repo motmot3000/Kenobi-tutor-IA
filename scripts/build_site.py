@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = ("index.html", "config.js", "styles.css", "core.js", "editor.js", "terminal.js", "vad.js", "settings.js",
          "sounds.js", "call.js", "vad-worklet.js", "tour.js", "app.js", "terminal_bridge.py", "voice_bridge.py", "LICENSE")
 FOLDERS = ("assets", "browser")
-DATA = ("data/default-state.json", "data/plan-formation-python.md",
-        "account/account.js", "account/account.css")  # « Mon compte » : inactif dans la version web
+DATA = ("data/default-state.json", "data/plan-formation-python.md", "data/plan-formation-linux.md",
+        "data/plan-formation-git.md", "account/account.js", "account/account.css")  # « Mon compte » : inactif dans la version web
 
 
 def build(out):

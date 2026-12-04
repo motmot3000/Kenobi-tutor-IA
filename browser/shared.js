@@ -354,15 +354,32 @@
    "float"
   ],
   "shell": [
+   "Linux",
    "terminal",
    "commande",
+   "dossier",
+   "bash",
    "cd",
    "ls",
+   "chmod",
+   "sudo",
+   "grep",
+   "pipe",
+   "SSH",
+   "systemd",
+   "journalctl",
+   "Docker",
    "git",
    "commit",
    "branche",
-   "dossier",
-   "bash"
+   "merge",
+   "rebase",
+   "diff",
+   "stash",
+   "reflog",
+   "pull",
+   "push",
+   "remote"
   ]
  }
 });
