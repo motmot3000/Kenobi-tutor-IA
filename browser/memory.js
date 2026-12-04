@@ -557,10 +557,10 @@
     lines.push("", "## Ce que Kenobi a retenu", "");
     listSection(lines, orList(get(memory, "facts")), "Rien de noté pour l'instant.");
     lines.push("", "## Prochaine étape", "", str(orText(item(memory, "nextFocus"), "Aucune prochaine étape enregistrée.")),
-      "", "## Notes", "", str(orText(item(memory, "notes"), "Aucune note enregistrée.")), "", "## Sessions récentes", "");
+      "", "## Notes", "", str(orText(item(memory, "notes"), "Aucune note enregistrée.")), "", "## Séances récentes", "");
 
     const sessions = sortedBy(item(course, "sessions"), (session) => item(session, "updatedAt"), true);
-    if (!sessions.length) lines.push("Aucune session enregistrée.");
+    if (!sessions.length) lines.push("Aucune séance enregistrée.");
     for (const session of sessions) {
       lines.push(`### ${str(item(session, "title"))}`, "", `Mis à jour : ${utcLabel(str(item(session, "updatedAt")))}`, "",
         str(orText(item(session, "summary"), "Aucun résumé enregistré.")), "");

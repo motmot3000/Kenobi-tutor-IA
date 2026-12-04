@@ -61,6 +61,12 @@ test("an answer without a message of its own gives a sentence, not its status co
   }
 });
 
+test("a new session is a « séance » for the learner: its summary and its error say so", () => {
+  const created = C.createSession(course, "functions-write", new Date("2026-12-04T10:00:00Z"), "s-1");
+  assert.equal(created.summary, `Séance consacrée à « ${created.title} ».`);
+  assert.throws(() => C.createSession({ id: "vide", modules: [], sessions: [] }, "x"), { message: "Aucune leçon disponible pour cette séance." });
+});
+
 test("demo course exposes its linear progress and current lesson", () => {
   const progress = C.getProgress(course);
   assert.equal(progress.total, 18);

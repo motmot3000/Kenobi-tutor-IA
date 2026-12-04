@@ -134,7 +134,7 @@
         ? "Ton compte garde tes cours, ta progression et la mémoire de Kenobi ; ta clé est chiffrée sur le serveur."
         : "Pas de compte : tes cours, ta progression et ta clé restent sur l’ordinateur qui fait tourner Kenobi.";
     dialog.innerHTML = `
-      <div class="sheet-head welcome-head"><span class="welcome-kicker">${icon("spark")}Tuteur IA de code · open source</span><button class="icon-button" type="button" data-welcome="close" aria-label="Fermer">${icon("close")}</button></div>
+      <div class="sheet-head welcome-head"><span class="welcome-kicker">${icon("spark")}Tuteur IA de code · logiciel libre</span><button class="icon-button" type="button" data-welcome="close" aria-label="Fermer">${icon("close")}</button></div>
       <div class="sheet-body welcome-body" tabindex="-1" autofocus>
         <header class="welcome-hero">
           <img src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">

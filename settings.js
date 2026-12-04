@@ -560,7 +560,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       ${window.KenobiSounds ? `
       <div class="field-set settings-sounds">
         <span class="field-label">Sons</span>
-        <label class="check-row"><input id="sounds-enabled" type="checkbox" ${window.KenobiSounds.enabled() ? "checked" : ""}><span>Un petit son quand une réponse est juste ou fausse : QCM, et verdict de Kenobi après un Run. Réglé pour ce navigateur, sans enregistrer.</span></label>
+        <label class="check-row"><input id="sounds-enabled" type="checkbox" ${window.KenobiSounds.enabled() ? "checked" : ""}><span>Un petit son quand une réponse est juste ou fausse : QCM, et verdict de Kenobi après un Run. Gardé dans ce navigateur, sans compte.</span></label>
       </div>` : ""}`;
   }
 

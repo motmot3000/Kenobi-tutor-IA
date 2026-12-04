@@ -399,7 +399,7 @@ def render_course_memory(state, course):
             "",
             memory["notes"] or "Aucune note enregistrée.",
             "",
-            "## Sessions récentes",
+            "## Séances récentes",
             "",
         ]
     )
@@ -408,7 +408,7 @@ def render_course_memory(state, course):
         course["sessions"], key=lambda session: session["updatedAt"], reverse=True
     )
     if not sessions:
-        lines.append("Aucune session enregistrée.")
+        lines.append("Aucune séance enregistrée.")
     for session in sessions:
         lines.extend(
             [

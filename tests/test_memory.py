@@ -119,6 +119,15 @@ class MemoryTests(unittest.TestCase):
         self.assertLess(markdown.index("Résumé récent."), markdown.index("Résumé ancien."))
         self.assertNotIn("MESSAGE_COMPLET_A_NE_PAS_EXPORTER", markdown)
 
+    def test_the_memory_calls_a_session_a_seance(self):
+        state = sample_state()
+        course = state["courses"][0]
+        markdown = render_course_memory(state, course)
+        self.assertIn("## Séances récentes\n", markdown)
+        self.assertNotIn("## Sessions récentes", markdown)
+        course["sessions"] = []
+        self.assertIn("Aucune séance enregistrée.", render_course_memory(state, course))
+
     def test_the_session_time_is_said_in_utc(self):
         state = sample_state()
         course = state["courses"][0]

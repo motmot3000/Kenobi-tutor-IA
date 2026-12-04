@@ -476,7 +476,7 @@
 
   function createSession(course, lessonId, now = new Date(), id) {
     const lesson = getLesson(course, lessonId) || getProgress(course).current;
-    if (!lesson) throw new Error("Aucune leçon disponible pour cette session.");
+    if (!lesson) throw new Error("Aucune leçon disponible pour cette séance.");
     const timestamp = now.toISOString();
     return {
       id: id || `session-${now.getTime()}`,
@@ -486,7 +486,7 @@
       duration: 0,
       status: "active",
       lessonId: lesson.id,
-      summary: `Session consacrée à « ${lesson.title} ».`,
+      summary: `Séance consacrée à « ${lesson.title} ».`,
       messages: []
     };
   }

@@ -833,7 +833,7 @@ function renderComposer(session, tools) {
               <input id="attach-input" type="file" multiple hidden accept="${e(C.ATTACH_ACCEPT)}">
             </div>
             <label class="sr-only" for="message-input">Ta réponse ou ta question</label>
-            <textarea id="message-input" rows="1" maxlength="12000" placeholder="${phoneScreen.matches ? "Écris à Kenobi…" : "Réponds à Kenobi ou pose ta question…"}" title="Entrée : envoyer · Maj + Entrée : nouvelle ligne${terminal ? " · Ctrl + J : terminal" : ""}"></textarea>
+            <textarea id="message-input" rows="1" maxlength="12000" placeholder="${phoneScreen.matches ? "Écris à Kenobi…" : "Réponds à Kenobi ou pose ta question…"}" title="Entrée : envoyer · Maj+Entrée : nouvelle ligne${terminal ? " · Ctrl+J : terminal" : ""}"></textarea>
             ${renderSendButton(session)}
           </div>
         </form>`;
@@ -1198,7 +1198,7 @@ function renderBlock(block, message, session) {
   } else if (acquired && lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
   } else if (!acquired) {
-    actions = `<p class="card-note">Bilan enregistré dans la mémoire du parcours. La leçon reste ouverte.</p>`;
+    actions = `<p class="card-note">Bilan enregistré dans la mémoire du cours. La leçon reste ouverte.</p>`;
   }
   return `
     <section class="bilan-card ${acquired ? "is-acquired" : "is-consolidate"}" aria-label="Bilan de la leçon">
