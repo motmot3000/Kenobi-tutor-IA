@@ -34,13 +34,22 @@
     }
   }
 
+  // A float that is a whole number ("2.0", "1e16"): JavaScript's number would make it an int, and Python prints it
+  // otherwise ("2.0", "1e+16"). loadJson returns this wrapper for such numbers; every other float stays a number.
+  class PyFloat {
+    constructor(value) {
+      this.value = value;
+    }
+  }
+
   const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-  const isDict = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const isDict = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof PyFloat);
   const isNone = (value) => value === null || value === undefined;
   const get = (mapping, key) => (hasOwn(mapping, key) ? mapping[key] : undefined); // dict.get
 
   function typeName(value) {
     if (isNone(value)) return "NoneType";
+    if (value instanceof PyFloat) return "float";
     if (typeof value === "boolean") return "bool";
     if (typeof value === "number") return Number.isInteger(value) ? "int" : "float";
     if (typeof value === "bigint") return "int";
@@ -50,6 +59,7 @@
 
   function truthy(value) {
     if (isNone(value)) return false;
+    if (value instanceof PyFloat) return value.value !== 0;
     if (typeof value === "number") return value !== 0; // NaN is true in Python
     if (typeof value === "string" || Array.isArray(value)) return value.length > 0;
     if (value instanceof Set || value instanceof Map) return value.size > 0;
@@ -159,6 +169,7 @@
 
   function repr(value) {
     if (isNone(value)) return "None";
+    if (value instanceof PyFloat) return floatRepr(value.value);
     if (typeof value === "boolean") return value ? "True" : "False";
     if (typeof value === "number") return numberText(value);
     if (typeof value === "bigint") return value.toString();
@@ -202,6 +213,7 @@
 
   // float(value)
   function toFloat(value) {
+    if (value instanceof PyFloat) return value.value;
     if (typeof value === "boolean") return value ? 1 : 0;
     if (typeof value === "number") return value;
     if (typeof value === "bigint") {
@@ -234,6 +246,7 @@
 
   // int(value)
   function toInt(value) {
+    if (value instanceof PyFloat) return truncate(value.value);
     if (typeof value === "boolean") return value ? 1 : 0;
     if (typeof value === "number") return truncate(value);
     if (typeof value === "bigint") return Number(value);
@@ -369,8 +382,9 @@
       }
       index += match[0].length;
       const number = Number(match[0]);
-      // Python's ints are exact: an integer beyond 2^53 stays a BigInt.
-      return integer && !Number.isSafeInteger(number) ? BigInt(match[0]) : number;
+      // Python's ints are exact: an integer beyond 2^53 stays a BigInt; a float stays a float, even a whole one.
+      if (!integer) return Number.isInteger(number) ? new PyFloat(number) : number;
+      return Number.isSafeInteger(number) ? number : BigInt(match[0]);
     }
 
     skip();
@@ -384,17 +398,41 @@
 
   const WHITESPACE_RUN = new RegExp(`${S}+`, "gu");
   const LEADING_HASHES = new RegExp(`^#+${S}*`, "u");
+  const CODE_SPAN = /`([^`]*)`/gu;
+  const STRONG = new RegExp(`\\*\\*([^${WS}*](?:.*?[^${WS}*])?)\\*\\*`, "gu");
+  const EMPHASIS = new RegExp(`\\*([^${WS}*](?:.*?[^${WS}*])?)\\*`, "gu");
+  const SPAN_MARK = "\ue000";
+
+  // courses._marks: the text without Markdown emphasis or backticks; the content of a code span is kept as written
+  // (`*args`, `**`), so code spans go before emphasis.
+  function marks(value) {
+    const spans = [];
+    const masked = value.split(SPAN_MARK).join("").replace(CODE_SPAN, (_match, code) => {
+      spans.push(code);
+      return SPAN_MARK;
+    });
+    const plainText = masked.replace(STRONG, (_match, inner) => inner).replace(EMPHASIS, (_match, inner) => inner)
+      .replace(/`/g, "");
+    let index = 0;
+    return plainText.split(SPAN_MARK).reduce((out, piece) => out + spans[index++] + piece);
+  }
 
   // courses._text: one line of text, without the Markdown marks that the interface would show as they are.
   function text(value, limit) {
     let result = strip(str(truthy(value) ? value : "").replace(WHITESPACE_RUN, " "));
-    result = strip(result.replace(/`/g, "").replace(/\*/g, "").replace(LEADING_HASHES, ""));
+    // Bounded before the cleaning: the cost of the emphasis expressions grows with the length of the text.
+    result = strip(marks(head(result, limit * 4)).replace(LEADING_HASHES, ""));
     return rstrip(head(result, limit));
   }
 
+  // courses._fold: lower case without accents, "œ" and "æ" written "oe" and "ae" (NFD does not decompose them).
+  function asciiFold(value) {
+    return str(truthy(value) ? value : "").toLowerCase().normalize("NFD").replace(/\p{Mn}/gu, "")
+      .replace(/œ/g, "oe").replace(/æ/g, "ae");
+  }
+
   function slugify(value, limit = 40) {
-    const lowered = str(truthy(value) ? value : "").toLowerCase().normalize("NFD").replace(/\p{Mn}/gu, "");
-    return stripDashes(stripDashes(lowered.replace(/[^a-z0-9]+/g, "-")).slice(0, limit));
+    return stripDashes(stripDashes(asciiFold(value).replace(/[^a-z0-9]+/g, "-")).slice(0, limit));
   }
 
   // courses._strings
@@ -462,8 +500,7 @@
   const MARKDOWN_SUFFIX = /\.(md|markdown|txt)(?=\n?$)/iu;
 
   function plain(value) {
-    const lowered = str(truthy(value) ? value : "").toLowerCase().normalize("NFD").replace(/\p{Mn}/gu, "");
-    return lowered.replace(/[^a-z0-9]+/g, " ").trim();
+    return asciiFold(value).replace(/[^a-z0-9]+/g, " ").trim();
   }
 
   const isFence = (line) => lstrip(line).startsWith("```");

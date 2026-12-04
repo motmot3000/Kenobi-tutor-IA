@@ -113,17 +113,44 @@ class CourseError(ValueError):
 # ── Outils ──────────────────────────────────────────────────────────────────
 
 
+_CODE_SPAN = re.compile(r"`([^`]*)`")
+_STRONG = re.compile(r"\*\*([^\s*](?:.*?[^\s*])?)\*\*")
+_EMPHASIS = re.compile(r"\*([^\s*](?:.*?[^\s*])?)\*")
+_SPAN_MARK = "\ue000"
+
+
+def _marks(text):
+    """Le texte sans l'emphase Markdown (**gras**, *italique*) ni les backticks : le contenu d'un segment de code
+    est gardé tel quel (`*args`, `**`), il passe donc avant l'emphase."""
+    spans = []
+
+    def keep(match):
+        spans.append(match.group(1))
+        return _SPAN_MARK
+
+    masked = _CODE_SPAN.sub(keep, text.replace(_SPAN_MARK, ""))
+    masked = _EMPHASIS.sub(r"\1", _STRONG.sub(r"\1", masked)).replace("`", "")
+    pieces = iter(spans)
+    return re.sub(_SPAN_MARK, lambda _: next(pieces), masked)
+
+
 def _text(value, limit):
     """Texte d'une ligne, sans les marques Markdown qui s'afficheraient telles quelles dans l'interface."""
     text = re.sub(r"\s+", " ", str(value or "")).strip()
-    text = re.sub(r"^#+\s*", "", text.replace("`", "").replace("*", "")).strip()
+    # Borné avant le nettoyage : le coût des expressions d'emphase croît avec la longueur du texte.
+    text = re.sub(r"^#+\s*", "", _marks(text[: limit * 4])).strip()
     return text[:limit].rstrip()
 
 
-def slugify(value, limit=40):
+def _fold(value):
+    """Minuscules sans accents, « œ » et « æ » écrits « oe » et « ae » (NFD ne les décompose pas)."""
     text = unicodedata.normalize("NFD", str(value or "").lower())
     text = "".join(character for character in text if unicodedata.category(character) != "Mn")
-    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:limit].strip("-")
+    return text.replace("œ", "oe").replace("æ", "ae")
+
+
+def slugify(value, limit=40):
+    return re.sub(r"[^a-z0-9]+", "-", _fold(value)).strip("-")[:limit].strip("-")
 
 
 def _strings(values, limit, count):
@@ -182,9 +209,7 @@ _NUMBERING = re.compile(r"^(?:module|chapitre|partie|le[cç]on|s[eé]ance|unit[e
 
 
 def _plain(value):
-    text = unicodedata.normalize("NFD", str(value or "").lower())
-    text = "".join(character for character in text if unicodedata.category(character) != "Mn")
-    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+    return re.sub(r"[^a-z0-9]+", " ", _fold(value)).strip()
 
 
 def _sections(lines):

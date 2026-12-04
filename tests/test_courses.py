@@ -121,6 +121,37 @@ class OutlineTests(unittest.TestCase):
                     courses.check_document(bad)
 
 
+class TextTests(unittest.TestCase):
+    def test_emphasis_goes_but_the_content_of_code_stays(self):
+        for value, expected in (
+                ("Arguments `*args` et `**kwargs`", "Arguments *args et **kwargs"),
+                ("Utiliser `**` pour la puissance", "Utiliser ** pour la puissance"),
+                ("Écrire `a * b`", "Écrire a * b"),
+                ("**Gras** et *italique* et `code`", "Gras et italique et code"),
+                ("**`git init`** d'abord", "git init d'abord"),
+                ("**Utiliser `**` ici**", "Utiliser ** ici"),
+                ("2 * 3 * 4", "2 * 3 * 4"),
+                ("`non fermé", "non fermé")):
+            with self.subTest(value=value):
+                self.assertEqual(courses._text(value, 160), expected)
+
+    def test_lesson_titles_and_goals_keep_the_signs_of_their_code(self):
+        raw = courses.outline("# Python\n\n## Module 1 — Fonctions\n\n### Leçon 1 — Arguments `*args` et `**kwargs`\n\n"
+                              "- Utiliser `**` pour la puissance.\n- Écrire `a * b`.\n", "python.md")
+        lesson = courses.build_course(raw)["modules"][0]["lessons"][0]
+        self.assertEqual(lesson["title"], "Leçon 1 — Arguments *args et **kwargs")
+        self.assertEqual(lesson["objectives"], ["Utiliser ** pour la puissance.", "Écrire a * b."])
+
+    def test_ligatures_are_spelled_out_in_identifiers(self):
+        self.assertEqual(courses.slugify("Cœur de métier"), "coeur-de-metier")
+        self.assertEqual(courses.slugify("Œuvres et sœurs"), "oeuvres-et-soeurs")
+        self.assertEqual(courses.slugify("Æther"), "aether")
+        course = courses.build_course({"title": "Cœur de métier", "modules": [
+            {"title": "Œuvres", "lessons": ["Sœurs et frères"]}]})
+        self.assertEqual(course["id"], "coeur-de-metier")
+        self.assertEqual(course["modules"][0]["lessons"][0]["id"], "coeur-de-metier-0101-soeurs-et-freres")
+
+
 class BuildTests(unittest.TestCase):
     def test_course_is_safe_bounded_and_ready(self):
         course = courses.build_course(ANALYSIS, existing_ids={"git"}, filename="git.md", chars=900,

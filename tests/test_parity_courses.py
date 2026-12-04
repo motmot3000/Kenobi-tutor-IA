@@ -264,6 +264,9 @@ SCRIPTS = {
                                 '"duration": 12345678901234567890}, {"title": "L2", "duration": -98765432109876543210}]}]}']},
     "huge-duration": {"chunks": ['{"title": "T", "modules": [{"title": "M", "lessons": [{"title": "L", "duration": 1'
                                  + "0" * 400 + '}]}]}']},
+    "whole-floats": {"chunks": ['{"title": 2.0, "shortTitle": 1e16, "level": 1e2, "goals": [2.0, 1.5e3], "tools": '
+                                '{"terminal": 1.0, "language": 0.0}, "modules": [{"title": 1.0, "description": 3.0e0, '
+                                '"lessons": [{"title": "L", "duration": 45.0, "objectives": [2.0, 0.0]}]}]}']},
     "array": {"chunks": ["[1, 2]"]},
     "lists-in-text-fields": {"chunks": [json.dumps({**ANALYSIS, "notes": ["consigne 1", "consigne 2"],
                                                     "goals": "un seul objectif", "description": ["a", 1.5]})]},
@@ -273,6 +276,8 @@ ANSWERS = [
     json.dumps(ANALYSIS), json.dumps(ANALYSIS, ensure_ascii=False, indent=2),
     "Voici :\n```json\n" + json.dumps(ANALYSIS) + "\n```\nBonne séance.", "```\n" + json.dumps(ANALYSIS) + "\n```",
     '```JSON\n{"title": "maj"}\n```', 'texte {"title": "a"} milieu {"title": "b"} fin', '{"a": {"b": "}"}}',
+    '{"a": 2.0, "b": 1e16, "c": [1.0, -0.0, 1e2, 1.5e3, 0.0, 5E+0], "d": 1e400, "e": -1e400, "f": 2e30, "g": 1e21}',
+    '{"title": 2.0, "n": [1, 1.0, 1e0, 100, 1e2]}',
     "{'title': 'guillemets simples'}", '{"title": "virgule",}', "[1, 2, 3]", '[{"title": "x"}]',
     '{"a": NaN, "b": Infinity, "c": -Infinity, "d": [1.5, -0.25, 1e-7, 2e+30, 1E-2]}', '{"n": ' + "1" * 5000 + "}",
     '{"n": ' + "1" * 4300 + "}", '{"s": "\\ud83d\\ude00 \\ud800 \\u00e9 \\udc00x"}', '{"s": "tab\there"}',
@@ -301,6 +306,12 @@ TEXT_VALUES = [None, False, True, 0, 1, -7, 2.5, -0.25, 1e-05, 1e22, 10 ** 16, "
                "ligne\u200bzéro", ["\x00\x85\xa0\u200b😀\t\n\\"], "fin avec espaces    \t"]
 PLAIN_VALUES = ["Module 1 — Premiers commits", "MODULE 1 : PREMIERS COMMITS !", "Évaluation", "İ", "😀 émoji",
                 "Ωμέγα 12", None, 5, ["a"], "", "  ", "À la fin du cours", "Pré-requis", "a_b-c.d"]
+# Code spans keep their content (`*args`), emphasis goes; ligatures œ and æ are spelled out in identifiers.
+TEXT_VALUES += ["Arguments `*args` et `**kwargs`", "Utiliser `**` pour la puissance", "**`git init`** d'abord",
+                "**Utiliser `**` ici**", "2 * 3 * 4", "a*b*c", "*seul", "***gras italique***", "x`y", "``double``",
+                "`non fermé", "*a* \ue000 **b**", "**a **a " * 60, "`" * 7, "* a *", "**", "*x*" * 30, "_a_ `__b__`"]
+SLUG_VALUES += ["Cœur de métier", "Œuvres et sœurs", "Æther ǽ", "ŒIL ÆON", "œ" * 30]
+PLAIN_VALUES += ["Cœur de métier", "Œuvres", "Æsir"]
 
 
 @unittest.skipUnless(NODE, "node absent")
