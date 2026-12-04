@@ -68,7 +68,8 @@ def shared():
     data = {}
     for group, keys in names.items():
         module = modules[group]
-        data[group] = {key: _plain(getattr(module, key)) for key in keys if hasattr(module, key)}
+        # No hasattr(): a renamed constant must stop the build, not silently vanish from the browser.
+        data[group] = {key: _plain(getattr(module, key)) for key in keys}
     # Course vocabulary given to the speech recognition during a call (server.py), kept here to avoid importing the
     # HTTP server.
     data["voiceTerms"] = _plain(_voice_terms())
