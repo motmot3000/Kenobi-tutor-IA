@@ -99,3 +99,10 @@ test("the orb follows the voice level, and holds still when the system asks for 
   advance(still.world, 400);
   assert.equal(Number(element(still, "voice-orb").style["--voice"]), 0);
 });
+
+test("a spoken turn sends the audio, the place, the history and the carried words", async () => {
+  const env = createEnv();
+  await startCall(env);
+  await speak(env);
+  assert.deepEqual(Object.keys(lastTurn(env).body).sort(), ["audio", "carry", "history", "place"]);
+});

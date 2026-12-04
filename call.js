@@ -333,7 +333,7 @@
     const speaking = player.playing();
     const event = vad.tick(rms, now, speaking);
     if (event === "start") beginUtterance(speaking);
-    else if (utt && pcm && pcm.length) { utt.frames.push(pcm); utt.ms += pcm.length / rate * 1000; }
+    else if (utt && pcm && pcm.length) utt.frames.push(pcm);
     if (utt && utt.barge && !utt.confirmed && vad.voicedMs >= BARGE_CONFIRM_MS) confirmBarge();
     if (event === "end") endUtterance(vad.lastVoicedMs);
   }
@@ -341,7 +341,7 @@
   function beginUtterance(barge) {
     heardSpeech = true;
     clearNotice(QUIET_NOTICE);
-    utt = { frames: [...ring], ms: ringMs, rate: call.ctx.sampleRate, barge, confirmed: !barge };
+    utt = { frames: [...ring], rate: call.ctx.sampleRate, barge, confirmed: !barge };
     if (barge) player.level(0.2); // sa voix baisse le temps de savoir si c'est bien une parole
     display();
   }
@@ -499,7 +499,7 @@
     if (t.finished) return; // déjà répondu : seul le son qui restait est abandonné
     t.controller.abort();
     const unanswered = !t.reply.trim();
-    if (t.spoken && t.heard && unanswered) carry = t.heard;
+    if (t.heard && unanswered) carry = t.heard;
     if (unanswered) {
       // Ses mots ouvrent le tour suivant : le fil ne garde qu'une seule phrase.
       dropLine(t.line);
@@ -523,13 +523,13 @@
     }, TURN_IDLE_MS);
   }
 
-  // `request` : {frames, rate} pour une phrase dite, {text} pour une phrase écrite.
+  // `request` : {frames, rate}, la phrase dite par la personne.
   async function sendTurn(request) {
     if (!call) return null;
     if (turn) abandon(turn);
     const t = {
-      serial: call.serial, controller: new AbortController(), spoken: !request.text, received: 0, stage: "sent",
-      heard: "", reply: "", line: null, answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
+      serial: call.serial, controller: new AbortController(), received: 0, heard: "", reply: "", line: null,
+      answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
       silenced: false, resolve: null, idleTimer: 0
     };
     const outcome = new Promise((resolve) => { t.resolve = resolve; });
@@ -539,9 +539,9 @@
     try {
       await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
       if (!live(t)) return outcome;
-      const body = { place: hooks.place(), history: transcript.slice(-HISTORY_SENT) };
-      if (request.text) body.text = request.text;
-      else Object.assign(body, { audio: wavBase64(toPcm16(request.frames, request.rate)), carry });
+      const body = {
+        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), audio: wavBase64(toPcm16(request.frames, request.rate)), carry
+      };
       watch(t);
       const response = await fetch("api/call/turn", {
         method: "POST", signal: t.controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
@@ -575,11 +575,10 @@
 
   function handleEvent(t, event) {
     const { type, data } = event;
-    if (type === "stage") t.stage = data.name;
-    else if (type === "transcript") {
+    if (type === "transcript") {
       t.heard = data.text || "";
       carry = "";
-      if (t.spoken) caption(`« ${t.heard} »`);
+      caption(`« ${t.heard} »`);
       t.line = addLine("user", t.heard);
       t.answer = addLine("assistant", "", { pending: true });
       // S'il doit réfléchir, il le dit : la phrase d'attente part si rien n'est prêt à dire après le délai.
