@@ -500,6 +500,49 @@ class ServerTests(unittest.TestCase):
         self.assertTrue((trash[0] / "MEMORY.md").is_file())
         self.assertTrue((self.data_dir / "runtime" / "python" / "MEMORY.md").is_file())
 
+    def test_an_ignored_settings_file_is_reported_and_never_overwritten(self):
+        self.plug_model()
+        stored = self.root / "config" / "settings.json"
+        os.chmod(stored, 0o644)
+        original = stored.read_bytes()
+        status, _, raw = self.request("GET", "/api/settings")
+        value = json.loads(raw)
+        self.assertEqual((status, value["keyLost"], value["ai"]["hasKey"]), (200, ["ai", "mistral", "elevenlabs"], False))
+        status, _, raw = self.post("/api/settings", {"learner": {"name": "Alex"}})
+        self.assertEqual(status, 400)
+        self.assertIn("refuse de l’écraser", json.loads(raw)["error"])
+        self.assertEqual(stored.read_bytes(), original)
+        os.chmod(stored, 0o600)
+        status, _, raw = self.post("/api/settings", {"learner": {"name": "Alex"}})
+        self.assertEqual((status, json.loads(raw)["keyLost"], json.loads(raw)["ai"]["hasKey"]), (200, [], True))
+
+    def test_a_bad_address_is_a_400_not_a_500(self):
+        for address in ("http://[::1", "http://127.0.0.1:99999/v1", "http://api.exemple.test/v1"):
+            with self.subTest(address=address):
+                for path, payload in (("/api/settings", {"ai": {"provider": "custom", "baseUrl": address}}),
+                                      ("/api/settings/models", {"ai": {"provider": "custom", "baseUrl": address, "apiKey": "k"}})):
+                    self.assertEqual(self.post(path, payload)[0], 400)
+
+    def test_the_environment_key_lists_models_only_where_the_server_allows_it(self):
+        self.post("/api/settings", {"ai": {"provider": "mistral", "model": "m"}})
+        seen = []
+
+        def list_models(config):
+            seen.append(config["apiKey"])
+            return []
+
+        with mock.patch.dict(os.environ, {"MISTRAL_API_KEY": "clef-environnement"}), \
+                mock.patch.object(providers, "list_models", list_models):
+            status, _, _ = self.post("/api/settings/models", {"ai": {"provider": "mistral"}})
+            self.assertEqual((status, seen), (200, ["clef-environnement"]))
+            seen.clear()
+            with mock.patch.object(server.KenobiRequestHandler, "allow_env_keys", False):
+                status, _, raw = self.post("/api/settings/models", {"ai": {"provider": "mistral"}})
+                self.assertEqual((status, seen), (400, []))
+                self.assertIn("clé", json.loads(raw)["error"])
+                status, _, _ = self.post("/api/settings/models", {"ai": {"provider": "mistral", "apiKey": "saisie"}})
+                self.assertEqual((status, seen), (200, ["saisie"]))
+
     def test_call_turn_hears_answers_and_speaks_in_order(self):
         self.request("GET", "/api/state")
         status, _, raw = self.request("GET", "/api/voice/status")

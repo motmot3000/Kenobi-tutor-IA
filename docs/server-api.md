@@ -31,11 +31,16 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 ## Settings
 
 - `GET api/settings` → public settings: `learner`, `ai` (`provider, label, baseUrl, model, reasoning, hasKey,
-  keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.**
-  **web**: also `vault {mode, locked}` and `voice.local {url, paired}`.
+  keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `keyLost`, `editable`, `mode`.
+  **Never a key.** `keyLost` is the list of saved keys that cannot be read (`"ai"`, `"mistral"`, `"elevenlabs"`;
+  empty when all is fine). **server**: all three when `settings.json` exists but is ignored (open permissions, link,
+  broken JSON). **web**: also `vault {mode, locked}` and `voice.local {url, paired}`.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
-  is forgotten when the provider or the address changes. **server**: only from the server's computer (loopback client
-  and `Host`, `Sec-Fetch-Site` same-origin or none), else 403. **web**: `voice.local.code` pairs the voice bridge
+  is forgotten when the provider or the address changes, and a provider changed without `baseUrl` takes its own
+  address. An address is `http(s)://host[:port]/path`; plain `http` only for `localhost` and `127.0.0.1`; a key is
+  visible ASCII, 512 characters at most; anything else is a 400 with a message. **server**: only from the server's
+  computer (loopback client and `Host`, `Sec-Fetch-Site` same-origin or none), else 403; a `settings.json` that
+  exists but is ignored is never overwritten (400, the message tells how to fix it). **web**: `voice.local.code` pairs the voice bridge
   (`<port>-<token>`), `voice.local.url` (+ `token`) sets any OpenAI-compatible speech server, `voice.local.clear`
   unpairs.
 - `POST api/settings/models` `{ai: {provider, baseUrl?, apiKey?}}` → `{models: [{id, label}]}` from the provider

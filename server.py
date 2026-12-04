@@ -400,6 +400,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if not preset:
             raise ApiError(400, "Fournisseur inconnu.")
         saved = self.space.settings.ai()
+        if saved.get("keySource") == "env" and not self.allow_env_keys:
+            saved = {**saved, "apiKey": ""}
         if preset.get("editableUrl"):
             base = settings_module.normalize_base_url(wanted.get("baseUrl")) or preset["baseUrl"]
         else:
