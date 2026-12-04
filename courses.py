@@ -110,20 +110,51 @@ class CourseError(ValueError):
     """Document refusé : le message est destiné à la personne qui importe."""
 
 
+# Un fichier lu en UTF-8 alors qu'il est en Windows-1252 donne « � » à la place de chaque lettre accentuée.
+NOT_UTF8 = "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+
+
 # ── Outils ──────────────────────────────────────────────────────────────────
+
+
+_CODE_SPAN = re.compile(r"`([^`]*)`")
+_STRONG = re.compile(r"\*\*([^\s*](?:.*?[^\s*])?)\*\*")
+_EMPHASIS = re.compile(r"\*([^\s*](?:.*?[^\s*])?)\*")
+_SPAN_MARK = "\ue000"
+
+
+def _marks(text):
+    """Le texte sans l'emphase Markdown (**gras**, *italique*) ni les backticks : le contenu d'un segment de code
+    est gardé tel quel (`*args`, `**`), il passe donc avant l'emphase."""
+    spans = []
+
+    def keep(match):
+        spans.append(match.group(1))
+        return _SPAN_MARK
+
+    masked = _CODE_SPAN.sub(keep, text.replace(_SPAN_MARK, ""))
+    masked = _EMPHASIS.sub(r"\1", _STRONG.sub(r"\1", masked)).replace("`", "")
+    pieces = iter(spans)
+    return re.sub(_SPAN_MARK, lambda _: next(pieces), masked)
 
 
 def _text(value, limit):
     """Texte d'une ligne, sans les marques Markdown qui s'afficheraient telles quelles dans l'interface."""
     text = re.sub(r"\s+", " ", str(value or "")).strip()
-    text = re.sub(r"^#+\s*", "", text.replace("`", "").replace("*", "")).strip()
+    # Borné avant le nettoyage : le coût des expressions d'emphase croît avec la longueur du texte.
+    text = re.sub(r"^#+\s*", "", _marks(text[: limit * 4])).strip()
     return text[:limit].rstrip()
 
 
-def slugify(value, limit=40):
+def _fold(value):
+    """Minuscules sans accents, « œ » et « æ » écrits « oe » et « ae » (NFD ne les décompose pas)."""
     text = unicodedata.normalize("NFD", str(value or "").lower())
     text = "".join(character for character in text if unicodedata.category(character) != "Mn")
-    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")[:limit].strip("-")
+    return text.replace("œ", "oe").replace("æ", "ae")
+
+
+def slugify(value, limit=40):
+    return re.sub(r"[^a-z0-9]+", "-", _fold(value)).strip("-")[:limit].strip("-")
 
 
 def _strings(values, limit, count):
@@ -139,12 +170,40 @@ def _strings(values, limit, count):
     return result
 
 
-def _duration(value, default=20):
+DEFAULT_DURATION = 20
+PROJECT_DURATION = 45
+DURATIONS_NOTICE = (f"Les durées sont indicatives : {DEFAULT_DURATION} min par leçon, {PROJECT_DURATION} min pour un "
+                    "projet.")
+_MINUTES = re.compile(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*(min|mins|minute|minutes|mn|m|h|heure|heures)\.?\s*")
+
+
+def _written_minutes(value):
+    """« 45 min », « 1 h » : les minutes d'une durée écrite avec son unité, ou None."""
+    match = _MINUTES.fullmatch(_fold(value)) if isinstance(value, str) else None
+    if not match:
+        return None
+    try:
+        return int(float(match.group(1).replace(",", ".")) * (60 if match.group(2).startswith("h") else 1))
+    except OverflowError:
+        return None
+
+
+def _duration(value, default=DEFAULT_DURATION):
+    """Minutes entre 10 et 120 ; une durée inexploitable (texte, infinie, énorme) prend la valeur par défaut."""
     try:
         number = int(float(value))
-    except (TypeError, ValueError):
-        return default
+    except (TypeError, ValueError, OverflowError):
+        number = _written_minutes(value)
+        if number is None:
+            return default
     return max(10, min(120, number))
+
+
+def _flag(value):
+    """Un booléen du modèle : « false » ne vaut pas vrai parce que la chaîne n'est pas vide."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "oui", "yes", "vrai", "1")
+    return bool(value)
 
 
 def check_document(markdown):
@@ -153,6 +212,8 @@ def check_document(markdown):
     text = markdown.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     if "\x00" in text:
         raise CourseError("Ce fichier n'est pas un document texte.")
+    if "\ufffd" in text:
+        raise CourseError(NOT_UTF8)
     if len(text.strip()) < MIN_DOCUMENT:
         raise CourseError("Document trop court pour en tirer un cours.")
     if len(text) > MAX_DOCUMENT:
@@ -163,19 +224,24 @@ def check_document(markdown):
 # ── Structure tirée des titres (sans IA) ────────────────────────────────────
 
 _ITEM = re.compile(r"^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.+)$")
-_GOALS = re.compile(r"objectif|competence|but du cours|a la fin|acquis vises|finalite", re.I)
-# Sections qui parlent du cours sans être un module : reconnues au début du titre, ou au titre entier.
+# Sections qui ne sont pas des modules : reconnues au titre entier (sans accents, ponctuation ni casse), jamais à
+# un mot qu'il contient. « Module 2 — Compétences numériques » reste un module.
+_GOALS = re.compile(
+    r"(?:\d+ )?(?:objectifs?(?: generaux| pedagogiques| d apprentissage| du cours| de ce cours| de la formation| du parcours"
+    r"| du module)?|competences?(?: visees| acquises| attendues| a acquerir| du cours)?|but du cours"
+    r"|a la fin(?: du cours| de la formation| du parcours)?|acquis vises|finalites?(?: du cours)?)")
 _NOT_MODULE = re.compile(
-    r"^(?:(?:prerequis|pre requis|ressources?|bibliographie|annexes?|glossaire|licence|sommaire|table des matieres|"
-    r"a propos|references|mode d emploi)\b.*|(?:introduction|presentation|conclusion|evaluation|organisation|"
-    r"fonctionnement)(?: generale| du cours| de la formation)?)$", re.I)
+    r"(?:\d+ )?(?:(?:prerequis|pre requis|ressources?|bibliographie|annexes?|glossaire|licence|sommaire|"
+    r"table des matieres|a propos|references|mode d emploi|introduction|presentation|conclusion|evaluation|"
+    r"organisation|fonctionnement|remerciements|credits)(?: generale?| generaux| du cours| de la formation"
+    r"| du parcours| finale| techniques?| utiles?| complementaires?| [a-z]| \d+)?"
+    r"|pour aller plus loin|sources et references|bibliographie et webographie|liens utiles|materiel necessaire"
+    r"|licence et credits)")
 _NUMBERING = re.compile(r"^(?:module|chapitre|partie|le[cç]on|s[eé]ance|unit[eé]|bloc|[eé]tape)\s*\d+\s*[-—–:.)]*\s*", re.I)
 
 
 def _plain(value):
-    text = unicodedata.normalize("NFD", str(value or "").lower())
-    text = "".join(character for character in text if unicodedata.category(character) != "Mn")
-    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+    return re.sub(r"[^a-z0-9]+", " ", _fold(value)).strip()
 
 
 def _heading_line(line, deepest=6):
@@ -191,8 +257,11 @@ def _heading_line(line, deepest=6):
         return None  # pas d'espace après les #
     if not body:
         return (level, "") if len(rest) > 1 else None
-    title = body.rstrip().rstrip("#").rstrip()
-    return level, title or body[0]
+    text = body.rstrip()
+    before = text.rstrip("#")
+    # Comme en CommonMark, un « # » de fermeture doit être précédé d'une espace : « C# » garde son dièse.
+    closing = bool(before) and len(before) < len(text) and len(before.rstrip()) < len(before)
+    return level, before.rstrip() if closing else text
 
 
 def _sections(lines):
@@ -225,18 +294,109 @@ def _items(body, count=12):
     return result
 
 
+_SKILL_LABELS = {"objectif", "objectifs"}
+_OTHER_LABELS = {"notion", "notions", "exercice", "exercices", "exercice type", "exercices types"}
+
+
+def _objectives(body, count=3):
+    """Savoir-faire d'une leçon tirés de ses puces : « Objectif : » est retiré, « Notions : » et « Exercice type : »
+    décrivent la leçon sans être un savoir-faire."""
+    result = []
+    for entry in _items(body, 12):
+        label, colon, rest = entry.partition(":")
+        kind = _plain(label) if colon else ""
+        if kind in _OTHER_LABELS:
+            continue
+        text = _text(rest, 160) if kind in _SKILL_LABELS else entry
+        if text:
+            result.append(text)
+        if len(result) >= count:
+            break
+    return result
+
+
+# Lignes qui ne sont pas de la prose : titre, tableau, citation, élément de liste, filet.
+_BLOCK = re.compile(r"(?:#|\||>|(?:[-*+]|\d{1,3}[.)])(?:[ \t]|$)|(?:-{3,}|\*{3,}|_{3,})$)")
+
+
 def _first_paragraph(body):
-    paragraph = []
+    """Le premier paragraphe de prose : ni code, ni liste, ni tableau, ni citation, et il s'arrête au premier d'entre eux."""
+    paragraph, fenced = [], False
     for line in body:
         stripped = line.strip()
-        if not stripped:
+        if stripped.startswith("```"):
+            fenced = not fenced
             if paragraph:
                 break
             continue
-        if stripped.startswith(("#", "|", "```", ">", "-", "*", "---")) and not paragraph:
+        if fenced:
+            continue
+        if not stripped or _BLOCK.match(stripped) or _field(stripped):
+            if paragraph:
+                break
             continue
         paragraph.append(stripped)
     return _text(" ".join(paragraph), 400)
+
+
+_PROJECT = re.compile(r"\bprojets?\b")
+_MODULE_NUMBER = re.compile(r"module \d+")
+_SECTION_NUMBER = re.compile(r"\d+ ")
+
+
+def _lesson(title, objectives=None):
+    """Une leçon tirée des titres : sans durée dans le document, 20 min, et 45 min pour un projet."""
+    duration = PROJECT_DURATION if _PROJECT.search(_plain(title)) else DEFAULT_DURATION
+    return {"title": title, "objectives": objectives or [], "duration": duration}
+
+
+_NO_TERMINAL = re.compile(r"\b(?:sans (?:editeur ni )?terminal|pas de terminal|aucun terminal|theorique)\b")
+_TOOL_WORD = re.compile(r"\b(python|javascript|node|js|bash|zsh|shell|powershell|git|linux|terminal|ligne de commande"
+                        r"|sql|java|rust|go|php|ruby|typescript|kotlin|swift|cpp)\b")
+_OTHER_LANGUAGES = {"sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift", "cpp"}
+
+
+def _tools_from_line(value):
+    """Le terminal décrit par la ligne « Langage et outils » : tout sauf « sans terminal » ouvre le terminal, et le
+    premier outil nommé donne le langage (comme _tools : Git, ligne de commande, bash → shell)."""
+    plain = _plain(value)
+    if _NO_TERMINAL.search(plain):
+        return {"terminal": False, "language": "", "file": ""}
+    found = _TOOL_WORD.search(plain)
+    word = found.group(1) if found else ""
+    if word == "python":
+        language = "python"
+    elif word in ("javascript", "node", "js"):
+        language = "javascript"
+    else:
+        language = "autre" if not word or word in _OTHER_LANGUAGES else "shell"
+    return {"terminal": True, "language": language, "file": DEFAULT_FILES[language]}
+
+
+def _field(line):
+    """('niveau' ou 'langage et outils', valeur) pour une ligne comme « **Niveau :** débutant », sinon None."""
+    label, colon, value = line.partition(":")
+    kind = _plain(label) if colon else ""
+    if kind not in ("niveau", "langage et outils"):
+        return None
+    value = _text(re.sub(r"^[*_\s]+", "", value), 160)
+    return (kind, value) if value else None
+
+
+def _preamble(body):
+    """Le niveau et les outils écrits dans l'en-tête du document (lignes « Niveau » et « Langage et outils »)."""
+    level, tools, fenced = "", None, False
+    for line in body:
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        field = None if fenced else _field(line)
+        if field is None:
+            continue
+        if field[0] == "niveau":
+            level = level or _text(field[1], 60)
+        elif tools is None:
+            tools = _tools_from_line(field[1])
+    return level, tools
 
 
 def outline(markdown, filename=""):
@@ -245,50 +405,59 @@ def outline(markdown, filename=""):
     sections = _sections(lines)
     top = min((section["level"] for section in sections), default=1)
     titles = [section for section in sections if section["level"] == top]
-    single_title = len(titles) == 1
+    # Des « Module N » en H2 sous plusieurs H1 (« PARTIE A »…) : le premier H1 est le titre du cours, les autres sont des
+    # parties, et les sections numérotées (« 1. Philosophie… ») ne sont ni des modules ni des leçons.
+    numbered = any(section["level"] == top + 1 and _MODULE_NUMBER.match(_plain(section["title"])) for section in sections)
+    single_title = len(titles) == 1 or (len(titles) > 1 and numbered)
     title = titles[0]["title"] if single_title else re.sub(r"\.(md|markdown|txt)$", "", filename or "", flags=re.I)
     module_level = top + 1 if single_title else top
     description = _first_paragraph(titles[0]["body"]) if single_title else ""
+    level_text, line_tools = _preamble(titles[0]["body"]) if single_title else ("", None)
     goals, modules, pending = [], [], None
     for section in sections:
         level, name = section["level"], section["title"]
         plain = _plain(name)
-        if level == module_level:
+        if level < module_level:
             pending = None
-            if _GOALS.search(plain):
+        elif level == module_level:
+            pending = None
+            if _GOALS.fullmatch(plain):
                 goals += _items(section["body"], 8)
                 continue
-            if _NOT_MODULE.match(plain):
+            if _NOT_MODULE.fullmatch(plain) or (numbered and _SECTION_NUMBER.match(plain)):
                 continue
             pending = {"title": name, "source": name, "description": _first_paragraph(section["body"]),
                        "body": section["body"], "lessons": []}
             modules.append(pending)
         elif level == module_level + 1 and pending is not None:
-            if _GOALS.search(plain) or _NOT_MODULE.match(plain):
+            if _GOALS.fullmatch(plain) or _NOT_MODULE.fullmatch(plain):
                 continue
-            pending["lessons"].append({"title": name, "objectives": _items(section["body"], 3)})
+            pending["lessons"].append(_lesson(name, _objectives(section["body"])))
     for module in modules:
         if not module["lessons"]:
-            module["lessons"] = [{"title": item, "objectives": []} for item in _items(module["body"], 12)]
+            module["lessons"] = [_lesson(item) for item in _items(module["body"], 12)]
         if not module["lessons"]:
-            module["lessons"] = [{"title": module["title"], "objectives": []}]
+            module["lessons"] = [_lesson(module["title"])]
         module["brief"] = module["description"]
         del module["body"]
     if not modules:
         entries = _items(lines, 30)
         modules = [{"title": title or "Cours", "source": "", "description": "", "brief": "",
-                    "lessons": [{"title": item, "objectives": []} for item in entries] or [{"title": title or "Cours", "objectives": []}]}]
-    code = bool(re.search(r"```\s*(python|py|bash|sh|shell|javascript|js|sql|c|cpp|java|rust|go)\b", markdown, re.I))
+                    "lessons": [_lesson(item) for item in entries] or [_lesson(title or "Cours")]}]
+    # Le langage suit la clôture sur la même ligne : avec « \s », « C'est la chaîne… » après une clôture sans langage
+    # ouvrirait le terminal d'un cours théorique.
+    code = bool(re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js|sql|c|cpp|java|rust|go)\b", markdown, re.I))
     language = ""
     if code:
-        first = re.search(r"```\s*(python|py|bash|sh|shell|javascript|js)\b", markdown, re.I)
+        first = re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js)\b", markdown, re.I)
         found = first.group(1).lower() if first else ""
         language = {"py": "python", "python": "python", "js": "javascript", "javascript": "javascript",
                     "bash": "shell", "sh": "shell", "shell": "shell"}.get(found, "autre")
+    # La ligne « Langage et outils » décide du terminal ; les blocs de code ne servent qu'à défaut de cette ligne.
+    tools = line_tools or {"terminal": code, "language": language, "file": DEFAULT_FILES.get(language, "")}
     return {
-        "title": title or "Cours importé", "shortTitle": "", "description": description, "level": "",
-        "goals": goals, "notes": "", "modules": modules,
-        "tools": {"terminal": code, "language": language, "file": DEFAULT_FILES.get(language, "")},
+        "title": title or "Cours importé", "shortTitle": "", "description": description, "level": level_text,
+        "goals": goals, "notes": "", "modules": modules, "tools": tools,
     }
 
 
@@ -349,9 +518,29 @@ def _unique(base, taken, limit):
     return candidate
 
 
+_SHORT_STOP_WORDS = {"et", "ou", "de", "du", "des", "la", "le", "les", "un", "une", "à", "au", "aux", "en", "pour", "sur",
+                     "avec", "dans", "par"}
+
+
+def _short_name(title):
+    """Nom court d'un titre sans « shortTitle » : ce qui précède les deux-points, coupé à un mot entier (24 au plus)."""
+    name = _NUMBERING.sub("", title)
+    name = name.split(":", 1)[0].strip() or name.strip()
+    if len(name) <= 24:
+        return name
+    kept = []
+    for word in name.split(" "):
+        if len(" ".join(kept + [word])) > 24:
+            break
+        kept.append(word)
+    while len(kept) > 1 and kept[-1].lower() in _SHORT_STOP_WORDS:
+        kept.pop()
+    return " ".join(kept) if kept else name[:24].strip()
+
+
 def _tools(raw):
     raw = raw if isinstance(raw, dict) else {}
-    terminal = bool(raw.get("terminal"))
+    terminal = _flag(raw.get("terminal"))
     language = str(raw.get("language") or "").strip().lower()
     language = {"bash": "shell", "sh": "shell", "zsh": "shell", "git": "shell", "js": "javascript", "node": "javascript",
                 "py": "python"}.get(language, language)
@@ -372,13 +561,15 @@ def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", h
         raise CourseError("Structure de cours illisible.")
     now = now or datetime.now(timezone.utc)
     title = _text(raw.get("title"), 120) or "Cours importé"
-    short = _text(raw.get("shortTitle"), 24) or _NUMBERING.sub("", title)[:24].strip() or title[:24]
+    short = _text(raw.get("shortTitle"), 24) or _short_name(title) or title[:24]
     course_id = _unique(slugify(short, 24) or slugify(title, 24), set(existing_ids), 24)
     known = {_plain(heading) for heading in headings or []}
     modules, lesson_ids, total = [], set(), 0
     for item in raw.get("modules") if isinstance(raw.get("modules"), list) else []:
-        if len(modules) >= MAX_MODULES or total >= MAX_LESSONS or not isinstance(item, dict):
+        if len(modules) >= MAX_MODULES or total >= MAX_LESSONS:
             break
+        if not isinstance(item, dict):
+            continue
         module_title = _text(item.get("title"), 140)
         if not module_title:
             continue
@@ -480,7 +671,7 @@ def import_course(markdown, filename, *, ai=None, existing_ids=(), on_progress=N
             notice = f"{error} Structure tirée des titres du document."
     course = build_course(outline(text, filename), existing_ids=existing_ids, filename=filename, chars=len(text),
                           analysis="titres", headings=headings)
-    return course, notice
+    return course, f"{notice} {DURATIONS_NOTICE}"
 
 
 # ── Écrire un cours avec le modèle branché ──────────────────────────────────
@@ -555,10 +746,21 @@ def check_wish(wish):
 
 
 def clean_document(text):
-    """Le document écrit par le modèle, sans le bloc de code qu'il a parfois mis autour."""
+    """Le document écrit par le modèle, sans le bloc de code qu'il a parfois mis autour (même suivi d'une phrase)."""
     text = str(text or "").strip()
-    fenced = re.fullmatch(r"```[ \t]*(?:markdown|md)?[ \t]*\n([\s\S]*?)\n?```", text, re.IGNORECASE)
-    return (fenced.group(1) if fenced else text).strip() + "\n"
+    opening = re.match(r"```[ \t]*(?:markdown|md)?[ \t]*\n", text, re.IGNORECASE)
+    if opening:
+        text = text[opening.end():]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+        else:
+            # Une phrase suit la fermeture : les blocs de code du document viennent par paires de clôtures, la fermeture
+            # de l'enveloppe est donc la dernière clôture, quand leur nombre est impair.
+            lines = text.split("\n")
+            fences = [index for index, line in enumerate(lines) if re.match(r"[ \t]*```", line)]
+            if len(fences) % 2 == 1 and re.fullmatch(r"\s*```\s*", lines[fences[-1]]):
+                text = "\n".join(lines[:fences[-1]])
+    return text.strip() + "\n"
 
 
 def write_course(wish, ai, *, cancel=None):

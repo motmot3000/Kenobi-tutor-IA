@@ -741,7 +741,8 @@ class BlockReadingTests(unittest.TestCase):
 
 
 class HeadingTests(unittest.TestCase):
-    SINGLE_EXPRESSION = re.compile(r"^(#{1,4})\s+(.+?)\s*#*\s*$")
+    # The expression the linear reading stands for: a closing run of # needs a space before it, so "C#" keeps its hash.
+    SINGLE_EXPRESSION = re.compile(r"^(#{1,4})\s+(.+?)(?:\s+#+)?\s*$")
 
     def test_a_heading_is_read_like_the_single_expression_it_replaces(self):
         alphabet = "# \ta\u00a0é"

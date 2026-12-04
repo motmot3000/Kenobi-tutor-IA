@@ -165,6 +165,19 @@ class MemoryTests(unittest.TestCase):
         state["courses"][0]["id"] = "python-3"
         self.assertIs(validate_state(state), state)
 
+    def test_the_version_one_written_as_a_float_is_accepted_like_in_the_browser(self):
+        for version in (1, 1.0):
+            with self.subTest(version=version):
+                state = sample_state()
+                state["version"] = version
+                self.assertIs(validate_state(state), state)
+        for version in (True, 0, 2, 1.5, "1", None):
+            with self.subTest(version=version):
+                state = sample_state()
+                state["version"] = version
+                with self.assertRaisesRegex(StateValidationError, "autre version de Kenobi"):
+                    validate_state(state)
+
     def test_numeric_durations_are_accepted(self):
         state = sample_state()
         state["courses"][0]["modules"][0]["lessons"][0]["duration"] = 20

@@ -10,7 +10,7 @@ from unittest import mock
 import courses
 import providers
 from parity_helper import NODE, JsError, cpython_message, js_many, parse_moment
-from test_courses import ANALYSIS, DOCUMENT
+from test_courses import ANALYSIS, DOCUMENT, REGRESSION_DOCUMENTS
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAN = (ROOT / "data" / "plan-formation-python.md").read_text(encoding="utf-8")
@@ -84,6 +84,10 @@ DOCUMENTS = {
     "long-lines": ("# " + "T" * 300 + "\n\n" + "Description " * 100 + "\n\n## " + "Module " * 50 + "\n\n- " +
                    "Objectif " * 40 + "\n- " + "é😀" * 120 + "\n"),
 }
+DOCUMENTS.update(REGRESSION_DOCUMENTS)
+DOCUMENTS["plan-linux"] = (ROOT / "data" / "plan-formation-linux.md").read_text(encoding="utf-8")
+DOCUMENTS["plan-git"] = (ROOT / "data" / "plan-formation-git.md").read_text(encoding="utf-8")
+DOCUMENTS["library-course"] = (ROOT / "courses" / "ligne-de-commande-et-git.md").read_text(encoding="utf-8")
 FILENAMES = ("cours.md", "Cours.MARKDOWN", "notes.txt", "x.mdx", "", None, "cours.md\n", "Un nom long " * 15 + ".md")
 ANALYSIS_EMOJI = {**ANALYSIS, "title": "Git 😀 : les bases", "notes": "Évaluation 🚀 sur un projet neuf."}
 
@@ -162,6 +166,10 @@ def build_cases():
         (2.5, None), (True, None), (0, None), ("  \t\n espaces  \x85\u3000", None), ("İstanbul ﬁ ß Æ ø Ł", None),
         ("Ωμέγα", None), ("x\u0301\u0302", None), ("Titre", "Un nom court beaucoup trop long pour la limite"),
         ("Titre", "**court**"), ("Titre", "😀" * 30), ("Titre", ["a"]), ("Titre", 0),
+        ("La ligne de commande et Git : premiers pas", None), ("Git : les bases", None), (": deux-points en tête", None),
+        ("Un très très long titre d'un seul bloc: avec suite", None), ("Python pour les non-informaticiens", None),
+        ("Programmer avec le langage et les outils de", None), ("Module 2 — Introduction à la programmation objet", None),
+        ("à et " * 8, None), ("Cœur de métier : œuvres", None), ("😀 " * 9 + "fin", None), ("Un deux trois quatre cinq six", None),
     ]
     for title, short in titles:
         raw = {"title": title, "modules": [one]}
@@ -194,7 +202,9 @@ def build_cases():
     durations = [None, True, False, 0, 5, 10, 15.9, 120, 121, -5, 1e300, -1e300, "20", " 25 ", "1_5", "_15", "15_",
                  "1__5", "٣٠", "１２", "abc", "", " ", "nan", "NaN", "-nan", "1e3", "1E-3", ".5", "5.", "+7", "-7",
                  "0x10", "20 min", [], {}, [20], {"a": 1}, 2.5, -0.5, "\u00a020\u2003", "\x1c20", "20\x7f", "1e1_0",
-                 "١_٢", "inf", "-Infinity", "+INF"]
+                 "١_٢", "inf", "-Infinity", "+INF", "45 min", "1 h", "1,5 h", "20 minutes", "5 min", "45 mn", "45min",
+                 " 30 MIN. ", "2 heures", "٤٥ min", "9" * 400 + " min", "1e400", 10 ** 400, "45 minutes de plus", "min",
+                 "45 sec", "1.5 min", "0 min", "120 min", "200 min", "1\u00a0h", 45.0, 1e16]
     for value in durations:
         cases.append(({"title": "Durées", "modules": [{"title": "M", "lessons": [{"title": "L", "duration": value}]}]},
                       opts))
@@ -214,7 +224,10 @@ def build_cases():
              {"terminal": True, "file": "archive.tar.gz"}, {"terminal": True, "file": "é.py"},
              {"terminal": True, "language": 5, "file": 7}, {"terminal": True, "language": " JavaScript\x85", "file": "x.json"},
              {"terminal": False, "language": "python", "file": "x.py"},
-             {"terminal": True, "language": ["python"], "file": ["x.py"]}]
+             {"terminal": True, "language": ["python"], "file": ["x.py"]}, {"terminal": "Oui", "language": "python"},
+             {"terminal": " TRUE "}, {"terminal": "0"}, {"terminal": "1"}, {"terminal": "non"}, {"terminal": "False"},
+             {"terminal": "vrai", "language": "git"}, {"terminal": ["x"]}, {"terminal": {"a": 1}}, {"terminal": 2.5},
+             {"terminal": "yes"}, {"terminal": ""}]
     for value in tools:
         cases.append(({"title": "Outils", "tools": value, "modules": [one]}, opts))
     headings = ["Module 1 — Premiers commits", "Les branches"]
@@ -264,6 +277,9 @@ SCRIPTS = {
                                 '"duration": 12345678901234567890}, {"title": "L2", "duration": -98765432109876543210}]}]}']},
     "huge-duration": {"chunks": ['{"title": "T", "modules": [{"title": "M", "lessons": [{"title": "L", "duration": 1'
                                  + "0" * 400 + '}]}]}']},
+    "whole-floats": {"chunks": ['{"title": 2.0, "shortTitle": 1e16, "level": 1e2, "goals": [2.0, 1.5e3], "tools": '
+                                '{"terminal": 1.0, "language": 0.0}, "modules": [{"title": 1.0, "description": 3.0e0, '
+                                '"lessons": [{"title": "L", "duration": 45.0, "objectives": [2.0, 0.0]}]}]}']},
     "array": {"chunks": ["[1, 2]"]},
     "lists-in-text-fields": {"chunks": [json.dumps({**ANALYSIS, "notes": ["consigne 1", "consigne 2"],
                                                     "goals": "un seul objectif", "description": ["a", 1.5]})]},
@@ -273,6 +289,8 @@ ANSWERS = [
     json.dumps(ANALYSIS), json.dumps(ANALYSIS, ensure_ascii=False, indent=2),
     "Voici :\n```json\n" + json.dumps(ANALYSIS) + "\n```\nBonne séance.", "```\n" + json.dumps(ANALYSIS) + "\n```",
     '```JSON\n{"title": "maj"}\n```', 'texte {"title": "a"} milieu {"title": "b"} fin', '{"a": {"b": "}"}}',
+    '{"a": 2.0, "b": 1e16, "c": [1.0, -0.0, 1e2, 1.5e3, 0.0, 5E+0], "d": 1e400, "e": -1e400, "f": 2e30, "g": 1e21}',
+    '{"title": 2.0, "n": [1, 1.0, 1e0, 100, 1e2]}',
     "{'title': 'guillemets simples'}", '{"title": "virgule",}', "[1, 2, 3]", '[{"title": "x"}]',
     '{"a": NaN, "b": Infinity, "c": -Infinity, "d": [1.5, -0.25, 1e-7, 2e+30, 1E-2]}', '{"n": ' + "1" * 5000 + "}",
     '{"n": ' + "1" * 4300 + "}", '{"s": "\\ud83d\\ude00 \\ud800 \\u00e9 \\udc00x"}', '{"s": "tab\there"}',
@@ -301,6 +319,12 @@ TEXT_VALUES = [None, False, True, 0, 1, -7, 2.5, -0.25, 1e-05, 1e22, 10 ** 16, "
                "ligne\u200bzéro", ["\x00\x85\xa0\u200b😀\t\n\\"], "fin avec espaces    \t"]
 PLAIN_VALUES = ["Module 1 — Premiers commits", "MODULE 1 : PREMIERS COMMITS !", "Évaluation", "İ", "😀 émoji",
                 "Ωμέγα 12", None, 5, ["a"], "", "  ", "À la fin du cours", "Pré-requis", "a_b-c.d"]
+# Code spans keep their content (`*args`), emphasis goes; ligatures œ and æ are spelled out in identifiers.
+TEXT_VALUES += ["Arguments `*args` et `**kwargs`", "Utiliser `**` pour la puissance", "**`git init`** d'abord",
+                "**Utiliser `**` ici**", "2 * 3 * 4", "a*b*c", "*seul", "***gras italique***", "x`y", "``double``",
+                "`non fermé", "*a* \ue000 **b**", "**a **a " * 60, "`" * 7, "* a *", "**", "*x*" * 30, "_a_ `__b__`"]
+SLUG_VALUES += ["Cœur de métier", "Œuvres et sœurs", "Æther ǽ", "ŒIL ÆON", "œ" * 30]
+PLAIN_VALUES += ["Cœur de métier", "Œuvres", "Æsir"]
 
 
 @unittest.skipUnless(NODE, "node absent")
@@ -334,7 +358,8 @@ class DocumentParityTests(unittest.TestCase):
         values = [None, 5, ["x"], "court", "a\x00b" * 30, "x" * 300_000, "x" * 300_001, "\ufeff\ufeff" + "x" * 50,
                   "\ufeff" + " " * 50, "😀" * 39 + " \n", "😀" * 40, "😀" * 150_000, "😀" * 150_001,
                   "\r\n" * 10 + "y" * 39, "a\rb\r\nc" * 20, "\x1c\x1d\x1e\x1f\x85" * 20 + "z", "\ufeff" * 45,
-                  " " * 39 + "\ufeffx", "\u00a0" * 50 + "y" * 39, DOCUMENT]
+                  " " * 39 + "\ufeffx", "\u00a0" * 50 + "y" * 39, DOCUMENT, "# Premi\ufffdre le\ufffdon\n\n" + "x" * 50,
+                  "\ufffd", "ok " * 20 + "\ufffd", "\ufffd" * 50, "a\x00b\ufffd" * 20]
         answers = js_many([("courses", "checkDocument", [value]) for value in values], timeout=300)
         for value, answer in zip(values, answers):
             with self.subTest(value=repr(value)[:40]):
@@ -444,7 +469,8 @@ class BuildParityTests(unittest.TestCase):
             calls.append(("courses", "_internal.strings", [values, limit, count]))
             expected.append(outcome(lambda: courses._strings(values, limit, count)))
         for value in [None, True, False, 0, 5, 10, 15.9, 120, 121, -5, 1e300, "20", " 25 ", "1_5", "٣٠", "abc", "nan",
-                      "inf", "-inf", "1e3", [], {}, "20 min", "\u00a020\u2003", "\x1c20", "1e1_0", "Infinity"]:
+                      "inf", "-inf", "1e3", [], {}, "20 min", "\u00a020\u2003", "\x1c20", "1e1_0", "Infinity",
+                      "45 min", "1,5 h", "9" * 400 + " min", 10 ** 400, "45 mn"]:
             calls.append(("courses", "_internal.duration", [value]))
             expected.append(outcome(lambda: courses._duration(value)))
         answers = js_many(calls, timeout=300)

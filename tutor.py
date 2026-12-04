@@ -627,8 +627,11 @@ def _heading_line(line, deepest):
         return None  # pas d'espace après les #
     if not body:
         return (level, "") if len(rest) > 1 else None
-    title = body.rstrip().rstrip("#").rstrip()
-    return level, title or body[0]
+    text = body.rstrip()
+    before = text.rstrip("#")
+    # Comme en CommonMark, un « # » de fermeture doit être précédé d'une espace : « C# » garde son dièse.
+    closing = bool(before) and len(before) < len(text) and len(before.rstrip()) < len(before)
+    return level, before.rstrip() if closing else text
 
 
 def _headings(path):

@@ -437,9 +437,13 @@
     const body = lstrip(rest);
     if (body.length === rest.length) return null; // no space after the #
     if (!body) return rest.length > 1 ? [level, ""] : null;
-    let end = rstrip(body).length;
-    while (end > 0 && body.charCodeAt(end - 1) === 35) end -= 1;
-    return [level, rstrip(body.slice(0, end)) || "#"];
+    const text = rstrip(body);
+    let end = text.length;
+    while (end > 0 && text.charCodeAt(end - 1) === 35) end -= 1;
+    const before = text.slice(0, end);
+    // As in CommonMark, a closing run of # needs a space before it: "C#" keeps its hash.
+    const closing = end > 0 && end < text.length && rstrip(before).length < before.length;
+    return [level, closing ? rstrip(before) : text];
   }
 
   const MODULE_NUMBER = /^module-(\p{Nd}+)/u;

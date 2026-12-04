@@ -45,7 +45,10 @@ const VOICE_STATUS = { ready: true, problem: "", engine: "local", label: "Voix l
 const tick = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 const json = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
 const events = (...pairs) => pairs.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-const file = (name, content) => ({ name, size: Buffer.byteLength(content), text: async () => content });
+const file = (name, content) => ({
+  name, size: Buffer.byteLength(content), text: async () => content,
+  arrayBuffer: async () => { const bytes = Buffer.from(content, "utf8"); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length); }
+});
 
 // A response body that ends after its chunks, without anything to say it is over.
 function streamOf(chunks) {
