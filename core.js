@@ -829,8 +829,10 @@
     /\bAIza[0-9A-Za-z_-]{35}\b/g,
     /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
   ];
-  // A long value under a secret name is masked even without a digit; only a call (`secrets.token_hex(16)`) is code.
-  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?)[A-Za-z0-9_\-./+=]{16,}(?![A-Za-z0-9_\-./+=(])/gi;
+  // A long value under a secret name is masked even without a digit, on the same line. Code is not a secret: a call
+  // (`secrets.token_hex(16)`) or an unquoted attribute path (`self.bridge.token`) stays readable.
+  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=]{16,})(?![A-Za-z0-9_\-./+=(])/gi;
+  const ATTRIBUTE_PATH = /^[A-Za-z_]+(?:\.[A-Za-z_]+)+$/;
   const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
   const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
   // On a command line nothing is an exercise value: what a secret-looking variable or flag receives is a secret.
@@ -970,7 +972,8 @@
   function maskSecrets(text) {
     let value = String(text ?? "");
     for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, "[masqué]");
-    return value.replace(BEARER, "$1[masqué]").replace(URL_PASSWORD, "$1[masqué]").replace(SECRET_ASSIGNMENT, "$1[masqué]");
+    return value.replace(BEARER, "$1[masqué]").replace(URL_PASSWORD, "$1[masqué]").replace(SECRET_ASSIGNMENT, (whole, prefix, secret) =>
+      (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : `${prefix}[masqué]`));
   }
 
   function maskCommand(command) {

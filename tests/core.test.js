@@ -267,16 +267,27 @@ test("a secret without a digit is masked, a function call or a short value is no
     "password = \"correcthorsebatterystaple\"",
     "token = \"abcdefghijklmnopqrstuvwx\"",
     "API_KEY=abcdefghijklmnopqrstuvwx",
+    "passphrase_secret = \"correct.horse.battery.staple\"",
     "secret_number = random.randrange(1, 100)",
     "token = secrets.token_urlsafe(32)",
     "mot_de_passe = \"abc\""
   ].join("\n"));
-  assert.doesNotMatch(masked, /correcthorse|abcdefghijklmnop/);
-  assert.equal(masked.match(/\[masqué\]/g).length, 3);
+  assert.doesNotMatch(masked, /correcthorse|correct\.horse|abcdefghijklmnop/);
+  assert.equal(masked.match(/\[masqué\]/g).length, 4);
   assert.match(masked, /secret_number = random\.randrange\(1, 100\)/);
   assert.match(masked, /token = secrets\.token_urlsafe\(32\)/);
   assert.match(masked, /mot_de_passe = "abc"/);
   assert.equal(C.maskSecrets(masked), masked);
+});
+
+test("code that merely names a secret is left readable", () => {
+  const code = [
+    "self.token = self.bridge.token",
+    "Object.assign(reply, { firstToken: event.data.firstToken, mode: event.data.mode });",
+    "if stamp != self._token_stamp:",
+    "    self._token_stamp = stamp"
+  ].join("\n");
+  assert.equal(C.maskSecrets(code), code);
 });
 
 test("a password inside an address is masked, a user name is not", () => {
