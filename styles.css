@@ -64,7 +64,6 @@
   --radius: 13px;
   --radius-lg: 16px;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --z-dropdown: 20;
   --z-sticky: 30;
   --z-backdrop: 40;
   --z-panel: 50;
@@ -327,9 +326,6 @@ textarea { caret-color: var(--blue); }
 .next-up strong { display: block; margin-top: 3px; font-size: var(--text-md); font-weight: 650; line-height: 1.35; }
 .next-up .goal-list { margin-top: 9px; }
 .next-up .button { margin-top: 13px; }
-.memory-file { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; color: var(--muted); font-size: var(--text-2xs); line-height: 1.5; overflow-wrap: anywhere; }
-.memory-file .icon { width: 13px; height: 13px; margin-top: 1px; }
-.memory-file code { font-family: var(--mono); font-size: var(--text-2xs); }
 
 .chat-view { display: flex; flex-direction: column; width: 100%; max-width: 940px; min-height: 100%; margin: 0 auto; }
 .message-list { display: flex; flex: 1; flex-direction: column; gap: 16px; padding: 16px 0 14px; }
@@ -515,7 +511,6 @@ textarea { caret-color: var(--blue); }
 .voice-orb[data-state="speak"] .kv-smile { opacity: 0; }
 .voice-orb[data-state="speak"] .kv-talk { opacity: 1; }
 .voice-orb[data-state="speak"] .kenobi-live { transform: translateY(calc(var(--voice) * -2.5px)) rotate(calc(var(--voice) * 2deg)); }
-.voice-orb[data-state="reconnect"] .kenobi-live { opacity: 0.55; filter: grayscale(0.6); }
 @keyframes kv-blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.12); } }
 @keyframes kv-listen { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
 @keyframes kv-look-up { 0%, 100% { transform: translate(0, -1.6px); } 50% { transform: translate(1.4px, -2px); } }
@@ -938,7 +933,6 @@ textarea { caret-color: var(--blue); }
 }
 @media (max-width: 760px) {
   .terminal-drawer { display: none; }
-  .note-terminal { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
@@ -1340,7 +1334,7 @@ textarea { caret-color: var(--blue); }
 .welcome-hero h2 { margin: 0 0 6px; font-family: var(--heading); font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.02em; color: var(--ink); }
 .welcome-hero p { margin: 0; color: var(--ink-soft); font-size: var(--text-base, 1rem); line-height: 1.6; }
 .welcome-shot { margin: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(23, 28, 46, 0.14); }
-.welcome-shot img { display: block; width: 100%; height: auto; }
+.welcome-shot img { display: block; width: 100%; height: auto; aspect-ratio: 960 / 600; }
 .welcome-points { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 0; padding: 0; list-style: none; }
 .welcome-points li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.55; }
 .welcome-points .icon { width: 20px; height: 20px; margin-top: 2px; color: var(--blue); }
