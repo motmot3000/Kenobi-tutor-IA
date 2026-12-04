@@ -106,7 +106,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 1 — Penser comme un programmeur et maîtriser son environnement
+## Module 1 — Penser comme un programmeur
 
 **Question centrale :** comment passer d'un problème exprimé en français à un programme fiable ?
 
@@ -129,7 +129,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 2 — Algorithmes, collections et résolution de problèmes
+## Module 2 — Algorithmes et collections
 
 **Question centrale :** comment représenter un problème et choisir la bonne structure de données ?
 
@@ -152,7 +152,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 3 — Fonctions, abstraction et conception d'un programme
+## Module 3 — Fonctions et conception
 
 **Question centrale :** comment écrire du code que l'on peut comprendre, réutiliser et faire évoluer ?
 
@@ -180,7 +180,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 4 — Fichiers, exceptions et formats d'échange
+## Module 4 — Fichiers, erreurs et formats
 
 **Question centrale :** comment un programme exploite-t-il des données qui existent avant son lancement et persistent après ?
 
@@ -202,7 +202,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 5 — Modules, outils de développement, tests et maintenance
+## Module 5 — Modules, tests et qualité
 
 **Question centrale :** comment passer d'un script qui fonctionne à un projet que l'on peut maintenir ?
 
@@ -224,7 +224,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 6 — Programmation orientée objet : concevoir un petit jeu
+## Module 6 — Programmation orientée objet
 
 **Question centrale :** quand une classe aide-t-elle vraiment à organiser un programme ?
 
@@ -261,7 +261,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 # PARTIE B — ÉLARGIR LES OUTILS DU DÉVELOPPEUR PYTHON
 
-## Module 7 — Python idiomatique et programmation avancée
+## Module 7 — Python expressif et avancé
 
 **Question centrale :** comment exploiter les outils expressifs de Python sans rendre le code obscur ?
 
@@ -283,7 +283,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 8 — API, Web, bases de données et sources externes
+## Module 8 — API, Web et bases de données
 
 **Question centrale :** comment une application échange-t-elle des informations avec d'autres systèmes ?
 
@@ -306,7 +306,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 9 — Analyse, transformation et visualisation de données
+## Module 9 — Analyse et visualisation
 
 **Question centrale :** comment transformer des données brutes en information compréhensible ?
 
@@ -328,7 +328,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 10 — Interfaces et architecture d'une application utilisable
+## Module 10 — Interfaces et architecture
 
 **Question centrale :** comment concevoir un outil qui ne soit plus uniquement un script de terminal ?
 
@@ -350,7 +350,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 11 — Réseau, messages et programmation concurrente
+## Module 11 — Réseau et concurrence
 
 **Question centrale :** comment plusieurs programmes ou tâches communiquent-ils et avancent-ils sans se bloquer inutilement ?
 
@@ -375,7 +375,7 @@ Un échec n'est pas un retour à zéro : le tuteur identifie précisément la no
 
 ---
 
-## Module 12 — Finalisation, distribution et interopérabilité
+## Module 12 — Finalisation et distribution
 
 **Question centrale :** comment remettre un logiciel à quelqu'un d'autre et le rendre maintenable ?
 
@@ -412,7 +412,7 @@ Je dois pouvoir :
 
 # PARTIE C — PROJET FINAL DE PORTFOLIO
 
-## Module 13 — Concevoir et réaliser une application personnelle
+## Module 13 — Projet final de portfolio
 
 Le projet final doit être **personnel, utile ou amusant, mais de taille maîtrisable**. Il mobilise plusieurs modules sans chercher artificiellement à utiliser toutes les fonctionnalités Python.
 

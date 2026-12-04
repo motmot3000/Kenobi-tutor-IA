@@ -251,6 +251,26 @@ class OutlineTests(unittest.TestCase):
         self.assertEqual(courses.check_document("# Première leçon\n\nUn cours écrit en UTF-8, avec des accents.\n")[:9], "# Premièr")
 
 
+class BuiltInPlanTests(unittest.TestCase):
+    def test_the_modules_of_the_plan_and_of_its_document_have_the_same_titles(self):
+        default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        self.assertEqual([course["id"] for course in default["courses"]], ["python", "linux", "git"])
+        for course in default["courses"]:
+            document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
+            headings = re.findall(r"^## (Module \d+ .*)$", re.sub(r"```.*?```", "", document, flags=re.S), re.M)
+            with self.subTest(course=course["id"]):
+                self.assertEqual([module["title"] for module in course["modules"]], headings)
+
+    def test_the_documents_are_read_back_with_the_titles_of_the_plan(self):
+        default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        for course in default["courses"]:
+            document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
+            imported, _ = courses.import_course(document, f"plan-formation-{course['id']}.md")
+            with self.subTest(course=course["id"]):
+                self.assertEqual([module["title"] for module in imported["modules"]],
+                                 [module["title"] for module in course["modules"]])
+
+
 class CleanDocumentTests(unittest.TestCase):
     def test_the_wrapper_goes_even_when_a_sentence_follows_it(self):
         document = "# Cours\n\n## Module 1 — Bases\n\n### Leçon 1 — a\n"
