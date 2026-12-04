@@ -246,6 +246,25 @@ def scenarios():
                     + [call([reply(anthropic_sse("ok"))], config("anthropic", apiKey="cle\u200bfactice"))]
                     + [call([reply(openai_sse("ok"))], config(apiKey=key)) for key in ("", "sk-" + "a" * 60, "~!")],
         "bad key and bad address": [call([reply(openai_sse("ok"))], config(baseUrl="v1", apiKey="clé"))],
+        "max_tokens too large": [
+            call([fail(400, "max_tokens is too large: 5000. This model supports at most 2048 completion tokens, whereas you provided 5000."),
+                  reply(openai_sse("ok"))], maxTokens=5000),
+            call([reply(openai_sse("encore"))], maxTokens=5000), call([reply(openai_sse("petit"))], maxTokens=100)],
+        "max_tokens too large, no number": [call([fail(400, "max_tokens is too large for this model"), reply(openai_sse("ok"))], maxTokens=4000)],
+        "max_tokens too large, other numbers": [
+            call([fail(400, "max_tokens must be between 1 and 4096, you asked for 3000"), reply(openai_sse("ok"))], maxTokens=3000)],
+        "max_tokens too large, thousands separator": [
+            call([fail(400, "max_tokens: at most 4,096 tokens allowed"), reply(openai_sse("ok"))], maxTokens=8000)],
+        "max_completion_tokens too large": [
+            call([fail(400, "use max_completion_tokens"), fail(400, "max_completion_tokens is too large: at most 1000"),
+                  reply(openai_sse("ok"))], maxTokens=3000)],
+        "max_tokens unsupported": [
+            call([fail(400, "Unsupported parameter: 'max_tokens' is not supported with this model."), reply(openai_sse("ok"))], maxTokens=500),
+            call([reply(openai_sse("encore"))], maxTokens=500)],
+        "max_tokens refused, extra inputs": [
+            call([fail(400, "max_tokens: Extra inputs are not permitted"), reply(openai_sse("ok"))], maxTokens=500)],
+        "max_tokens refused, unrecognized": [
+            call([fail(422, "unrecognized request argument supplied: max_tokens"), reply(openai_sse("ok"))], maxTokens=500)],
         "event too large": [call([reply("data: " + "y" * 900000 + "\n" + ("data: " + "y" * 900000 + "\n") * 4 + "\n")])],
         "anthropic errors": [call([reply(anthropic_sse("a") .replace("event: message_delta", "event: error\ndata: "
                                                                      + json.dumps({"type": "error", "error": error}) + "\n\nevent: message_delta"))],

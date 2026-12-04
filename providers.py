@@ -27,6 +27,8 @@ _ERROR_BODY = 4096
 _NOT_CHAT = re.compile(r"embed|moderation|ocr|tts|transcri|whisper|dall-e|image|rerank|guard|realtime|voxtral", re.I)
 _KEY_PROBLEM = re.compile(r"api[ _-]?key", re.IGNORECASE)
 _HTTP_URL = re.compile(r"https?://", re.IGNORECASE)
+_UNSUPPORTED = re.compile(r"not supported|unsupported|unknown|unrecognized|not permitted|not allowed|extra (?:fields|inputs)")
+_NUMBER = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+")
 # Ce qu'un couple (adresse, modèle) a déjà refusé : on ne le lui renvoie pas à chaque message.
 _quirks = {}
 _quirks_lock = threading.Lock()
@@ -377,13 +379,20 @@ def _openai_payload(config, system, messages, max_tokens, temperature, quirks):
         "messages": ([{"role": "system", "content": system}] if system else []) + messages,
     }
     if max_tokens and quirks.get("max_key", "max_tokens"):
-        payload[quirks.get("max_key", "max_tokens")] = max_tokens
+        payload[quirks.get("max_key", "max_tokens")] = min(max_tokens, quirks.get("max_cap", max_tokens))
     if temperature is not None and not quirks.get("no_temperature"):
         payload["temperature"] = temperature
     reasoning = config.get("reasoning") or "auto"
     if reasoning != "auto" and not quirks.get("no_reasoning"):
         payload["reasoning_effort"] = reasoning
     return payload
+
+
+def _lower_cap(text, sent):
+    """La plus grande limite annoncée par le refus qui soit sous la valeur envoyée ; la moitié de celle-ci à défaut."""
+    limits = [int(number.replace(",", "")) for number in _NUMBER.findall(text)]
+    below = [limit for limit in limits if 64 <= limit < sent]
+    return max(below) if below else max(sent // 2, 1)
 
 
 def _adapt(config, failure, payload):
@@ -412,7 +421,10 @@ def _adapt(config, failure, payload):
         return True
     if ("max_tokens" in text or "max_completion_tokens" in text) and (
             "max_tokens" in payload or "max_completion_tokens" in payload):
-        _learn(config, max_key="")
+        if _UNSUPPORTED.search(text):
+            _learn(config, max_key="")
+        else:  # une valeur trop grande, non un paramètre refusé : on garde le plafond, abaissé
+            _learn(config, max_cap=_lower_cap(text, payload.get("max_tokens") or payload.get("max_completion_tokens")))
         return True
     optional = [name for name in ("reasoning_effort", "temperature", "max_tokens", "max_completion_tokens")
                 if name in payload]

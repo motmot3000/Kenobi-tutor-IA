@@ -409,6 +409,34 @@ class AdaptiveSettingsTests(unittest.TestCase):
     def tearDown(self):
         self.stub.close()
 
+    def sent(self):
+        return [item["body"].get("max_tokens") for item in self.stub.chat_requests()]
+
+    def test_a_too_large_max_tokens_is_lowered_to_the_announced_limit_and_kept(self):
+        self.stub.fail(400, "max_tokens is too large: 5000. This model supports at most 2048 completion tokens, "
+                            "whereas you provided 5000.")
+        self.stub.say("ok")
+        self.stub.say("encore")
+        config = self.stub.config()
+        providers.complete(config, "", USER, max_tokens=5000)
+        providers.complete(config, "", USER, max_tokens=5000)
+        self.assertEqual(self.sent(), [5000, 2048, 2048])
+
+    def test_a_too_large_max_tokens_without_a_number_is_halved(self):
+        self.stub.fail(400, "max_tokens is too large for this model")
+        self.stub.say("ok")
+        providers.complete(self.stub.config(), "", USER, max_tokens=4000)
+        self.assertEqual(self.sent(), [4000, 2000])
+
+    def test_a_max_tokens_the_model_does_not_support_is_dropped_for_good(self):
+        self.stub.fail(400, "Unsupported parameter: 'max_tokens' is not supported with this model.")
+        self.stub.say("ok")
+        self.stub.say("encore")
+        config = self.stub.config()
+        providers.complete(config, "", USER, max_tokens=500)
+        providers.complete(config, "", USER, max_tokens=500)
+        self.assertEqual(self.sent(), [500, None, None])
+
     def test_a_403_that_is_not_about_the_key_tells_its_reason(self):
         cases = (("Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden",
                   "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."),

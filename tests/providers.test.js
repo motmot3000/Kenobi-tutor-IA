@@ -590,6 +590,25 @@ test("a local model is bounded by the total deadline only while its headers are 
   assert.deepEqual([error.status, error.code], [503, "unreachable"]);
 });
 
+test("a too large max_tokens is lowered to the announced limit and kept, an unsupported one is dropped", async () => {
+  reset();
+  const sent = (calls) => calls.map((call) => call.body.max_tokens);
+  const big = server(fail(400, "max_tokens is too large: 5000. This model supports at most 2048 completion tokens, whereas you provided 5000."),
+    openai(["ok"]), openai(["encore"]));
+  await P.complete(config(), "", user("a"), { fetchImpl: big.fetchImpl, maxTokens: 5000 });
+  await P.complete(config(), "", user("a"), { fetchImpl: big.fetchImpl, maxTokens: 5000 });
+  assert.deepEqual(sent(big.calls), [5000, 2048, 2048]);
+  reset();
+  const blind = server(fail(400, "max_tokens is too large for this model"), openai(["ok"]));
+  await P.complete(config(), "", user("a"), { fetchImpl: blind.fetchImpl, maxTokens: 4000 });
+  assert.deepEqual(sent(blind.calls), [4000, 2000]);
+  reset();
+  const unsupported = server(fail(400, "Unsupported parameter: 'max_tokens' is not supported with this model."), openai(["ok"]), openai(["encore"]));
+  await P.complete(config(), "", user("a"), { fetchImpl: unsupported.fetchImpl, maxTokens: 500 });
+  await P.complete(config(), "", user("a"), { fetchImpl: unsupported.fetchImpl, maxTokens: 500 });
+  assert.deepEqual(sent(unsupported.calls), [500, undefined, undefined]);
+});
+
 test("an event and a stream have a size limit", async () => {
   reset();
   const line = `data: ${"x".repeat(1000000)}\n`;

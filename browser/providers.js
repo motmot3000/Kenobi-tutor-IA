@@ -545,7 +545,7 @@
       messages: (system ? [{ role: "system", content: system }] : []).concat(messages),
     };
     const maxKey = has(known, "max_key") ? known.max_key : "max_tokens";
-    if (truthy(maxTokens) && maxKey) payload[maxKey] = maxTokens;
+    if (truthy(maxTokens) && maxKey) payload[maxKey] = has(known, "max_cap") ? Math.min(maxTokens, known.max_cap) : maxTokens;
     if (temperature !== null && temperature !== undefined && !truthy(known.no_temperature)) payload.temperature = temperature;
     const reasoning = truthy(get(config, "reasoning")) ? config.reasoning : "auto";
     if (reasoning !== "auto" && !truthy(known.no_reasoning)) payload.reasoning_effort = reasoning;
@@ -562,6 +562,15 @@
     if (system) payload.system = [{ type: "text", text: system, cache_control: { type: "ephemeral" } }];
     if (temperature !== null && temperature !== undefined && !truthy(known.no_temperature)) payload.temperature = temperature;
     return payload;
+  }
+
+  const UNSUPPORTED = /not supported|unsupported|unknown|unrecognized|not permitted|not allowed|extra (?:fields|inputs)/u;
+
+  // The largest limit announced by the refusal that is below the value sent; half of it when there is none.
+  function lowerCap(text, sent) {
+    const below = (text.match(/\d{1,3}(?:,\d{3})+|\d+/gu) || []).map((number) => Number(number.replace(/,/gu, "")))
+      .filter((limit) => limit >= 64 && limit < sent);
+    return below.length ? Math.max(...below) : Math.max(Math.floor(sent / 2), 1);
   }
 
   // An optional setting refused (400/422): learn which one and send again without it. Nothing was produced.
@@ -595,8 +604,9 @@
     }
     if ((text.includes("max_tokens") || text.includes("max_completion_tokens"))
         && (sent("max_tokens") || sent("max_completion_tokens"))) {
-      learn(config, { max_key: "" });
-      return true;
+      if (UNSUPPORTED.test(text)) learn(config, { max_key: "" });
+      else learn(config, { max_cap: lowerCap(text, truthy(payload.max_tokens) ? payload.max_tokens : payload.max_completion_tokens) });
+      return true;  // a value too large is not a refused setting: the cap stays, lowered
     }
     if (["reasoning_effort", "temperature", "max_tokens", "max_completion_tokens"].some(sent)) {
       learn(config, { no_reasoning: true, no_temperature: true, max_key: "" });
