@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="assets/vendor/tourguide/tour.min.css">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="account/account.css">
+  <noscript><style>.loading-state { display: none; }</style></noscript>
   <script src="config.js" defer></script>
   <script src="browser/shared.js" defer></script>
   <script src="browser/store.js" defer></script>
@@ -130,7 +131,7 @@
       </section>
 
       <div class="sidebar-bottom">
-        <button class="agent-status" id="agent-status" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><svg class="icon"><use href="#i-bot"/></svg><span class="agent-status-copy"><strong>Modèle d’IA</strong><span id="agent-status-text">Connexion…</span></span><span class="status-badge" id="agent-status-badge">…</span></button>
+        <button class="agent-status" id="agent-status" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><svg class="icon"><use href="#i-bot"/></svg><span class="agent-status-copy"><strong>Modèle d’IA</strong><span id="agent-status-text">—</span></span><span class="status-badge" id="agent-status-badge">—</span></button>
         <button class="nav-item account-nav" id="account-button" type="button" data-account="open" title="Mon compte" hidden><svg class="icon"><use href="#i-user"/></svg><span id="account-button-label">Mon compte</span><span class="nav-count account-badge" id="account-badge" hidden>0</span></button>
         <button class="nav-item" type="button" data-action="open-settings" title="Réglages"><svg class="icon"><use href="#i-settings"/></svg><span>Réglages</span></button>
         <button class="nav-item" type="button" data-action="open-welcome" title="Ce que fait Kenobi, comment commencer, la visite guidée"><svg class="icon"><use href="#i-quiz"/></svg><span>Comment ça marche</span></button>
@@ -146,8 +147,8 @@
           <div class="breadcrumb"><button class="crumb-course" id="topbar-course" type="button" data-action="go-overview" title="Plan du cours">Cours</button><svg class="icon"><use href="#i-chevron"/></svg><strong id="topbar-title">Plan du cours</strong><span class="topbar-sub" id="topbar-sub"></span></div>
         </div>
         <div class="topbar-actions">
-          <span class="save-status" id="save-status" role="status">Chargement…</span>
-          <button class="model-button" id="model-button" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><span class="model-dot"></span><span id="model-button-label">Connexion…</span></button>
+          <span class="save-status" id="save-status" role="status"></span>
+          <button class="model-button" id="model-button" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><span class="model-dot"></span><span id="model-button-label">Modèle d’IA</span></button>
           <button class="theory-button" id="theory-button" type="button" data-action="open-theory" title="Revoir la théorie du début de la leçon" hidden><svg class="icon"><use href="#i-book"/></svg><span>Théorie</span></button>
           <button class="call-button" id="call-button" type="button" data-action="open-call"><svg class="icon"><use href="#i-phone"/></svg><span id="call-button-label">Appeler le tuteur</span></button>
           <button class="icon-button context-button" type="button" data-action="toggle-context" aria-label="Afficher ou masquer le panneau de la leçon" title="Afficher ou masquer le panneau de la leçon"><svg class="icon"><use href="#i-panel"/></svg></button>
@@ -157,6 +158,7 @@
       <div class="workspace">
         <main class="primary-panel" id="main-content" tabindex="-1">
           <div class="loading-state" aria-live="polite"><span class="loading-line"></span><span class="loading-line short"></span><p>Ouverture de ton espace…</p></div>
+          <noscript><section class="error-state"><h1>Impossible d’ouvrir Kenobi</h1><p>Kenobi a besoin de JavaScript pour s’ouvrir. Active-le dans ton navigateur, puis recharge la page.</p></section></noscript>
         </main>
         <aside class="context-panel" id="context-panel" aria-label="Contexte d’apprentissage"></aside>
       </div>
@@ -352,7 +354,7 @@
       <strong id="voice-status" role="status" aria-live="polite">Prêt</strong>
       <p class="voice-caption" id="voice-caption"></p>
     </div>
-    <div class="call-thread" id="call-thread" aria-label="Ce qui s’est dit pendant l’appel" hidden></div>
+    <section class="call-thread" id="call-thread" aria-label="Ce qui s’est dit pendant l’appel" hidden></section>
     <p class="call-intro">Pose tes questions à voix haute : Kenobi t’explique les notions et t’aide à comprendre. Les exercices continuent dans la discussion.</p>
     <p class="call-notice" id="call-notice" role="status" aria-live="polite"></p>
     <div class="voice-actions">
