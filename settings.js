@@ -104,6 +104,12 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     </div>`;
   }
 
+  // Web version: a browser that refuses to store anything keeps nothing, keys and courses included.
+  function storageWarning() {
+    if (!web() || info.vault?.persistent !== false) return "";
+    return `<p class="sheet-warning">${icon("info")}<span>Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre, ni tes clés ni tes cours. Ouvre Kenobi dans une fenêtre normale.</span></p>`;
+  }
+
   function renderVault() {
     const mode = info.vault?.mode || "device";
     const option = (id, title, text) => `
@@ -114,6 +120,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `
       <section class="vault-box" aria-labelledby="vault-title">
         <h3 id="vault-title">${icon("lock")}Où garder tes clés</h3>
+        ${storageWarning()}
         <div class="engine-list" role="radiogroup" aria-label="Où garder tes clés">
           ${option("device", "Sur cet appareil, chiffrées", "Le navigateur les chiffre avec une clé qu’il ne laisse jamais sortir. Pour ton ordinateur personnel.")}
           ${option("passphrase", "Verrouillées par une phrase secrète", "Demandée à chaque visite. Pour un ordinateur que tu partages.")}
@@ -442,6 +449,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // Web version: everything lives in this browser; a backup file moves it or keeps it safe (never the keys).
   function renderData() {
     return `
+      ${storageWarning()}
       <p class="sheet-intro">Dans la version web, tes cours, tes séances et la mémoire de Kenobi restent <strong>dans ce navigateur</strong>, sur cet ordinateur. Fais une sauvegarde de temps en temps : elle sert aussi à continuer sur un autre ordinateur ou un autre navigateur.</p>
       <div class="sheet-actions data-actions"><a class="button secondary" href="api/backup" download>${icon("download")}Exporter mes données</a><label class="button secondary">${icon("upload")}Importer une sauvegarde<input id="backup-file" type="file" accept=".json,application/json" hidden></label></div>
       <span class="sheet-status" id="data-status" role="status"></span>

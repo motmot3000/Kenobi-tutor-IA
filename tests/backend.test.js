@@ -1,11 +1,16 @@
-// The web version's backend (browser/backend.js), vault and storage, in Node: no IndexedDB (the store falls back to
-// memory), Web Crypto from Node, static files read from the repository, providers answered by a fake fetch.
+// The web version's backend (browser/backend.js), vault and storage, in Node: a fake IndexedDB (a store without
+// IndexedDB refuses to write), Web Crypto from Node, static files read from the repository, providers answered by a
+// fake fetch.
 "use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+
+const { createFakeIDB } = require("./idb_fake.js");
+
+globalThis.indexedDB = createFakeIDB({ latency: 0 });
 
 const ROOT = path.join(__dirname, "..");
 const PAGE = "https://example.github.io/Kenobi-tutor-IA/";

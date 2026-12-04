@@ -42,7 +42,8 @@
   const REASONING = Shared.settings.REASONING;
   const ELEVENLABS_MODEL = Shared.settings.ELEVENLABS_MODEL;
   const KNOWN_ERRORS = ["ApiError", "SettingsError", "StateValidationError", "CourseError", "ChatError", "ProviderError",
-    "VoiceError", "VaultLocked"];
+    "VoiceError", "VaultLocked", "StorageError"];
+  const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
 
   let nativeFetch = null;
   let basePath = "/";
@@ -419,7 +420,12 @@
     let record = await Store.get("state");
     if (!record || !record.state) {
       record = { state: await defaultState(), tag: newTag() };
-      await Store.set("state", record);
+      try {
+        await Store.set("state", record);
+      } catch (error) {
+        // No storage: the course is still shown; every save then fails and says why.
+        if (error.name !== "StorageError") throw error;
+      }
     }
     try {
       lazy.memory().syncBuiltinPlan(record.state, await defaultState());
@@ -495,7 +501,7 @@
         providerId: ai.provider, problem: "", detail: "" };
     }
     if (ai.locked && ai.configured) {
-      agent.problem = "Clés verrouillées : déverrouille-les dans les réglages.";
+      agent.problem = LOCKED_TEXT;
       agent.detail = agent.problem;
     } else if (lastProblem.ok === false && !agent.problem) {
       agent.problem = lastProblem.message;
