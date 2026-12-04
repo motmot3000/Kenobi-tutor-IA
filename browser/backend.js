@@ -242,6 +242,7 @@
   }
 
   const SECRET = { ai: "ai", mistral: "voice:mistral", elevenlabs: "voice:elevenlabs", local: "voice:local" };
+  const KEY_PATHS = { [SECRET.ai]: "ai.apiKey", [SECRET.mistral]: "voice.mistral.apiKey", [SECRET.elevenlabs]: "voice.elevenlabs.apiKey" };
 
   async function secret(name) {
     try {
@@ -429,8 +430,9 @@
       mode: "browser",
       editable: true,
       vault: await Vault.status(),
-      // The saved keys that can no longer be read (the browser lost its key): "ai", "voice.mistral", "voice.elevenlabs", "voice.local".
-      keyLost: (await Vault.lost()).map((name) => name.replace(":", ".")),
+      // Saved keys that cannot be read any more (the browser lost its key): a sorted list of dotted paths, as the hosted
+      // version gives it. A merely locked vault is not a lost key: it says so in `vault.locked`.
+      keyLost: (await Vault.lost()).filter((name) => KEY_PATHS[name]).map((name) => KEY_PATHS[name]).sort(),
       learner: { ...data.learner },
       ai: {
         provider: ai.provider, label: ai.label, baseUrl: ai.baseUrl, model: ai.model, reasoning: ai.reasoning,

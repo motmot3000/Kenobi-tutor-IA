@@ -34,9 +34,10 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
   keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.**
   **web**: also `vault {mode, locked, available, persistent}`, `voice.locked` and `voice.local {url, paired}`
   (`paired` only for a bridge paired by code, not for a speech server typed by hand). A key that is saved but locked
-  by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: the names of saved keys that can
-  no longer be read (`"ai"`, `"voice.mistral"`, `"voice.elevenlabs"`, `"voice.local"`; **web**: the browser lost its
-  device key), `[]` when all is well.
+  by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: a sorted list of the saved
+  keys that can no longer be read, as dotted paths among `"ai.apiKey"`, `"voice.mistral.apiKey"` and
+  `"voice.elevenlabs.apiKey"` (**web**: the browser lost its device key); always present, `[]` when all is well. A
+  vault that is only locked is not a lost key: it says so in `vault.locked`.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
   is forgotten when the provider or the address changes. **server**: only from the server's computer (loopback client
   and `Host`, `Sec-Fetch-Site` same-origin or none), else 403. **web**: `voice.local.code` pairs the voice bridge

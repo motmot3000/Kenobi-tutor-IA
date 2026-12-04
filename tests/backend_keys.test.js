@@ -89,6 +89,7 @@ test("a locked vault is said to be locked everywhere, and its keys are not calle
   assert.equal(info.voice.mistral.ownKey, true);
   assert.equal(info.voice.elevenlabs.hasKey, true);
   assert.equal(info.voice.local.paired, true);
+  assert.deepEqual(info.keyLost, [], "locked is not lost");
   const status = await tab.json(await tab.api("voice/status"));
   assert.equal(status.ready, false);
   assert.match(status.problem, /verrouillées/);
@@ -136,16 +137,17 @@ test("an unlocked vault without a voice key still says the key is missing", asyn
 test("a key the browser lost is reported as lost, and typing it again clears the warning", async () => {
   const { tab: first } = freshProfile();
   await configure(first);
+  await first.post("settings", { voice: { local: { code: PAIRING } } });
   assert.deepEqual((await first.json(await first.api("settings"))).keyLost, []);
   await first.Store.remove("vault-device-key");
   const tab = openTab(); // a new visit: the page cannot read what it stored
   const info = await tab.json(await tab.api("settings"));
-  assert.deepEqual(info.keyLost.sort(), ["ai", "voice.elevenlabs", "voice.mistral"]);
+  assert.deepEqual(info.keyLost, ["ai.apiKey", "voice.elevenlabs.apiKey", "voice.mistral.apiKey"], "a sorted list of dotted paths");
   assert.equal(info.ai.hasKey, false);
   assert.equal(info.vault.locked, false, "lost is not locked");
   const repaired = await tab.json(await tab.post("settings", { ai: { apiKey: KEY } }));
   assert.equal(repaired.ai.hasKey, true);
-  assert.deepEqual(repaired.keyLost.sort(), ["voice.elevenlabs", "voice.mistral"]);
+  assert.deepEqual(repaired.keyLost, ["voice.elevenlabs.apiKey", "voice.mistral.apiKey"]);
 });
 
 test("forgetting the keys of a passphrase vault keeps the passphrase mode, and says so in the settings it returns", async () => {
