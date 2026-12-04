@@ -329,7 +329,8 @@
   // The bridge service of the computer that runs server.py: its port comes with the token. Its health answer tells
   // whether it is too old to prove itself; without an answer, the socket itself will tell.
   async function connectLocal(attempt) {
-    const port = Number(new URL(config.url).port) || BRIDGE_PORTS[0];
+    const address = new URL(config.url);
+    const port = Number(address.port) || (address.protocol === "wss:" ? 443 : 80);
     const { health } = await probe(port);
     if (attempt !== connectSeq || !settings.open || socket) return;
     if (health && C.bridgeTooOld(health)) return retryLater("stale", { version: health.version });
