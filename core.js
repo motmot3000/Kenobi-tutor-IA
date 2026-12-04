@@ -64,19 +64,20 @@
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
 
-  // Inline Markdown on escaped text: code spans first, then emphasis and safe links.
+  // Inline Markdown on escaped text: code spans and safe links are set aside first (emphasis must never edit an
+  // address, so only the text of a link gets emphasis), then emphasis, then everything is put back.
   function inlineMarkdown(value) {
     const spans = [];
-    let html = escapeHtml(value).replace(/`([^`\n]+)`/g, (_, code) => {
-      spans.push(`<code>${code}</code>`);
-      return `\u0000${spans.length - 1}\u0000`;
-    });
+    const keep = (html) => `\u0000${spans.push(html) - 1}\u0000`;
+    let html = escapeHtml(value)
+      .replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${code}</code>`))
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+        `${keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">`)}${label}${keep("</a>")}`);
     html = html
       .replace(/\*\*([^*\n](?:[^*\n]|\*(?!\*))*?)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^\w])__([^_\n]+?)__(?=[^\w]|$)/g, "$1<strong>$2</strong>")
       .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?=[^*\w]|$)/g, "$1<em>$2</em>")
-      .replace(/(^|[^\w])_([^_\s][^_\n]*?)_(?=[^\w]|$)/g, "$1<em>$2</em>")
-      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      .replace(/(^|[^\w])_([^_\s][^_\n]*?)_(?=[^\w]|$)/g, "$1<em>$2</em>");
     return html.replace(/\u0000(\d+)\u0000/g, (_, index) => spans[Number(index)]);
   }
 
@@ -131,7 +132,7 @@
         continue;
       }
       if (!line.trim()) { flush(); index += 1; continue; }
-      const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*\s*$/);
+      const heading = line.match(/^\s*(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
       if (heading) {
         flush();
         const level = heading[1].length <= 2 ? 3 : 4;

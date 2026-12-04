@@ -52,6 +52,23 @@ test("markdown renders emphasis, lists and headings without trusting HTML", () =
   assert.match(html, /&lt;img/);
 });
 
+test("a title keeps the hash glued to its last word, and drops a closing sequence", () => {
+  assert.equal(C.renderMarkdown("# Le langage C#"), "<h3>Le langage C#</h3>");
+  assert.equal(C.renderMarkdown("### F# et C# ###"), "<h4>F# et C#</h4>");
+  assert.equal(C.renderMarkdown("## Titre ##"), "<h3>Titre</h3>");
+  assert.equal(C.renderMarkdown("## Titre#"), "<h3>Titre#</h3>");
+  assert.equal(C.renderMarkdown("#Pas un titre"), "<p>#Pas un titre</p>");
+});
+
+test("emphasis never reaches the address of a link", () => {
+  const html = C.renderMarkdown("[lien](https://a.com/__init__.py) et __init__ puis [**gras**](https://a.com/_x_/y_z_) ou [`code`](https://a.com/*a*b*)");
+  assert.match(html, /<a href="https:\/\/a\.com\/__init__\.py" target="_blank" rel="noopener noreferrer">lien<\/a> et <strong>init<\/strong>/);
+  assert.match(html, /<a href="https:\/\/a\.com\/_x_\/y_z_" [^>]*><strong>gras<\/strong><\/a>/);
+  assert.match(html, /<a href="https:\/\/a\.com\/\*a\*b\*" [^>]*><code>code<\/code><\/a>/);
+  assert.doesNotMatch(html, /href="[^"]*<(?:strong|em)/);
+  assert.match(C.renderMarkdown("[a & b](https://a.com/?x=1&y=\"2\")"), /<a href="https:\/\/a\.com\/\?x=1&amp;y=&quot;2&quot;"/);
+});
+
 test("markdown keeps snake_case identifiers and sends fences to the code renderer", () => {
   const seen = [];
   const html = C.renderMarkdown("La fonction aire_rectangle_total marche.\n\n```text\n12\n```", {
