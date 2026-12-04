@@ -119,3 +119,15 @@ test("a read-only editor still answers Ctrl+Enter and Ctrl+S, and the program ca
   editor.replaceAll("print(2)\n");
   assert.equal(input.value, "print(2)\n");
 });
+
+test("Ctrl+Enter held down runs once: the repeats are not a second Run", () => {
+  const calls = [];
+  const { editor, input } = setup("print(1)", 0, 0, { onRun: () => calls.push("run") });
+  press(input, "Enter", { ctrlKey: true });
+  press(input, "Enter", { ctrlKey: true, repeat: true });
+  press(input, "Enter", { ctrlKey: true, repeat: true });
+  assert.deepEqual(calls, ["run"]);
+  editor.setReadOnly(true);
+  press(input, "Enter", { ctrlKey: true, repeat: true });
+  assert.deepEqual(calls, ["run"]);
+});

@@ -296,3 +296,22 @@ test("« Créer » with an empty name says what is missing and puts the focus ba
   assert.equal(bench.bridge.code("boucles-1/autre.py"), "");
   assert.equal(bench.of("save").at(-1).mtime, 0);
 });
+
+test("typing back to the text that was loaded takes the conflict notice away", async () => {
+  const bench = await boot();
+  await bench.type("print('moi')\n");
+  bench.bridge.external(A, "print('autre')\n");
+  await bench.advance(700);
+  assert.equal(bench.$("file-conflict").hidden, false);
+  await bench.type("print('a')\n");
+  assert.equal(bench.$("file-conflict").hidden, true);
+  assert.equal(bench.$("file-dirty").hidden, true);
+});
+
+test("Ctrl+S on a file that is not loaded yet says so instead of staying silent", async () => {
+  const bench = await boot();
+  await bench.drop();
+  bench.terminal.setLesson(LESSON_2);
+  await bench.ctrlS();
+  assert.match(bench.toasts.at(-1), /pas encore chargé/);
+});
