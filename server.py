@@ -181,10 +181,23 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         # Ni journal HTTP, ni contenu de message, ni clé : rien n'est écrit.
         pass
 
+    def send_response(self, code, message=None):
+        self._sent_headers = set()
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        self._sent_headers.add(keyword.lower())
+        super().send_header(keyword, value)
+
     def end_headers(self):
-        # The interface must not be shown in another page's frame (clickjacking); a <meta> CSP cannot say so.
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        # The interface must not be shown in another page's frame (clickjacking); a <meta> CSP cannot say so. A subclass
+        # that already says it (the online version, on its own pages) is not told twice: two copies of
+        # X-Frame-Options read as « DENY, DENY », which some browsers drop.
+        sent = self._sent_headers
+        if "x-frame-options" not in sent:
+            self.send_header("X-Frame-Options", "DENY")
+        if "content-security-policy" not in sent:
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         super().end_headers()
 
     def _send_bytes(self, status, body, content_type, headers=None):

@@ -831,6 +831,31 @@ class ServerTests(unittest.TestCase):
                                  {"Host": "kenobi.lecagibi.ch"})
         self.assertEqual(status, 409)  # no model plugged: the route ran, the base class did not look at the Host
 
+    def test_a_subclass_that_forbids_framing_itself_is_not_told_twice(self):
+        # The online version sends its own X-Frame-Options and, on its account pages, its own CSP: no header twice.
+        class Online(server.KenobiRequestHandler):
+            def end_headers(self):
+                self.send_header("X-Frame-Options", "DENY")
+                if self.path == "/index.html":
+                    self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+                super().end_headers()
+
+        def lines(path):
+            with socket.create_connection((HOST, self.port), timeout=5) as connection:
+                connection.sendall(f"GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".encode("ascii"))
+                raw = b""
+                while chunk := connection.recv(65536):
+                    raw += chunk
+            return [line.lower() for line in raw.partition(b"\r\n\r\n")[0].decode("iso-8859-1").split("\r\n")]
+
+        self.server.RequestHandlerClass = Online
+        for path, policy in (("/index.html", "default-src 'self'; frame-ancestors 'none'"), ("/app.js", "frame-ancestors 'none'")):
+            with self.subTest(path=path):
+                head = lines(path)
+                self.assertEqual([line for line in head if line.startswith("x-frame-options:")], ["x-frame-options: deny"])
+                self.assertEqual([line for line in head if line.startswith("content-security-policy:")],
+                                 [f"content-security-policy: {policy}"])
+
     def test_every_answer_forbids_being_framed(self):
         self.request("GET", "/api/state")
         for method, path, body in (
