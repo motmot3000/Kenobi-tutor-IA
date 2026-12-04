@@ -783,6 +783,27 @@ class ServerTests(unittest.TestCase):
                                  {"Host": "kenobi.lecagibi.ch"})
         self.assertEqual(status, 409)  # no model plugged: the route ran, the base class did not look at the Host
 
+    def test_every_answer_forbids_being_framed(self):
+        self.request("GET", "/api/state")
+        for method, path, body in (
+            ("GET", "/", None),
+            ("GET", "/app.js", None),
+            ("GET", "/config.js", None),
+            ("GET", "/api/state", None),
+            ("GET", "/api/inconnue", None),
+            ("GET", "/api/chat", None),
+            ("POST", "/api/chat/stream", b'{"sessionId": "session-1", "message": "Salut"}'),
+            ("POST", "/api/chat", b"[]"),
+            ("GET", "/api/terminal/pont", None),
+            ("FOO", "/", None),
+        ):
+            with self.subTest(method=method, path=path):
+                _, headers, _ = self.request(method, path, body=body, headers={"Content-Type": "application/json"})
+                self.assertEqual(headers["x-frame-options"], "DENY")
+                self.assertEqual(headers["content-security-policy"], "frame-ancestors 'none'")
+        status, headers, _ = self.raw_request(b"GET /api/state HTTP/1.0\r\nHost: evil.test\r\n\r\n")
+        self.assertEqual((status, headers["x-frame-options"]), (403, "DENY"))
+
 
 if __name__ == "__main__":
     unittest.main()

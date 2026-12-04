@@ -136,6 +136,12 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         # Ni journal HTTP, ni contenu de message, ni clé : rien n'est écrit.
         pass
 
+    def end_headers(self):
+        # The interface must not be shown in another page's frame (clickjacking); a <meta> CSP cannot say so.
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        super().end_headers()
+
     def _send_bytes(self, status, body, content_type, headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
