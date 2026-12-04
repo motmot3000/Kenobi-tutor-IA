@@ -346,3 +346,81 @@ test("the check for a newer state does not wait for ever behind a hung save", as
   assert.equal(app.run("checkingRemote"), false);
   assert.equal(app.count("GET api/state/tag"), 1, "the check went on once the save gave up");
 });
+
+// A message of Kenobi in the first session of a course, drawn the way the conversation does.
+function tutorMessage(app, content, courseId) {
+  if (courseId) app.run(`switchCourse(${JSON.stringify(courseId)}); newSession();`);
+  return app.run(`(() => {
+    const session = activeSession();
+    const message = { id: "message-test", role: "tutor", createdAt: new Date().toISOString(), content: ${JSON.stringify(content)} };
+    session.messages.push(message);
+    return renderMessage(message, session);
+  })()`);
+}
+const EXERCISE = "Essaie.\n\n```kenobi-exercice\nattendu: afficher bonjour\n```";
+const phone = (query) => query === "(max-width: 760px)";
+
+test("a command-line exercise offers the terminal buttons where a terminal exists", async () => {
+  const server = createServer();
+  addCourse(server, "ligne", { tools: { terminal: true, language: "shell" } });
+  const desktop = await bootApp({ server, globals: { KenobiTerminal: terminalStub() } });
+  const html = tutorMessage(desktop, EXERCISE, "ligne");
+  assert.match(html, /data-action="open-terminal"/);
+  assert.match(html, /data-action="check-task"/);
+});
+
+test("no terminal buttons on a phone, where the drawer is hidden: the card says where to do it", async () => {
+  const server = createServer();
+  addCourse(server, "ligne", { tools: { terminal: true, language: "shell" } });
+  const app = await bootApp({ server, matches: phone, globals: { KenobiTerminal: terminalStub() } });
+  const lineCard = tutorMessage(app, EXERCISE, "ligne");
+  assert.doesNotMatch(lineCard, /data-action="(open-terminal|check-task)"/);
+  assert.match(lineCard, /sur ordinateur/);
+  const runCard = tutorMessage(app, EXERCISE, "python");
+  assert.doesNotMatch(runCard, /data-action="open-editor"/);
+  assert.match(runCard, /sur ordinateur/);
+});
+
+test("no terminal buttons for a course without terminal", async () => {
+  const server = createServer();
+  addCourse(server, "theorie", { tools: { terminal: false } });
+  const app = await bootApp({ server, globals: { KenobiTerminal: terminalStub() } });
+  const html = tutorMessage(app, EXERCISE, "theorie");
+  assert.doesNotMatch(html, /data-action="(open-terminal|check-task|open-editor)"/);
+  assert.match(html, /dans la discussion/);
+});
+
+test("« Valider la leçon » stays on the bilan after another session is opened", async () => {
+  const app = await bootApp();
+  const bilan = "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\nacquis: Écrire une fonction\n```";
+  const first = tutorMessage(app, bilan);
+  const sessionId = app.run("activeSessionId");
+  assert.match(first, /data-action="validate-lesson"/);
+  assert.match(first, new RegExp(`data-session-id="${sessionId}"`));
+
+  app.run("newSession()");
+  const old = app.run(`renderMessage(course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).messages.at(-1), course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}))`);
+  assert.equal(app.json(`course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).status`), "completed");
+  assert.match(old, /data-action="validate-lesson"/, "the closed session keeps the button");
+
+  app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
+  assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  assert.ok(app.json(`course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).validatedAt`));
+  assert.match(app.toastText(), /Leçon validée/);
+});
+
+test("the head of « Ce que Kenobi voit » follows the mode and the state of the terminal", async () => {
+  let watch = "coach";
+  const app = await bootApp({ globals: { KenobiTerminal: terminalStub({ watchState: () => watch }) } });
+  const scope = () => app.node("terminal-mode-scope").textContent;
+  const open = () => app.node("terminal-mode-popover").dispatchEvent({ type: "beforetoggle", newState: "open" });
+  open();
+  assert.match(scope(), /Terminal ouvert/);
+  watch = "off";
+  open();
+  assert.match(scope(), /Rien ne part vers Kenobi/);
+  assert.doesNotMatch(scope(), /seules les commandes/);
+  watch = "closed";
+  open();
+  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
+});

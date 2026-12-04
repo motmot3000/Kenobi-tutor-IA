@@ -8,6 +8,9 @@ const toast = document.getElementById("toast");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const narrowScreen = window.matchMedia("(max-width: 960px)");
 const phoneScreen = window.matchMedia("(max-width: 560px)");
+// Under this width the terminal drawer is hidden (styles.css): no terminal on phones.
+const noTerminalScreen = window.matchMedia("(max-width: 760px)");
+noTerminalScreen.addEventListener?.("change", () => render());
 const settingsUi = window.KenobiSettings || null;
 const callUi = window.KenobiCall || null;
 const sounds = window.KenobiSounds || null;
@@ -1102,19 +1105,22 @@ function renderBlock(block, message, session) {
     const attempts = task?.attempts || 0;
     const tools = C.courseTools(course());
     const tone = done || (task && !task.open) ? "secondary" : "primary";
+    // The buttons below open the terminal drawer: a course without terminal has none, and phones hide it.
+    const drawer = Boolean(terminal) && tools.terminal && !noTerminalScreen.matches;
+    const elsewhere = !tools.terminal ? "Réponds ici, dans la discussion." : noTerminalScreen.matches ? "Cette consigne se fait sur ordinateur : il n’y a pas de terminal sur téléphone." : "";
     let action = "";
     let note;
     if (tools.runs) {
       // A language launched with Run: every run is an attempt.
-      if (terminal && !message.pending) action = `<button class="button ${tone}" type="button" data-action="open-editor" data-file="${e(file)}">${icon("terminal")}Ouvrir dans l’éditeur</button>`;
+      if (drawer && !message.pending) action = `<button class="button ${tone}" type="button" data-action="open-editor" data-file="${e(file)}">${icon("terminal")}Ouvrir dans l’éditeur</button>`;
       note = done ? `Réussie en ${plural(attempts, "lancement")}.`
-        : !task || task.open ? (attempts ? `${plural(attempts, "lancement")} · Kenobi répond à chaque Run.` : "Écris ton code, puis Run : Kenobi répond à chaque lancement.")
+        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "lancement")} · Kenobi répond à chaque Run.` : "Écris ton code, puis Run : Kenobi répond à chaque lancement."))
         : "Remplacée par la consigne suivante.";
     } else {
       // The command line: the learner works in the terminal and asks for the check.
-      if (terminal && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
+      if (drawer && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
       note = done ? `Réussie en ${plural(attempts, "vérification")}.`
-        : !task || task.open ? (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran.")
+        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran."))
         : "Remplacée par la consigne suivante.";
     }
     return `
@@ -1147,8 +1153,9 @@ function renderBlock(block, message, session) {
   }).filter(Boolean);
   let actions = "";
   if (message.pending) actions = "";
-  else if (acquired && lesson && lesson.status !== "done" && session.status === "active") {
-    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}">${icon("check")}Valider la leçon</button><span class="card-note">Kenobi juge la compétence acquise : à toi de confirmer.</span></div>`;
+  else if (acquired && lesson && lesson.status !== "done") {
+    // Still there once another session has been opened: it validates the lesson of the session that holds this bilan.
+    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">Kenobi juge la compétence acquise : à toi de confirmer.</span></div>`;
   } else if (acquired && lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
   } else if (!acquired) {
@@ -1500,6 +1507,17 @@ function terminalWatch() {
   return terminal?.watchState?.() || "closed";
 }
 
+// The head of « Ce que Kenobi voit » says what applies now: it follows the mode and whether the terminal is open.
+function updateModeScope() {
+  const scope = document.getElementById("terminal-mode-scope");
+  const watch = terminalWatch();
+  if (!scope || !terminal) return;
+  const never = "Il ne tape jamais dans ton terminal.";
+  scope.textContent = watch === "closed" ? `Terminal fermé : Kenobi ne voit rien, quel que soit le mode. ${never}`
+    : watch === "off" ? `Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible. ${never}`
+    : `Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. ${never}`;
+}
+
 // What would leave with the next message: the last run not yet seen and the editor file if it changed.
 function messageAttachments(session) {
   if (!terminal || !session || !["coach", "silent"].includes(terminalWatch())) return {};
@@ -1846,9 +1864,9 @@ function answerQuiz(messageId, index) {
   sendMessage(text, { attach: false, qcm: { messageId, choice: option.text, correct: quiz.judged ? option.correct : null } });
 }
 
-function validateLesson() {
+function validateLesson(sessionId) {
   const currentCourse = course();
-  const session = activeSession();
+  const session = currentCourse?.sessions.find((item) => item.id === sessionId) || activeSession();
   if (!session) return;
   const result = C.completeLesson(currentCourse, session);
   currentCourse.memory.lastSessionId = session.id;
@@ -1942,7 +1960,7 @@ async function handleAction(button) {
     if (quick) sendMessage(quick.prompt);
   } else if (action === "quick-reply") sendQuickReply(button.dataset.label);
   else if (action === "quiz-answer") answerQuiz(button.dataset.messageId, Number(button.dataset.choice));
-  else if (action === "validate-lesson") validateLesson();
+  else if (action === "validate-lesson") validateLesson(button.dataset.sessionId);
   else if (action === "retry-message") retryMessage(button.dataset.messageId);
   else if (action === "stop") { if (streaming?.stoppable) streaming.controller.abort(); }
   else if (action === "insert-code") insertBlock(codeFence(), "ton code");
@@ -2159,10 +2177,16 @@ async function init() {
       onShow: handleShow,
       toast: showToast,
       onEditorChange: updateAttachments,
-      onModeChange: updateAttachments,
+      onModeChange: () => {
+        updateAttachments();
+        updateModeScope();
+      },
       onShowReply: showLatestReply,
       onActiveChange: handleTerminalActive,
       onOwnTerminal: handleOwnTerminal
+    });
+    document.getElementById("terminal-mode-popover")?.addEventListener("beforetoggle", (event) => {
+      if (event.newState === "open") updateModeScope();
     });
     resumeLastPlace();
     render();
