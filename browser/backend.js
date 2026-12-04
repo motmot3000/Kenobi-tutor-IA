@@ -212,6 +212,9 @@
     return raw;
   }
 
+  // Another speech server (not the paired bridge): the names of its models and of its voice. Empty: the bridge's names.
+  const SERVER_NAMES = { sttModel: "", ttsModel: "", ttsVoice: "" };
+
   function defaults() {
     return {
       version: 1,
@@ -219,7 +222,7 @@
       ai: { provider: "", baseUrl: "", model: "", reasoning: "none" },
       voice: {
         engine: "local",
-        local: { voice: LOCAL_VOICES[0], url: "" },
+        local: { voice: LOCAL_VOICES[0], url: "", ...SERVER_NAMES },
         mistral: { voice: MISTRAL_VOICES[0][0] },
         elevenlabs: { voice: "", voiceName: "", model: ELEVENLABS_MODEL },
         swissNumbers: false,
@@ -292,7 +295,11 @@
       local: {
         voice: LOCAL_VOICES.includes(voice.local.voice) ? voice.local.voice : LOCAL_VOICES[0],
         url: pairing ? pairing.url : voice.local.url,
-        token: pairing ? pairing.token : localSecret
+        token: pairing ? pairing.token : localSecret,
+        bridge: Boolean(pairing),
+        sttModel: voice.local.sttModel,
+        ttsModel: voice.local.ttsModel,
+        ttsVoice: voice.local.ttsVoice
       },
       mistral: { apiKey: mistralKey, voice: voice.mistral.voice || MISTRAL_VOICES[0][0] },
       elevenlabs: { apiKey: (await secret(SECRET.elevenlabs)).value, voice: voice.elevenlabs.voice,
@@ -342,15 +349,22 @@
         if (!LOCAL_VOICES.includes(local.voice)) throw new SettingsError("Voix locale inconnue.");
         current.local.voice = local.voice;
       }
+      for (const [name, pattern, message] of [["sttModel", MODEL_RE, "Nom de modèle invalide."],
+        ["ttsModel", MODEL_RE, "Nom de modèle invalide."], ["ttsVoice", VOICE_RE, "Identifiant de voix invalide."]]) {
+        if (!(name in local)) continue;
+        const value = String(local[name] || "").trim();
+        if (value && !pattern.test(value)) throw new SettingsError(message);
+        current.local[name] = value;
+      }
       if (local.clear) {
         secrets.push([SECRET.local, ""]);
-        current.local.url = "";
+        Object.assign(current.local, { url: "", ...SERVER_NAMES });
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
         if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre (port-jeton).");
         secrets.push([SECRET.local, String(local.code).trim()]);
-        current.local.url = pairing.url;
+        Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES });
       } else if ("url" in local) {
         // Any speech server that speaks the OpenAI audio API (address ending in /v1 or the bridge root).
         current.local.url = normalizeBaseUrl(local.url);
@@ -395,7 +409,8 @@
       },
       voice: {
         engine: voice.engine,
-        local: { voice: voice.local.voice, url: voice.local.url, paired: Boolean(voice.local.url) },
+        local: { voice: voice.local.voice, url: voice.local.url, paired: Boolean(voice.local.url), bridge: voice.local.bridge,
+          sttModel: voice.local.sttModel, ttsModel: voice.local.ttsModel, ttsVoice: voice.local.ttsVoice },
         mistral: { hasKey: Boolean(voice.mistral.apiKey), ownKey: Boolean(ownMistral), voice: voice.mistral.voice },
         elevenlabs: { hasKey: Boolean(voice.elevenlabs.apiKey), voice: voice.elevenlabs.voice,
           voiceName: data.voice.elevenlabs.voiceName, model: voice.elevenlabs.model },

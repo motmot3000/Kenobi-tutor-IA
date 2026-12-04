@@ -227,10 +227,25 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // Voix
 
+  // Another speech server names its models and its voice as it likes: empty, the bridge's names are used.
+  function serverNameFields(local) {
+    const name = (id, label, placeholder, hint) => field(`<label for="voice-local-${id}">${label}</label>`,
+      `<input id="voice-local-${id}" type="text" autocomplete="off" spellcheck="false" placeholder="${placeholder}" value="${e(local[id] || "")}">`, hint);
+    return name("sttModel", "Modèle de transcription", "whisper", "Le nom du modèle que ce serveur connaît, par exemple Systran/faster-whisper-small pour Speaches.")
+      + name("ttsModel", "Modèle de synthèse", "piper", "Le nom du modèle de voix de ce serveur.")
+      + name("ttsVoice", "Voix", "pierre", "L’identifiant de la voix de ce modèle.");
+  }
+
   // Web version: the local voice is the voice bridge (kenobi-voice.py) the learner runs on their computer.
   function bridgeVoiceBlock() {
     const local = info.voice.local || {};
     const voices = info.localVoices.map((item) => `<option value="${e(item.id)}" ${item.id === local.voice ? "selected" : ""}>${e(item.label)}</option>`).join("");
+    if (local.paired && local.bridge === false) {
+      return `<div class="engine-fields">
+        ${serverNameFields(local)}
+        <p class="field-hint">Serveur vocal branché : <code>${e(local.url)}</code>. Il doit rester lancé pendant les appels. <button class="link-button" type="button" data-settings="voice-unpair">Le débrancher</button></p>
+      </div>`;
+    }
     if (local.paired) {
       return `<div class="engine-fields">
         ${field(`<label for="voice-local">Voix</label>`, `<select id="voice-local">${voices}</select>`)}
@@ -247,6 +262,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       <details class="voice-custom"><summary>Un autre serveur vocal compatible OpenAI</summary>
         ${field(`<label for="voice-local-url">Adresse</label>`, `<input id="voice-local-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8000">`, "Un serveur qui répond à /v1/audio/transcriptions et /v1/audio/speech (Speaches, LocalAI…).")}
         ${field(`<label for="voice-local-token">Clé (facultative)</label>`, `<input id="voice-local-token" type="password" autocomplete="off" spellcheck="false">`)}
+        ${serverNameFields(local)}
       </details>
     </div>`;
   }
@@ -322,6 +338,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const engine = document.querySelector('input[name="voice-engine"]:checked')?.value || info.voice.engine;
     const patch = { engine, swissNumbers: $("voice-swiss").checked, fillers: $("voice-fillers").checked, mistral: {}, elevenlabs: {}, local: {} };
     if ($("voice-local")) patch.local.voice = $("voice-local").value;
+    for (const name of ["sttModel", "ttsModel", "ttsVoice"]) if ($(`voice-local-${name}`)) patch.local[name] = $(`voice-local-${name}`).value.trim();
     if ($("voice-local-code")?.value.trim()) patch.local.code = $("voice-local-code").value.trim();
     else if ($("voice-local-url")?.value.trim()) {
       patch.local.url = $("voice-local-url").value.trim();

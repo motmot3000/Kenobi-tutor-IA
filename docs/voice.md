@@ -74,8 +74,10 @@ Delete the installation folder (table above) and the bridge's settings folder (`
 
 Any server that speaks the OpenAI audio API (`/v1/audio/transcriptions` and `/v1/audio/speech`), such as
 [Speaches](https://github.com/speaches-ai/speaches) or [LocalAI](https://localai.io), works too: Réglages › Voix ›
-« Un autre serveur vocal compatible OpenAI », its address and, if needed, its key. It must allow your Kenobi page's
-origin (CORS).
+« Un autre serveur vocal compatible OpenAI », its address and, if needed, its key. Kenobi asks that server for the
+models `whisper` (transcription) and `piper` (synthesis) and the voice `pierre`, the names of the bridge: fill in the
+model and voice names your server knows (for Speaches, a model such as `Systran/faster-whisper-small` for hearing).
+It must allow your Kenobi page's origin (CORS).
 
 ## Option 2 — A voice API key
 
