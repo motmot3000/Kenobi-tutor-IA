@@ -94,8 +94,16 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 
 ## Backup (web)
 
-- `GET api/backup` → a JSON file with the state, the course documents and the settings (never the keys).
-- `POST api/backup` (that file) → replaces what this browser keeps: `{ok, tag, courses}`.
+- `GET api/backup` → a JSON file with the state, the course documents, the trash (`trash`: the removed courses, 20 at
+  most, each `{removedAt, course, document}`) and the settings (never the keys). Named with the local date.
+- `POST api/backup` (that file) → replaces what this browser keeps: `{ok, tag, courses}`. A file without `trash`
+  leaves the current trash. The settings follow the rules of `POST api/settings`: a saved key or token is forgotten
+  when the provider or the address of the file differs from the saved one, a part that does not pass is left out, and
+  a vault that is locked when a key has to be forgotten answers **423** before anything is written. Documents longer
+  than 300 000 characters are left out.
+
+Storage failures of the browser (web): **507** when the browser has no room left or refuses to store anything
+(private browsing), with the reason in French; a page that cannot store anything still reads, and every write fails.
 
 ## Voice gateway (server, optional)
 

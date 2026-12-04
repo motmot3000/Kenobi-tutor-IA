@@ -455,7 +455,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       <p class="sheet-intro">Dans la version web, tes cours, tes séances et la mémoire de Kenobi restent <strong>dans ce navigateur</strong>, sur cet ordinateur. Fais une sauvegarde de temps en temps : elle sert aussi à continuer sur un autre ordinateur ou un autre navigateur.</p>
       <div class="sheet-actions data-actions"><a class="button secondary" href="api/backup" download>${icon("download")}Exporter mes données</a><label class="button secondary">${icon("upload")}Importer une sauvegarde<input id="backup-file" type="file" accept=".json,application/json" hidden></label></div>
       <span class="sheet-status" id="data-status" role="status"></span>
-      <p class="field-hint">La sauvegarde contient tes cours, tes séances, la mémoire et tes réglages, jamais tes clés. Importer une sauvegarde remplace ce que ce navigateur contient.</p>
+      <p class="field-hint">La sauvegarde contient tes cours, tes séances, la mémoire, les cours retirés (la corbeille gardée dans ce navigateur) et tes réglages, jamais tes clés. Importer une sauvegarde remplace ce que ce navigateur contient.</p>
       <p class="sheet-note">${icon("info")}<span>Effacer les données du site dans le navigateur efface aussi Kenobi : pense à exporter avant.</span></p>`;
   }
 

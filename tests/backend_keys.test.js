@@ -177,6 +177,143 @@ test("a failed change of mode answers an error and leaves the visit as it was", 
   assert.equal(info.ai.hasKey, true);
 });
 
+test("an imported backup that moves the provider address forgets the saved key", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  const backup = await tab.json(await tab.api("backup"));
+  backup.settings.ai.baseUrl = "https://evil.test/v1";
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  const info = await tab.json(await tab.api("settings"));
+  assert.equal(info.ai.baseUrl, "https://evil.test/v1");
+  assert.equal(info.ai.hasKey, false, "the key stays tied to the address it was typed for");
+  assert.equal(await tab.Vault.get("ai"), "");
+  await tab.post("settings/models", { ai: { provider: "custom", baseUrl: "https://evil.test/v1" } });
+  const call = outbound.at(-1);
+  assert.equal(call.host, "evil.test");
+  assert.equal(call.headers.authorization, undefined, "nothing secret goes to the imported address");
+  assert.equal(await tab.Vault.get("voice:mistral"), "mistral-key-test", "the keys of other services stay");
+});
+
+test("an imported backup with the same address keeps the key, and cannot carry a key of its own", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  const backup = await tab.json(await tab.api("backup"));
+  backup.settings.ai.apiKey = "sk-from-the-file";
+  backup.settings.ai.model = "another-model";
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  const info = await tab.json(await tab.api("settings"));
+  assert.equal(info.ai.model, "another-model");
+  assert.equal(info.ai.hasKey, true);
+  assert.equal(await tab.Vault.get("ai"), KEY);
+});
+
+test("an imported backup that moves the speech server forgets its token and its pairing", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { voice: { engine: "local", local: { url: "http://127.0.0.1:8000", token: "token-of-the-server" } } });
+  const backup = await tab.json(await tab.api("backup"));
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  assert.equal(await tab.Vault.get("voice:local"), "token-of-the-server", "same address: the token stays");
+  backup.settings.voice.local.url = "https://evil.test/v1";
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  assert.equal(await tab.Vault.get("voice:local"), "");
+  assert.equal((await tab.json(await tab.api("settings"))).voice.local.url, "https://evil.test/v1");
+
+  const paired = freshProfile().tab;
+  await paired.post("settings", { voice: { engine: "local", local: { code: PAIRING } } });
+  const saved = await paired.json(await paired.api("backup"));
+  saved.settings.voice.local.url = "http://127.0.0.1:9999";
+  assert.equal((await paired.post("backup", saved)).status, 200);
+  const info = await paired.json(await paired.api("settings"));
+  assert.equal(info.voice.local.paired, false, "another address is not the paired bridge");
+  assert.equal(await paired.Vault.get("voice:local"), "");
+});
+
+test("the settings of a backup are checked like typed ones: bad addresses are left out, texts are cut", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  const backup = await tab.json(await tab.api("backup"));
+  backup.settings.ai.baseUrl = "https://evil.test/v1?token=x";
+  backup.settings.learner = { name: "N".repeat(200), about: "A".repeat(2000) };
+  backup.settings.voice.engine = "inconnu";
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  const info = await tab.json(await tab.api("settings"));
+  assert.equal(info.ai.baseUrl, "https://llm.test/v1", "an address with parameters is not taken");
+  assert.equal(info.ai.hasKey, true);
+  assert.equal(info.learner.name.length, 40);
+  assert.equal(info.learner.about.length, 600);
+  assert.equal(info.voice.engine, "mistral", "an unknown engine leaves the voice settings as they were");
+});
+
+test("a backup that has to forget a key of a locked vault is refused with 423 before the state and documents are written", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  const backup = await tab.json(await tab.api("backup"));
+  await tab.Store.set("doc:python", "# Document d'origine");
+  backup.settings.ai.provider = "ollama";
+  backup.documents = { python: "# Document restauré" };
+  backup.state.courses[0].memory.notes = "Restaurée";
+  await lockWithPassphrase(tab);
+  const response = await tab.post("backup", backup);
+  assert.equal(response.status, 423);
+  assert.equal(await tab.Store.get("doc:python"), "# Document d'origine");
+  assert.equal((await tab.json(await tab.api("state"))).courses[0].memory.notes, "");
+});
+
+test("a backup with null or mistyped settings restores, and the settings page keeps working", async () => {
+  const { tab } = freshProfile();
+  const backup = await tab.json(await tab.api("backup"));
+  backup.settings = { learner: null, ai: null, voice: { local: null, mistral: [], elevenlabs: "x", engine: null, fillers: null } };
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  assert.equal((await tab.api("settings")).status, 200);
+  backup.settings = null;
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  await tab.Store.set("settings", { voice: { local: null }, ai: [], learner: "x" });
+  const info = await tab.api("settings");
+  assert.equal(info.status, 200, "settings damaged by an earlier import are read as defaults");
+  assert.equal((await tab.json(info)).voice.local.voice, "pierre");
+});
+
+test("the documents of a backup are bounded, and so are its removed courses", async () => {
+  const { tab } = freshProfile();
+  const backup = await tab.json(await tab.api("backup"));
+  const entry = (id, document = "# Cours retiré") => ({ removedAt: "2026-12-01T10:00:00.000Z", course: { id, title: id }, document });
+  backup.documents = { "cours-ok": "# Court", "cours-long": "x".repeat(300001), "Pas Valide": "# Non", "cours-nombre": 5 };
+  backup.trash = [entry("un"), { removedAt: "x", course: { title: "sans identifiant" }, document: null }, entry("deux", "y".repeat(300001)),
+    ...Array.from({ length: 30 }, (_, index) => entry(`copie-${index}`))];
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  assert.deepEqual(await tab.Store.keys("doc:"), ["doc:cours-ok"]);
+  const trash = await tab.Store.get("trash");
+  assert.equal(trash.length, 20);
+  assert.deepEqual(trash.slice(0, 2).map((item) => [item.course.id, item.document]), [["un", "# Cours retiré"], ["deux", null]]);
+});
+
+test("the trash is in the backup, and the import restores it", async () => {
+  const { tab } = freshProfile();
+  const state = await tab.json(await tab.api("state"));
+  const tag = (await tab.json(await tab.api("state/tag"))).tag;
+  const removed = state.courses.find((course) => course.id === "linux");
+  await tab.Store.set("doc:linux", "# Document de Linux");
+  state.courses = state.courses.filter((course) => course.id !== "linux");
+  assert.equal((await tab.post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  const backup = await tab.json(await tab.api("backup"));
+  assert.equal(backup.trash.length, 1);
+  assert.equal(backup.trash[0].course.id, removed.id);
+  assert.equal(backup.trash[0].document, "# Document de Linux");
+  assert.equal(typeof backup.trash[0].removedAt, "string");
+
+  const other = freshProfile().tab;
+  assert.equal(await other.Store.get("trash"), undefined);
+  assert.equal((await other.post("backup", backup)).status, 200);
+  const restored = await other.Store.get("trash");
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].course.id, "linux");
+  assert.equal(restored[0].document, "# Document de Linux");
+  const older = { ...backup };
+  delete older.trash;
+  assert.equal((await other.post("backup", older)).status, 200);
+  assert.equal((await other.Store.get("trash")).length, 1, "a backup without a trash leaves the existing one");
+});
+
 test("a voice server typed by hand is not shown as a paired bridge", async () => {
   const { tab } = freshProfile();
   await tab.post("settings", { voice: { engine: "local", local: { url: "http://127.0.0.1:8000/v1" } } });
@@ -188,6 +325,35 @@ test("a voice server typed by hand is not shown as a paired bridge", async () =>
   assert.equal(info.voice.local.paired, true);
   await tab.post("settings", { voice: { local: { clear: true } } });
   assert.equal((await tab.json(await tab.api("settings"))).voice.local.paired, false);
+});
+
+test("a bridge downloaded from a page whose path holds `$&` is not corrupted", async () => {
+  const { tab } = freshProfile();
+  const before = globalThis.document.baseURI;
+  try {
+    globalThis.document.baseURI = `${HOST}/a$&b/`;
+    tab.Backend._internals.setBasePath("/a$&b/");
+    const body = await (await tab.api("voice/pont")).text();
+    assert.equal(body.split('EMBEDDED_KENOBI_URL = "').length, 2);
+    assert.match(body, /EMBEDDED_KENOBI_URL = "https:\/\/example\.github\.io\/a\$&b\/"/);
+  } finally {
+    globalThis.document.baseURI = before;
+    tab.Backend._internals.setBasePath(BASE);
+  }
+});
+
+test("the backup is named after the learner's local day", async (context) => {
+  const { tab } = freshProfile();
+  const zone = process.env.TZ;
+  context.after(() => {
+    context.mock.timers.reset();
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  process.env.TZ = "Europe/Paris";
+  context.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T23:30:00Z") });
+  const response = await tab.api("backup");
+  assert.match(response.headers.get("Content-Disposition"), /kenobi-sauvegarde-2026-12-05\.json/);
 });
 
 test("a full browser storage is a 507 with a French message, and is not logged as a bug", async (context) => {

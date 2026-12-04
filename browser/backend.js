@@ -229,10 +229,17 @@
     };
   }
 
+  const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+  // Only known settings, of the right type: a `null` or a list never replaces a group of settings (settings.py ignores them too).
   function merge(base, extra) {
-    for (const [key, value] of Object.entries(extra || {})) {
-      if (value && typeof value === "object" && !Array.isArray(value) && base[key] && typeof base[key] === "object") merge(base[key], value);
-      else if (key in base && typeof value === typeof base[key]) base[key] = value;
+    if (!isPlain(extra)) return base;
+    for (const [key, value] of Object.entries(extra)) {
+      if (!hasOwn(base, key)) continue;
+      if (isPlain(base[key])) {
+        if (isPlain(value)) merge(base[key], value);
+      } else if (typeof value === typeof base[key]) base[key] = value;
     }
     return base;
   }
@@ -810,13 +817,18 @@
     const marker = 'EMBEDDED_KENOBI_URL = ""';
     const code = await staticText(source);
     if (code.split(marker).length !== 2) throw new ApiError(500, "Pont introuvable dans l'application.");
-    const body = code.replace(marker, `EMBEDDED_KENOBI_URL = ${JSON.stringify(pageAddress())}`);
+    // A function, so that a `$&` in the page's path is written as it is, not read as a replacement pattern.
+    const body = code.replace(marker, () => `EMBEDDED_KENOBI_URL = ${JSON.stringify(pageAddress())}`);
     return text(body, "text/x-python; charset=utf-8", {
       "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store"
     });
   }
 
-  // Backup of everything this browser keeps (never the keys).
+  // Backup of everything this browser keeps (never the keys): the state, the course documents, the trash and the settings.
+
+  const pad = (number) => String(number).padStart(2, "0");
+  // The learner's day, not the UTC one: a backup made at 00:30 in Geneva carries that day's date.
+  const localDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
   async function exportData() {
     const record = await loadStateRecord();
@@ -825,12 +837,61 @@
     const data = await loadSettings();
     const value = {
       app: "kenobi", kind: "backup", version: 1, appVersion: VERSION, exportedAt: new Date().toISOString(),
-      state: record.state, documents, settings: { learner: data.learner, ai: { ...data.ai }, voice: data.voice }
+      state: record.state, documents, trash: (await Store.get("trash")) || [],
+      settings: { learner: data.learner, ai: { ...data.ai }, voice: data.voice }
     };
-    const stamp = new Date().toISOString().slice(0, 10);
     return text(JSON.stringify(value, null, 2), "application/json; charset=utf-8", {
-      "Content-Disposition": `attachment; filename="kenobi-sauvegarde-${stamp}.json"`, "Cache-Control": "no-store"
+      "Content-Disposition": `attachment; filename="kenobi-sauvegarde-${localDate(new Date())}.json"`, "Cache-Control": "no-store"
     });
+  }
+
+  // The named settings of `source` that have the type of the default one (`null`, lists and the like are left out).
+  const pick = (source, names, model) => Object.fromEntries(names
+    .filter((name) => hasOwn(source, name) && typeof source[name] === typeof model[name]).map((name) => [name, source[name]]));
+  const documentFits = (markdown) => typeof markdown === "string" && [...markdown].length <= Shared.courses.MAX_DOCUMENT;
+
+  // The removed courses of a backup, as the trash keeps them: {removedAt, course, document}, at most TRASH_MAX.
+  function cleanTrash(value) {
+    if (!Array.isArray(value)) return null;
+    const kept = [];
+    for (const item of value) {
+      if (!isPlain(item) || !isPlain(item.course) || !COURSE_ID_RE.test(String(item.course.id || ""))) continue;
+      kept.push({ removedAt: cleanText(item.removedAt, 40), course: item.course, document: documentFits(item.document) ? item.document : null });
+    }
+    return kept.slice(0, TRASH_MAX);
+  }
+
+  // The settings of a backup follow the rules of the settings page: addresses checked, texts cut, and a saved key or
+  // token forgotten when its provider or address changes (a backup file must never send a saved key somewhere else).
+  // A part that does not pass is left out. A locked vault that has to forget a key stops the import: the parts that
+  // touch the vault come first, and the state, the documents and the trash are written only after all of them.
+  async function restoreSettings(saved) {
+    if (!isPlain(saved)) return;
+    const current = await loadSettings();
+    const model = defaults();
+    const parts = [];
+    if (isPlain(saved.ai) && PROVIDER_IDS[saved.ai.provider]) parts.push({ ai: pick(saved.ai, ["provider", "baseUrl", "model", "reasoning"], model.ai) });
+    if (isPlain(saved.voice)) {
+      const group = (name) => (isPlain(saved.voice[name]) ? saved.voice[name] : {});
+      const voice = {
+        ...pick(saved.voice, ["engine", "swissNumbers", "fillers"], model.voice),
+        local: pick(group("local"), ["voice"], model.voice.local),
+        mistral: pick(group("mistral"), ["voice"], model.voice.mistral),
+        elevenlabs: pick(group("elevenlabs"), ["voice", "voiceName", "model"], model.voice.elevenlabs)
+      };
+      // A bridge or speech server already set up stays, unless the backup names another address (its token goes with it).
+      const url = typeof group("local").url === "string" ? group("local").url.trim().replace(/\/+$/, "") : "";
+      if (url && url !== current.voice.local.url) voice.local.url = url;
+      parts.push({ voice });
+    }
+    if (isPlain(saved.learner)) parts.push({ learner: pick(saved.learner, ["name", "about"], model.learner) });
+    for (const part of parts) {
+      try {
+        await updateSettings(part);
+      } catch (error) {
+        if (error.name !== "SettingsError") throw error;
+      }
+    }
   }
 
   async function importData(request) {
@@ -840,20 +901,12 @@
     }
     const Memory = lazy.memory();
     Memory.validateState(value.state);
-    const documents = value.documents && typeof value.documents === "object" ? value.documents : {};
-    for (const [id, markdown] of Object.entries(documents)) {
-      if (COURSE_ID_RE.test(id) && typeof markdown === "string") await Store.set(`doc:${id}`, markdown);
-    }
-    if (value.settings && typeof value.settings === "object") {
-      const data = await loadSettings();
-      merge(data.learner, value.settings.learner);
-      if (value.settings.voice) merge(data.voice, value.settings.voice);
-      if (value.settings.ai && PROVIDER_IDS[value.settings.ai.provider]) {
-        if (value.settings.ai.provider !== data.ai.provider) await Vault.set(SECRET.ai, "");
-        merge(data.ai, value.settings.ai);
-      }
-      await Store.set("settings", data);
-    }
+    const documents = Object.entries(isPlain(value.documents) ? value.documents : {})
+      .filter(([id, markdown]) => COURSE_ID_RE.test(id) && documentFits(markdown));
+    const trash = cleanTrash(value.trash);
+    await restoreSettings(value.settings); // first: a locked vault refuses the backup before anything else is written
+    for (const [id, markdown] of documents) await Store.set(`doc:${id}`, markdown);
+    if (trash) await Store.set("trash", trash);
     const tag = newTag();
     await Store.set("state", { state: value.state, tag });
     return json(200, { ok: true, tag, courses: value.state.courses.length });
