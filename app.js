@@ -41,6 +41,8 @@ let saveQueue = Promise.resolve();
 let toastTimer = null;
 // Button that opened the sliding panel now open: the focus returns to it on close.
 let panelOpener = null;
+// A background save that failed was already announced: the next ones stay quiet until a save succeeds.
+let saveFailureShown = false;
 let scrollChatAfterRender = false;
 // The conversation is read from its bottom: it stays there through every redraw and resize, unless the learner
 // scrolls up to read; sending a message brings it back down.
@@ -248,10 +250,15 @@ function persist({ silent = false } = {}) {
       }
       saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
+      saveStatus.removeAttribute("title");
+      saveFailureShown = false;
     } catch (error) {
       saveStatus.textContent = "Échec de l’enregistrement";
       saveStatus.className = "save-status is-error";
-      if (!silent) showToast(`Modification conservée à l’écran, mais non enregistrée : ${error.message}`);
+      // Under 1180 px the bar only shows a mark: the reason stays in its tooltip once the toast is gone.
+      saveStatus.title = error.message;
+      if (!silent || !saveFailureShown) showToast(`Modification conservée à l’écran, mais non enregistrée : ${error.message}`);
+      saveFailureShown = true;
     }
   });
   return saveQueue;

@@ -162,12 +162,12 @@ textarea { caret-color: var(--blue); }
 .main-shell { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar { position: relative; z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between; gap: 16px; flex: 0 0 var(--topbar-height); min-width: 0; padding: 0 14px 0 20px; border-bottom: 1px solid var(--line); background: var(--bg); }
 .topbar-context, .topbar-actions { display: flex; align-items: center; min-width: 0; }
-.topbar-actions { gap: 8px; }
+.topbar-actions { flex: none; gap: 8px; }
 .breadcrumb { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); white-space: nowrap; }
 .breadcrumb > span { color: var(--muted); }
 .breadcrumb > .icon { width: 12px; height: 12px; color: var(--muted); }
 .breadcrumb strong { overflow: hidden; color: var(--ink); font-weight: 650; text-overflow: ellipsis; }
-.crumb-course { margin-left: -7px; padding: 4px 7px; border-radius: 6px; background: transparent; color: var(--muted); font-size: inherit; }
+.crumb-course { overflow: hidden; margin-left: -7px; padding: 4px 7px; border-radius: 6px; text-overflow: ellipsis; background: transparent; color: var(--muted); font-size: inherit; }
 .crumb-course:hover { background: var(--surface-hover); color: var(--ink); }
 .topbar-sub { overflow: hidden; margin-left: 6px; padding-left: 12px; border-left: 1px solid var(--line-strong); color: var(--muted); font-size: var(--text-xs); text-overflow: ellipsis; }
 .topbar-sub:empty { display: none; }
@@ -177,7 +177,7 @@ textarea { caret-color: var(--blue); }
 .icon-button { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-soft); transition: background 150ms var(--ease), color 150ms var(--ease); }
 .icon-button:hover { background: var(--surface-hover); color: var(--ink); }
 .menu-button { display: none; }
-.model-button { display: flex; align-items: center; gap: 8px; min-height: 34px; max-width: 250px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); font-size: var(--text-xs); }
+.model-button { display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; max-width: 250px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); font-size: var(--text-xs); }
 .model-button:hover { border-color: var(--line-strong); color: var(--ink); }
 .model-button .icon { width: 12px; height: 12px; }
 .model-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
@@ -523,7 +523,8 @@ textarea { caret-color: var(--blue); }
 .voice-orb[data-state="think"] .orb-core { color: var(--accent-ink); }
 .orb-wave.second { animation-delay: 1.2s !important; }
 @keyframes orb-ripple { 0% { opacity: 0.45; transform: scale(0.9); } 100% { opacity: 0; transform: scale(1.35); } }
-.toast { position: fixed; z-index: var(--z-toast); right: 24px; bottom: 24px; display: flex; align-items: flex-start; gap: 9px; max-width: min(410px, calc(100vw - 32px)); padding: 13px 15px; border: 1px solid var(--rail-line); border-radius: 11px; background: var(--rail); color: var(--rail-text); box-shadow: 0 12px 35px oklch(0.20 0.03 165 / 0.2); font-size: var(--text-xs); line-height: 1.5; }
+/* At the top, under the bar, and out of the pointer's way: at the bottom it covered the input and the send button. */
+.toast { position: fixed; z-index: var(--z-toast); top: calc(var(--topbar-height) + 14px); right: 24px; display: flex; pointer-events: none; align-items: flex-start; gap: 9px; max-width: min(410px, calc(100vw - 32px)); padding: 13px 15px; border: 1px solid var(--rail-line); border-radius: 11px; background: var(--rail); color: var(--rail-text); box-shadow: 0 12px 35px oklch(0.20 0.03 165 / 0.2); font-size: var(--text-xs); line-height: 1.5; }
 .toast .icon { width: 15px; height: 15px; margin-top: 1px; color: var(--accent); }
 
 ::view-transition-old(course-workspace), ::view-transition-new(course-workspace) { animation-duration: 240ms; animation-timing-function: var(--ease); }
@@ -534,7 +535,10 @@ textarea { caret-color: var(--blue); }
   .context-panel { padding-inline: 24px; }
 }
 @media (max-width: 1180px) {
-  .save-status { display: none; }
+  /* The saved state hides, a failed save does not: a red mark, which the toast and the tooltip explain. */
+  .save-status:not(.is-error) { display: none; }
+  .save-status.is-error { position: relative; flex: none; width: 20px; height: 20px; margin-right: 2px; overflow: hidden; text-indent: 100%; }
+  .save-status.is-error::before { content: "!"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: var(--danger); color: #fff; font: 700 var(--text-xs)/1 var(--sans); text-indent: 0; }
   .model-button > span:not(.model-dot) { display: none; }
   .model-button { width: 34px; padding: 0; justify-content: center; }
   :root { --context-width: 260px; }
@@ -561,7 +565,8 @@ textarea { caret-color: var(--blue); }
   .breadcrumb > span, .breadcrumb > .icon { display: none; }
   .breadcrumb { max-width: 155px; }
   .call-button { width: 36px; min-height: 36px; padding: 0; }
-  .call-button > span { display: none; }
+  /* Hidden to the eye only: the label stays the button's name for screen readers (and shows the call state). */
+  .call-button > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .model-button { display: none; }
   .primary-panel { padding: 22px 16px 34px; }
   .primary-panel[data-screen="chat"] { padding: 0 12px; }
@@ -571,7 +576,7 @@ textarea { caret-color: var(--blue); }
   .next-lesson-action { flex-direction: row; align-items: center; min-width: 0; }
   .progress-copy { text-align: left; }
   .module-description { max-width: 48vw; }
-  .toast { right: 16px; bottom: 16px; }
+  .toast { right: 16px; }
 }
 @media (max-width: 480px) {
   .breadcrumb { max-width: 128px; font-size: var(--text-xs); }
@@ -776,8 +781,6 @@ textarea { caret-color: var(--blue); }
 .terminal-menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 9px; border-radius: 8px; background: transparent; color: var(--ink-soft); font-size: var(--text-xs); text-align: left; }
 .terminal-menu button:hover { background: var(--surface-soft); color: var(--ink); }
 .terminal-menu .icon { width: 14px; height: 14px; color: var(--muted); }
-.toast { bottom: 54px; }
-body.terminal-open .toast { top: 80px; bottom: auto; }
 
 /* Exécutions dans la discussion */
 .message.is-run .message-body { width: min(560px, 100%); max-width: min(92%, 560px); padding: 0; border: 0; background: transparent; }
@@ -931,7 +934,6 @@ body.terminal-open .toast { top: 80px; bottom: auto; }
 }
 @media (max-width: 760px) {
   .terminal-drawer { display: none; }
-  .toast { bottom: 16px; }
   .note-terminal { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1233,6 +1235,7 @@ body.terminal-open .toast { top: 80px; bottom: auto; }
 .import-modules span { margin-left: 8px; color: var(--muted); font-size: var(--text-xs); }
 @media (max-width: 760px) {
   .sidebar-toggle { display: none; }
+  .call-button.is-live #call-button-label { min-width: 0; }
   .topbar-context { flex: 1 1 auto; }
   .breadcrumb { max-width: none; }
   .crumb-course { overflow: hidden; max-width: 38vw; text-overflow: ellipsis; }
