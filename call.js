@@ -328,17 +328,25 @@
     player.stop();
   }
 
+  // The speech in progress is dropped without being sent (noise, mic muted or lost): Kenobi's voice comes back to
+  // its level and the segments held back meanwhile are said.
+  function cancelUtterance() {
+    const dropped = utt;
+    utt = null;
+    if (dropped?.barge) player.level(1);
+    releaseHeld();
+  }
+
   function endUtterance(voiced) {
     const spoken = utt;
-    utt = null;
     if (!spoken) return;
     if (voiced < MIN_VOICED_MS || !spoken.confirmed) {
       // Un bruit, ou l'écho de sa propre voix : rien n'est envoyé, Kenobi continue.
-      if (spoken.barge) player.level(1);
-      releaseHeld();
+      cancelUtterance();
       display();
       return;
     }
+    utt = null;
     sendTurn({ frames: spoken.frames, rate: spoken.rate });
   }
 
@@ -359,7 +367,7 @@
   function suspend(message) {
     suspended = true;
     vad.reset();
-    utt = null;
+    cancelUtterance();
     notice(message);
     display();
   }
@@ -531,7 +539,8 @@
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
     t.resolve(t.reply);
-    if (turn === t && !player.playing()) turn = null;
+    // Segments held back by a noise are still to be said: the turn stays until they are released.
+    if (turn === t && !player.playing() && !t.held.length) turn = null;
     display();
   }
 
@@ -775,8 +784,8 @@
     if (suspended) { resumeMic(); return; }
     muted = !muted;
     call.stream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
-    utt = null;
     vad.reset();
+    cancelUtterance();
     micLevel = 0;
     notice(muted ? "Micro coupé. Kenobi peut finir sa réponse." : "Micro ouvert.", 2500);
     display();
