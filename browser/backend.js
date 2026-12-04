@@ -183,33 +183,42 @@
 
   // ── Settings (same rules as settings.py; secrets in the vault) ────────────
 
-  const cleanText = (value, limit) => String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim().slice(0, limit);
+  // By code points, like settings.py: an emoji is never cut in two.
+  const cleanText = (value, limit) => Array.from(String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim())
+    .slice(0, limit).join("");
+
+  // The rules below are the ones of settings.py (tests/test_parity_settings.py compares them).
+  // Blanks removed at the edges of a key or an address, pasted ones included (no-break space, U+0085, U+FEFF).
+  const EDGE = /^[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+|[\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$/g;
+  // A key is visible ASCII text: an HTTP header holds nothing else.
+  const KEY_RE = /^[\x21-\x7e]{1,512}$/;
+  // An API address: ASCII host or bracketed IPv6, optional port, visible ASCII path.
+  const URL_RE = /^(https?):\/\/(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?(\/[\x21-\x7e]*)?$/i;
+  // Plain HTTP only reaches this computer: elsewhere the key would travel in the clear (and the CSP of index.html
+  // only lists these two hosts: it cannot name an IPv6 address, so `::1` is out).
+  const PLAIN_HTTP_HOSTS = ["localhost", "127.0.0.1"];
 
   function cleanKey(value) {
-    const key = String(value ?? "").trim();
+    const key = String(value ?? "").replace(EDGE, "");
     if (!key) return "";
-    if (key.length > 512 || [...key].some((character) => /\s/u.test(character) || character.charCodeAt(0) < 33)) {
-      throw new SettingsError("Clé d'API illisible : colle-la sans espace ni retour à la ligne.");
-    }
+    if (!KEY_RE.test(key)) throw new SettingsError("Clé d'API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.");
     return key;
   }
 
   function normalizeBaseUrl(value) {
-    const raw = String(value ?? "").trim().replace(/\/+$/, "");
-    if (!raw) return "";
-    let parts;
-    try {
-      parts = new URL(raw);
-    } catch {
+    const text = String(value ?? "").replace(EDGE, "").replace(/\/+$/, "");
+    if (!text) return "";
+    const head = text.split(/[?#]/, 1)[0];
+    const found = URL_RE.exec(head);
+    if (!found || (found[3] && !(Number(found[3]) > 0 && Number(found[3]) < 65536))) {
       throw new SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.");
     }
-    if (!["http:", "https:"].includes(parts.protocol) || !parts.hostname || parts.username || parts.password) {
-      throw new SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.");
+    if (head !== text || text.length > 200) throw new SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.");
+    if (found[1].toLowerCase() === "http" && !PLAIN_HTTP_HOSTS.includes(found[2].toLowerCase())) {
+      throw new SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur " +
+        "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.");
     }
-    if (parts.search || parts.hash || raw.length > 200) {
-      throw new SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.");
-    }
-    return raw;
+    return text;
   }
 
   function defaults() {
@@ -316,8 +325,10 @@
       const provider = String(("provider" in next ? next.provider : current.provider) || "");
       if (provider && !PROVIDER_IDS[provider]) throw new SettingsError("Fournisseur inconnu.");
       const preset = PROVIDER_IDS[provider] || {};
+      // Another provider without an address takes its own, not the previous one's.
+      const kept = provider === current.provider ? current.baseUrl : "";
       const base = preset.editableUrl
-        ? (normalizeBaseUrl("baseUrl" in next ? next.baseUrl : current.baseUrl) || preset.baseUrl || "")
+        ? (normalizeBaseUrl("baseUrl" in next ? next.baseUrl : kept) || preset.baseUrl || "")
         : (preset.baseUrl || "");
       const previousBase = current.baseUrl || PROVIDER_IDS[current.provider]?.baseUrl || "";
       // A key stays tied to the address it was given for: another provider or address forgets it.
@@ -963,7 +974,7 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, setBasePath: (value) => { basePath = value; },
+      loadStateRecord, cleanText, setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }
     }
   };

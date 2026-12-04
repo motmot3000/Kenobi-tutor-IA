@@ -1,0 +1,25 @@
+// Calls of browser/backend.js for tests/test_parity_settings.py: settings patches applied one after the other to a
+// fresh in-memory store, the public view (or the refusal) after each.
+"use strict";
+
+globalThis.document = { baseURI: "https://example.github.io/Kenobi-tutor-IA/" };
+globalThis.location = new URL(globalThis.document.baseURI);
+
+const Backend = require("../../browser/backend.js");
+
+async function sequence(patches) {
+  const answers = [];
+  for (const patch of patches) {
+    try {
+      await Backend._internals.updateSettings(patch);
+      const info = await Backend._internals.publicSettings();
+      const { provider, baseUrl, model, reasoning, hasKey, configured } = info.ai;
+      answers.push({ ai: { provider, baseUrl, model, reasoning, hasKey, configured }, learner: info.learner });
+    } catch (error) {
+      answers.push({ error: error.message });
+    }
+  }
+  return answers;
+}
+
+module.exports = { sequence };
