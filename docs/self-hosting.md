@@ -9,8 +9,21 @@ Two ways to run your own Kenobi:
   python3 -m http.server 8000            # http://localhost:8000
   ```
 
-  To publish it, copy the repository's files (or the GitHub Pages artifact, see `.github/workflows/pages.yml`) to
-  your web server. Serve it over **HTTPS**: browsers only open the microphone on secure pages (`localhost` excepted).
+  To publish it, build the site and copy the result (or take the GitHub Pages artifact, see
+  `.github/workflows/pages.yml`) to your web server:
+
+  ```bash
+  python3 scripts/build_site.py --out /path/to/site
+  ```
+
+  The script copies only what the site needs: no server code, no tests, nothing from `data/runtime/`. It replaces
+  `--out` only if the folder is empty or was built by the script (`--force` replaces any other folder), and it never
+  erases the repository or the data folder. Serve the result over **HTTPS**: browsers only open the microphone on
+  secure pages (`localhost` excepted).
+
+  > **Do not publish a copy of the working folder.** Where `server.py` has run, `data/runtime/` holds your progress
+  > (sessions, messages, the memory of each course). `.gitignore` keeps it out of Git, not out of a copied folder, and
+  > `python3 -m http.server` started in that folder would serve it. Use the output of `build_site.py`.
 
 - **The self-hosted server** — `server.py` serves the interface **and** answers the API. Keys and progress live on
   that computer; several devices of your network can use the same courses.
@@ -24,7 +37,7 @@ The rest of this page is about `server.py`.
 ## Requirements
 
 Python 3.8 or later, standard library only. The local voice installs its own packages in a separate environment
-(`python3 scripts/installer_voix.py`, about 1.1 GB).
+(`python3 scripts/installer_voix.py`, about 1.1 GB) and needs Python 3.9 or later for that installation.
 
 ## Environment variables
 
@@ -106,10 +119,13 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 node --test tests/*.test.js
 ```
 
-To try changes without touching your progress, run a second instance with its own folders:
+To try changes without touching your progress, run a second instance with its own folders. The data folder must
+hold the shipped plans first:
 
 ```bash
+mkdir -p /tmp/kenobi/data
+cp data/default-state.json data/plan-formation-*.md /tmp/kenobi/data/
 KENOBI_PORT=8293 KENOBI_DATA_DIR=/tmp/kenobi/data KENOBI_CONFIG_DIR=/tmp/kenobi/config python3 server.py
 ```
 
-(copy `data/default-state.json` and `data/plan-formation-*.md` into `/tmp/kenobi/data` first).
+Without `default-state.json` in `KENOBI_DATA_DIR`, the server answers `500` to `api/state`.

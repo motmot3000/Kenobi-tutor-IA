@@ -4,16 +4,48 @@ const fs = require("node:fs");
 const path = require("node:path");
 const C = require("../core.js");
 
+// A hand-written demonstration state: its own course (6 modules, 18 lessons) and sessions, not the plan that ships
+// with the app. The plan itself is read from data/default-state.json, further down.
 const state = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/demo-state.json"), "utf8"));
 const course = C.getCourse(state);
+const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "../data/default-state.json"), "utf8"));
 
-test("default course exposes its linear progress and current lesson", () => {
+test("demo course exposes its linear progress and current lesson", () => {
   const progress = C.getProgress(course);
   assert.equal(progress.total, 18);
   assert.equal(progress.done, 6);
   assert.equal(progress.percent, 33);
   assert.equal(progress.current.id, "functions-write");
   assert.equal(progress.current.moduleTitle, "Construire avec des fonctions");
+});
+
+test("each shipped course starts at its first lesson, with no progress", () => {
+  assert.ok(shipped.courses.length >= 3);
+  for (const shippedCourse of shipped.courses) {
+    const lessons = C.getLessons(shippedCourse);
+    const progress = C.getProgress(shippedCourse);
+    assert.ok(lessons.length > 0, shippedCourse.id);
+    assert.equal(progress.total, lessons.length, shippedCourse.id);
+    assert.equal(progress.done, 0, shippedCourse.id);
+    assert.equal(progress.percent, 0, shippedCourse.id);
+    assert.equal(progress.current.id, lessons[0].id, shippedCourse.id);
+    assert.equal(new Set(lessons.map((lesson) => lesson.id)).size, lessons.length, `${shippedCourse.id}: unique lesson ids`);
+  }
+});
+
+test("validating the lessons of the shipped plan walks through it in order", () => {
+  const plan = structuredClone(C.getCourse(shipped, "python"));
+  const lessons = C.getLessons(plan);
+  lessons.forEach((lesson, index) => {
+    assert.equal(C.getProgress(plan).current.id, lesson.id);
+    const result = C.completeLesson(plan, { lessonId: lesson.id });
+    assert.equal(result.validated, true);
+    assert.equal(C.getProgress(plan).done, index + 1);
+    assert.equal(result.next?.id ?? null, lessons[index + 1]?.id ?? null);
+  });
+  const end = C.getProgress(plan);
+  assert.equal(end.percent, 100);
+  assert.equal(end.current, null);
 });
 
 test("message parser separates prose and fenced code without losing content", () => {

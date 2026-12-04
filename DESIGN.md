@@ -141,8 +141,8 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   sur mon terminal » (light outline, orange icon) appear only when the drawer is open. Switching to one's own
   terminal leaves a dotted line in the middle of the conversation, then Kenobi's answer.
 - Attached files: a « Fichier » tool (paper clip) in the input; while dragging, the input turns dashed blue with
-  « Dépose tes fichiers… »; chips « name · N lines »; in the conversation, a white card listing the files (blue icon,
-  monospaced name, number of lines) with « Ce que Kenobi a reçu ».
+  « Dépose tes fichiers : ils partent avec ton prochain message »; chips « name · N lines »; in the conversation, a
+  white card listing the files (blue icon, monospaced name, number of lines) with « Ce que Kenobi a reçu ».
 - Mascot: a small tutor robot, dark screen and amber smile, a mentor's cream cape, a book on its chest, a `>>>`
   laptop. The head is the rail's logo (36 px), the favicon and Kenobi's avatar (32 px); while it thinks, it sways
   next to a white bubble with three orange dots. The full body opens an empty session. In the call, the animated head
@@ -157,5 +157,5 @@ have labels, a visible focus and suitable touch targets. Content stays visible w
 
 ## Visual evidence
 
-Review captures (`.impeccable/review/`) stay on the development computer and are not published. Public screenshots:
-`docs/images/`.
+The design tool's working folder (`.impeccable/`: review captures, mockups, decision records) stays on the development
+computer: it is neither versioned nor published. Public screenshots: `docs/images/`.

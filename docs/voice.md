@@ -7,7 +7,7 @@ the call does not touch. Its head listens, thinks and speaks (its mouth follows 
 speaking; if an answer takes time, it says so (« Voyons voir. »). What is said shows in the panel's thread, code
 included: it is shown, not read aloud.
 
-Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). Settings › **Voix** offers two ways.
+Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). Réglages › **Voix** offers two ways.
 
 | | Whisper on your computer | A voice API key |
 |---|---|---|
@@ -21,8 +21,10 @@ Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). S
 A web page cannot run Whisper by itself, so a small program does it on your computer: the **voice bridge**,
 `kenobi-voice.py`. It installs Whisper and Piper once, then answers the page on `127.0.0.1` only.
 
-**You need** Python 3.8 or later (`python3 --version`; on Windows install it from <https://www.python.org>, then use
-`py`), about 1.5 GB of disk, and a few minutes for the first installation. No graphics card needed.
+**You need** Python 3.9 or later for the first installation (`python3 --version`; on Windows install it from
+<https://www.python.org>, then use `py`), about 1.5 GB of disk, and a few minutes. With an older Python the bridge
+says so and installs nothing. Once the voice is installed, Python 3.8 is enough to start the bridge again. No
+graphics card needed.
 
 1. In Kenobi: Réglages › Voix › **« Whisper sur ton ordinateur »** › download **`kenobi-voice.py`**. The file
    carries the address of your Kenobi page, so the bridge knows which page to trust.
@@ -81,7 +83,7 @@ origin (CORS).
 
 - **Mistral (Voxtral)**: create a key at <https://console.mistral.ai/api-keys>, paste it in Réglages › Voix ›
   « Voxtral · Mistral », choose a French voice (Léa, Camille, Manon, Marie). If your AI model is already Mistral,
-  its key is used for the voice too. Transcription `voxtral-mini-transcribe`, voice `voxtral-mini-tts`.
+  its key is used for the voice too. Transcription `voxtral-mini-transcribe-3-0`, voice `voxtral-mini-tts-3-0`.
 - **ElevenLabs**: create a key at <https://elevenlabs.io/app/settings/api-keys> (it needs the text-to-speech,
   speech-to-text and voices permissions), paste it, « Charger les voix » (French voices are listed first), choose
   one. Transcription Scribe, voice model `eleven_flash_v2_5`.
@@ -99,4 +101,5 @@ origin (CORS).
 ## Self-hosted version
 
 With `server.py`, the local voice runs inside the server: `python3 scripts/installer_voix.py` (or the button in
-Réglages › Voix) installs the same Whisper and Piper, in the same folder. The voice bridge is not needed.
+Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.9 or later). The voice
+bridge is not needed.

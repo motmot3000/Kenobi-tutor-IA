@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import memory
-from parity_helper import NODE, JsError, js_many
+from parity_helper import NODE, JsError, cpython_message, js_many
 from test_memory import former_python_state, sample_state
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,7 +150,7 @@ def py_sync(state, default):
     try:
         return {"changed": memory.sync_builtin_plan(state, copy.deepcopy(default)), "state": state}
     except Exception as error:  # the JS port throws the same Python error names
-        return {"error": [type(error).__name__, str(error)], "state": state}
+        return {"error": [type(error).__name__, cpython_message(str(error))], "state": state}
 
 
 def py_pipeline(state, default):
@@ -162,7 +162,7 @@ def py_pipeline(state, default):
         return {"changed": changed, "state": state,
                 "memories": [memory.render_course_memory(state, course) for course in state["courses"]]}
     except Exception as error:
-        return {"error": [type(error).__name__, str(error)]}
+        return {"error": [type(error).__name__, cpython_message(str(error))]}
 
 
 def known_course(**extra):

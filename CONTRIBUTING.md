@@ -26,7 +26,7 @@ python3 -m http.server 8000        # the web version: http://localhost:8000
 python3 server.py                  # or the self-hosted version: http://127.0.0.1:8192
 ```
 
-To test without spending anything, plug a local model (Ollama, LM Studio…) in Settings › Modèle d'IA, provider
+To test without spending anything, plug a local model (Ollama, LM Studio…) in Réglages › Modèle d’IA, provider
 « Autre service compatible OpenAI ».
 
 ## Run the tests
@@ -40,7 +40,9 @@ for f in *.js browser/*.js; do node --check "$f"; done
 
 The tests never call a real service: `tests/stub_llm.py` is a fake AI provider (OpenAI and Anthropic protocols),
 and the voice is faked too. The terminal bridge tests start a real zsh and bash (and PowerShell 7 if it is in your
-`PATH`). The continuous integration runs the same commands on every pull request.
+`PATH`). The continuous integration runs the same commands on every pull request, and the whole Python suite on
+Python 3.8, 3.9 and 3.12. The wording of CPython's own error messages changes with the version: the parity tests
+bring them to one text (`cpython_message` in `tests/parity_helper.py`), so never compare such a message exactly.
 
 ## The one rule of this code base: two versions, one behaviour
 

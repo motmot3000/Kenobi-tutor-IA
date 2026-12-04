@@ -4,11 +4,16 @@
     python3 scripts/build_site.py              # → _site/
     python3 scripts/build_site.py --out DIR
 
+DIR is emptied before the copy, so the script only replaces a folder that it built itself (it holds the marker file
+.kenobi-site), or an empty one; --force also replaces another non-empty folder. It never erases the repository, a
+folder that contains it, or the data folder (KENOBI_DATA_DIR), and inside the repository it only writes _site/.
+
 Used by the GitHub Pages workflow. The site holds the interface, the in-browser backend (browser/), the assets, the
 built-in course, and the two bridges that the page offers for download (terminal and local voice). Nothing else:
 no Python server code, no tests, no data of the computer that builds it.
 """
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -18,17 +23,37 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = ("index.html", "config.js", "styles.css", "core.js", "editor.js", "terminal.js", "vad.js", "settings.js",
          "sounds.js", "call.js", "vad-worklet.js", "tour.js", "app.js", "terminal_bridge.py", "voice_bridge.py", "LICENSE")
 FOLDERS = ("assets", "browser")
+MARKER = ".kenobi-site"
 DATA = ("data/default-state.json", "data/plan-formation-python.md", "data/plan-formation-linux.md",
         "data/plan-formation-git.md", "account/account.js", "account/account.css")  # « Mon compte » : inactif dans la version web
 
 
-def build(out):
+def check_target(out, force=False):
+    """Stop before anything is erased when `out` is not a folder this script may empty."""
+    data_dir = Path(os.environ.get("KENOBI_DATA_DIR") or ROOT / "data").resolve()
+    for folder in (ROOT, data_dir):
+        if out == folder or out in folder.parents:
+            raise SystemExit(f"{out} is, or contains, {folder}: this script never erases it. Choose another --out.")
+    site = ROOT / "_site"
+    if ROOT in out.parents and out != site and site not in out.parents:
+        raise SystemExit(f"{out} is inside the repository: only _site/ may be built there. Choose another --out.")
+    if out.exists() and not out.is_dir():
+        raise SystemExit(f"{out} is a file, not a folder.")
+    if out.is_dir() and any(out.iterdir()) and not (out / MARKER).is_file() and not force:
+        raise SystemExit(f"{out} is not empty and was not built by this script: nothing was erased. "
+                         "Empty it yourself, or pass --force to replace it.")
+
+
+def build(out, force=False):
+    check_target(out, force)
     check = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_browser.py"), "--check"], cwd=ROOT)
     if check.returncode:
         raise SystemExit("browser/shared.js is out of date: run python3 scripts/build_browser.py")
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    (out / MARKER).write_text("Built by scripts/build_site.py: this folder may be replaced by the next build.\n",
+                              encoding="utf-8")
     for name in FILES:
         shutil.copy2(ROOT / name, out / name)
     for name in FOLDERS:
@@ -47,7 +72,10 @@ def build(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default=str(ROOT / "_site"), help="output folder (default: _site)")
-    build(Path(parser.parse_args().out).resolve())
+    parser.add_argument("--force", action="store_true",
+                        help="also replace a non-empty output folder that this script did not build")
+    args = parser.parse_args()
+    build(Path(args.out).resolve(), args.force)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Python reads prepared answers through a fake opener; the JavaScript version through a fake fetch. No network.
 """
 import base64
+import binascii
 import contextlib
 import io
 import json
@@ -59,6 +60,31 @@ def riff(*chunks, size=None):
     return b"RIFF" + struct.pack("<I", len(body) if size is None else size) + body
 
 
+EXTENSIBLE_PCM = riff(chunk(b"fmt ", extensible(PCM_GUID)), chunk(b"data", b"\x00" * 3200))
+
+
+# Two behaviours of CPython's own modules changed with the version, and the browser version follows the recent ones:
+# `wave` reads WAVE_FORMAT_EXTENSIBLE headers from Python 3.12, and `base64.b64decode(validate=True)` refuses
+# padding in excess ("QUJD=") from 3.11 or 3.12. On an older interpreter these two cases are left out.
+def _wave_reads_extensible_pcm():
+    try:
+        with wave.open(io.BytesIO(EXTENSIBLE_PCM), "rb"):
+            return True
+    except (wave.Error, EOFError):
+        return False
+
+
+def _b64decode_refuses_excess_padding():
+    try:
+        base64.b64decode("QUJD=", validate=True)
+    except binascii.Error:
+        return True
+    return False
+
+
+WAVE_READS_EXTENSIBLE_PCM = _wave_reads_extensible_pcm()
+B64_REFUSES_EXCESS_PADDING = _b64decode_refuses_excess_padding()
+
 RECORDINGS = [
     wav_bytes(1.5), wav_bytes(2, channels=2), wav_bytes(1, width=1), wav_bytes(1, width=3), wav_bytes(0.1, channels=3),
     wav_bytes(60, rate=8000), wav_bytes(61, rate=8000), b"", b"pas un wav", b"RIFF", wav_bytes(1)[:20], wav_bytes(1)[:43],
@@ -66,7 +92,7 @@ RECORDINGS = [
     riff(chunk(b"fmt ", fmt(channels=0)), chunk(b"data", b"\x00" * 100)),
     riff(chunk(b"fmt ", fmt(bits=0)), chunk(b"data", b"\x00" * 100)),
     riff(chunk(b"fmt ", fmt(tag=3, bits=32)), chunk(b"data", b"\x00" * 100)),
-    riff(chunk(b"fmt ", extensible(PCM_GUID)), chunk(b"data", b"\x00" * 3200)),
+    EXTENSIBLE_PCM,
     riff(chunk(b"fmt ", extensible(FLOAT_GUID)), chunk(b"data", b"\x00" * 3200)),
     riff(chunk(b"fmt ", fmt(0xFFFE) + struct.pack("<H", 22)), chunk(b"data", b"\x00" * 100)),
     riff(chunk(b"fmt ", fmt()[:12]), chunk(b"data", b"\x00" * 100)),
@@ -195,6 +221,8 @@ def engine_cases():
                  {"audio_data": 5}, [], b"not json", {"audio_data": " " + b64(b"RIFF" + b"\x00" * 60)},
                  {"audio_data": b64(b"RIFF" + b"\x00" * 60) + "\n"}, {"audio_data": "QQ=="}, {"audio_data": "QQ="},
                  {"audio_data": "=QQ="}, {"audio_data": "QUJD="}, {"audio_data": "QQ==QQ=="}, {"audio_data": "é"}):
+        if body == {"audio_data": "QUJD="} and not B64_REFUSES_EXCESS_PADDING:
+            continue
         cases.append({**mistral, "method": "speak", "args": ["Salut"], "replies": [answer(body)]})
     cases.append({**mistral, "method": "speak", "args": ["é" * 5000], "replies": [wav_answer]})
     cases.append({**mistral, "method": "speak", "args": ["😀" * 4100, "voice_592"], "replies": [wav_answer]})
@@ -358,6 +386,8 @@ class VoiceParityTests(unittest.TestCase):
                 expected.append(describe(error))
         results = js(HARNESS, "checkWav", [b64(data) for data in RECORDINGS])
         for index, (result, wanted) in enumerate(zip(results, expected)):
+            if RECORDINGS[index] is EXTENSIBLE_PCM and not WAVE_READS_EXTENSIBLE_PCM:
+                continue
             self.assertEqual(result, wanted, f"recording {index}")
         self.assertIn({"crash": True}, expected)  # the RuntimeError of Python's wave module, kept as a fault
 
