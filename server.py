@@ -2,10 +2,12 @@
 
 import base64
 import binascii
+import ipaddress
 import json
 import mimetypes
 import os
 import re
+import signal
 import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,12 +28,31 @@ import voice as voice_module
 HOST = os.environ.get("KENOBI_HOST", "127.0.0.1")
 DEFAULT_PORT = 8192
 MAX_STATE_BYTES = 16 * 1024 * 1024  # la conversation garde les fichiers joints aux messages
+# A refused body is still read (and dropped) up to this size after the 413, so that the client can read it.
+MAX_DISCARD_BYTES = 64 * 1024 * 1024
 PROJECT_ROOT = Path(__file__).resolve().parent
 BRIDGE_PATH = PROJECT_ROOT / "terminal_bridge.py"
 VERSION = "0.8.0"
 _atomic_write = atomic_write
+_WINDOWS = os.name == "nt"
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+# A JSON escape of half a UTF-16 pair: valid in JSON, but not text that UTF-8 can hold.
+_ESCAPED_SURROGATE = re.compile(r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+_ESCAPED_PAIR_OR_LONE = re.compile(
+    r"(?<!\\)((?:\\\\)*)(?:(\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})|"
+    r"\\u[dD][89a-fA-F][0-9a-fA-F]{2})")
+HOST_LABEL = re.compile(r"[a-z0-9_-]+")
+# A client that left (or stopped reading for the whole timeout) while the answer was written: nothing to report.
+CLIENT_GONE = (ConnectionError, socket.timeout)
+# What http.server would write as an HTML page, said in the language of the API.
+HTTP_ERRORS = {
+    400: "Requête illisible.",
+    414: "Adresse trop longue.",
+    431: "En-têtes de la requête trop longs.",
+    501: "Méthode HTTP non prise en charge.",
+    505: "Version HTTP non prise en charge.",
+}
 STATIC_FILES = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -64,8 +85,59 @@ def _reject_json_constant(value):
     raise ValueError(f"Valeur JSON non standard : {value}")
 
 
+def _repair_surrogates(text):
+    """JSON text with every escaped half of a UTF-16 pair replaced by U+FFFD (whole pairs are kept).
+
+    `json.loads` turns such a half into a lone surrogate, which then fails to encode when the state is written: one
+    cut emoji would make every later save fail.
+    """
+    if not _ESCAPED_SURROGATE.search(text):
+        return text
+    return _ESCAPED_PAIR_OR_LONE.sub(lambda match: match.group(0) if match.group(2) else match.group(1) + "\\ufffd", text)
+
+
+def _size_label(size):
+    return f"{size // (1024 * 1024)} Mio" if size >= 1024 * 1024 else f"{size // 1024} Kio"
+
+
+def _host_without_port(value):
+    host = (value or "").strip().lower()
+    return host.split("]", 1)[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+
+
+def _extra_host_names():
+    """Names the owner chose: the address Kenobi listens on, and KENOBI_ALLOWED_HOSTS (comma-separated)."""
+    names = [HOST] + os.environ.get("KENOBI_ALLOWED_HOSTS", "").split(",")
+    return {_host_without_port(name).strip("[]").rstrip(".") for name in names if name.strip()}
+
+
+def is_known_host(name):
+    """Whether a `Host` name (port already removed) designates this computer, or a name its owner trusts.
+
+    A page can only reach this server under a name that resolves here, and DNS rebinding lets any domain do that:
+    such a page would read the state and use the saved key. So a name with dots is refused, unless it is a local
+    network name (.local, .ts.net) or listed by the owner. An IP address, `localhost` and a name without a dot
+    (the machine) cannot belong to someone else's domain.
+    """
+    name = name.strip("[]").rstrip(".")
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name.split("%", 1)[0])
+        return True
+    except ValueError:
+        pass
+    if name == "localhost" or name.endswith((".localhost", ".local", ".ts.net")):
+        return True
+    if name == socket.gethostname().lower() or name in _extra_host_names():
+        return True
+    return "." not in name and HOST_LABEL.fullmatch(name) is not None
+
+
 class KenobiServer(ThreadingHTTPServer, StateStore):
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets another process share the port of a live server and answer in its place.
+    allow_reuse_address = not _WINDOWS
 
     def __init__(self, server_address, data_dir, static_dir, config_dir=None, voice_dir=None):
         ThreadingHTTPServer.__init__(self, server_address, KenobiRequestHandler)
@@ -74,6 +146,11 @@ class KenobiServer(ThreadingHTTPServer, StateStore):
         self.static_dir = Path(static_dir).resolve()
         self.settings = settings_module.Settings(config_dir)
         self.voice = voice_module.VoiceManager(self.settings, voice_dir)
+
+    def server_bind(self):
+        if _WINDOWS and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def server_close(self):
         super().server_close()
@@ -87,6 +164,10 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     backend_name = "server"
     # Une clé d'API de l'environnement du serveur peut servir à lister les modèles (jamais en ligne, avec comptes).
     allow_env_keys = True
+    # Seconds a connection may stay silent (no request, or a body that stops coming) before it is closed. Streams
+    # are not concerned: they write, and the server waits for the model, not for the socket.
+    timeout = 30
+    unread_body = 0  # bytes of a refused body still to come
 
     @property
     def space(self):
@@ -100,6 +181,12 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         # Ni journal HTTP, ni contenu de message, ni clé : rien n'est écrit.
         pass
 
+    def end_headers(self):
+        # The interface must not be shown in another page's frame (clickjacking); a <meta> CSP cannot say so.
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        super().end_headers()
+
     def _send_bytes(self, status, body, content_type, headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -108,16 +195,34 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_json(self, status, value, headers=None):
         body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self._send_bytes(status, body, "application/json; charset=utf-8", headers)
 
-    def _send_error_json(self, status, message):
-        self._send_json(status, {"error": message})
+    def _send_error_json(self, status, message, headers=None):
+        self._send_json(status, {"error": message}, headers)
+
+    def send_error(self, code, message=None, explain=None):
+        """Errors that http.server answers by itself (unreadable request, unknown method) in JSON, like the API."""
+        self.close_connection = True
+        text = HTTP_ERRORS.get(code) or message or self.responses.get(code, ("Requête refusée.",))[0]
+        self._send_error_json(code, text, {"Connection": "close"})
+
+    def _log_unexpected(self, error):
+        gateway.log_error(f"erreur interne sur {self.command} {urlsplit(self.path).path[:120]}", error)
 
     def _handle_errors(self, action):
+        try:
+            self._answer_errors(action)
+        except CLIENT_GONE:
+            pass  # the client left while the error was being written: nothing more to say
+        finally:
+            self._discard_unread()
+
+    def _answer_errors(self, action):
         try:
             action()
         except ApiError as error:
@@ -141,32 +246,75 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(error.status, error.message)
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except Exception:
+        except Exception as error:
+            self._log_unexpected(error)
             self._send_error_json(500, "Erreur interne du serveur.")
 
+    def _serve(self, route):
+        """Every method comes in here: a `Host` that is not this computer's is refused before any route runs.
+
+        The check lives in the `do_*` methods, never in `_get` or `_post`: the online version routes by itself and
+        calls those two, behind its own domain name.
+        """
+        def action():
+            self._require_known_host()
+            route()
+        self._handle_errors(action)
+
     def do_GET(self):
-        self._handle_errors(self._get)
+        self._serve(self._get)
 
     def do_POST(self):
-        self._handle_errors(self._post)
+        self._serve(self._post)
 
     def do_PUT(self):
-        self._handle_errors(lambda: self._method_not_allowed())
+        self._serve(self._other_method)
 
     def do_PATCH(self):
-        self._handle_errors(lambda: self._method_not_allowed())
+        self._serve(self._other_method)
 
     def do_DELETE(self):
-        self._handle_errors(lambda: self._method_not_allowed())
+        self._serve(self._other_method)
 
-    def _method_not_allowed(self):
-        self._send_error_json(405, "Méthode HTTP non autorisée.")
+    def do_OPTIONS(self):
+        self._serve(self._other_method)
+
+    def do_HEAD(self):
+        self._serve(self._other_method)
+
+    def _other_method(self):
+        """Methods no route takes: 405 with Allow on a path that exists, 404 on one that does not."""
+        path = urlsplit(self.path).path
+        allowed = self._allowed_methods(path)
+        if not allowed:
+            raise ApiError(404, "Route API inconnue." if path == "/api" or path.startswith("/api/") else "Route inconnue.")
+        self._method_not_allowed(allowed)
+
+    def _method_not_allowed(self, allowed=()):
+        self._send_error_json(405, "Méthode HTTP non autorisée.", {"Allow": ", ".join(allowed)} if allowed else None)
+
+    def _allowed_methods(self, path):
+        allowed = []
+        if path in self._get_routes() or path in STATIC_FILES:
+            allowed.append("GET")
+        if path in self._post_routes():
+            allowed.append("POST")
+        return allowed
 
     # ── Qui demande ─────────────────────────────────────────────────────────
 
     def _host_name(self):
-        host = (self.headers.get("Host") or "").strip().lower()
-        return host.split("]", 1)[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+        return _host_without_port(self.headers.get("Host"))
+
+    def _require_known_host(self):
+        if is_known_host(self._host_name()):
+            return
+        port = self.server.server_address[1]
+        message = (f"Adresse refusée : l’en-tête Host ne désigne pas cet ordinateur. Ouvre Kenobi par "
+                   f"http://127.0.0.1:{port}, ou ajoute ce nom dans KENOBI_ALLOWED_HOSTS.")
+        if urlsplit(self.path).path.startswith("/v1/"):
+            raise gateway.GatewayError(403, message, "permission_error")
+        raise ApiError(403, message)
 
     def _local_page(self):
         """Vrai si la page est ouverte sur cet ordinateur (client et en-tête Host en boucle locale)."""
@@ -209,68 +357,24 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Routes ──────────────────────────────────────────────────────────────
 
-    def _get(self):
-        path = urlsplit(self.path).path
-        if path == "/api/health":
-            self._send_json(200, {
-                "status": "ok",
-                "version": VERSION,
-                "mode": self.backend_name,
-                "agent": tutor.status(self.space.settings),
-            })
-            return
-        if path == "/api/state":
-            state, tag = self.space.load_state_with_tag()
-            self._send_json(200, state, {"ETag": f'"{tag}"', "Cache-Control": "no-store"})
-            return
-        if path == "/api/state/tag":
-            self._send_json(200, {"tag": self.space.cached_tag()}, {"Cache-Control": "no-store"})
-            return
-        if path == "/health":
-            # Sonde des applications d'appel (passerelle vocale) : rien de privé.
-            self._send_json(200, {"status": "ok", "app": "kenobi", "version": VERSION,
-                                  "gateway": bool(gateway.read_token())})
-            return
-        if path == "/config.js":
-            # Servie par ce serveur : l'interface utilise son API. Publiée seule (GitHub Pages), config.js dit
-            # « browser » et tout tourne dans le navigateur.
-            self._send_bytes(200, f'window.KENOBI_BACKEND = "{self.backend_name}";\n'.encode("ascii"),
-                             "text/javascript; charset=utf-8",
-                             {"Cache-Control": "no-cache"})
-            return
-        if path == "/api/memory":
-            self._get_memory()
-            return
-        if path == "/api/settings":
-            value = self.space.settings.public()
-            value["editable"] = self._can_edit_settings()
-            value["mode"] = self.backend_name
-            self._send_json(200, value, {"Cache-Control": "no-store"})
-            return
-        if path == "/api/voice/status":
-            self._send_json(200, self.space.voice.status(), {"Cache-Control": "no-store"})
-            return
-        if path == "/api/courses/template":
-            self._send_bytes(200, courses.TEMPLATE.encode("utf-8"), "text/markdown; charset=utf-8", {
-                "Content-Disposition": 'attachment; filename="modele-de-cours.md"',
-            })
-            return
-        if path == "/api/courses/source":
-            self._get_course_source()
-            return
-        if path == "/api/terminal":
-            self._get_terminal()
-            return
-        if path == "/api/terminal/pont":
-            self._get_bridge_download()
-            return
-        if path == "/api" or path.startswith("/api/"):
-            raise ApiError(404, "Route API inconnue.")
-        self._get_static()
+    def _get_routes(self):
+        return {
+            "/api/health": self._get_health,
+            "/api/state": self._get_state,
+            "/api/state/tag": self._get_state_tag,
+            "/health": self._get_probe,
+            "/config.js": self._get_config,
+            "/api/memory": self._get_memory,
+            "/api/settings": self._get_settings,
+            "/api/voice/status": self._get_voice_status,
+            "/api/courses/template": self._get_course_template,
+            "/api/courses/source": self._get_course_source,
+            "/api/terminal": self._get_terminal,
+            "/api/terminal/pont": self._get_bridge_download,
+        }
 
-    def _post(self):
-        path = urlsplit(self.path).path
-        routes = {
+    def _post_routes(self):
+        return {
             "/api/state": self._post_state,
             "/api/chat/stream": self._post_chat_stream,
             "/api/chat": self._post_chat,
@@ -287,12 +391,70 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             "/api/call/turn": self._post_call_turn,
             "/v1/chat/completions": self._post_gateway,
         }
-        handler = routes.get(path)
-        if handler is None:
-            if path == "/api" or path.startswith("/api/"):
-                raise ApiError(404, "Route API inconnue.")
+
+    def _get(self):
+        path = urlsplit(self.path).path
+        handler = self._get_routes().get(path)
+        if handler:
+            handler()
+        elif path in self._post_routes():
+            self._method_not_allowed(self._allowed_methods(path))
+        elif path == "/api" or path.startswith("/api/"):
+            raise ApiError(404, "Route API inconnue.")
+        else:
+            self._get_static()
+
+    def _post(self):
+        path = urlsplit(self.path).path
+        handler = self._post_routes().get(path)
+        if handler:
+            handler()
+        elif path in self._get_routes() or path in STATIC_FILES:
+            self._method_not_allowed(self._allowed_methods(path))
+        elif path == "/api" or path.startswith("/api/"):
+            raise ApiError(404, "Route API inconnue.")
+        else:
             raise ApiError(404, "Route inconnue.")
-        handler()
+
+    def _get_health(self):
+        self._send_json(200, {
+            "status": "ok",
+            "version": VERSION,
+            "mode": self.backend_name,
+            "agent": tutor.status(self.space.settings),
+        })
+
+    def _get_state(self):
+        state, tag = self.space.load_state_with_tag()
+        self._send_json(200, state, {"ETag": f'"{tag}"', "Cache-Control": "no-store"})
+
+    def _get_state_tag(self):
+        self._send_json(200, {"tag": self.space.cached_tag()}, {"Cache-Control": "no-store"})
+
+    def _get_probe(self):
+        # Sonde des applications d'appel (passerelle vocale) : rien de privé.
+        self._send_json(200, {"status": "ok", "app": "kenobi", "version": VERSION,
+                              "gateway": bool(gateway.read_token())})
+
+    def _get_config(self):
+        # Servie par ce serveur : l'interface utilise son API. Publiée seule (GitHub Pages), config.js dit
+        # « browser » et tout tourne dans le navigateur.
+        self._send_bytes(200, f'window.KENOBI_BACKEND = "{self.backend_name}";\n'.encode("ascii"),
+                         "text/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
+
+    def _get_settings(self):
+        value = self.space.settings.public()
+        value["editable"] = self._can_edit_settings()
+        value["mode"] = self.backend_name
+        self._send_json(200, value, {"Cache-Control": "no-store"})
+
+    def _get_voice_status(self):
+        self._send_json(200, self.space.voice.status(), {"Cache-Control": "no-store"})
+
+    def _get_course_template(self):
+        self._send_bytes(200, courses.TEMPLATE.encode("utf-8"), "text/markdown; charset=utf-8", {
+            "Content-Disposition": 'attachment; filename="modele-de-cours.md"',
+        })
 
     def _post_state(self):
         expected = (self.headers.get("If-Match") or "").strip().strip('"') or None
@@ -306,7 +468,10 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if not self._local_page():
             raise gateway.GatewayError(403, "Passerelle réservée aux applications de cet ordinateur.", "permission_error")
         gateway.check_token(self.headers.get("Authorization"))
-        payload = self._read_json_body()
+        try:
+            payload = self._read_json_body(gateway.MAX_BODY)
+        except ApiError as error:  # the call application reads errors in the OpenAI shape
+            raise gateway.GatewayError(error.status, error.message) from None
         gateway.heard_text(payload)  # une demande invalide reçoit son code d'erreur avant le flux
         if not payload.get("stream"):
             self._send_json(200, gateway.complete(self.server, payload))
@@ -325,7 +490,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
         try:
             gateway.stream(self.server, payload, write, cancel=gateway.new_cancel())
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass
 
     # ── Discussion ──────────────────────────────────────────────────────────
@@ -361,10 +526,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                 emit(kind, data)
         except (tutor.ChatError, providers.ProviderError, voice_module.VoiceError) as error:
             self._emit_quietly(emit, {"message": error.message, "status": error.status})
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass
-        except Exception:
-            self._emit_quietly(emit, {"message": "Erreur interne de Kenobi.", "status": 500})
+        except Exception as error:
+            self._log_unexpected(error)
+            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
         finally:
             events.close()
 
@@ -454,10 +620,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             emit("done", {"course": course, "notice": notice})
         except (courses.CourseError, providers.ProviderError) as error:
             self._emit_quietly(emit, {"message": getattr(error, "message", str(error)), "status": 400})
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass
-        except Exception:
-            self._emit_quietly(emit, {"message": "Import interrompu par une erreur interne.", "status": 500})
+        except Exception as error:
+            self._log_unexpected(error)
+            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
 
     def _post_course_write(self):
         """Écrit le document d'un cours avec le modèle branché : flux SSE delta, puis done {markdown} ou error."""
@@ -488,9 +655,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if not path:
             raise ApiError(404, "Ce cours n'a pas de document Markdown.")
         headers = {}
+        content_type = "text/plain; charset=utf-8"  # the page opens it in a tab: a Markdown type would be downloaded
         if query.get("download") == ["1"]:
             headers["Content-Disposition"] = f'attachment; filename="{course_id}.md"'
-        self._send_bytes(200, path.read_bytes(), "text/markdown; charset=utf-8", headers)
+            content_type = "text/markdown; charset=utf-8"
+        self._send_bytes(200, path.read_bytes(), content_type, headers)
 
     def _get_memory(self):
         course_id, query = self._course_id_param()
@@ -603,22 +772,49 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "Content-Length invalide.")
         if length > limit:
             self.close_connection = True
-            raise ApiError(413, f"Le corps de la requête ne doit pas dépasser {limit // (1024 * 1024)} Mio.")
-        body = self.rfile.read(length)
+            self.unread_body = length  # dropped once the 413 is sent, see _discard_unread
+            raise ApiError(413, f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
+        try:
+            body = self.rfile.read(length)
+        except socket.timeout as error:
+            self.close_connection = True
+            raise ApiError(408, "Le corps de la requête n’est pas arrivé à temps.") from error
         if len(body) != length:
             raise ApiError(400, "Corps de requête incomplet.")
         return body
 
-    def _read_json_body(self):
+    def _discard_unread(self):
+        """Reads and drops the body of a refused request, in small blocks, once the answer is sent.
+
+        A client that sends its whole body before reading would otherwise get a broken connection instead of the
+        413. A body past MAX_DISCARD_BYTES, or one that stops coming (the timeout), is not waited for.
+        """
+        remaining, self.unread_body = self.unread_body, 0
+        if not remaining:
+            return
+        try:
+            # The answer is complete: a client that waits for the end of it can stop waiting.
+            self.connection.shutdown(socket.SHUT_WR)
+            while 0 < remaining <= MAX_DISCARD_BYTES:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
+    def _read_json_body(self, limit=MAX_STATE_BYTES):
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             raise ApiError(415, "Content-Type application/json requis.")
-        body = self._read_body(MAX_STATE_BYTES)
+        body = self._read_body(limit)
         try:
-            text = body.decode("utf-8")
-            return json.loads(text, parse_constant=_reject_json_constant)
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant)
+        except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise ApiError(400, "Corps JSON invalide.") from error
+        if not isinstance(value, dict):
+            raise ApiError(400, "Un objet JSON est attendu.")
+        return value
 
     # ── Terminal ────────────────────────────────────────────────────────────
 
@@ -677,26 +873,20 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _get_static(self):
         raw_path = urlsplit(self.path).path
         path = unquote(raw_path)
-        if path in STATIC_FILES:
-            file_path = (self.server.static_dir / STATIC_FILES[path]).resolve()
-            try:
-                file_path.relative_to(self.server.static_dir)
-            except ValueError as error:
-                raise ApiError(404, "Fichier statique introuvable.") from error
-        elif path.startswith("/assets/") and len(path) > len("/assets/"):
-            assets_root = (self.server.static_dir / "assets").resolve()
-            file_path = (assets_root / path[len("/assets/") :]).resolve()
-            try:
-                file_path.relative_to(assets_root)
-            except ValueError as error:
-                raise ApiError(404, "Fichier statique introuvable.") from error
-        elif re.fullmatch(r"/browser/[a-z0-9-]+\.js", path):
-            # Modules de la version web : chargés aussi ici, ils restent inactifs quand ce serveur répond.
-            file_path = (self.server.static_dir / path.lstrip("/")).resolve()
-        else:
-            raise ApiError(404, "Fichier statique introuvable.")
-
         try:
+            # A ValueError is a path outside the folder (relative_to) or an invalid one (a NUL byte in resolve).
+            if path in STATIC_FILES:
+                file_path = (self.server.static_dir / STATIC_FILES[path]).resolve()
+                file_path.relative_to(self.server.static_dir)
+            elif path.startswith("/assets/") and len(path) > len("/assets/"):
+                assets_root = (self.server.static_dir / "assets").resolve()
+                file_path = (assets_root / path[len("/assets/") :]).resolve()
+                file_path.relative_to(assets_root)
+            elif re.fullmatch(r"/browser/[a-z0-9-]+\.js", path):
+                # Modules de la version web : chargés aussi ici, ils restent inactifs quand ce serveur répond.
+                file_path = (self.server.static_dir / path.lstrip("/")).resolve()
+            else:
+                raise ApiError(404, "Fichier statique introuvable.")
             if not file_path.is_file():
                 raise ApiError(404, "Fichier statique introuvable.")
             content = file_path.read_bytes()
@@ -720,11 +910,17 @@ def create_server(port=None, data_dir=None, static_dir=None, config_dir=None, vo
     return KenobiServer((HOST, port), data_dir, static_dir, config_dir, voice_dir)
 
 
+def _stop_on_sigterm(signum, frame):
+    # The same clean way out as Ctrl+C: the `finally` of main() closes the server and the local voice engine.
+    raise KeyboardInterrupt
+
+
 def main():
     server = create_server()
     host, port = server.server_address
-    print(f"Kenobi disponible sur http://{host}:{port}/", flush=True)
     try:
+        signal.signal(signal.SIGTERM, _stop_on_sigterm)
+        print(f"Kenobi disponible sur http://{host}:{port}/", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass

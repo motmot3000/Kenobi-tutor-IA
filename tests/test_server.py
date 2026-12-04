@@ -1,11 +1,16 @@
 import base64
 import http.client
+import http.server
 import io
 import json
 import os
+import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -631,14 +636,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(value["token"], "b" * 48)
         self.assertTrue(value["url"].startswith("ws://127.0.0.1:"))
 
-        # A DNS name pointing at the loopback (rebinding) or a LAN address never gets the token.
-        for host in ("evil.test", f"192.168.1.220:{self.port}"):
-            with self.subTest(host=host):
-                _, _, body = self.request("GET", "/api/terminal", headers={"Host": host})
-                value = json.loads(body)
-                self.assertEqual((value["available"], value["reason"]), (False, "remote"))
-                self.assertEqual(value["download"], "api/terminal/pont")
-                self.assertNotIn("token", value)
+        # A LAN address never gets the token ; a DNS name pointing at the loopback (rebinding) gets nothing at all.
+        _, _, body = self.request("GET", "/api/terminal", headers={"Host": f"192.168.1.220:{self.port}"})
+        value = json.loads(body)
+        self.assertEqual((value["available"], value["reason"]), (False, "remote"))
+        self.assertEqual(value["download"], "api/terminal/pont")
+        self.assertNotIn("token", value)
+        status, _, body = self.request("GET", "/api/terminal", headers={"Host": "evil.test"})
+        self.assertEqual(status, 403)
+        self.assertNotIn(b"b" * 48, body)
 
         status, _, body = self.request(
             "GET", "/api/terminal", headers={"Host": f"127.0.0.1:{self.port}", "Sec-Fetch-Site": "cross-site"}
@@ -689,17 +695,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(f'EMBEDDED_KENOBI_URL = "http://{host}"', body.decode("utf-8"))
 
+        other_host = f"192.168.1.221:{self.port}"
         for origin, sent_host in (
             ("http://evil.test", host),
             (f"http://{host}/x", host),
             ('http://a"+__import__("os")+"', host),
-            (f"http://{host}", "other.test"),
+            (f"http://{host}", other_host),  # the page's address is not the one the request came by
         ):
             with self.subTest(origin=origin, host=sent_host):
                 status, _, _ = self.request(
                     "GET", f"/api/terminal/pont?kenobi={quote(origin, safe='')}", headers={"Host": sent_host}
                 )
                 self.assertEqual(status, 400)
+        # A foreign domain name does not get the bridge either, whatever it asks for.
+        status, _, _ = self.request("GET", "/api/terminal/pont?kenobi=http%3A%2F%2Fother.test", headers={"Host": "other.test"})
+        self.assertEqual(status, 403)
 
     def test_data_project_files_and_traversal_are_not_exposed(self):
         paths = (
@@ -714,6 +724,375 @@ class ServerTests(unittest.TestCase):
                 status, _, body = self.request("GET", path)
                 self.assertEqual(status, 404)
                 self.assertIn("error", json.loads(body))
+
+    # ── Host, framing, routing, bodies ──────────────────────────────────────
+
+    def raw_request(self, data, timeout=5):
+        """A request written by hand (no Host header added): (status, headers, body)."""
+        with socket.create_connection((HOST, self.port), timeout=timeout) as connection:
+            connection.sendall(data)
+            raw = b""
+            while True:
+                chunk = connection.recv(65536)
+                if not chunk:
+                    break
+                raw += chunk
+        head, _, body = raw.partition(b"\r\n\r\n")
+        lines = head.decode("iso-8859-1").split("\r\n")
+        headers = {name.lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:])}
+        return int(lines[0].split()[1]), headers, body
+
+    def test_routes_refuse_a_host_that_is_not_this_computer(self):
+        self.request("GET", "/api/state")
+        foreign = {"Host": f"evil.test:{self.port}"}
+        post = {"Content-Type": "application/json", **foreign}
+        for method, path, body in (
+            ("GET", "/api/state", None),
+            ("GET", "/api/state/tag", None),
+            ("GET", "/api/memory?courseId=python", None),
+            ("GET", "/api/courses/source?courseId=python", None),
+            ("GET", "/api/settings", None),
+            ("GET", "/api/health", None),
+            ("GET", "/health", None),
+            ("GET", "/", None),
+            ("GET", "/config.js", None),
+            ("POST", "/api/state", json.dumps(sample_state()).encode()),
+            ("POST", "/api/chat", b'{"sessionId": "session-1", "message": "Salut"}'),
+            ("POST", "/api/chat/stream", b'{"sessionId": "session-1", "message": "Salut"}'),
+            ("POST", "/api/call/turn", b'{"text": "Salut"}'),
+            ("PUT", "/api/state", b"{}"),
+            ("DELETE", "/api/state", None),
+            ("OPTIONS", "/api/state", None),
+        ):
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path, body=body, headers=post if body else foreign)
+                self.assertEqual(status, 403)
+                self.assertIn("application/json", headers["content-type"])
+                self.assertIn("KENOBI_ALLOWED_HOSTS", json.loads(raw)["error"])
+                self.assertNotIn(b"CONTENU_DE_MESSAGE", raw)
+        # The state was neither read nor written by those requests.
+        self.assertEqual(json.loads(self.request("GET", "/api/state")[2]), self.default_state)
+        # Nothing called the model: a provider with a key stays untouched by a foreign page.
+        self.plug_model()
+        status, _, _ = self.request("POST", "/api/chat", body=b'{"sessionId": "session-1", "message": "Salut"}',
+                                    headers=post)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.stub.chat_requests(), [])
+        # The voice gateway says it in its own shape.
+        status, _, raw = self.request("POST", "/v1/chat/completions", body=b"{}", headers=post)
+        self.assertEqual((status, json.loads(raw)["error"]["type"]), (403, "permission_error"))
+        # No Host header at all is no one's page either.
+        status, _, _ = self.raw_request(b"GET /api/state HTTP/1.0\r\n\r\n")
+        self.assertEqual(status, 403)
+
+    def test_the_host_of_this_computer_is_accepted_under_all_its_names(self):
+        machine = socket.gethostname().lower()
+        for name in ("127.0.0.1", "localhost", "[::1]", "192.168.1.220", "[fd7a:115c:a1e0::1]", "LocalHost.",
+                     machine, f"{machine}.local", "salon.local", "minix.tail1234.ts.net", "minix-de-tom", "kenobi"):
+            with self.subTest(host=name):
+                status, _, _ = self.request("GET", "/api/health", headers={"Host": f"{name}:{self.port}"})
+                self.assertEqual(status, 200)
+        status, _, _ = self.request("GET", "/api/health", headers={"Host": "127.0.0.1"})  # a port is not required
+        self.assertEqual(status, 200)
+        for name in ("::1", "evil.test:80:90", "a b"):  # not a name a browser would send
+            with self.subTest(host=name):
+                self.assertEqual(self.request("GET", "/api/health", headers={"Host": name})[0], 403)
+
+    def test_known_hosts_are_decided_by_name_not_by_prefix(self):
+        for name in ("evil.test", "kenobi.example.org", "127.0.0.1.evil.test", "localhost.evil.test", "local.evil.test",
+                     "x.ts.net.evil.test", "x.local.evil.test", "evil.test.", "", ":", "a b", "é", "kenobi/x"):
+            with self.subTest(host=name):
+                self.assertFalse(server.is_known_host(name))
+        with mock.patch.dict(os.environ, {"KENOBI_ALLOWED_HOSTS": " Kenobi.Example.org, other.test:8443 ,"}):
+            for name in ("kenobi.example.org", "other.test"):
+                self.assertTrue(server.is_known_host(name))
+            self.assertFalse(server.is_known_host("evil.test"))
+            status, _, _ = self.request("GET", "/api/health", headers={"Host": f"kenobi.example.org:{self.port}"})
+            self.assertEqual(status, 200)
+            status, _, _ = self.request("GET", "/api/health", headers={"Host": f"evil.test:{self.port}"})
+            self.assertEqual(status, 403)
+        with mock.patch.object(server, "HOST", "kenobi.home.example"):  # the address it listens on, when it is a name
+            self.assertTrue(server.is_known_host("kenobi.home.example"))
+        self.assertFalse(server.is_known_host("kenobi.home.example"))
+
+    def test_the_online_version_can_route_by_itself_behind_its_own_domain(self):
+        class Online(server.KenobiRequestHandler):
+            def do_GET(self):
+                self._handle_errors(self._get)
+
+            def do_POST(self):
+                self._handle_errors(self._post)
+
+        self.server.RequestHandlerClass = Online
+        self.request("GET", "/api/state")
+        status, _, _ = self.request("GET", "/api/state", headers={"Host": "kenobi.lecagibi.ch"})
+        self.assertEqual(status, 200)
+        status, _, _ = self.post("/api/chat", {"sessionId": "session-1", "message": "Salut"},
+                                 {"Host": "kenobi.lecagibi.ch"})
+        self.assertEqual(status, 409)  # no model plugged: the route ran, the base class did not look at the Host
+
+    def test_every_answer_forbids_being_framed(self):
+        self.request("GET", "/api/state")
+        for method, path, body in (
+            ("GET", "/", None),
+            ("GET", "/app.js", None),
+            ("GET", "/config.js", None),
+            ("GET", "/api/state", None),
+            ("GET", "/api/inconnue", None),
+            ("GET", "/api/chat", None),
+            ("POST", "/api/chat/stream", b'{"sessionId": "session-1", "message": "Salut"}'),
+            ("POST", "/api/chat", b"[]"),
+            ("GET", "/api/terminal/pont", None),
+            ("FOO", "/", None),
+        ):
+            with self.subTest(method=method, path=path):
+                _, headers, _ = self.request(method, path, body=body, headers={"Content-Type": "application/json"})
+                self.assertEqual(headers["x-frame-options"], "DENY")
+                self.assertEqual(headers["content-security-policy"], "frame-ancestors 'none'")
+        status, headers, _ = self.raw_request(b"GET /api/state HTTP/1.0\r\nHost: evil.test\r\n\r\n")
+        self.assertEqual((status, headers["x-frame-options"]), (403, "DENY"))
+
+    def test_a_known_route_asked_the_wrong_way_says_which_ways_exist(self):
+        for method, path, allowed in (
+            ("GET", "/api/chat", "POST"),
+            ("GET", "/api/chat/stream", "POST"),
+            ("GET", "/v1/chat/completions", "POST"),
+            ("POST", "/api/health", "GET"),
+            ("POST", "/api/state/tag", "GET"),
+            ("POST", "/api/memory", "GET"),
+            ("POST", "/", "GET"),
+            ("POST", "/styles.css", "GET"),
+            ("PUT", "/api/state", "GET, POST"),
+            ("PATCH", "/api/settings", "GET, POST"),
+            ("DELETE", "/api/courses/source", "GET"),
+            ("DELETE", "/api/courses/import", "POST"),
+            ("OPTIONS", "/api/state", "GET, POST"),
+            ("HEAD", "/api/chat", "POST"),
+        ):
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path)
+                self.assertEqual((status, headers["allow"]), (405, allowed))
+                self.assertIn("application/json", headers["content-type"])
+                if method != "HEAD":
+                    self.assertEqual(json.loads(raw)["error"], "Méthode HTTP non autorisée.")
+        for method, path in (("GET", "/api/inconnue"), ("POST", "/api/inconnue"), ("DELETE", "/api/inconnue"),
+                             ("PUT", "/nulle-part"), ("OPTIONS", "/api/inconnue"), ("HEAD", "/api/inconnue"),
+                             ("POST", "/assets/test.txt")):
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path)
+                self.assertEqual(status, 404)
+                self.assertNotIn("allow", headers)
+                self.assertIn("application/json", headers["content-type"])
+        # What http.server would answer with an HTML page is JSON too.
+        status, headers, raw = self.request("FOO", "/api/state")
+        self.assertEqual((status, json.loads(raw)["error"]), (501, "Méthode HTTP non prise en charge."))
+        with socket.create_connection((HOST, self.port), timeout=5) as connection:
+            connection.sendall(b"GARBAGE\r\n\r\n")  # http.server answers such a line without a status line (HTTP/0.9)
+            raw = b""
+            while True:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                raw += chunk
+        self.assertEqual(json.loads(raw)["error"], "Requête illisible.")
+
+    def test_a_body_that_is_not_a_json_object_is_refused_by_every_route(self):
+        for path in ("/api/state", "/api/chat", "/api/chat/stream", "/api/settings", "/api/settings/models",
+                     "/api/settings/test", "/api/courses/import", "/api/courses/write", "/api/voice/voices",
+                     "/api/voice/test", "/api/call/phrases", "/api/call/greeting", "/api/call/turn"):
+            for body in (b"[]", b"null", b'"texte"', b"3"):
+                with self.subTest(path=path, body=body):
+                    status, _, raw = self.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+                    self.assertEqual((status, json.loads(raw)["error"]), (400, "Un objet JSON est attendu."))
+        for body in (b"[" * 200000, b"{" * 200000, b'{"a": NaN}', "\ufeff{}".encode("utf-8"), b"{\xff}"):
+            status, _, raw = self.request("POST", "/api/state", body=body, headers={"Content-Type": "application/json"})
+            self.assertEqual((status, json.loads(raw)["error"]), (400, "Corps JSON invalide."))
+        self.assertFalse((self.data_dir / "runtime" / "state.json").exists())
+
+    def test_a_path_with_a_nul_byte_is_not_found(self):
+        for path in ("/assets/%00", "/assets/%00/x", "/assets/test.txt%00", "/%00", "/app.js%00"):
+            with self.subTest(path=path):
+                status, _, raw = self.request("GET", path)
+                self.assertEqual(status, 404)
+                self.assertIn("error", json.loads(raw))
+        self.assertEqual(self.request("GET", "/assets/test.txt")[0], 200)
+
+    def test_an_unexpected_error_is_traced_by_type_only(self):
+        self.plug_model()
+        secret = "CONTENU-A-NE-JAMAIS-JOURNALISER"
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                mock.patch.object(server.tutor, "chat", side_effect=RuntimeError(secret)):
+            status, _, raw = self.post("/api/chat", {"sessionId": "session-1", "message": secret})
+        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+        trace = stderr.getvalue()
+        self.assertIn("RuntimeError", trace)
+        self.assertIn("POST /api/chat", trace)
+        self.assertNotIn(secret, trace)
+        self.assertEqual(len(trace.strip().splitlines()), 1)
+
+        def broken(*args, **kwargs):
+            raise RuntimeError(secret)
+            yield  # a generator, as the real one
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                mock.patch.object(server.tutor, "stream_reply", broken):
+            status, _, raw = self.post("/api/chat/stream", {"sessionId": "session-1", "message": "Salut"})
+        # Same words in both versions (browser/backend.js): the page shows what the stream says.
+        self.assertEqual(sse_events(raw)[-1], ("error", {"message": "Erreur interne du serveur.", "status": 500}))
+        self.assertIn("RuntimeError", stderr.getvalue())
+        self.assertNotIn(secret, stderr.getvalue())
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO), \
+                mock.patch.object(server.tutor, "call_greeting", side_effect=RuntimeError(secret)):
+            status, _, raw = self.post("/api/call/greeting", {"place": {"view": "home"}})
+        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+
+    def test_a_lone_surrogate_in_a_text_does_not_block_saving(self):
+        state = sample_state()
+        state["courses"][0]["sessions"][0]["messages"][0]["content"] = "coupé au milieu \ud83d"
+        state["courses"][0]["memory"]["notes"] = "\ude00 seule, puis une paire \U0001f600, puis \\ud83d écrit à la main"
+        body = json.dumps(state).encode("ascii")  # ensure_ascii: the lone halves travel as \ud83d / \ude00 escapes
+        self.assertIn(b"\\ud83d", body)
+        for attempt in range(2):
+            status, _, raw = self.request("POST", "/api/state", body=body, headers={"Content-Type": "application/json"})
+            self.assertEqual(status, 200, raw)
+        saved = json.loads(self.request("GET", "/api/state")[2])
+        self.assertEqual(saved["courses"][0]["sessions"][0]["messages"][0]["content"], "coupé au milieu \ufffd")
+        self.assertEqual(saved["courses"][0]["memory"]["notes"],
+                         "\ufffd seule, puis une paire \U0001f600, puis \\ud83d écrit à la main")
+        (self.data_dir / "runtime" / "state.json").read_bytes().decode("utf-8")  # the file is valid UTF-8
+
+    def test_escaped_surrogates_are_repaired_without_touching_the_rest(self):
+        repair = server._repair_surrogates
+        self.assertEqual(repair('{"a": "\\ud83d"}'), '{"a": "\\ufffd"}')
+        self.assertEqual(repair('"\\ud83d\\ude00"'), '"\\ud83d\\ude00"')  # a whole pair stays
+        self.assertEqual(repair('"\\ude00\\ud83d"'), '"\\ufffd\\ufffd"')  # reversed: two halves
+        self.assertEqual(repair('"\\ud83d\\ud83d\\ude00"'), '"\\ufffd\\ud83d\\ude00"')
+        self.assertEqual(repair('"\\\\ud83d"'), '"\\\\ud83d"')  # an escaped backslash then text
+        self.assertEqual(repair('"\\\\\\ud83d"'), '"\\\\\\ufffd"')  # an escaped backslash then a half
+        self.assertEqual(repair('"\\uD83D"'), '"\\ufffd"')
+        self.assertEqual(repair('"é\\u00e9\\ud7ff\\ue000"'), '"é\\u00e9\\ud7ff\\ue000"')
+        self.assertEqual(json.loads(repair('"x\\ud83d"')), "x\ufffd")
+
+    def test_a_refused_body_still_gets_its_413(self):
+        message = "Le corps de la requête ne doit pas dépasser 16 Mio."
+        big = b" " * (MAX_STATE_BYTES + 1)
+        for attempt in range(2):  # the whole body is sent before the answer is read, as a page's fetch does
+            status, _, raw = self.request("POST", "/api/state", body=big, headers={"Content-Type": "application/json"})
+            self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        # Announced and never sent: answered at once, the connection is not held for it.
+        started = time.monotonic()
+        status, _, raw = self.request("POST", "/api/state", headers={"Content-Type": "application/json",
+                                                                     "Content-Length": str(10 * MAX_STATE_BYTES)})
+        self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        self.assertLess(time.monotonic() - started, 3)
+        # The same for a client that reads to the end of the answer: it is not kept waiting for the missing body.
+        started = time.monotonic()
+        status, _, raw = self.raw_request(
+            b"POST /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            b"Content-Length: %d\r\n\r\n" % (MAX_STATE_BYTES + 1))
+        self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_a_client_that_leaves_during_an_error_leaves_no_trace(self):
+        handler = server.KenobiRequestHandler.__new__(server.KenobiRequestHandler)
+        for error in (BrokenPipeError(), ConnectionResetError(), ConnectionAbortedError(), socket.timeout()):
+            handler._send_error_json = mock.Mock(side_effect=error)
+
+            def refuse():
+                raise server.ApiError(413, "trop grand")
+
+            handler._handle_errors(refuse)  # nothing escapes: http.server would print a traceback
+            handler._send_error_json.assert_called_once()
+
+    def test_silent_connections_are_closed(self):
+        with mock.patch.object(server.KenobiRequestHandler, "timeout", 0.3):
+            with socket.create_connection((HOST, self.port), timeout=5) as connection:
+                started = time.monotonic()
+                self.assertEqual(connection.recv(10), b"")  # closed by the server, nothing sent
+                self.assertLess(time.monotonic() - started, 3)
+            status, _, raw = self.raw_request(
+                b"POST /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                b"Content-Length: 100\r\n\r\n{\"a\"")
+            self.assertEqual((status, "à temps" in json.loads(raw)["error"]), (408, True))
+        # A normal request is unaffected, and so is a stream whose model takes longer than the timeout to answer.
+        self.assertEqual(self.request("GET", "/api/health")[0], 200)
+
+        def slow(*args, **kwargs):
+            time.sleep(0.8)
+            yield "delta", {"text": "Bon"}
+            yield "done", {}
+
+        with mock.patch.object(server.KenobiRequestHandler, "timeout", 0.3), \
+                mock.patch.object(server.tutor, "stream_reply", slow):
+            _, _, raw = self.post("/api/chat/stream", {"sessionId": "session-1", "message": "Salut"})
+        self.assertEqual([kind for kind, _ in sse_events(raw)], ["delta", "done"])
+
+    def test_course_document_is_shown_in_a_tab_and_downloaded_as_markdown(self):
+        status, _, raw = self.post("/api/courses/import", {"filename": "git.md", "markdown": COURSE_DOCUMENT})
+        course_id = sse_events(raw)[-1][1]["course"]["id"]
+        status, headers, body = self.request("GET", f"/api/courses/source?courseId={course_id}")
+        self.assertEqual((status, headers["content-type"]), (200, "text/plain; charset=utf-8"))
+        self.assertNotIn("content-disposition", headers)
+        self.assertEqual(body.decode("utf-8"), COURSE_DOCUMENT)
+        status, headers, body = self.request("GET", f"/api/courses/source?courseId={course_id}&download=1")
+        self.assertEqual(headers["content-type"], "text/markdown; charset=utf-8")
+        self.assertEqual(headers["content-disposition"], f'attachment; filename="{course_id}.md"')
+        self.assertEqual(body.decode("utf-8"), COURSE_DOCUMENT)
+
+    def test_a_call_text_is_stripped_like_python_does(self):
+        self.plug_model()
+        for text, expected in (("\ufeff", 200), ("\x1c", 400), ("\u0085", 400), ("  \n", 400)):
+            with self.subTest(text=text):
+                status, _, raw = self.post("/api/call/turn", {"text": text, "place": {"view": "home"}})
+                self.assertEqual(status, expected, raw)
+
+    def test_the_port_is_not_shared_on_windows(self):
+        self.assertEqual(server.KenobiServer.allow_reuse_address, os.name != "nt")
+        instance = server.KenobiServer.__new__(server.KenobiServer)
+        instance.socket = mock.Mock()
+        with mock.patch.object(server, "_WINDOWS", True), \
+                mock.patch.object(socket, "SO_EXCLUSIVEADDRUSE", -5, create=True), \
+                mock.patch.object(http.server.HTTPServer, "server_bind") as bind:
+            server.KenobiServer.server_bind(instance)
+        instance.socket.setsockopt.assert_called_once_with(socket.SOL_SOCKET, -5, 1)
+        bind.assert_called_once_with()
+        instance.socket.reset_mock()
+        with mock.patch.object(server, "_WINDOWS", False), mock.patch.object(http.server.HTTPServer, "server_bind"):
+            server.KenobiServer.server_bind(instance)
+        instance.socket.setsockopt.assert_not_called()
+
+
+@unittest.skipIf(os.name == "nt", "SIGTERM does not exist as a signal on Windows")
+class ShutdownTests(unittest.TestCase):
+    def test_sigterm_closes_the_server_and_the_voice_engine_like_ctrl_c(self):
+        root = Path(server.__file__).resolve().parent
+        code = ("import server\n"
+                "close = server.KenobiServer.server_close\n"
+                "def server_close(self):\n"
+                "    close(self)\n"
+                "    print('server_close appelé', flush=True)\n"
+                "server.KenobiServer.server_close = server_close\n"
+                "server.main()\n")
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder) / "data"
+            data.mkdir()
+            (data / "default-state.json").write_text(json.dumps(sample_state()), encoding="utf-8")
+            env = {**os.environ, "KENOBI_HOST": "127.0.0.1", "KENOBI_PORT": "0", "KENOBI_DATA_DIR": str(data), "KENOBI_CONFIG_DIR": folder,
+                   "KENOBI_VOICE_DIR": str(Path(folder) / "voix"), "PYTHONDONTWRITEBYTECODE": "1"}
+            process = subprocess.Popen([sys.executable, "-c", code], cwd=root, env=env, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertIn("Kenobi disponible", process.stdout.readline())
+                process.send_signal(signal.SIGTERM)
+                out, err = process.communicate(timeout=20)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+        self.assertEqual(process.returncode, 0, err)
+        self.assertIn("server_close appelé", out)
+        self.assertNotIn("Traceback", err)
 
 
 if __name__ == "__main__":

@@ -70,6 +70,10 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
 ## The self-hosted version (`server.py`)
 
 - Listens on `127.0.0.1` by default (`KENOBI_HOST` to open it to your network).
+- Every route refuses (403) a `Host` header that is not an IP address, `localhost`, the machine's name, a `.local` or
+  `.ts.net` name, a name without a dot, or a name listed in `KENOBI_ALLOWED_HOSTS` (protection against DNS rebinding:
+  a page cannot read the state or use the key through a domain that points here). Pages are sent with
+  `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other page can show Kenobi in a frame.
 - Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it, if it is a link or if
   it is not valid JSON), never sent back to the browser: the page only learns that a key exists. An ignored file is
   never overwritten: saving a setting is refused with a message until the file is fixed, so no key is lost. A key goes
@@ -80,7 +84,8 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   `KENOBI_REMOTE_SETTINGS=1`.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and
   only answers loopback requests with that token.
-- No HTTP log, no message content in any log.
+- No HTTP log, no message content in any log. An unexpected error writes one line on stderr: what failed, the
+  exception type and the place in the code, never its message.
 
 ## Supported versions
 

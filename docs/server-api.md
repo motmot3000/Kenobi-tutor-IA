@@ -5,7 +5,15 @@ The interface talks to this API with relative paths (`api/…`). `server.py` ans
 marked **server** or **web**.
 
 Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed routes send an `error` event
-`{message, status}` instead once the stream has started.
+`{message, status}` instead once the stream has started. Both versions answer the same way to a request they cannot
+serve:
+
+- a body that is not a JSON object: **400** `Un objet JSON est attendu.` (invalid JSON or UTF-8: **400**
+  `Corps JSON invalide.`); a body past 16 MiB, counted in bytes: **413**;
+- an unexpected failure: **500** `Erreur interne du serveur.` (also the `message` of a stream's `error` event);
+- **server** only: a `Host` that does not name the server's computer: **403** (see
+  [self-hosting.md](self-hosting.md#use-it-from-other-devices)); a known path asked with another method: **405**
+  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**.
 
 ## Health and state
 
@@ -73,7 +81,9 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
   (the course document as the plugged model writes it), then `done {markdown, model, elapsed, truncated}` or `error`.
   `truncated` is true when the model was cut before the end of the document; a stream that ends with neither `done`
   nor `error` is a cut connection. In both cases the page keeps the text and marks it as incomplete. No model plugged: 409. The prompt is `courses.AUTHOR_SYSTEM`, also offered in the interface to copy into any AI.
-- `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown).
+- `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown). Without `download`, it is
+  sent as `text/plain` so that a new tab shows it (a Markdown type is saved by some browsers); with `download=1`,
+  as `text/markdown` with a `Content-Disposition`.
 - `GET api/courses/template` → the template document.
 
 ## Voice and call
