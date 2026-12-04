@@ -619,6 +619,32 @@ test("the lesson theory, its neighbours in the plan and what a session brought",
   assert.equal(C.sessionBilan(copy.sessions[0]), null);
 });
 
+const loneSurrogate = (text) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+
+test("text is cut by code points, never inside an emoji the server could not save", () => {
+  const memory = { facts: [] };
+  const [kept] = C.rememberFacts(memory, { retenir: [`${"a".repeat(239)}😀😀`] });
+  assert.equal(Array.from(kept).length, 240);
+  assert.ok(kept.endsWith("😀") && !loneSurrogate(memory.facts[0]));
+  // What a run leaves in the conversation or sends to Kenobi: command, error, output, code, expected result.
+  const run = {
+    ...failingRun,
+    cmd: `${"x".repeat(299)}😀😀`,
+    code: "😀".repeat(5000),
+    output: `${"😀".repeat(5000)}\n  File "exercice.py", line 3, in <module>\nValueError: ${"x".repeat(239)}😀😀`
+  };
+  const record = C.runRecord(run);
+  assert.equal(Array.from(record.cmd).length, 300);
+  assert.equal(Array.from(record.errorMessage).length, 240);
+  assert.ok(!loneSurrogate(record.cmd) && !loneSurrogate(record.errorMessage));
+  assert.ok(!loneSurrogate(C.formatRunForKenobi(run, { reason: "exercise", attempt: 2, expected: `a${"😀".repeat(400)}` })));
+  const cut = C.truncateLines("😀".repeat(5000), { max: 1000 });
+  assert.match(cut, /sortie coupée/);
+  assert.ok(!loneSurrogate(cut));
+  assert.equal(C.truncateLines("😀".repeat(400), { max: 1000 }), "😀".repeat(400));
+  assert.ok(!loneSurrogate(C.cleanFileName(`${"a".repeat(119)}😀😀.py`)));
+});
+
 test("facts Kenobi asks to remember join the course memory once", () => {
   const memory = { facts: ["préfère les exemples de jeux"] };
   const blocks = C.extractKenobiBlocks("Noté.\n\n```kenobi-memoire\nretenir: veut créer des outils pour sa classe\nretenir: Préfère les exemples de jeux\noublier: inconnu\n```").blocks;

@@ -64,6 +64,12 @@
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
 
+  // Cuts by code points: a UTF-16 cut inside an emoji leaves a lone surrogate, which the server cannot write as UTF-8.
+  function clip(value, max) {
+    const text = String(value ?? "");
+    return text.length > max ? Array.from(text).slice(0, max).join("") : text;
+  }
+
   // Inline Markdown on escaped text: code spans and safe links are set aside first (emphasis must never edit an
   // address, so only the text of a link gets emphasis), then emphasis, then everything is put back.
   function inlineMarkdown(value) {
@@ -632,7 +638,7 @@
 
   // Durable facts Kenobi asked the interface to keep (kenobi-memoire): newest first, no duplicate, bounded.
   function rememberFacts(memory, fields, limit = 30) {
-    const kept = (fields?.retenir || []).map((item) => String(item).trim().slice(0, 240)).filter(Boolean);
+    const kept = (fields?.retenir || []).map((item) => clip(String(item).trim(), 240)).filter(Boolean);
     const dropped = (fields?.oublier || []).map((item) => String(item).trim()).filter(Boolean);
     let facts = (Array.isArray(memory.facts) ? memory.facts : []).filter((fact) => !dropped.some((item) => sameItem(item, fact)));
     facts = prependUnique(facts, kept).slice(0, limit);
@@ -890,7 +896,7 @@
   // The terminal screen sent as an attempt (« Vérifier ») in a course done on the command line.
   function formatCheckForKenobi(text, { attempt = 1, expected = "" } = {}) {
     return [
-      `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${String(expected).slice(0, 300)} ».` : ""}]`,
+      `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}]`,
       "Écran de son terminal, envoyé par lui pour vérification :",
       fence("text", truncateLines(maskSecrets(text), { max: 7000 }) || "(écran vide)")
     ].join("\n");
@@ -936,7 +942,7 @@
       status,
       errorType: error?.type || "",
       errorLine: error?.line || null,
-      errorMessage: maskSecrets(error?.message || "").slice(0, 240)
+      errorMessage: clip(maskSecrets(error?.message || ""), 240)
     };
   }
 
@@ -951,7 +957,7 @@
   // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut.
   function runRecord(run) {
     return {
-      cmd: maskCommand(run.cmd).slice(0, 300),
+      cmd: clip(maskCommand(run.cmd), 300),
       exit: Number.isInteger(run.exit) ? run.exit : null,
       file: run.file || "",
       lesson: run.lesson || "",
@@ -975,16 +981,18 @@
     let value = String(text ?? "");
     const lines = value.split("\n");
     if (lines.length > head + tail) value = [...lines.slice(0, head), `[… ${lines.length - head - tail} lignes coupées …]`, ...lines.slice(-tail)].join("\n");
-    if (value.length > max) {
+    const chars = Array.from(value);
+    if (chars.length > max) {
       const half = Math.max(50, Math.floor((max - 30) / 2));
-      value = `${value.slice(0, half)}\n[… sortie coupée …]\n${value.slice(-half)}`;
+      value = `${chars.slice(0, half).join("")}\n[… sortie coupée …]\n${chars.slice(-half).join("")}`;
     }
     return value;
   }
 
   function truncateCode(code, max = 5000) {
     const value = String(code ?? "");
-    return value.length > max ? `${value.slice(0, max)}\n# [… fichier coupé …]` : value;
+    const cut = clip(value, max);
+    return cut.length < value.length ? `${cut}\n# [… fichier coupé …]` : value;
   }
 
   function fence(language, content) {
@@ -1006,7 +1014,7 @@
     const summary = summarizeRun(run);
     const seconds = Number.isFinite(run.durationMs) ? formatSeconds(Math.max(run.durationMs, 100) / 1000) : "";
     const header = reason === "exercise"
-      ? `tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${String(expected).slice(0, 300)} ».` : ""}`
+      ? `tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}`
       : RUN_HEADERS[reason] || RUN_HEADERS.manual;
     const lines = [`[Exécution — ${header}]`];
     const folder = run.cwd ? maskSecrets(run.cwd) : "";
@@ -1052,7 +1060,7 @@
 
   // The name as Kenobi and the conversation show it: no path, no backtick or line break.
   function cleanFileName(name) {
-    return String(name ?? "").split(/[\\/]/).pop().replace(/[`\u0000-\u001f]/g, "").trim().slice(0, 120) || "fichier.txt";
+    return clip(String(name ?? "").split(/[\\/]/).pop().replace(/[`\u0000-\u001f]/g, "").trim(), 120) || "fichier.txt";
   }
 
   function attachedFileLanguage(name) {
