@@ -42,7 +42,8 @@
   const REASONING = Shared.settings.REASONING;
   const ELEVENLABS_MODEL = Shared.settings.ELEVENLABS_MODEL;
   const KNOWN_ERRORS = ["ApiError", "SettingsError", "StateValidationError", "CourseError", "ChatError", "ProviderError",
-    "VoiceError", "VaultLocked"];
+    "VoiceError", "VaultLocked", "StorageError"];
+  const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
 
   let nativeFetch = null;
   let basePath = "/";
@@ -228,10 +229,17 @@
     };
   }
 
+  const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+  // Only known settings, of the right type: a `null` or a list never replaces a group of settings (settings.py ignores them too).
   function merge(base, extra) {
-    for (const [key, value] of Object.entries(extra || {})) {
-      if (value && typeof value === "object" && !Array.isArray(value) && base[key] && typeof base[key] === "object") merge(base[key], value);
-      else if (key in base && typeof value === typeof base[key]) base[key] = value;
+    if (!isPlain(extra)) return base;
+    for (const [key, value] of Object.entries(extra)) {
+      if (!hasOwn(base, key)) continue;
+      if (isPlain(base[key])) {
+        if (isPlain(value)) merge(base[key], value);
+      } else if (typeof value === typeof base[key]) base[key] = value;
     }
     return base;
   }
@@ -241,6 +249,7 @@
   }
 
   const SECRET = { ai: "ai", mistral: "voice:mistral", elevenlabs: "voice:elevenlabs", local: "voice:local" };
+  const KEY_PATHS = { [SECRET.ai]: "ai.apiKey", [SECRET.mistral]: "voice.mistral.apiKey", [SECRET.elevenlabs]: "voice.elevenlabs.apiKey" };
 
   async function secret(name) {
     try {
@@ -300,6 +309,46 @@
       swissNumbers: Boolean(voice.swissNumbers),
       fillers: Boolean(voice.fillers)
     };
+  }
+
+  // What the vault holds for the voice, said without opening it: a locked key counts as saved, so the page never
+  // calls a key that is only locked "missing".
+  async function voiceKeys(data) {
+    const own = await secret(SECRET.mistral);
+    const model = data.ai.provider === "mistral" ? await secret(SECRET.ai) : null;
+    const eleven = await secret(SECRET.elevenlabs);
+    const local = await secret(SECRET.local);
+    const saved = (item) => Boolean(item && (item.value || (item.locked && item.known)));
+    return {
+      mistral: saved(own) || saved(model),
+      ownMistral: saved(own),
+      elevenlabs: saved(eleven),
+      // A pairing code makes a paired bridge; any other address is a speech server typed by hand. Locked, the code
+      // cannot be read: the saved secret stands for it.
+      paired: local.locked ? local.known : Boolean(parsePairing(local.value)),
+      locked: [own, model, eleven, local].some((item) => item && item.locked && item.known)
+    };
+  }
+
+  // The voice in use opens with a key that is saved but locked.
+  async function voiceLocked(data) {
+    const engine = VOICE_ENGINES.includes(data.voice.engine) ? data.voice.engine : "local";
+    const names = engine === "mistral" ? [SECRET.mistral, ...(data.ai.provider === "mistral" ? [SECRET.ai] : [])]
+      : engine === "elevenlabs" ? [SECRET.elevenlabs] : [SECRET.local];
+    for (const name of names) {
+      const item = await secret(name);
+      if (item.locked && item.known) return true;
+    }
+    return false;
+  }
+
+  // The voice settings and its state: a locked key is said to be locked, never "missing".
+  async function voiceState(data) {
+    data = data || (await loadSettings());
+    const config = await voiceConfig(data);
+    const status = await lazy.voice().status({ config });
+    if (await voiceLocked(data)) Object.assign(status, { ready: false, problem: LOCKED_TEXT });
+    return { data, config, status };
   }
 
   async function updateSettings(patch) {
@@ -383,11 +432,14 @@
     data = data || (await loadSettings());
     const ai = await aiConfig(data);
     const voice = await voiceConfig(data);
-    const ownMistral = (await secret(SECRET.mistral)).value;
+    const keys = await voiceKeys(data);
     return {
       mode: "browser",
       editable: true,
       vault: await Vault.status(),
+      // Saved keys that cannot be read any more (the browser lost its key): a sorted list of dotted paths, as the hosted
+      // version gives it. A merely locked vault is not a lost key: it says so in `vault.locked`.
+      keyLost: (await Vault.lost()).filter((name) => KEY_PATHS[name]).map((name) => KEY_PATHS[name]).sort(),
       learner: { ...data.learner },
       ai: {
         provider: ai.provider, label: ai.label, baseUrl: ai.baseUrl, model: ai.model, reasoning: ai.reasoning,
@@ -395,9 +447,10 @@
       },
       voice: {
         engine: voice.engine,
-        local: { voice: voice.local.voice, url: voice.local.url, paired: Boolean(voice.local.url) },
-        mistral: { hasKey: Boolean(voice.mistral.apiKey), ownKey: Boolean(ownMistral), voice: voice.mistral.voice },
-        elevenlabs: { hasKey: Boolean(voice.elevenlabs.apiKey), voice: voice.elevenlabs.voice,
+        locked: keys.locked,
+        local: { voice: voice.local.voice, url: voice.local.url, paired: keys.paired },
+        mistral: { hasKey: keys.mistral, ownKey: keys.ownMistral, voice: voice.mistral.voice },
+        elevenlabs: { hasKey: keys.elevenlabs, voice: voice.elevenlabs.voice,
           voiceName: data.voice.elevenlabs.voiceName, model: voice.elevenlabs.model },
         swissNumbers: voice.swissNumbers,
         fillers: voice.fillers
@@ -419,7 +472,12 @@
     let record = await Store.get("state");
     if (!record || !record.state) {
       record = { state: await defaultState(), tag: newTag() };
-      await Store.set("state", record);
+      try {
+        await Store.set("state", record);
+      } catch (error) {
+        // No storage: the course is still shown; every save then fails and says why.
+        if (error.name !== "StorageError") throw error;
+      }
     }
     try {
       lazy.memory().syncBuiltinPlan(record.state, await defaultState());
@@ -495,7 +553,7 @@
         providerId: ai.provider, problem: "", detail: "" };
     }
     if (ai.locked && ai.configured) {
-      agent.problem = "Clés verrouillées : déverrouille-les dans les réglages.";
+      agent.problem = LOCKED_TEXT;
       agent.detail = agent.problem;
     } else if (lastProblem.ok === false && !agent.problem) {
       agent.problem = lastProblem.message;
@@ -556,7 +614,12 @@
     const data = await loadSettings();
     const base = preset.editableUrl ? (normalizeBaseUrl(wanted.baseUrl) || preset.baseUrl) : preset.baseUrl;
     let key = String(wanted.apiKey || "").trim();
-    if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) key = (await secret(SECRET.ai)).value;
+    if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) {
+      const saved = await secret(SECRET.ai);
+      // A saved key that is only locked is not an absent key: nothing goes out without it.
+      if (saved.locked && saved.known) throw new Vault.VaultLocked();
+      key = saved.value;
+    }
     if (!base) throw new ApiError(400, "Adresse de l'API manquante.");
     if (!key && !(preset.keyless || preset.keyOptional)) throw new ApiError(400, "Colle d'abord la clé d'API.");
     const config = { kind: preset.kind, label: preset.label, baseUrl: base, apiKey: key, model: "" };
@@ -583,8 +646,8 @@
     const { state } = await loadStateRecord();
     const existing = new Set((state.courses || []).map((course) => course.id));
     for (const item of (await Store.get("trash")) || []) if (item?.course?.id) existing.add(item.course.id);
-    const ai = payload.useAi === false ? null : await aiConfig();
-    const usable = ai && ai.configured && !ai.locked ? ai : null;
+    const ai = payload.useAi === false ? null : await requireAi();
+    const usable = ai && ai.configured ? ai : null;
     return sse(async function* (signal) {
       const progress = [];
       let last = 0;
@@ -652,25 +715,30 @@
   // Voice and call
 
   async function voiceStatus() {
-    return json(200, await lazy.voice().status({ config: await voiceConfig() }), { "Cache-Control": "no-store" });
+    return json(200, (await voiceState()).status, { "Cache-Control": "no-store" });
   }
 
   async function voiceTest() {
-    return json(200, await lazy.voice().test({ config: await voiceConfig() }), { "Cache-Control": "no-store" });
+    const data = await loadSettings();
+    if (await voiceLocked(data)) throw new Vault.VaultLocked();
+    return json(200, await lazy.voice().test({ config: await voiceConfig(data) }), { "Cache-Control": "no-store" });
   }
 
   async function elevenVoices(request) {
     const payload = await readJson(request);
-    const key = String(payload.apiKey || "").trim().slice(0, 512) || (await secret(SECRET.elevenlabs)).value;
+    let key = String(payload.apiKey || "").trim().slice(0, 512);
+    if (!key) {
+      const saved = await secret(SECRET.elevenlabs);
+      if (saved.locked && saved.known) throw new Vault.VaultLocked();
+      key = saved.value;
+    }
     if (!key) throw new ApiError(400, "Clé ElevenLabs manquante.");
     return json(200, { voices: await lazy.voice().elevenLabsVoices(key) }, { "Cache-Control": "no-store" });
   }
 
   async function callPhrases() {
     const Voice = lazy.voice();
-    const data = await loadSettings();
-    const config = await voiceConfig(data);
-    const status = await Voice.status({ config });
+    const { data, config, status } = await voiceState();
     const phrases = status.ready ? await Voice.phrases({ config, name: data.learner.name }) : { greetings: [], fillers: [] };
     return json(200, { ...phrases, delayMs: status.fillerDelayMs, ready: status.ready, problem: status.problem,
       engine: status.label }, { "Cache-Control": "no-store" });
@@ -683,9 +751,9 @@
     const data = await loadSettings();
     const textValue = lazy.tutor().callGreeting(state, payload.place, learnerOf(data));
     const value = { text: textValue };
-    const config = await voiceConfig(data);
+    const { config, status } = await voiceState(data);
     const Voice = lazy.voice();
-    if ((await Voice.status({ config })).ready) {
+    if (status.ready) {
       try {
         const { audio, mime } = await Voice.speak({ config, text: textValue });
         Object.assign(value, { audio: Voice.base64(audio), mime });
@@ -719,6 +787,7 @@
     const history = payload.history;
     const data = await loadSettings();
     const ai = await requireAi();
+    if (await voiceLocked(data)) throw new Vault.VaultLocked();
     const config = await voiceConfig(data);
     const documentText = place.courseId ? await courseDocument(place.courseId) : null;
     const terms = voiceTerms(state, place.courseId, data.learner.name);
@@ -748,13 +817,18 @@
     const marker = 'EMBEDDED_KENOBI_URL = ""';
     const code = await staticText(source);
     if (code.split(marker).length !== 2) throw new ApiError(500, "Pont introuvable dans l'application.");
-    const body = code.replace(marker, `EMBEDDED_KENOBI_URL = ${JSON.stringify(pageAddress())}`);
+    // A function, so that a `$&` in the page's path is written as it is, not read as a replacement pattern.
+    const body = code.replace(marker, () => `EMBEDDED_KENOBI_URL = ${JSON.stringify(pageAddress())}`);
     return text(body, "text/x-python; charset=utf-8", {
       "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "no-store"
     });
   }
 
-  // Backup of everything this browser keeps (never the keys).
+  // Backup of everything this browser keeps (never the keys): the state, the course documents, the trash and the settings.
+
+  const pad = (number) => String(number).padStart(2, "0");
+  // The learner's day, not the UTC one: a backup made at 00:30 in Geneva carries that day's date.
+  const localDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
   async function exportData() {
     const record = await loadStateRecord();
@@ -763,12 +837,61 @@
     const data = await loadSettings();
     const value = {
       app: "kenobi", kind: "backup", version: 1, appVersion: VERSION, exportedAt: new Date().toISOString(),
-      state: record.state, documents, settings: { learner: data.learner, ai: { ...data.ai }, voice: data.voice }
+      state: record.state, documents, trash: (await Store.get("trash")) || [],
+      settings: { learner: data.learner, ai: { ...data.ai }, voice: data.voice }
     };
-    const stamp = new Date().toISOString().slice(0, 10);
     return text(JSON.stringify(value, null, 2), "application/json; charset=utf-8", {
-      "Content-Disposition": `attachment; filename="kenobi-sauvegarde-${stamp}.json"`, "Cache-Control": "no-store"
+      "Content-Disposition": `attachment; filename="kenobi-sauvegarde-${localDate(new Date())}.json"`, "Cache-Control": "no-store"
     });
+  }
+
+  // The named settings of `source` that have the type of the default one (`null`, lists and the like are left out).
+  const pick = (source, names, model) => Object.fromEntries(names
+    .filter((name) => hasOwn(source, name) && typeof source[name] === typeof model[name]).map((name) => [name, source[name]]));
+  const documentFits = (markdown) => typeof markdown === "string" && [...markdown].length <= Shared.courses.MAX_DOCUMENT;
+
+  // The removed courses of a backup, as the trash keeps them: {removedAt, course, document}, at most TRASH_MAX.
+  function cleanTrash(value) {
+    if (!Array.isArray(value)) return null;
+    const kept = [];
+    for (const item of value) {
+      if (!isPlain(item) || !isPlain(item.course) || !COURSE_ID_RE.test(String(item.course.id || ""))) continue;
+      kept.push({ removedAt: cleanText(item.removedAt, 40), course: item.course, document: documentFits(item.document) ? item.document : null });
+    }
+    return kept.slice(0, TRASH_MAX);
+  }
+
+  // The settings of a backup follow the rules of the settings page: addresses checked, texts cut, and a saved key or
+  // token forgotten when its provider or address changes (a backup file must never send a saved key somewhere else).
+  // A part that does not pass is left out. A locked vault that has to forget a key stops the import: the parts that
+  // touch the vault come first, and the state, the documents and the trash are written only after all of them.
+  async function restoreSettings(saved) {
+    if (!isPlain(saved)) return;
+    const current = await loadSettings();
+    const model = defaults();
+    const parts = [];
+    if (isPlain(saved.ai) && PROVIDER_IDS[saved.ai.provider]) parts.push({ ai: pick(saved.ai, ["provider", "baseUrl", "model", "reasoning"], model.ai) });
+    if (isPlain(saved.voice)) {
+      const group = (name) => (isPlain(saved.voice[name]) ? saved.voice[name] : {});
+      const voice = {
+        ...pick(saved.voice, ["engine", "swissNumbers", "fillers"], model.voice),
+        local: pick(group("local"), ["voice"], model.voice.local),
+        mistral: pick(group("mistral"), ["voice"], model.voice.mistral),
+        elevenlabs: pick(group("elevenlabs"), ["voice", "voiceName", "model"], model.voice.elevenlabs)
+      };
+      // A bridge or speech server already set up stays, unless the backup names another address (its token goes with it).
+      const url = typeof group("local").url === "string" ? group("local").url.trim().replace(/\/+$/, "") : "";
+      if (url && url !== current.voice.local.url) voice.local.url = url;
+      parts.push({ voice });
+    }
+    if (isPlain(saved.learner)) parts.push({ learner: pick(saved.learner, ["name", "about"], model.learner) });
+    for (const part of parts) {
+      try {
+        await updateSettings(part);
+      } catch (error) {
+        if (error.name !== "SettingsError") throw error;
+      }
+    }
   }
 
   async function importData(request) {
@@ -778,20 +901,12 @@
     }
     const Memory = lazy.memory();
     Memory.validateState(value.state);
-    const documents = value.documents && typeof value.documents === "object" ? value.documents : {};
-    for (const [id, markdown] of Object.entries(documents)) {
-      if (COURSE_ID_RE.test(id) && typeof markdown === "string") await Store.set(`doc:${id}`, markdown);
-    }
-    if (value.settings && typeof value.settings === "object") {
-      const data = await loadSettings();
-      merge(data.learner, value.settings.learner);
-      if (value.settings.voice) merge(data.voice, value.settings.voice);
-      if (value.settings.ai && PROVIDER_IDS[value.settings.ai.provider]) {
-        if (value.settings.ai.provider !== data.ai.provider) await Vault.set(SECRET.ai, "");
-        merge(data.ai, value.settings.ai);
-      }
-      await Store.set("settings", data);
-    }
+    const documents = Object.entries(isPlain(value.documents) ? value.documents : {})
+      .filter(([id, markdown]) => COURSE_ID_RE.test(id) && documentFits(markdown));
+    const trash = cleanTrash(value.trash);
+    await restoreSettings(value.settings); // first: a locked vault refuses the backup before anything else is written
+    for (const [id, markdown] of documents) await Store.set(`doc:${id}`, markdown);
+    if (trash) await Store.set("trash", trash);
     const tag = newTag();
     await Store.set("state", { state: value.state, tag });
     return json(200, { ok: true, tag, courses: value.state.courses.length });
@@ -802,12 +917,12 @@
     const action = String(payload.action || "");
     if (action === "unlock") {
       if (!(await Vault.unlock(String(payload.passphrase || "")))) throw new ApiError(403, "Phrase secrète incorrecte.");
-    } else if (action === "lock") Vault.lock();
+    } else if (action === "lock") await Vault.lock();
     else if (action === "mode") {
       try {
         await Vault.setMode(String(payload.mode || ""), payload.passphrase);
       } catch (error) {
-        if (error.name === "VaultLocked") throw error;
+        if (error.name === "VaultLocked" || error.name === "StorageError") throw error;
         throw new SettingsError(error.message);
       }
     } else if (action === "forget") await Vault.clearAll();

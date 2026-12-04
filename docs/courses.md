@@ -23,7 +23,8 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
   JavaScript, shell, other language) or not (theory). The document is sent to your AI provider for this.
 - Without AI, or if the analysis fails, the plan comes from the headings: `##` modules, `###` lessons.
 - Each course has its own sessions and its own memory. Deleting a course keeps a copy (the trash of the data
-  folder in the self-hosted version, the last 20 in the web version's storage).
+  folder in the self-hosted version; in the web version the last 20, kept in the browser's storage and included in the
+  backup).
 
 ## The format
 

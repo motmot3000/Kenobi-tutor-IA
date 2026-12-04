@@ -38,7 +38,12 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 
 - `GET api/settings` → public settings: `learner`, `ai` (`provider, label, baseUrl, model, reasoning, hasKey,
   keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.**
-  **web**: also `vault {mode, locked}` and `voice.local {url, paired}`.
+  **web**: also `vault {mode, locked, available, persistent}`, `voice.locked` and `voice.local {url, paired}`
+  (`paired` only for a bridge paired by code, not for a speech server typed by hand). A key that is saved but locked
+  by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: a sorted list of the saved
+  keys that can no longer be read, as dotted paths among `"ai.apiKey"`, `"voice.mistral.apiKey"` and
+  `"voice.elevenlabs.apiKey"` (**web**: the browser lost its device key); always present, `[]` when all is well. A
+  vault that is only locked is not a lost key: it says so in `vault.locked`.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
   is forgotten when the provider or the address changes. **server**: only from the server's computer (loopback client
   and `Host`, `Sec-Fetch-Site` same-origin or none), else 403. **web**: `voice.local.code` pairs the voice bridge
@@ -49,6 +54,11 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/settings/test` → a tiny question to the saved model: `{ok, model, provider, sample, firstToken, elapsed}`.
 - **web** `POST api/settings/vault` `{action}`: `unlock {passphrase}`, `lock`, `mode {mode: device|passphrase|session,
   passphrase?}`, `forget` → public settings.
+  A refused change (passphrase under 8 characters, storage failure) changes nothing. `forget` keeps the chosen mode
+  (a locked passphrase vault goes back to `device`). A route that needs a saved key while the vault is locked
+  (`api/settings/models`, `api/settings/test`, `api/chat…`, `api/courses/import` and `write`, `api/voice/test` and
+  `voices`, `api/call/turn`) answers **423** `{error: "Clés verrouillées…"}` and sends nothing to the provider;
+  `api/voice/status` and `api/call/phrases` answer `ready: false` with that problem.
 
 ## Courses
 
@@ -93,8 +103,16 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 
 ## Backup (web)
 
-- `GET api/backup` → a JSON file with the state, the course documents and the settings (never the keys).
-- `POST api/backup` (that file) → replaces what this browser keeps: `{ok, tag, courses}`.
+- `GET api/backup` → a JSON file with the state, the course documents, the trash (`trash`: the removed courses, 20 at
+  most, each `{removedAt, course, document}`) and the settings (never the keys). Named with the local date.
+- `POST api/backup` (that file) → replaces what this browser keeps: `{ok, tag, courses}`. A file without `trash`
+  leaves the current trash. The settings follow the rules of `POST api/settings`: a saved key or token is forgotten
+  when the provider or the address of the file differs from the saved one, a part that does not pass is left out, and
+  a vault that is locked when a key has to be forgotten answers **423** before anything is written. Documents longer
+  than 300 000 characters are left out.
+
+Storage failures of the browser (web): **507** when the browser has no room left or refuses to store anything
+(private browsing), with the reason in French; a page that cannot store anything still reads, and every write fails.
 
 ## Voice gateway (server, optional)
 

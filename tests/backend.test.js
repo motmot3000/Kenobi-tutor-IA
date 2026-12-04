@@ -1,5 +1,6 @@
-// The web version's backend (browser/backend.js), vault and storage, in Node: no IndexedDB (the store falls back to
-// memory), Web Crypto from Node, static files read from the repository, providers answered by a fake fetch.
+// The web version's backend (browser/backend.js), vault and storage, in Node: a fake IndexedDB (a store without
+// IndexedDB refuses to write), Web Crypto from Node, static files read from the repository, providers answered by a
+// fake fetch.
 //
 // The backend is shared by all tests (one store, one vault), but no test relies on another one: each prepares what it
 // needs with plugModel, openSession and saveNotes, so any of them can run alone (node --test --test-name-pattern).
@@ -9,6 +10,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+
+const { createFakeIDB } = require("./idb_fake.js");
+
+globalThis.indexedDB = createFakeIDB({ latency: 0 });
 
 const ROOT = path.join(__dirname, "..");
 const PAGE = "https://example.github.io/Kenobi-tutor-IA/";

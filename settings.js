@@ -153,7 +153,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         : cloud()
           ? "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. Ta clé est chiffrée sur le serveur de Kenobi, ne revient jamais dans ton navigateur et ne part que chez le fournisseur choisi."
           : "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. La clé reste sur cet ordinateur et ne part que chez le fournisseur choisi."}</p>
-      ${cloud() && info.keyLost?.length ? `<p class="sheet-warning">${icon("key")}<span>Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
+      ${info.keyLost?.length ? `<p class="sheet-warning">${icon("key")}<span>Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
       ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
@@ -176,6 +176,12 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     </div>`;
   }
 
+  // Web version: a browser that refuses to store anything keeps nothing, keys and courses included.
+  function storageWarning() {
+    if (!web() || info.vault?.persistent !== false) return "";
+    return `<p class="sheet-warning">${icon("info")}<span>Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre, ni tes clés ni tes cours. Ouvre Kenobi dans une fenêtre normale.</span></p>`;
+  }
+
   function renderVault() {
     const mode = info.vault?.mode || "device";
     const option = (id, title, text) => `
@@ -186,6 +192,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `
       <section class="vault-box" aria-labelledby="vault-title">
         <h3 id="vault-title">${icon("lock")}Où garder tes clés</h3>
+        ${storageWarning()}
         <div class="engine-list" role="radiogroup" aria-label="Où garder tes clés">
           ${option("device", "Sur cet appareil, chiffrées", "Le navigateur les chiffre avec une clé qu’il ne laisse jamais sortir. Pour ton ordinateur personnel.")}
           ${option("passphrase", "Verrouillées par une phrase secrète", "Demandée à chaque visite. Pour un ordinateur que tu partages.")}
@@ -409,6 +416,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         : cloud()
           ? "Avec ton compte, la voix passe par une clé d’API : Mistral (Voxtral) ou ElevenLabs. Comme celle du modèle, ta clé est chiffrée sur le serveur."
           : "La voix locale tourne sur cet ordinateur ; les deux autres passent par une clé d’API."}</p>
+      ${info.keyLost?.some((path) => path.startsWith("voice.")) ? `<p class="sheet-warning">${icon("key")}<span>Une clé de la voix enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
+      ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
         <div class="engine-list" role="radiogroup" aria-label="Moteur de voix">
@@ -551,10 +560,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // Web version: everything lives in this browser; a backup file moves it or keeps it safe (never the keys).
   function renderData() {
     return `
+      ${storageWarning()}
       <p class="sheet-intro">Dans la version web, tes cours, tes séances et la mémoire de Kenobi restent <strong>dans ce navigateur</strong>, sur cet ordinateur. Fais une sauvegarde de temps en temps : elle sert aussi à continuer sur un autre ordinateur ou un autre navigateur.</p>
       <div class="sheet-actions data-actions"><a class="button secondary" href="api/backup" download>${icon("download")}Exporter mes données</a><button class="button secondary" type="button" data-settings="pick-backup">${icon("upload")}Importer une sauvegarde</button><input id="backup-file" class="sr-only" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true"></div>
       <span class="sheet-status" id="data-status" role="status"></span>
-      <p class="field-hint">La sauvegarde contient tes cours, tes séances, la mémoire et tes réglages, jamais tes clés. Importer une sauvegarde remplace ce que ce navigateur contient.</p>
+      <p class="field-hint">La sauvegarde contient tes cours, tes séances, la mémoire, les cours retirés (la corbeille gardée dans ce navigateur) et tes réglages, jamais tes clés. Importer une sauvegarde remplace ce que ce navigateur contient.</p>
       <p class="sheet-note">${icon("info")}<span>Effacer les données du site dans le navigateur efface aussi Kenobi : pense à exporter avant.</span></p>`;
   }
 
@@ -693,8 +703,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         .then(() => { renderPanel(); setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok"); })
         .catch((error) => setStatus("vault-status", error.message, "error"));
     } else if (action === "vault-forget") {
-      confirm({ title: "Oublier toutes les clés ?", text: "Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.", confirmLabel: "Oublier les clés", danger: true })
-        .then((yes) => (yes ? vault("forget").then(() => { renderPanel(); setStatus("vault-status", "Clés oubliées.", "ok"); }) : null))
+      const before = info.vault?.mode;
+      const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
+      confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true })
+        .then((yes) => (yes ? vault("forget").then(() => {
+          renderPanel();
+          const kept = info.vault?.mode === before;
+          setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
+        }) : null))
         .catch((error) => setStatus("vault-status", error.message, "error"));
     }
   }
