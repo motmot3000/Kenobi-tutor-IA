@@ -73,7 +73,9 @@ def _required_string(mapping, key, path, *, nonempty=False):
 def validate_state(state):
     """Valide l'état complet et le renvoie sans le modifier."""
     _mapping(state, "state")
-    if type(state.get("version")) is not int or state["version"] != 1:
+    # 1.0 est accepté : JavaScript lit « 1.0 » comme 1 et ne peut pas le distinguer (voir browser/memory.js).
+    version = state.get("version")
+    if isinstance(version, bool) or not isinstance(version, (int, float)) or version != 1:
         raise StateValidationError("state.version doit être égal à 1.")
     active_course_id = _required_string(state, "activeCourseId", "state")
     courses = state.get("courses")

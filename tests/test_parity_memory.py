@@ -78,7 +78,7 @@ def targeted_states():
             course["id"] = course_id
             state["activeCourseId"] = course_id if isinstance(course_id, str) else "python"
         states.append(with_course(change))
-    for version in (1, 2, "1", True, 2.5, None, 0, DELETE):
+    for version in (1, 2, "1", True, 2.5, None, 0, DELETE, 1.0, 1e0, False, 1.5):
         states.append(mutated(sample_state(), ("version",), version))
     duplicate = sample_state()
     duplicate["courses"].append(copy.deepcopy(duplicate["courses"][0]))
