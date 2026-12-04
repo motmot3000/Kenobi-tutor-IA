@@ -16,8 +16,9 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `GET api/state/tag` → `{tag}`: cheap check used by open pages every few seconds.
 - `POST api/state` (JSON, ≤ 16 MiB): saves the whole state. With `If-Match: "<tag>"`, refused with **409**
   `{error, conflict: true, tag}` if the state changed since that version; the page then merges the messages it does
-  not have and saves again. Answer: `{ok: true, tag}`. Validation errors: 400. A course removed from the state goes to
-  the trash with its sessions, memory and document.
+  not have, drops the courses that were deleted elsewhere, and saves again. Answer: `{ok: true, tag}`. Validation
+  errors: 400. A course removed from the state goes to the trash with its sessions, memory and document. The page
+  gives up a request that gets no answer after 20 seconds and shows the save as failed.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation

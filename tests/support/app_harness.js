@@ -33,13 +33,10 @@ function saveState(server, init) {
   return jsonResponse({ ok: true, tag: String(server.tag) }, { tag: String(server.tag) });
 }
 
-// Long delays run fast: 10 s and more (the request limit) in 30 ms, 1.5 s and more (the copy label, the stop button,
-// the toast) in 150 ms; short ones keep their length.
-const fastTimeout = (fn, ms, ...args) => {
-  const timer = setTimeout(fn, ms >= 10000 ? 30 : ms >= 1500 ? 150 : ms, ...args);
-  timer.unref?.();
-  return timer;
-};
+// Long delays run fast: 10 s and more (the request limit) in 250 ms, 1.5 s and more (the copy label, the stop
+// button, the toast) in 150 ms; short ones keep their length.
+const fastTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 10000 ? 250 : ms >= 1500 ? 150 : ms, ...args);
+// The polling intervals of the page must not keep the test process alive.
 const quietInterval = (fn, ms, ...args) => {
   const timer = setInterval(fn, ms, ...args);
   timer.unref?.();

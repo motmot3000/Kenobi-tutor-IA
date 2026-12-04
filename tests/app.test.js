@@ -271,3 +271,78 @@ test("a module choice belongs to its course", async () => {
   app.run("switchCourse('cours-b')");
   assert.doesNotMatch(moduleTag(app.html(), "cours-b\\/data-structures"), /\sopen/);
 });
+
+async function twoTabs({ withSettings = true } = {}) {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const globals = withSettings ? { KenobiSettings: settingsStub() } : {};
+  return { server, tabA: await bootApp({ server, globals }), tabB: await bootApp({ server }) };
+}
+const courseIds = (app) => app.json("state.courses.map((item) => item.id)");
+
+test("a course deleted in one tab leaves the other tab and is not saved back", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("deleteCourse('cours-b')");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python"]);
+
+  await tabB.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabB), ["python"]);
+  assert.match(tabB.toastText(), /supprimé ailleurs/);
+  await tabB.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python"], "the course does not come back");
+  assert.deepEqual(server.trash, ["cours-b"], "and the server trashed it only once");
+});
+
+test("a save from a tab that still shows a deleted course does not bring it back", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("deleteCourse('cours-b')");
+  await tabB.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python"]);
+  assert.deepEqual(courseIds(tabB), ["python"]);
+});
+
+test("the course on screen deleted elsewhere gives way to the next one", async () => {
+  const { tabA, tabB } = await twoTabs();
+  await tabB.run("switchCourse('cours-b')");
+  await tabB.run("persist()");
+  await tabA.run("checkRemoteState()");
+  await tabA.run("deleteCourse('cours-b')");
+  await tabB.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabB), ["python"]);
+  assert.equal(tabB.run("state.activeCourseId"), "python");
+  assert.equal(tabB.run("currentView"), "overview");
+});
+
+test("a course added here and not saved yet survives the merge of a newer state", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("persist()");
+  tabB.run("state.courses.push({ ...JSON.parse(JSON.stringify(state.courses[0])), id: 'cours-c' })");
+  await tabB.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabB), ["python", "cours-b", "cours-c"]);
+  await tabB.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python", "cours-b", "cours-c"]);
+});
+
+test("a save that gets no answer fails after a delay and the next one goes through", async () => {
+  const app = await bootApp();
+  app.control.holdPosts = true;
+  assert.equal(await app.run("persist()"), false);
+  assert.match(app.node("save-status").textContent, /Échec/);
+  assert.match(app.toastText(), /le serveur ne répond pas/);
+
+  app.control.holdPosts = false;
+  assert.equal(await app.run("persist()"), true);
+  assert.equal(app.node("save-status").textContent, "Enregistré localement");
+  assert.equal(app.count("POST api/state"), 3, "the startup save, the one that hung, the one that went through");
+});
+
+test("the check for a newer state does not wait for ever behind a hung save", async () => {
+  const app = await bootApp();
+  app.control.holdPosts = true;
+  app.run("persist({ silent: true })");
+  const check = app.run("checkRemoteState()");
+  await sleep(400);
+  await check;
+  assert.equal(app.run("checkingRemote"), false);
+  assert.equal(app.count("GET api/state/tag"), 1, "the check went on once the save gave up");
+});

@@ -92,9 +92,29 @@ function applyLayout({ store = false } = {}) {
 }
 const capitalize = (text) => String(text || "").replace(/^\s*\p{Ll}/u, (letter) => letter.toUpperCase());
 
+// A request that never gets an answer must not freeze the save queue or the check for a newer state: it fails
+// after a delay. Whatever it carries is only used once the whole answer has arrived in time.
+const REQUEST_TIMEOUT_MS = 20000;
+
+const readJson = (response) => response.json().catch(() => ({}));
+
+// Resolves to { response, data }, `data` being what `read` made of the body.
+function fetchWithin(path, options, read = readJson) {
+  const controller = new AbortController();
+  let timer;
+  const expired = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("le serveur ne répond pas"));
+    }, REQUEST_TIMEOUT_MS);
+  });
+  const answered = fetch(path, { ...options, signal: controller.signal })
+    .then(async (response) => ({ response, data: await read(response) }));
+  return Promise.race([answered, expired]).finally(() => clearTimeout(timer));
+}
+
 async function requestJson(path, options) {
-  const response = await fetch(path, options);
-  const data = await response.json().catch(() => ({}));
+  const { response, data } = await fetchWithin(path, options);
   if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
   return data;
 }
@@ -152,17 +172,36 @@ function snapshotState() {
 // The saved state carries a version tag. It can change elsewhere: a call through the voice gateway adds its turns
 // to the session, another tab saves. This page then merges what it does not have yet instead of overwriting it.
 async function fetchState() {
-  const response = await fetch("api/state", { cache: "no-store" });
-  const data = await response.json().catch(() => ({}));
+  const { response, data } = await fetchWithin("api/state", { cache: "no-store" });
   if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
   stateTag = (response.headers.get("ETag") || "").replace(/"/g, "") || null;
   return data;
 }
 
+// The courses the saved state had when this page last read or wrote it. One that the saved state no longer has was
+// deleted elsewhere; a course this page has just added is not in the set yet, and is kept.
+let syncedCourses = new Set();
+
 // Messages and sessions that only the saved state has join this page's state, in time order; this page stays the
-// authority for everything else (lessons, memory, contracts). Returns the number of messages added.
+// authority for everything else (lessons, memory, contracts). A course deleted elsewhere leaves this page too:
+// saving it again would bring it back. Returns the number of messages added and of courses dropped.
 function mergeRemoteState(remote) {
   let added = 0;
+  let removed = 0;
+  if (Array.isArray(remote?.courses)) {
+    const remoteIds = new Set(remote.courses.map((item) => item.id));
+    for (const local of state.courses.filter((item) => !remoteIds.has(item.id) && syncedCourses.has(item.id))) {
+      const onScreen = course()?.id === local.id;
+      state.courses = state.courses.filter((item) => item !== local);
+      removed += 1;
+      if (onScreen) {
+        leaveCourse();
+        currentView = "overview";
+        state.activeCourseId = state.courses[0]?.id || "";
+      }
+    }
+    syncedCourses = remoteIds;
+  }
   for (const remoteCourse of remote?.courses || []) {
     const local = state.courses.find((item) => item.id === remoteCourse.id);
     if (!local) {
@@ -190,24 +229,34 @@ function mergeRemoteState(remote) {
       added += fresh.length;
     }
   }
-  return added;
+  return { added, removed };
 }
 
-function announceRemote(added) {
-  if (!added) return;
+function announceRemote({ added, removed }) {
+  if (!added && !removed) return;
   render();
-  showToast(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
+  const notes = [];
+  if (added) notes.push(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
+  if (removed) notes.push(removed > 1 ? `${removed} cours ont été supprimés ailleurs (autre onglet ou appareil).` : "Un cours a été supprimé ailleurs (autre onglet ou appareil).");
+  showToast(notes.join(" "));
 }
 
 async function postState(snapshot) {
   const headers = { "Content-Type": "application/json" };
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
-  const response = await fetch("api/state", { method: "POST", headers, body: snapshot });
-  const data = await response.json().catch(() => ({}));
+  const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
   if (response.status === 409 && data.conflict) return { conflict: true };
   if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
   if (data.tag) stateTag = data.tag;
   return { conflict: false };
+}
+
+// One attempt to save the state as it is now; the courses sent become the ones the saved state is known to have.
+async function saveSnapshot() {
+  const courseIds = state.courses.map((item) => item.id);
+  const outcome = await postState(snapshotState());
+  if (!outcome.conflict) syncedCourses = new Set(courseIds);
+  return outcome;
 }
 
 // Resolves to true once the state is saved, false when the save failed (the queue goes on either way).
@@ -221,10 +270,10 @@ function persist({ silent = false } = {}) {
     saveStatus.className = "save-status is-saving";
     try {
       // Taken now, not when persist() was called: a merge may have happened in between.
-      let outcome = await postState(snapshotState());
+      let outcome = await saveSnapshot();
       if (outcome.conflict) {
         announceRemote(mergeRemoteState(await fetchState()));
-        outcome = await postState(snapshotState());
+        outcome = await saveSnapshot();
         if (outcome.conflict) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant");
       }
       saveStatus.textContent = SAVED_LABEL;
@@ -248,9 +297,9 @@ async function checkRemoteState() {
     await saveQueue;
     const { tag } = await requestJson("api/state/tag");
     if (tag && stateTag && tag !== stateTag) {
-      const added = mergeRemoteState(await fetchState());
-      announceRemote(added);
-      if (added) persist({ silent: true });
+      const merged = mergeRemoteState(await fetchState());
+      announceRemote(merged);
+      if (merged.added) persist({ silent: true });
     }
   } catch {
     /* Server unreachable for a moment: the next check will tell. */
@@ -1155,19 +1204,16 @@ async function loadMemory() {
   const stale = () => requestId !== memoryRequest || course()?.id !== courseId;
   try {
     await saveQueue;
-    let response;
+    let answer;
     try {
-      response = await fetch(`api/memory?courseId=${encodeURIComponent(courseId)}`);
+      answer = await fetchWithin(`api/memory?courseId=${encodeURIComponent(courseId)}`, undefined, (response) => (response.ok ? response.text() : readJson(response)));
     } catch {
       throw new Error("Le serveur ne répond pas.");
     }
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(response.status === 404 ? "Le fichier de mémoire n’est pas encore disponible." : data.error || `Erreur HTTP ${response.status}`);
-    }
-    const text = await response.text();
+    const { response, data } = answer;
+    if (!response.ok) throw new Error(response.status === 404 ? "Le fichier de mémoire n’est pas encore disponible." : data.error || `Erreur HTTP ${response.status}`);
     if (stale()) return;
-    memoryText = text;
+    memoryText = data;
     memoryError = "";
   } catch (error) {
     if (stale()) return;
@@ -2095,6 +2141,7 @@ async function init() {
       requestJson("api/settings").catch(() => null)
     ]);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
+    syncedCourses = new Set(state.courses.map((item) => item.id));
     saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
     updateAgentIndicator();
