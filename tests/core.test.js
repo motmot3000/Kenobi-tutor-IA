@@ -387,6 +387,11 @@ test("files from the learner's computer are checked, read and formatted for Keno
   assert.match(C.readAttachment("vide.py", "  \n").error, /vide/);
   assert.match(C.readAttachment("long.py", "x".repeat(60001)).error, /trop long/);
   assert.match(C.readAttachment("b.py", "x".repeat(50000), [{ name: "a.py", chars: 60000 }]).error, /Trop de texte/);
+  // A file saved as Windows-1252 (a French Excel CSV) reads as U+FFFD in UTF-8: refused in words, never sent damaged.
+  const damaged = C.readAttachment("notes.csv", "Caf\ufffd ; \ufffd l'\ufffdcole");
+  assert.match(damaged.error, /^notes\.csv n’est pas enregistré en UTF-8/);
+  assert.equal(damaged.file, undefined);
+  assert.equal(C.readAttachment("notes.csv", "Café ; à l’école, déjà").file.content, "Café ; à l’école, déjà");
   const { file } = C.readAttachment("jeu.py", "\ufeffimport random\r\nprint('```')\r\napi_key = 'sk4abcdefgh12345678'\r\n");
   assert.deepEqual([file.lines, file.content.includes("\r"), file.content.startsWith("import")], [3, false, true]);
   const text = C.formatAttachedFile(file);

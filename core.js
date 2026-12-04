@@ -1070,6 +1070,8 @@
   function readAttachment(name, text, joined = []) {
     const content = String(text ?? "").replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
     if (content.includes("\u0000")) return { error: `${name} n’est pas un fichier texte.` };
+    // The browser reads UTF-8: a file saved as Windows-1252 (French Excel CSV) arrives with « � » for each accent.
+    if (content.includes("\ufffd")) return { error: `${name} n’est pas enregistré en UTF-8 : les accents seraient illisibles. Réenregistre-le en UTF-8 (dans Excel : « CSV UTF-8 »), puis joins-le de nouveau.` };
     if (!content.trim()) return { error: `${name} est vide.` };
     if (content.length > ATTACH_LIMITS.fileChars) return { error: `${name} est trop long (60 000 caractères au plus, environ 1 500 lignes) : joins la partie utile.` };
     const total = joined.reduce((sum, item) => sum + item.chars, 0) + content.length;
