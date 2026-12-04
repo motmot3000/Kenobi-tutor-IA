@@ -914,3 +914,40 @@ test("what Kenobi follows in the terminal depends on the course", () => {
   assert.match(check, /On branch main/);
   assert.doesNotMatch(check, /ghp_abcdefghij/);
 });
+
+test("a closed block of an unknown kind keeps the text around it, only a block never closed hides what follows", () => {
+  const unknown = "Salut.\n\n```kenobi-inconnu\nx: 1\n```\n\nLa suite de la réponse.";
+  assert.deepEqual(C.extractKenobiBlocks(unknown), { text: unknown, blocks: [], pending: false });
+  const known = C.extractKenobiBlocks("Salut.\n\n```kenobi-pret\nbouton: Go\n```\n\nLa suite de la réponse.");
+  assert.deepEqual([known.text, known.blocks.map((block) => block.type), known.pending], ["Salut.\n\nLa suite de la réponse.", ["pret"], false]);
+  const mixed = C.extractKenobiBlocks("A\n```kenobi-foo\nx\n```\nB\n```kenobi-qcm\nchoix: a");
+  assert.deepEqual([mixed.text, mixed.blocks, mixed.pending], ["A\n```kenobi-foo\nx\n```\nB", [], true]);
+  assert.equal(C.extractKenobiBlocks("Voilà.\n```kenobi-exercice\nfichier: a").pending, true);
+  assert.deepEqual(C.extractKenobiBlocks("```kenobi-constructor\nx\n```").blocks, []);
+  const start = Date.now();
+  C.extractKenobiBlocks("```kenobi-" + "a".repeat(200000));
+  assert.ok(Date.now() - start < 1000, "a long line of letters must not make the match quadratic");
+});
+
+test("the vocabulary of the blocks is the one of the tutor (shared.js, generated from tutor.py)", () => {
+  const tutor = require("../browser/shared.js").tutor;
+  assert.deepEqual(C.BLOCK_KINDS, tutor.BLOCK_KINDS);
+  assert.deepEqual(C.FIELD_ALIASES, tutor.FIELD_ALIASES);
+  assert.deepEqual([...C.MULTI_FIELDS].sort(), [...tutor.MULTI_FIELDS].sort());
+  const reading = (word) => {
+    const value = C.stripAccents(word).toLowerCase().trim();
+    const found = tutor.VERDICT_PATTERNS.find(([, pattern]) => new RegExp(pattern).test(value));
+    return value && found ? found[0] : null;
+  };
+  for (const word of ["reussi", "Réussie", "ok", "juste", "correct", "valide", "presque", "Presque !", "pas encore", "non", "raté", "échec",
+    "incorrect", "faux", "sortie-juste", "Sortie juste", "consigne non respectée", "consigne-incomplète", "incomplet", "peut-être", ""]) {
+    assert.equal(C.verdictOf({ resultat: word }), reading(word), word);
+  }
+});
+
+test("the progress percentage rounds halves up, like the memory of the course", () => {
+  const withDone = (done, total) => ({ modules: [{ id: "m", lessons: Array.from({ length: total }, (_, index) => ({ id: `l${index}`, status: index < done ? "done" : "todo" })) }] });
+  for (const [done, total, expected] of [[1, 8, 13], [5, 8, 63], [23, 40, 58], [0, 8, 0], [8, 8, 100], [1, 3, 33], [2, 3, 67], [0, 0, 0]]) {
+    assert.equal(C.getProgress(withDone(done, total)).percent, expected, `${done} / ${total}`);
+  }
+});

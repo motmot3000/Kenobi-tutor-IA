@@ -300,6 +300,7 @@ function makeSandbox(world, windowListeners) {
     AudioWorkletNode: makeWorkletNodeClass(world),
     KenobiCore: {
       extractKenobiBlocks: (value) => ({ text: String(value ?? "") }),
+      localDate: () => "2026-12-04",
       renderMarkdown: (value) => String(value ?? ""),
       highlightCode: (value) => String(value ?? "")
     },

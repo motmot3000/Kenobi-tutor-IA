@@ -222,9 +222,13 @@
     return TUTOR_ROLES.has(String(role || "").toLowerCase()) ? "tutor" : "user";
   }
 
+  function hasOwn(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
+
   function normalizeFieldName(name) {
     const key = stripAccents(name).toLowerCase().trim().replace(/[\s-]+/g, "_");
-    return FIELD_ALIASES[key] || key;
+    return hasOwn(FIELD_ALIASES, key) ? FIELD_ALIASES[key] : key;
   }
 
   function parseBlockFields(body) {
@@ -256,18 +260,23 @@
   }
 
   // Interface blocks emitted by Kenobi at the end of a reply (```kenobi-lecon, -pret, -qcm, -boutons, -exercice,
-  // -verdict, -bilan, -revision, -memoire).
+  // -verdict, -bilan, -revision, -memoire). Only a closed block is a block. A closed block of an unknown kind stays in
+  // the text, and the text after it with it; only a block that is never closed is « pending » (still being written, or
+  // cut), and hides what follows it. tutor.py and browser/tutor.js read the blocks the same way (read_blocks).
+  // The kind is matched as a whole word, so a long line of letters cannot make the match quadratic.
   function extractKenobiBlocks(value) {
     const source = String(value ?? "");
     const blocks = [];
-    const pattern = /```[ \t]*kenobi[-_]([A-Za-zÀ-ÿ]+)[^\n]*\n([\s\S]*?)```/g;
+    const pattern = /```[ \t]*kenobi[-_]([A-Za-zÀ-ÿ]+)(?![A-Za-zÀ-ÿ])[^\n]*\n([\s\S]*?)```/g;
     let clean = source.replace(pattern, (whole, kind, body) => {
-      const type = BLOCK_KINDS[stripAccents(kind).toLowerCase()] || BLOCK_KINDS[kind.toLowerCase()];
+      const plain = stripAccents(kind).toLowerCase();
+      const lower = kind.toLowerCase();
+      const type = hasOwn(BLOCK_KINDS, plain) ? BLOCK_KINDS[plain] : hasOwn(BLOCK_KINDS, lower) ? BLOCK_KINDS[lower] : null;
       if (!type) return whole;
       blocks.push({ type, fields: parseBlockFields(body) });
       return "";
     });
-    const open = clean.search(/```[ \t]*kenobi[-_]/);
+    const open = clean.search(/```[ \t]*kenobi[-_](?![\s\S]*?```)/);
     const pending = open !== -1;
     if (pending) clean = clean.slice(0, open);
     return { text: clean.replace(/\n{3,}/g, "\n\n").trim(), blocks, pending };
@@ -395,7 +404,8 @@
     const done = lessons.filter((lesson) => lesson.status === "done").length;
     const total = lessons.length;
     const current = lessons.find((lesson) => lesson.status === "current") || lessons.find((lesson) => lesson.status !== "done") || null;
-    return { done, total, percent: total ? Math.round((done / total) * 100) : 0, current };
+    // The same percentage as MEMORY.md (memory.py, browser/memory.js): one multiplication first, then halves go up.
+    return { done, total, percent: total ? Math.round((done * 100) / total) : 0, current };
   }
 
   function normalizeCourseProgress(course) {
@@ -1235,6 +1245,9 @@
     normalizeRole,
     parseBlockFields,
     extractKenobiBlocks,
+    BLOCK_KINDS,
+    FIELD_ALIASES,
+    MULTI_FIELDS,
     localDate,
     addDays,
     parseRevision,

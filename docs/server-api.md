@@ -16,18 +16,21 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `GET api/state/tag` → `{tag}`: cheap check used by open pages every few seconds.
 - `POST api/state` (JSON, ≤ 16 MiB): saves the whole state. With `If-Match: "<tag>"`, refused with **409**
   `{error, conflict: true, tag}` if the state changed since that version; the page then merges the messages it does
-  not have and saves again. Answer: `{ok: true, tag}`. Validation errors: 400. A course removed from the state goes to
+  not have and saves again. Answer: `{ok: true, tag}`. Validation errors: 400, with a sentence for the learner
+  (« Cette sauvegarde est incomplète : la liste des cours est illisible. »), never a field name. A course removed from the state goes to
   the trash with its sessions, memory and document.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation
 
-- `POST api/chat/stream` `{sessionId, message, terminal}` → server-sent events: `delta {text}`… then
+- `POST api/chat/stream` `{sessionId, message, terminal, today?}` → server-sent events: `delta {text}`… then
   `done {mode, elapsed, firstToken, truncated, model}` or `error`. The backend reads the **saved** state to build the
-  context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. Message ≤ 128 000
-  characters (attached files included). No model: `error` with status 409. `truncated` is true when the model reached its
-  length limit, and also when the stream ended without a mark of its own end (`[DONE]`, a `finish_reason`,
-  `message_stop`): the reply may be cut.
+  context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. `today` is the learner's
+  local date (`YYYY-MM-DD`): the context (date, reviews due) uses it, and the clock of the server only when it is
+  missing or unreadable. `truncated` is always present: `true` when the reply stops before its end, either because the
+  model reached its length limit or because the stream ended without a mark of its own end (`[DONE]`, a
+  `finish_reason`, `message_stop`); the page then says so under the reply. Message ≤ 128 000 characters (attached
+  files included). No model: `error` with status 409.
 - `POST api/chat` → the same without streaming: `{reply, …}`.
 
 ## Settings
@@ -68,11 +71,13 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/call/phrases` → greetings and fillers already spoken in the chosen voice, `{greetings, fillers, delayMs,
   ready, problem, engine}`.
 - `POST api/call/greeting` `{place}` → `{text, audio?, mime?, problem?}`: what Kenobi says when he picks up, for
-  the place the learner is at (`place`: `{view: home | course | sessions | memory | lesson, courseId, lessonId}`,
-  checked against the state; unknown course → main menu, unknown lesson → course plan).
+  the place the learner is at (`place`: `{view: home | course | sessions | memory | lesson, courseId, lessonId,
+  sessionId}`, checked against the state; unknown course → main menu, unknown lesson → course plan; `sessionId` is the
+  session open on screen, kept only if it belongs to that lesson: the course the call knows is the one of that session).
 - `POST api/call/turn`: one turn of the call, apart from the conversation (nothing is written in a session). JSON
-  `{audio (WAV in base64, ≤ 60 s), carry?, place, history}` or `{text, place, history}`; `history` is the exchanges
-  of the call so far (`[{role: user | assistant, content}]`, the last 12 kept, 1 500 characters each).
+  `{audio (WAV in base64, ≤ 60 s), carry?, place, history, today?}` or `{text, place, history, today?}`; `history` is the
+  exchanges of the call so far (`[{role: user | assistant, content}]`, the last 12 kept, 1 500 characters each);
+  `today` is the learner's local date, as for the conversation.
   Events: `stage`, `transcript {text, heard, sttMs}`, `delta {text}`, `segment {index, text, audio, mime}` (one
   sentence, in order), then `done`, `empty` (nothing intelligible) or `error`. Closing the request stops the model and
   the voice.

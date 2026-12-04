@@ -905,6 +905,7 @@ function renderTutorContent(message, session) {
   if (message.pending && message.status) html += `<div class="tool-status">${e(message.status)}</div>`;
   html += blocks.filter((block) => block.type !== "verdict").map((block) => renderBlock(block, message, session)).join("");
   if (message.pending && pending) html += `<div class="tool-status">Kenobi prépare une fiche…</div>`;
+  if (message.truncated && !message.pending) html += `<div class="tool-status" role="note">La réponse de Kenobi a été coupée avant la fin${pending ? " : une fiche n’a pas pu s’afficher" : ""}. Demande-lui de continuer.</div>`;
   // A yes/no question or a reply that asks nothing, without Kenobi's buttons: the interface offers them.
   if (!message.pending) html += renderReplyButtons(C.fallbackReplies(session, message));
   return html;
@@ -1284,7 +1285,8 @@ async function streamReply(session, reply, text, controller) {
   const response = await fetch("api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch() }),
+    // `today`: the learner's date, not the server's: the due reviews of the context depend on it.
+    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch(), today: C.localDate() }),
     signal: controller.signal
   });
   if (!response.ok || !response.body) {
@@ -1311,6 +1313,8 @@ async function streamReply(session, reply, text, controller) {
       }
       else if (event.type === "done") {
         Object.assign(reply, { elapsed: event.data.elapsed, firstToken: event.data.firstToken, mode: event.data.mode });
+        // The reply stops before its end (token limit, cut stream): the message says so, a block cut in two is not one.
+        if (event.data.truncated) reply.truncated = true;
         finished = true;
       } else if (event.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
       scheduleMessageUpdate(reply);
@@ -1645,7 +1649,7 @@ function callPlace() {
   const currentCourse = course();
   if (!currentCourse) return { view: "home" };
   const session = currentView === "chat" ? activeSession() : null;
-  if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId };
+  if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
   return { view: ["sessions", "memory"].includes(currentView) ? currentView : "course", courseId: currentCourse.id };
 }
 

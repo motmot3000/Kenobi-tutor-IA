@@ -1,5 +1,6 @@
 """Parity of browser/courses.js with courses.py, the reference: same outline, same parsed model answer, same course,
 same notices and errors, for the same document and the same (stubbed) model answer. No network."""
+import itertools
 import json
 import unittest
 from datetime import datetime
@@ -317,6 +318,17 @@ class DocumentParityTests(unittest.TestCase):
             with self.subTest(document=call[2][0][:50], call=call[1], filename=call[2][1:]):
                 self.assertNotIsInstance(answer, JsError)
                 self.assertEqual(answer, value)
+
+    def test_heading_lines_are_read_the_same(self):
+        # Every short line made of #, spaces, tabs, letters and no-break spaces, one document per length.
+        alphabet = "# \ta\u00a0é"
+        documents = ["\n".join("".join(chars) for chars in itertools.product(alphabet, repeat=length)) for length in range(1, 6)]
+        documents += ["#" * 6 + " x\n" + "#" * 7 + " x\n## C#\n## ##\n##  \n## \n#\u2003Titre\u2003##\u2003"]
+        answers = js_many([("courses", "documentHeadings", [document]) for document in documents], timeout=300)
+        for document, answer in zip(documents, answers):
+            with self.subTest(document=document[:30]):
+                self.assertEqual(answer, courses.document_headings(document))
+        self.assertGreater(sum(len(courses.document_headings(document)) for document in documents), 500)
 
     def test_check_document(self):
         values = [None, 5, ["x"], "court", "a\x00b" * 30, "x" * 300_000, "x" * 300_001, "\ufeff\ufeff" + "x" * 50,

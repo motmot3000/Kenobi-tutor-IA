@@ -540,7 +540,8 @@
       await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
       if (!live(t)) return outcome;
       const body = {
-        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), audio: wavBase64(toPcm16(request.frames, request.rate)), carry
+        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C?.localDate(),
+        audio: wavBase64(toPcm16(request.frames, request.rate)), carry
       };
       watch(t);
       const response = await fetch("api/call/turn", {

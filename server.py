@@ -580,8 +580,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         options = self._reply_options()
 
         def start_reply(heard, cancel):
-            return tutor.stream_call_reply(state, {"message": heard, "place": place, "history": history},
-                                           cancel=cancel, **options)
+            return tutor.stream_call_reply(state, {"message": heard, "place": place, "history": history,
+                                                   "today": payload.get("today")}, cancel=cancel, **options)
 
         events = self.space.voice.turn(start_reply, audio=audio, text=text, carry=carry,
                                         terms=self._voice_terms(state, place))
