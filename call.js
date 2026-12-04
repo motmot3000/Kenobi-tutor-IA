@@ -20,6 +20,9 @@
   const BARGE_CONFIRM_MS = 450;  // parole tenue avant de couper la voix de Kenobi
   const TARGET_RATE = 16000;
   const FILLER_GAP_MS = 8000;
+  const BEFORE_TURN_MS = 8000;     // longest wait for the pending save: the turn then goes out anyway
+  const TURN_IDLE_MS = 60000;      // a turn silent this long is given up (the server's own limit is 90 s)
+  const READY_TIMEOUT_MS = 8000;   // availability check
   const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
   const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
   const THREAD_MAX = 40;
@@ -40,6 +43,7 @@
   let carry = "";                // mots d'un tour remplacé avant toute réponse
   let wakeLock = null;
   let readiness = { ready: false, problem: "", label: "" };
+  let checks = 0;                // availability checks running
   // Les échanges de l'appel en cours ({role: user | assistant, content}), et leur fil à l'écran.
   let transcript = [];
   let thread = [];
@@ -182,7 +186,8 @@
     const mode = phase();
     if (orb.dataset.state !== mode) orb.dataset.state = mode;
     const active = Boolean(call);
-    const status = starting ? "Connexion…"
+    const status = checks > 0 && !active ? "Vérification…"
+      : starting ? "Connexion…"
       : active && suspended ? "Micro suspendu"
       : active && muted && mode === "listen" ? "Micro coupé"
       : !active && !readiness.ready ? "Indisponible"
@@ -372,13 +377,25 @@
     display();
   }
 
+  // What the browser's getUserMedia refusals mean for the learner, without the English technical text.
+  function micProblem(error) {
+    const name = error?.name;
+    if (name === "NotAllowedError" || name === "SecurityError") return "Micro refusé : autorise-le pour cette page dans le navigateur";
+    if (name === "NotFoundError") return "Aucun micro détecté : branche-en un";
+    if (name === "NotReadableError") return "Le micro est pris par une autre application : ferme-la";
+    return "Le micro ne répond pas : vérifie-le";
+  }
+
   async function resumeMic() {
     if (!call) return;
     const owned = call;
+    let asking = false;
     try {
       await owned.ctx.resume();
       if (owned.stream.getAudioTracks().some((track) => track.readyState === "ended")) {
+        asking = true;
         const captured = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+        asking = false;
         if (call !== owned) { captured.getTracks().forEach((track) => track.stop()); return; }
         owned.stream.getTracks().forEach((track) => track.stop());
         owned.stream = captured;
@@ -388,8 +405,12 @@
       suspended = owned.ctx.state !== "running";
       vad.reset();
       notice(suspended ? "Le micro attend le navigateur. Clique sur « Reprendre le micro »." : "Appel repris.", 2500);
-    } catch {
-      if (call === owned) { suspended = true; notice("Appel conservé. Clique sur « Reprendre le micro »."); }
+    } catch (error) {
+      if (call === owned) {
+        suspended = true;
+        notice(asking ? `${micProblem(error)}, puis clique sur « Reprendre le micro ».`
+          : "Le micro n’a pas repris. L’appel est conservé : clique sur « Reprendre le micro ».");
+      }
     }
     display();
   }
@@ -453,6 +474,7 @@
   function abandon(t) {
     if (t.dead) return;
     t.dead = true;
+    clearTimeout(t.idleTimer);
     if (t.finished) return; // déjà répondu : seul le son qui restait est abandonné
     t.controller.abort();
     const unanswered = !t.reply.trim();
@@ -465,6 +487,21 @@
     t.resolve?.(null);
   }
 
+  // Waits for `task()` at most `ms`: a hook that never answers must not block the call. A failure is ignored.
+  function within(task, ms) {
+    let timer = 0;
+    const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+    return Promise.race([Promise.resolve().then(task).catch(() => {}), limit]).then(() => clearTimeout(timer));
+  }
+
+  // A turn that stays silent is given up: without this the screen would stay on « Réfléchit » and the request open.
+  function watch(t) {
+    clearTimeout(t.idleTimer);
+    t.idleTimer = setTimeout(() => {
+      if (live(t) && !t.finished) endTurn(t, "Kenobi ne répond pas.");
+    }, TURN_IDLE_MS);
+  }
+
   // `request` : {frames, rate} pour une phrase dite, {text} pour une phrase écrite.
   async function sendTurn(request) {
     if (!call) return null;
@@ -472,18 +509,19 @@
     const t = {
       serial: call.serial, controller: new AbortController(), spoken: !request.text, received: 0, stage: "sent",
       heard: "", reply: "", line: null, answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
-      silenced: false, resolve: null
+      silenced: false, resolve: null, idleTimer: 0
     };
     const outcome = new Promise((resolve) => { t.resolve = resolve; });
     turn = t;
     caption("");
     display();
     try {
-      await hooks.beforeTurn();
+      await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
       if (!live(t)) return outcome;
       const body = { place: hooks.place(), history: transcript.slice(-HISTORY_SENT) };
       if (request.text) body.text = request.text;
       else Object.assign(body, { audio: wavBase64(toPcm16(request.frames, request.rate)), carry });
+      watch(t);
       const response = await fetch("api/call/turn", {
         method: "POST", signal: t.controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
       });
@@ -498,6 +536,7 @@
       while (live(t)) {
         const chunk = await reader.read();
         if (chunk.done) break;
+        watch(t);
         buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
         let boundary;
         while ((boundary = buffer.indexOf("\n\n")) !== -1) {
@@ -540,6 +579,7 @@
     } else if (type === "empty") {
       t.finished = true;
       clearTimeout(fillerTimer);
+      clearTimeout(t.idleTimer);
       notice("Je n’ai rien entendu de clair.", 2500);
       t.resolve(null);
       if (turn === t) turn = null;
@@ -559,6 +599,7 @@
   function finishTurn(t, result) {
     t.finished = true;
     clearTimeout(fillerTimer);
+    clearTimeout(t.idleTimer);
     if (result.voiceError && !t.received) notice(`${result.voiceError} La réponse est dans le fil de l’appel.`, 6000);
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
@@ -573,6 +614,7 @@
     t.finished = true;
     t.dead = true;
     clearTimeout(fillerTimer);
+    clearTimeout(t.idleTimer);
     try { t.controller.abort(); } catch { /* déjà fermé */ }
     if (t.reply.trim()) remember(t, { stopped: true });
     else dropLine(t.answer);
@@ -660,6 +702,24 @@
     }
   }
 
+  // What the server says about the call: a problem to show, or the label of the voice that will speak.
+  // The check is bounded: a server that does not answer is a problem too, not an endless wait.
+  async function checkServer() {
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), READY_TIMEOUT_MS);
+    try {
+      const ask = (path) => fetch(path, { cache: "no-store", signal: limit.signal }).then((response) => response.json());
+      const [voice, health] = await Promise.all([ask("api/voice/status"), ask("api/health")]);
+      const label = voice.label || "";
+      if (!health.agent?.configured) return { problem: "Branche d’abord un modèle d’IA dans les réglages.", label };
+      return { problem: voice.ready ? "" : voice.problem || "La voix n’est pas prête.", label };
+    } catch {
+      return { problem: "Le serveur de Kenobi ne répond pas.", label: "" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function refreshReadiness() {
     let problem = "";
     let label = "";
@@ -668,16 +728,12 @@
     } else if (!window.AudioWorkletNode || !(window.AudioContext || window.webkitAudioContext) || !VoiceActivity) {
       problem = "Ce navigateur est trop ancien pour l’appel (AudioWorklet manquant).";
     } else {
+      checks += 1;
+      display();
       try {
-        const [voice, health] = await Promise.all([
-          fetch("api/voice/status", { cache: "no-store" }).then((response) => response.json()),
-          fetch("api/health", { cache: "no-store" }).then((response) => response.json())
-        ]);
-        label = voice.label || "";
-        if (!health.agent?.configured) problem = "Branche d’abord un modèle d’IA dans les réglages.";
-        else if (!voice.ready) problem = voice.problem || "La voix n’est pas prête.";
-      } catch {
-        problem = "Le serveur de Kenobi ne répond pas.";
+        ({ problem, label } = await checkServer());
+      } finally {
+        checks -= 1;
       }
     }
     readiness = { ready: !problem, problem, label };
@@ -698,23 +754,46 @@
     return readiness;
   }
 
+  // What went wrong while starting the call, in words for the learner (the browser's own text is English and technical).
+  function startProblem(step, error) {
+    if (step === "mic") return `${micProblem(error)}, puis rappelle.`;
+    if (step === "worklet") return "Le module audio de l’appel n’a pas pu se charger. Recharge la page, puis rappelle.";
+    if (step === "suspended") return "Le navigateur garde l’audio suspendu. Clique de nouveau sur « Appeler ».";
+    return "L’appel n’a pas pu démarrer. Recharge la page, puis rappelle.";
+  }
+
   async function start() {
     if (call || starting) return;
-    await refreshReadiness();
-    if (!readiness.ready) return;
     starting = true;
     const mine = ++serial;
-    display();
     let ctx = null;
     let captured = null;
+    let step = "audio";
     try {
-      // Créé et repris dans le clic : la voix de Kenobi peut ensuite jouer à tout moment.
-      ctx = new (window.AudioContext || window.webkitAudioContext)();
-      await ctx.resume();
+      // Créé et repris dans le clic, avant tout await : certains navigateurs n'autorisent le son que pendant le
+      // geste. La voix de Kenobi peut ensuite jouer à tout moment. Fermé plus bas si l'appel n'a pas lieu.
+      const Context = window.AudioContext || window.webkitAudioContext;
+      ctx = Context ? new Context() : null;
+      const resumed = ctx ? ctx.resume() : Promise.resolve();
+      resumed.catch(() => {});
+      display();
+      await refreshReadiness();
+      if (mine !== serial) throw new Error("annulé");
+      if (!readiness.ready) {
+        ctx?.close().catch(() => {});
+        starting = false;
+        display();
+        return;
+      }
+      step = "mic";
       captured = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      step = "worklet";
       await ctx.audioWorklet.addModule("vad-worklet.js");
       if (mine !== serial) throw new Error("annulé");
-      if (ctx.state !== "running") throw new Error("audio suspendu, clique de nouveau sur Appeler");
+      step = "suspended";
+      await within(() => resumed, 3000);
+      if (ctx.state !== "running") throw new Error("audio suspendu");
+      step = "connect";
       const gain = ctx.createGain();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -760,8 +839,7 @@
       if (mine === serial) {
         call = null;
         starting = false;
-        const denied = error?.name === "NotAllowedError" || error?.name === "SecurityError";
-        notice(denied ? "Micro refusé : autorise-le pour cette page dans le navigateur, puis rappelle." : `Micro indisponible : ${error.message}`);
+        notice(startProblem(step, error));
         display();
       }
     }
@@ -822,7 +900,9 @@
     if (!panel.open) panel.show();
     syncPlace();
     if (call || starting) return;
-    refreshReadiness().then((state) => { if (state.ready && autostart) start(); });
+    // start() checks the server itself, after creating the audio context while this click is still the gesture.
+    if (autostart) start();
+    else refreshReadiness();
   }
 
   function close() {
@@ -841,7 +921,7 @@
     panel = $("call-panel");
     orb = $("voice-orb");
     if (!panel || !orb) return;
-    $("call-start").addEventListener("click", start);
+    $("call-start").addEventListener("click", () => start());
     $("call-hangup").addEventListener("click", () => hangup());
     $("call-skip").addEventListener("click", interrupt);
     $("call-mute").addEventListener("click", toggleMute);
