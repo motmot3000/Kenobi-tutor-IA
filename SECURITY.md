@@ -43,6 +43,8 @@ exist.
 - Model output is rendered with escaping (`core.js`): no HTML from the model reaches the page.
 - `connect-src` allows HTTPS APIs (any provider, including a custom OpenAI-compatible endpoint you type), and
   loopback only for HTTP (local models, the bridges).
+- A provider that answers with a redirection is an error: Kenobi never follows it, so a key cannot leave the host you
+  configured.
 
 **Advice**: use a dedicated API key with a spending limit, and revoke it if you think it leaked. On a shared
 computer, choose the passphrase or the visit-only mode, and erase the site's data when you leave.
@@ -65,7 +67,7 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
 
 - Listens on `127.0.0.1` by default (`KENOBI_HOST` to open it to your network).
 - Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it), never sent back to the
-  browser: the page only learns that a key exists.
+  browser: the page only learns that a key exists. A key goes to the provider's host only: redirections are refused.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
   `KENOBI_REMOTE_SETTINGS=1`.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and

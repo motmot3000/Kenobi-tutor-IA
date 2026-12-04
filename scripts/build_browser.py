@@ -59,7 +59,8 @@ def shared():
                     "_EDITOR_SUFFIXES"),
         "memory": ("LESSON_STATUSES", "FORMER_LESSON_IDS", "PLAN_COURSE_FIELDS", "PLAN_MODULE_FIELDS",
                    "PLAN_LESSON_FIELDS"),
-        "providers": ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_REPLY", "ANTHROPIC_VERSION"),
+        "providers": ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_EVENT", "MAX_STREAM", "MAX_REPLY",
+                      "ANTHROPIC_VERSION"),
         "speech": ("FIRST_MIN", "FIRST_MAX", "SEGMENT_MAX"),
     }
     modules = {"tutor": tutor, "settings": settings, "voice": voice, "courses": courses, "memory": memory,
@@ -67,7 +68,8 @@ def shared():
     data = {}
     for group, keys in names.items():
         module = modules[group]
-        data[group] = {key: _plain(getattr(module, key)) for key in keys if hasattr(module, key)}
+        # No hasattr(): a renamed constant must stop the build, not silently vanish from the browser.
+        data[group] = {key: _plain(getattr(module, key)) for key in keys}
     # Course vocabulary given to the speech recognition during a call (server.py), kept here to avoid importing the
     # HTTP server.
     data["voiceTerms"] = _plain(_voice_terms())

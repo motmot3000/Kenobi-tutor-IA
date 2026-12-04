@@ -40,7 +40,8 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
      an attempt without correcting it, ask a multiple-choice question after two replies without one, etc.
 4. The provider client (`providers.py` / `browser/providers.js`) streams the answer (OpenAI-compatible
    `/chat/completions` or Anthropic `/messages`), and learns which optional parameters a model refuses
-   (`reasoning_effort`, `temperature`, `max_tokens`) to stop sending them.
+   (`reasoning_effort`, `temperature`, `max_tokens`) to stop sending them, and which `max_tokens` ceiling it announces
+   to stay under it.
 5. `app.js` shows the answer as it arrives, then reads the **blocks** at its end.
 
 ## The blocks
