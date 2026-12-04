@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  flushAll, sse, element, feed, advance, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
+  flushAll, sse, element, feed, speak, advance, lastTurn, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
 } = require("./call_harness.js");
 
 // ── Held segments and Kenobi's voice level ──────────────────────────────────
@@ -58,4 +58,64 @@ test("a short noise over Kenobi's voice still restores the voice level", async (
   await feed(env, 0.2, 320);
   await feed(env, 0.001, 900);
   assert.deepEqual(env.world.gainTargets.map((step) => step.value), [0.2, 1]);
+});
+
+// ── What the call remembers ─────────────────────────────────────────────────
+
+test("the call remembers only what was said when the learner cut in before the end of the reply", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Une liste est une suite. " }));
+  turn.stream.push(sse("segment", { index: 0, text: "Une liste est une suite.", ...SEGMENT_A }));
+  await flushAll();
+  turn.stream.push(sse("delta", { text: "Elle est ordonnée." }));
+  await flushAll();
+  await feed(env, 0.2, 500); // over the voice, long enough to be confirmed
+  turn.stream.push(sse("segment", { index: 1, text: "Elle est ordonnée.", ...SEGMENT_B }));
+  turn.stream.push(sse("done", { reply: "Une liste est une suite. Elle est ordonnée.", segments: 2, voiceError: "" }));
+  await flushAll();
+  await feed(env, 0.001, 800);
+  await flushAll();
+  assert.deepEqual(env.world.decoded, [3], "the second segment is never decoded");
+  assert.deepEqual(lastTurn(env).body.history, [
+    { role: "user", content: "Parle-moi des listes" },
+    { role: "assistant", content: "Une liste est une suite." }
+  ]);
+});
+
+test("the call remembers only what was said when the learner cut in after the reply ended", async () => {
+  const { env, turn } = await callWithTurn();
+  env.world.segmentSeconds = 5;
+  turn.stream.push(sse("delta", { text: "Une liste est une suite. Elle est ordonnée." }));
+  turn.stream.push(sse("segment", { index: 0, text: "Une liste est une suite.", ...SEGMENT_A }));
+  turn.stream.push(sse("segment", { index: 1, text: "Elle est ordonnée.", ...SEGMENT_B }));
+  turn.stream.push(sse("done", { reply: "Une liste est une suite. Elle est ordonnée.", segments: 2, voiceError: "" }));
+  await flushAll();
+  advance(env.world, 100);
+  await feed(env, 0.2, 600);
+  await feed(env, 0.001, 800);
+  await flushAll();
+  assert.deepEqual(lastTurn(env).body.history, [
+    { role: "user", content: "Parle-moi des listes" },
+    { role: "assistant", content: "Une liste est une suite." }
+  ]);
+});
+
+test("a reply heard to the end is remembered whole", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Une liste est une suite. Elle est ordonnée." }));
+  turn.stream.push(sse("segment", { index: 0, text: "Une liste est une suite.", ...SEGMENT_A }));
+  turn.stream.push(sse("segment", { index: 1, text: "Elle est ordonnée.", ...SEGMENT_B }));
+  turn.stream.push(sse("done", { reply: "Une liste est une suite. Elle est ordonnée.", segments: 2, voiceError: "" }));
+  await flushAll();
+  advance(env.world, 3000);
+  await speak(env);
+  assert.deepEqual(lastTurn(env).body.history.at(-1), { role: "assistant", content: "Une liste est une suite. Elle est ordonnée." });
+});
+
+test("a reply the learner never heard is kept in the thread but not in the memory", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Voici la réponse." }));
+  await flushAll();
+  await speak(env); // the learner talks again before any sound came: the turn is replaced
+  assert.deepEqual(lastTurn(env).body.history, [{ role: "user", content: "Parle-moi des listes" }]);
 });

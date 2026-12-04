@@ -323,7 +323,7 @@
   // La personne parle vraiment par-dessus Kenobi : sa voix est coupée, le reste de cette réponse ne sera pas dit.
   function confirmBarge() {
     utt.confirmed = true;
-    if (turn) turn.silenced = true;
+    silence(turn);
     clearTimeout(fillerTimer);
     player.stop();
   }
@@ -415,18 +415,38 @@
     }
   }
 
+  // What Kenobi really said: the segments that began to play. The text received after a cut stays in the thread only.
+  function saidText(t) {
+    return t.said.filter(Boolean).join(" ").trim();
+  }
+
   // Ce qui s'est dit pendant ce tour entre dans les échanges de l'appel (renvoyés au tour suivant) et dans son fil.
+  // A reply that was cut is remembered as far as it was said: the learner never heard the rest.
   function remember(t, { stopped = false } = {}) {
     if (t.remembered || !t.heard) return;
     t.remembered = true;
-    const reply = (C ? C.extractKenobiBlocks(t.reply).text : t.reply).trim();
+    const shown = (C ? C.extractKenobiBlocks(t.reply).text : t.reply).trim();
+    const reply = stopped ? saidText(t) : shown;
     transcript.push({ role: "user", content: t.heard });
-    if (reply) transcript.push({ role: "assistant", content: reply });
+    if (reply) transcript.push(t.entry = { role: "assistant", content: reply });
     if (transcript.length > THREAD_MAX) transcript = transcript.slice(-THREAD_MAX);
     if (!t.answer) return;
-    if (!reply) { dropLine(t.answer); return; }
+    if (!shown) { dropLine(t.answer); return; }
     Object.assign(t.answer, { pending: false, text: t.reply, stopped });
     scheduleThread();
+  }
+
+  // The voice is cut for this turn: the rest of the reply will not be said. A reply already remembered whole (the
+  // end of the stream usually arrives before the end of the speech) is trimmed to what was heard.
+  function silence(t) {
+    if (!t) return;
+    t.silenced = true;
+    t.held.length = 0;
+    if (!t.entry || t.said.length >= t.received) return;
+    const said = saidText(t);
+    if (said) t.entry.content = said;
+    else transcript = transcript.filter((item) => item !== t.entry);
+    t.entry = null;
   }
 
   // Le tour est remplacé par une nouvelle phrase : la page coupe le flux, le serveur arrête le modèle et la voix.
@@ -451,7 +471,7 @@
     if (turn) abandon(turn);
     const t = {
       serial: call.serial, controller: new AbortController(), spoken: !request.text, received: 0, stage: "sent",
-      heard: "", reply: "", line: null, answer: null, remembered: false, held: [], dead: false, finished: false,
+      heard: "", reply: "", line: null, answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
       silenced: false, resolve: null
     };
     const outcome = new Promise((resolve) => { t.resolve = resolve; });
@@ -529,7 +549,11 @@
   }
 
   function speakSegment(t, segment) {
-    player.enqueue(segment.audio, () => !t.dead && !t.silenced, segment.text ? () => caption(segment.text) : null);
+    const started = () => {
+      t.said.push(segment.text || "");
+      if (segment.text) caption(segment.text);
+    };
+    player.enqueue(segment.audio, () => !t.dead && !t.silenced, started);
   }
 
   function finishTurn(t, result) {
@@ -773,7 +797,7 @@
   }
 
   function interrupt() {
-    if (turn) turn.silenced = true;
+    silence(turn);
     clearTimeout(fillerTimer);
     player.stop();
     notice("À toi.", 1500);
