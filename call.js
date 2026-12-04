@@ -741,7 +741,8 @@
       if (!health.agent?.configured) return { problem: "Branche d’abord un modèle d’IA dans les réglages.", label };
       return { problem: voice.ready ? "" : voice.problem || "La voix n’est pas prête.", label };
     } catch {
-      return { problem: "Le serveur de Kenobi ne répond pas.", label: "" };
+      return { problem: window.KENOBI_BACKEND === "browser" ? "Kenobi ne répond pas dans ce navigateur : recharge la page."
+        : "Le serveur de Kenobi ne répond pas.", label: "" };
     } finally {
       clearTimeout(timer);
     }
@@ -753,7 +754,7 @@
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       problem = "Le micro demande une page sûre : ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.";
     } else if (!window.AudioWorkletNode || !(window.AudioContext || window.webkitAudioContext) || !VoiceActivity) {
-      problem = "Ce navigateur est trop ancien pour l’appel (AudioWorklet manquant).";
+      problem = "Ce navigateur est trop ancien pour l’appel : mets-le à jour ou essaie-en un autre.";
     } else {
       checks += 1;
       display();

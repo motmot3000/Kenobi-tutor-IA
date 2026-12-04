@@ -366,7 +366,7 @@ test("only the voice failing is told in the greeting; a bug is an internal error
     Voice.speak = async () => { throw new TypeError("bug"); };
     const bug = await post("call/greeting", { place: { view: "home" } });
     assert.equal(bug.status, 500);
-    assert.equal((await bug.json()).error, "Erreur interne du serveur.");
+    assert.equal((await bug.json()).error, "Erreur interne de Kenobi.");
   } finally {
     Object.assign(Voice, original);
     console.error = consoleError;

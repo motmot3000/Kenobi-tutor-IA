@@ -1340,7 +1340,7 @@
       updateFileLabels();
       notifyEditorChange();
     } catch (error) {
-      hooks.toast(error.message);
+      hooks.toast(C.userMessage(error));
     }
   }
 
@@ -1455,7 +1455,7 @@
       if (announce) hooks.toast(`${name} enregistré.`);
       return true;
     } catch (error) {
-      hooks.toast(`${name} non enregistré : ${error.message}`);
+      hooks.toast(`${name} non enregistré : ${C.userMessage(error)}`);
       return false;
     }
   }
@@ -1484,7 +1484,7 @@
       const outcome = await commit({ key, lesson: entry.lesson, course: entry.course, file: entry.file, text: entry.text }, entry.mtime);
       if (outcome === "conflict") hooks.toast(`${entry.file} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
     } catch (error) {
-      hooks.toast(`${entry.file} non enregistré : ${error.message}. Ton brouillon est gardé dans la page.`);
+      hooks.toast(`${entry.file} non enregistré : ${C.userMessage(error)}. Ton brouillon est gardé dans la page.`);
     }
   }
 
@@ -1568,7 +1568,7 @@
       updateDirty();
       hooks.toast("Version du disque rechargée. Ctrl+Z pour retrouver la tienne.");
     } catch (error) {
-      hooks.toast(error.message);
+      hooks.toast(C.userMessage(error));
     }
   }
 
@@ -1592,7 +1592,7 @@
       if (!names.includes(file)) names.unshift(file);
       list.innerHTML = names.map((name) => `<li><button type="button" class="file-choice" data-file="${e(name)}" aria-current="${name === file}">${icon("file")}<span>${e(name)}</span>${name === file ? icon("check") : ""}</button></li>`).join("");
     } catch (error) {
-      list.innerHTML = `<li class="file-empty">${e(error.message)}</li>`;
+      list.innerHTML = `<li class="file-empty">${e(C.userMessage(error))}</li>`;
     }
   }
 
@@ -1669,7 +1669,7 @@
       if (!result.captured) watchUntracked();
       term?.focus();
     } catch (error) {
-      hooks.toast(error.message);
+      hooks.toast(C.userMessage(error));
     } finally {
       if (started) launchTimer = setTimeout(endLaunch, LAUNCH_WINDOW);
       else endLaunch();

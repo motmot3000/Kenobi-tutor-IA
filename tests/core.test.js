@@ -18,6 +18,49 @@ test("plural keeps the singular up to one, as French does", () => {
   assert.equal(C.plural(1, "modèle", "un"), "un modèle");
 });
 
+test("a caught error shows the application's own French, never what the browser says", () => {
+  const warned = [];
+  const original = console.warn;
+  console.warn = (...args) => warned.push(args.join(" "));
+  try {
+    class SettingsError extends Error { constructor(message) { super(message); this.name = "SettingsError"; } }
+    assert.equal(C.userMessage(new Error("Disque plein.")), "Disque plein.", "an Error written in French stays");
+    assert.equal(C.userMessage(new SettingsError("Choisis un fournisseur.")), "Choisis un fournisseur.");
+    assert.equal(C.userMessage(new TypeError("Failed to fetch")), C.ERROR_TEXT.noAnswer, "Chrome");
+    assert.equal(C.userMessage(new TypeError("NetworkError when attempting to fetch resource.")), C.ERROR_TEXT.noAnswer, "Firefox");
+    assert.equal(C.userMessage(new TypeError("Load failed")), C.ERROR_TEXT.noAnswer, "Safari");
+    assert.equal(C.userMessage(new TypeError("Cannot read properties of undefined (reading 'x')")), C.ERROR_TEXT.unexpected, "a bug is not a network failure");
+    assert.equal(C.userMessage(new SyntaxError('Unexpected token "secret" in JSON')), C.ERROR_TEXT.unexpected);
+    assert.equal(C.userMessage(new DOMException("The request is not allowed", "NotAllowedError")), C.ERROR_TEXT.unexpected);
+    assert.equal(C.userMessage(new DOMException("Copie", "NotAllowedError"), "Copie refusée."), "Copie refusée.", "a context can give its own sentence");
+    assert.equal(C.userMessage(undefined), C.ERROR_TEXT.unexpected);
+    assert.equal(C.userMessage(new Error("  ")), C.ERROR_TEXT.unexpected, "an empty message says nothing");
+    assert.ok(warned.some((line) => line.includes("Failed to fetch")), "the detail of a network failure is kept in the console");
+    assert.ok(!warned.some((line) => line.includes("secret")), "the text of a SyntaxError is not logged");
+  } finally {
+    console.warn = original;
+  }
+  for (const text of Object.values(C.ERROR_TEXT)) assert.doesNotMatch(text, /HTTP|fetch|\d{3}/, "no technical word in the sentences");
+});
+
+test("an answer without a message of its own gives a sentence, not its status code", () => {
+  const warned = [];
+  const original = console.warn;
+  console.warn = (...args) => warned.push(args.join(" "));
+  try {
+    assert.equal(C.httpError({ status: 502 }, {}).message, C.ERROR_TEXT.http);
+    assert.equal(C.httpError({ status: 500 }, { error: "" }).message, C.ERROR_TEXT.http);
+    assert.equal(C.httpError({ status: 500 }, { error: { message: "x" } }).message, C.ERROR_TEXT.http, "an object is not a sentence");
+    assert.deepEqual(warned, ["Kenobi : réponse HTTP 502", "Kenobi : réponse HTTP 500", "Kenobi : réponse HTTP 500"]);
+    warned.length = 0;
+    assert.equal(C.httpError({ status: 409 }, { error: "L’état a changé ailleurs." }).message, "L’état a changé ailleurs.");
+    assert.equal(C.httpError({ status: 500 }, undefined).message, C.ERROR_TEXT.http);
+    assert.deepEqual(warned, ["Kenobi : réponse HTTP 500"], "a sentence of the server needs nothing in the console");
+  } finally {
+    console.warn = original;
+  }
+});
+
 test("demo course exposes its linear progress and current lesson", () => {
   const progress = C.getProgress(course);
   assert.equal(progress.total, 18);

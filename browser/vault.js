@@ -167,7 +167,7 @@
       if (current === "passphrase" && !passphraseKey) throw new VaultLocked();
       const next = change({ ...(cache || {}) });
       if (record && sameSecrets(cache || {}, next)) return;
-      if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer (Web Crypto) : choisis « pour cette visite seulement ».");
+      if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».");
       const key = current === "passphrase" ? passphraseKey : await deviceKeyToWrite();
       // The names (never the values) stay readable, so a locked vault can still say which keys exist.
       const written = { v: 1, mode: current, ...(current === "passphrase" ? { salt: record.salt } : {}), names: Object.keys(next), ...(await encrypt(key, next)) };
@@ -263,7 +263,7 @@
       lostNames = [];
       return;
     }
-    if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer (Web Crypto) : choisis « pour cette visite seulement ».");
+    if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».");
     let key;
     let salt = null;
     if (next === "passphrase") {

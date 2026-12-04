@@ -81,6 +81,23 @@ test("the models note counts one model in the singular", async () => {
   }
 });
 
+test("a server that does not answer, or answers without a sentence, is told in French with no code", async () => {
+  const failures = [
+    [() => { throw new TypeError("Failed to fetch"); }, /^Pas de réponse : vérifie ta connexion/, /fetch/i],
+    [() => json(502, {}), /^Le serveur n’a pas répondu correctement/, /502|HTTP|Erreur \d/]
+  ];
+  for (const [route, expected, forbidden] of failures) {
+    const { settings, doc } = mount({ routes: { "api/settings/models": route } });
+    await settings.open("ai");
+    await tick();
+    q(doc, '[data-settings="load-models"]').click();
+    await tick();
+    const note = doc.getElementById("ai-models-note").textContent;
+    assert.match(note, expected);
+    assert.doesNotMatch(note, forbidden);
+  }
+});
+
 test("a list that arrives for another provider or address is ignored", async () => {
   for (const change of ["provider", "address"]) {
     let release;

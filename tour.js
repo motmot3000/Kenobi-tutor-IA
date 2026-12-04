@@ -63,7 +63,7 @@
         target: first("#terminal-toggle", "#terminal-drawer")
       },
       {
-        title: "Ici, tu connectes ton IA",
+        title: "Ici, tu branches ton IA",
         content: `<p>Kenobi répond avec le modèle que tu branches : choisis un fournisseur (Mistral, OpenAI, Anthropic, Google, OpenRouter…), <strong>colle ta clé d’API</strong> et choisis un modèle. Un modèle rapide suffit.</p><p>${keyWhere}</p>`,
         target: first("#model-button", "#agent-status", ".menu-button")
       }

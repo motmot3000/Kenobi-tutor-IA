@@ -10,7 +10,7 @@ serve:
 
 - a body that is not a JSON object: **400** `Un objet JSON est attendu.` (invalid JSON or UTF-8: **400**
   `Corps JSON invalide.`); a body past 16 MiB, counted in bytes: **413**;
-- an unexpected failure: **500** `Erreur interne du serveur.` (also the `message` of a stream's `error` event);
+- an unexpected failure: **500** `Erreur interne de Kenobi.` (also the `message` of a stream's `error` event);
 - **server** only: a `Host` that does not name the server's computer: **403** (see
   [self-hosting.md](self-hosting.md#use-it-from-other-devices)); a known path asked with another method: **405**
   with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**.

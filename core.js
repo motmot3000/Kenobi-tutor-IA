@@ -69,6 +69,40 @@
     return `${shown} ${word}${count > 1 ? "s" : ""}`;
   }
 
+  const ERROR_TEXT = Object.freeze({
+    noAnswer: "Pas de réponse : vérifie ta connexion, puis réessaie.",
+    http: "Le serveur n’a pas répondu correctement : réessaie dans un instant.",
+    unexpected: "Quelque chose n’a pas marché : réessaie dans un instant."
+  });
+  const BROWSER_ERROR_NAMES = /^(TypeError|SyntaxError|RangeError|ReferenceError|EvalError|URIError|AggregateError)$/;
+  const NETWORK_FAILURE = /fetch|network|load failed|body stream|connection|terminated|socket|time ?out/i;
+
+  // What the browser itself throws (a failed fetch, a refused clipboard or microphone, a bug) is English and means nothing
+  // to the learner. The name is tested, not instanceof: the error may come from another realm.
+  function isBrowserError(error) {
+    if (!error || typeof error !== "object") return true;
+    return BROWSER_ERROR_NAMES.test(String(error.name || "")) || error.constructor?.name === "DOMException";
+  }
+
+  // The sentence to show for a caught error: the application's own (an Error written in French, an answer of the server)
+  // as it is, the browser's replaced by a fixed one. The detail goes to the console, never the text of a SyntaxError
+  // (it can quote what was parsed) nor a message of ours.
+  function userMessage(error, fallback = ERROR_TEXT.unexpected) {
+    if (!isBrowserError(error)) return String(error.message || "").trim() || fallback;
+    const name = String(error?.name || typeof error);
+    const detail = /^(TypeError|RangeError|ReferenceError)$/.test(name) ? String(error.message || "") : "";
+    globalThis.console?.warn?.("Kenobi : erreur du navigateur", name, detail);
+    return name === "TypeError" && NETWORK_FAILURE.test(detail) ? ERROR_TEXT.noAnswer : fallback;
+  }
+
+  // A failed answer with no sentence of its own (a proxy answering in HTML): the learner reads a sentence, the status
+  // goes to the console.
+  function httpError(response, data) {
+    const own = typeof data?.error === "string" ? data.error.trim() : "";
+    if (!own) globalThis.console?.warn?.("Kenobi : réponse HTTP", response?.status);
+    return new Error(own || ERROR_TEXT.http);
+  }
+
   // Cuts by code points: a UTF-16 cut inside an emoji leaves a lone surrogate, which the server cannot write as UTF-8.
   function clip(value, max) {
     const text = String(value ?? "");
@@ -1419,6 +1453,9 @@
     ATTACH_LIMITS,
     ATTACH_ACCEPT,
     plural,
+    ERROR_TEXT,
+    userMessage,
+    httpError,
     cleanFileName,
     attachedFileLanguage,
     attachmentProblem,

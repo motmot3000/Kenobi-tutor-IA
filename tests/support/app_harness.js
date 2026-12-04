@@ -43,18 +43,23 @@ const quietInterval = (fn, ms, ...args) => {
   return timer;
 };
 
-async function bootApp({ backend = "server", server = createServer(), matches, globals = {} } = {}) {
+async function bootApp({ backend = "server", server = createServer(), matches, globals = {}, control: start = {} } = {}) {
   const log = [];
   const control = {
     healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], failPosts: false, chatStreams: [], chatStatus: 200,
-    memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryFails: false
+    memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryFails: false,
+    // The failures a browser reports in English (offline) or a proxy in HTML (a status with no JSON in it).
+    offlinePosts: false, htmlPosts: false, stateFails: false, chatOffline: false, ...start
   };
   const fetch = (url, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     log.push(`${method} ${url}`);
+    if (method === "GET" && url === "api/state" && control.stateFails) return Promise.reject(new TypeError("Failed to fetch"));
     if (method === "GET" && url === "api/state") return Promise.resolve(jsonResponse(clone(server.state), { tag: String(server.tag) }));
     if (method === "GET" && url === "api/state/tag") return Promise.resolve(jsonResponse({ tag: String(server.tag) }));
     if (method === "POST" && url === "api/state") {
+      if (control.offlinePosts) return Promise.reject(new TypeError("Failed to fetch"));
+      if (control.htmlPosts) return Promise.resolve({ ...jsonResponse({}, { status: 502 }), json: async () => { throw new SyntaxError("Unexpected token '<'"); } });
       if (control.holdPosts) return new Promise((resolve) => control.heldPosts.push(resolve));
       if (control.failPosts) return Promise.resolve(jsonResponse({ error: "Disque plein." }, { status: 500 }));
       return Promise.resolve(saveState(server, init));
@@ -72,6 +77,7 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
       return Promise.resolve(answer());
     }
     if (method === "POST" && url === "api/chat/stream") {
+      if (control.chatOffline) return Promise.reject(new TypeError("Failed to fetch"));
       if (control.chatStatus !== 200) return Promise.resolve(jsonResponse({ error: "Modèle indisponible." }, { status: control.chatStatus }));
       const stream = sseResponse(init.signal);
       control.chatStreams.push(stream);

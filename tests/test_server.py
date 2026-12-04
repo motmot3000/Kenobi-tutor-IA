@@ -923,7 +923,7 @@ class ServerTests(unittest.TestCase):
         with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
                 mock.patch.object(server.tutor, "chat", side_effect=RuntimeError(secret)):
             status, _, raw = self.post("/api/chat", {"sessionId": "session-1", "message": secret})
-        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne de Kenobi."))
         trace = stderr.getvalue()
         self.assertIn("RuntimeError", trace)
         self.assertIn("POST /api/chat", trace)
@@ -938,14 +938,14 @@ class ServerTests(unittest.TestCase):
                 mock.patch.object(server.tutor, "stream_reply", broken):
             status, _, raw = self.post("/api/chat/stream", {"sessionId": "session-1", "message": "Salut"})
         # Same words in both versions (browser/backend.js): the page shows what the stream says.
-        self.assertEqual(sse_events(raw)[-1], ("error", {"message": "Erreur interne du serveur.", "status": 500}))
+        self.assertEqual(sse_events(raw)[-1], ("error", {"message": "Erreur interne de Kenobi.", "status": 500}))
         self.assertIn("RuntimeError", stderr.getvalue())
         self.assertNotIn(secret, stderr.getvalue())
 
         with mock.patch("sys.stderr", new_callable=io.StringIO), \
                 mock.patch.object(server.tutor, "call_greeting", side_effect=RuntimeError(secret)):
             status, _, raw = self.post("/api/call/greeting", {"place": {"view": "home"}})
-        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne du serveur."))
+        self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne de Kenobi."))
 
     def test_a_lone_surrogate_in_a_text_does_not_block_saving(self):
         state = sample_state()

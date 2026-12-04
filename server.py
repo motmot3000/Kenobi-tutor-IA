@@ -248,7 +248,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._send_error_json(500, "Erreur interne du serveur.")
+            self._send_error_json(500, "Erreur interne de Kenobi.")
 
     def _serve(self, route):
         """Every method comes in here: a `Host` that is not this computer's is refused before any route runs.
@@ -530,7 +530,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
+            self._emit_quietly(emit, {"message": "Erreur interne de Kenobi.", "status": 500})
         finally:
             events.close()
 
@@ -624,7 +624,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
+            self._emit_quietly(emit, {"message": "Erreur interne de Kenobi.", "status": 500})
 
     def _post_course_write(self):
         """Écrit le document d'un cours avec le modèle branché : flux SSE delta, puis done {markdown} ou error."""

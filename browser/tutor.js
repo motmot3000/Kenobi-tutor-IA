@@ -860,7 +860,7 @@
     const field = (key) => (config[key] === undefined ? "" : config[key]);
     const problem = last.ok === null || last.ok === true ? "" : last.message;
     let detail;
-    if (!truthy(config.configured)) detail = "Aucun modèle d'IA branché : ouvre les réglages pour connecter une clé d'API.";
+    if (!truthy(config.configured)) detail = "Aucun modèle d'IA branché : ouvre les réglages pour brancher une clé d'API.";
     else if (problem) detail = problem;
     else detail = `${str(field("model"))} · ${str(field("label"))}`;
     return {
@@ -905,7 +905,7 @@
     const sessionId = str(or(get(payload, "sessionId"), ""));
     if (!SESSION_SAFE.test(sessionId)) throw new ChatError(400, "Identifiant de séance invalide.");
     if (!ai || !truthy(ai.configured)) {
-      throw new ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour connecter une clé d'API.");
+      throw new ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour brancher une clé d'API.");
     }
     const system = buildSystem(state, sessionId, {
       learner, documentText, today: truthy(today) ? today : payloadDay(payload), terminal: get(payload, "terminal"),
@@ -1215,7 +1215,7 @@
     if (!message) throw new ChatError(400, "Message vide.");
     if (size(message) > T.CALL_MESSAGE_LIMIT) throw new ChatError(413, "Phrase trop longue pour un tour d'appel.");
     if (!ai || !truthy(ai.configured)) {
-      throw new ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour connecter une clé d'API.");
+      throw new ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour brancher une clé d'API.");
     }
     const system = buildCallSystem(state, get(payload, "place"), {
       learner, documentText, today: truthy(today) ? today : payloadDay(payload),

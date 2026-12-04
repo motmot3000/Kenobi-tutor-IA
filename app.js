@@ -114,7 +114,7 @@ function fetchWithin(path, options, read = readJson) {
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error("le serveur ne répond pas"));
+      reject(new Error(C.ERROR_TEXT.noAnswer));
     }, REQUEST_TIMEOUT_MS);
   });
   const answered = fetch(path, { ...options, signal: controller.signal })
@@ -124,7 +124,7 @@ function fetchWithin(path, options, read = readJson) {
 
 async function requestJson(path, options) {
   const { response, data } = await fetchWithin(path, options);
-  if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
+  if (!response.ok) throw C.httpError(response, data);
   return data;
 }
 
@@ -208,7 +208,7 @@ function snapshotState() {
 // to the session, another tab saves. This page then merges what it does not have yet instead of overwriting it.
 async function fetchState() {
   const { response, data } = await fetchWithin("api/state", { cache: "no-store" });
-  if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
+  if (!response.ok) throw C.httpError(response, data);
   stateTag = (response.headers.get("ETag") || "").replace(/"/g, "") || null;
   return data;
 }
@@ -281,7 +281,7 @@ async function postState(snapshot) {
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
   const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
   if (response.status === 409 && data.conflict) return { conflict: true };
-  if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
+  if (!response.ok) throw C.httpError(response, data);
   if (data.tag) stateTag = data.tag;
   return { conflict: false };
 }
@@ -320,8 +320,9 @@ function persist({ silent = false } = {}) {
       saveStatus.textContent = "Échec de l’enregistrement";
       saveStatus.className = "save-status is-error";
       // Under 1180 px the bar only shows a mark: the reason stays in its tooltip once the toast is gone.
-      saveStatus.title = error.message;
-      if (!silent || !saveFailureShown) showToast(`Modification conservée à l’écran, mais non enregistrée : ${error.message}`);
+      const reason = C.userMessage(error);
+      saveStatus.title = reason;
+      if (!silent || !saveFailureShown) showToast(`Modification conservée à l’écran, mais non enregistrée : ${reason}`);
       saveFailureShown = true;
       return false;
     }
@@ -1253,17 +1254,17 @@ async function loadMemory() {
     try {
       answer = await fetchWithin(`api/memory?courseId=${encodeURIComponent(courseId)}`, undefined, (response) => (response.ok ? response.text() : readJson(response)));
     } catch {
-      throw new Error("Le serveur ne répond pas.");
+      throw new Error(C.ERROR_TEXT.noAnswer);
     }
     const { response, data } = answer;
-    if (!response.ok) throw new Error(response.status === 404 ? "Le fichier de mémoire n’est pas encore disponible." : data.error || `Erreur HTTP ${response.status}`);
+    if (!response.ok) throw response.status === 404 ? new Error("Le fichier de mémoire n’est pas encore disponible.") : C.httpError(response, data);
     if (stale()) return;
     memoryText = data;
     memoryError = "";
   } catch (error) {
     if (stale()) return;
     memoryText = "";
-    memoryError = error.message;
+    memoryError = C.userMessage(error);
   }
   if (currentView === "memory") render();
 }
@@ -1474,7 +1475,7 @@ async function streamReply(session, reply, text, controller) {
   });
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || `Erreur HTTP ${response.status}`);
+    throw C.httpError(response, data);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -1829,8 +1830,9 @@ async function sendMessage(override, extra = {}) {
       reply.stopped = true;
     } else {
       reply.error = true;
-      reply.content = error.notSaved ? error.message : `Kenobi n’a pas pu répondre : ${error.message}`;
-      if (!error.notSaved) showToast(error.message);
+      const reason = C.userMessage(error);
+      reply.content = error.notSaved ? reason : `Kenobi n’a pas pu répondre : ${reason}`;
+      if (!error.notSaved) showToast(reason);
     }
   } finally {
     clearTimeout(stopTimer);
@@ -1967,7 +1969,8 @@ async function copyText(text, button) {
       copyTimers.set(label, setTimeout(() => { label.textContent = label.dataset.label; }, 1600));
     }
   } catch (error) {
-    showToast(`Impossible de copier automatiquement : ${error.message}`);
+    console.warn("Kenobi : copie impossible", error?.name);
+    showToast("Impossible de copier automatiquement : sélectionne le texte, puis copie-le à la main.");
   }
 }
 
@@ -2245,7 +2248,7 @@ async function init() {
       history.replaceState(null, "", window.location.pathname + window.location.search);
       settingsUi?.pairVoice(voicePairing[1])
         .then(() => { showToast("Pont vocal branché : tu peux appeler Kenobi."); callUi?.refresh(); })
-        .catch((error) => showToast(error.message));
+        .catch((error) => showToast(C.userMessage(error)));
     }
     window.KenobiTour?.init({
       mode: () => health?.mode || settingsInfo?.mode || "server",
@@ -2262,13 +2265,14 @@ async function init() {
     });
     window.KenobiTour?.maybeStart();
   } catch (error) {
-    saveStatus.textContent = "Serveur indisponible";
+    saveStatus.textContent = window.KENOBI_BACKEND === "browser" ? "Stockage indisponible" : "Serveur indisponible";
+    const reason = C.userMessage(error);
     const hint = window.KENOBI_BACKEND === "browser"
       ? "Recharge la page. Si le problème revient, ton navigateur refuse peut-être le stockage local (navigation privée, réglages de confidentialité)."
       : window.KENOBI_BACKEND === "cloud"
         ? "Vérifie ta connexion à Internet, puis réessaie. Ton parcours est enregistré sur ton compte."
         : "Vérifie que le serveur tourne (<code>python3 server.py</code>), puis réessaie.";
-    mainContent.innerHTML = `<section class="error-state"><h1>Impossible d’ouvrir Kenobi</h1><p>${e(error.message)}. ${hint}</p><button class="button primary" type="button" data-action="retry">Réessayer</button></section>`;
+    mainContent.innerHTML = `<section class="error-state"><h1>Impossible d’ouvrir Kenobi</h1><p>${e(reason)}${/[.!?…]$/.test(reason) ? "" : "."} ${hint}</p><button class="button primary" type="button" data-action="retry">Réessayer</button></section>`;
   }
 }
 

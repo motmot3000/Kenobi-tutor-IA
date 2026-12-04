@@ -997,7 +997,7 @@ def status(settings):
     with _last_lock:
         problem = "" if _last["ok"] in (None, True) else _last["message"]
     if not ai["configured"]:
-        detail = "Aucun modèle d'IA branché : ouvre les réglages pour connecter une clé d'API."
+        detail = "Aucun modèle d'IA branché : ouvre les réglages pour brancher une clé d'API."
     elif problem:
         detail = problem
     else:
@@ -1046,7 +1046,7 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, v
     stored = settings.load()
     ai = settings.ai(stored)
     if not ai["configured"]:
-        raise ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour connecter une clé d'API.")
+        raise ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour brancher une clé d'API.")
     learner = stored["learner"]
     system = build_system(state, session_id, learner=learner, data_dir=data_dir, runtime_dir=runtime_dir,
                           today=today or _payload_day(payload), terminal=payload.get("terminal"))
@@ -1357,7 +1357,7 @@ def stream_call_reply(state, payload, *, settings, data_dir=None, runtime_dir=No
     stored = settings.load()
     ai = settings.ai(stored)
     if not ai["configured"]:
-        raise ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour connecter une clé d'API.")
+        raise ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour brancher une clé d'API.")
     system = build_call_system(state, payload.get("place"), learner=stored["learner"], data_dir=data_dir,
                                runtime_dir=runtime_dir, today=today or _payload_day(payload))
     history = build_call_history(payload.get("history"), message)

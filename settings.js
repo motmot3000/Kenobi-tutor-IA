@@ -51,7 +51,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
+    if (!response.ok) throw C.httpError(response, data);
     return data;
   }
 
@@ -286,7 +286,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       if (!current()) return;
       models = [];
       renderModels();
-      setStatus("ai-models-note", error.message, "error");
+      setStatus("ai-models-note", C.userMessage(error), "error");
     }
   }
 
@@ -302,11 +302,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       if (!info.ai.configured) return setStatus("ai-status", `Enregistré, mais il manque ${info.ai.baseUrl ? "la clé d’API" : "l’adresse de l’API"}.`, "error");
       setStatus("ai-status", "Essai du modèle…");
       const result = await requestJson("api/settings/test", {});
-      setStatus("ai-status", `Connecté : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
+      setStatus("ai-status", `Branché : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
       renderProviderHint();
       hooks.onSaved(info);
     } catch (error) {
-      setStatus("ai-status", error.message, "error");
+      setStatus("ai-status", C.userMessage(error), "error");
       hooks.onSaved(info);
     }
   }
@@ -484,7 +484,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       }
       return true;
     } catch (error) {
-      setStatus("voice-status-line", error.message, "error");
+      setStatus("voice-status-line", C.userMessage(error), "error");
       return false;
     }
   }
@@ -498,7 +498,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       await audio.play();
       setStatus("voice-status-line", `« ${sample.text} »`, "ok");
     } catch (error) {
-      setStatus("voice-status-line", error.message, "error");
+      setStatus("voice-status-line", C.userMessage(error), "error");
     }
   }
 
@@ -517,7 +517,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       }
       setStatus("voice-eleven-note", `${elevenVoices.length} voix dans ce compte.`);
     } catch (error) {
-      setStatus("voice-eleven-note", error.message, "error");
+      setStatus("voice-eleven-note", C.userMessage(error), "error");
     }
   }
 
@@ -527,7 +527,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       refreshLocalVoice();
       pollInstall();
     } catch (error) {
-      setStatus("voice-status-line", error.message, "error");
+      setStatus("voice-status-line", C.userMessage(error), "error");
     }
   }
 
@@ -570,7 +570,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       hooks.onSaved(info);
       setStatus("profile-status", "Enregistré.", "ok");
     } catch (error) {
-      setStatus("profile-status", error.message, "error");
+      setStatus("profile-status", C.userMessage(error), "error");
     }
   }
 
@@ -605,11 +605,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       const text = await file.text();
       const response = await fetch("api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
+      if (!response.ok) throw C.httpError(response, data);
       setStatus("data-status", `Sauvegarde importée : ${data.courses} cours. Rechargement…`, "ok");
       setTimeout(() => window.location.reload(), 900);
     } catch (error) {
-      setStatus("data-status", error.message, "error");
+      setStatus("data-status", C.userMessage(error), "error");
     }
   }
 
@@ -682,7 +682,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       [info, voiceStatus] = await Promise.all([requestJson("api/settings"), requestJson("api/voice/status")]);
       renderPanel();
     } catch (error) {
-      $("settings-body").innerHTML = `<p class="sheet-warning">${icon("info")}<span>${e(error.message)}</span></p>`;
+      $("settings-body").innerHTML = `<p class="sheet-warning">${icon("info")}<span>${e(C.userMessage(error))}</span></p>`;
     }
   }
 
@@ -703,7 +703,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     else if (action === "load-models") once("models", '[data-settings="load-models"]', loadModels);
     else if (action === "save-ai") once("save-ai", '[data-settings="save-ai"]', saveAi);
     else if (action === "forget-ai-key") {
-      requestJson("api/settings", { ai: { clearKey: true } }).then((value) => { info = value; hooks.onSaved(info); renderProviderHint(); }).catch((error) => setStatus("ai-status", error.message, "error"));
+      requestJson("api/settings", { ai: { clearKey: true } }).then((value) => { info = value; hooks.onSaved(info); renderProviderHint(); }).catch((error) => setStatus("ai-status", C.userMessage(error), "error"));
     } else if (action === "save-voice") once("save-voice", '[data-settings="save-voice"]', saveVoice);
     else if (action === "test-voice") once("test-voice", '[data-settings="test-voice"]', testVoice);
     else if (action === "load-voices") once("load-voices", '[data-settings="load-voices"]', loadVoices);
@@ -711,14 +711,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     else if (action === "save-profile") once("save-profile", '[data-settings="save-profile"]', saveProfile);
     else if (action === "pick-backup") $("backup-file")?.click();
     else if (action === "voice-unpair") {
-      requestJson("api/settings", { voice: { local: { clear: true } } }).then((value) => { info = value; hooks.onSaved(info); refreshLocalVoice(); }).catch((error) => setStatus("voice-status-line", error.message, "error"));
+      requestJson("api/settings", { voice: { local: { clear: true } } }).then((value) => { info = value; hooks.onSaved(info); refreshLocalVoice(); }).catch((error) => setStatus("voice-status-line", C.userMessage(error), "error"));
     } else if (action === "vault-unlock") {
-      vault("unlock", { passphrase: $("vault-unlock-pass")?.value || "" }).then(() => renderPanel()).catch((error) => setStatus("vault-unlock-status", error.message, "error"));
+      vault("unlock", { passphrase: $("vault-unlock-pass")?.value || "" }).then(() => renderPanel()).catch((error) => setStatus("vault-unlock-status", C.userMessage(error), "error"));
     } else if (action === "vault-save") {
       const mode = document.querySelector('input[name="vault-mode"]:checked')?.value || "device";
       vault("mode", { mode, passphrase: $("vault-new-pass")?.value || "" })
         .then(() => { renderPanel(); setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok"); })
-        .catch((error) => setStatus("vault-status", error.message, "error"));
+        .catch((error) => setStatus("vault-status", C.userMessage(error), "error"));
     } else if (action === "vault-forget") {
       const before = info.vault?.mode;
       const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
@@ -728,7 +728,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
           const kept = info.vault?.mode === before;
           setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
         }) : null))
-        .catch((error) => setStatus("vault-status", error.message, "error"));
+        .catch((error) => setStatus("vault-status", C.userMessage(error), "error"));
     }
   }
 
@@ -850,7 +850,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `Erreur ${response.status}`);
+        throw C.httpError(response, data);
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -885,7 +885,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       // No `done` and no `error`: the connection was cut. What was received is kept, but never passes for a whole course.
       if (!finished) throw new Error(state.draft ? CUT_WRITING : "L’écriture a été coupée avant la fin.");
     } catch (error) {
-      if (error.name !== "AbortError") state.error = error.message;
+      if (error.name !== "AbortError") state.error = C.userMessage(error);
       if (state.draft) state.incomplete = true;
     }
     state.writing = false;
@@ -1024,7 +1024,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `Erreur ${response.status}`);
+        throw C.httpError(response, data);
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -1052,7 +1052,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       }
       if (!state.course) throw new Error("L’analyse a été coupée avant la fin.");
     } catch (error) {
-      if (error.name !== "AbortError") state.error = error.message;
+      if (error.name !== "AbortError") state.error = C.userMessage(error);
     }
     state.running = false;
     state.controller = null;

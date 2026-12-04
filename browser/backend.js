@@ -44,6 +44,7 @@
   const KNOWN_ERRORS = ["ApiError", "SettingsError", "StateValidationError", "CourseError", "ChatError", "ProviderError",
     "VoiceError", "VaultLocked", "StorageError"];
   const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
+  const DOWNLOAD_FAILED = "Le téléchargement a échoué : réessaie dans un instant.";
 
   let nativeFetch = null;
   let basePath = "/";
@@ -77,7 +78,7 @@
   }
 
   function errorMessage(error) {
-    return error && KNOWN_ERRORS.includes(error.name) ? error.message : "Erreur interne du serveur.";
+    return error && KNOWN_ERRORS.includes(error.name) ? error.message : "Erreur interne de Kenobi.";
   }
 
   // ── Responses ─────────────────────────────────────────────────────────────
@@ -421,7 +422,7 @@
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
-        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre (port-jeton).");
+        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8194-3f9a…");
         secrets.push([SECRET.local, String(local.code).trim()]);
         Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES });
       } else if ("url" in local) {
@@ -1049,7 +1050,7 @@
     const response = await handle(url.href, { method: "GET" });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `Erreur ${response.status}`);
+      throw new Error(data.error || DOWNLOAD_FAILED);
     }
     const blob = await response.blob();
     const disposition = response.headers.get("Content-Disposition") || "";
@@ -1086,7 +1087,8 @@
         else if (blobUrl) root.open(blobUrl, "_blank", "noopener");
       }).catch((error) => {
         tab?.close();
-        root.dispatchEvent(new CustomEvent("kenobi:toast", { detail: error.message }));
+        // Only the sentences written above reach the learner; a browser error stays out of sight.
+        root.dispatchEvent(new CustomEvent("kenobi:toast", { detail: error?.constructor === Error ? error.message : DOWNLOAD_FAILED }));
       });
     }, true);
   }
