@@ -453,7 +453,7 @@
     try {
       await hooks.beforeTurn();
       if (!live(t)) return outcome;
-      const body = { place: hooks.place(), history: transcript.slice(-HISTORY_SENT) };
+      const body = { place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C?.localDate() };
       if (request.text) body.text = request.text;
       else Object.assign(body, { audio: wavBase64(toPcm16(request.frames, request.rate)), carry });
       const response = await fetch("api/call/turn", {
