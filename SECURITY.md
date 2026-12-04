@@ -66,6 +66,10 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   ones, and `--kenobi <address>`. CORS answers include `Access-Control-Allow-Private-Network` for that origin only.
 - The terminal bridge never types anything by itself: Kenobi reads runs, the learner types. Obvious secrets are
   masked before a run is sent to Kenobi.
+- The voice installer (the bridge's first run, or `scripts/installer_voix.py`) downloads nothing it has not checked:
+  the Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused unless each file has
+  its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git identifier); the Python packages
+  it names are installed with `--require-hashes`. It only deletes what it created.
 
 ## The self-hosted version (`server.py`)
 

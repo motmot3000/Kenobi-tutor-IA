@@ -1,6 +1,8 @@
 import argparse
 import ast
 import contextlib
+import errno
+import hashlib
 import http.client
 import importlib.util
 import io
@@ -12,12 +14,15 @@ import select
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import urllib.error
 import wave
 from pathlib import Path
 from unittest import mock
@@ -560,6 +565,51 @@ class TranscriptionTests(BridgeCase):
             self.assertLess(time.monotonic() - begin, 5)
         self.assertEqual(self.engine.calls, [])
 
+    def drip(self, head):
+        """Send `head`, then one byte every 0.2 s, and wait for the answer: (status, seconds until it came)."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(head)
+            stop = threading.Event()
+
+            def send():
+                while not stop.is_set():
+                    try:
+                        sock.sendall(b"x")
+                    except OSError:
+                        return
+                    stop.wait(0.2)
+
+            threading.Thread(target=send, daemon=True).start()
+            begin = time.monotonic()
+            data = b""
+            try:
+                while b"\r\n\r\n" not in data:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            finally:
+                stop.set()
+            return int(data.split(b" ")[1]), time.monotonic() - begin
+
+    def drip_head(self, token):
+        return (f"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nAuthorization: Bearer {token}\r\n"
+                "Content-Type: application/json\r\nContent-Length: 2000\r\n\r\n").encode()
+
+    def test_a_body_sent_a_few_bytes_at_a_time_is_cut_at_its_deadline(self):
+        # read(n) waits for all n bytes: only the time left before each read keeps a slow sender from holding on.
+        with mock.patch.object(vb, "BODY_SECONDS", 1):
+            status, took = self.drip(self.drip_head(self.token))
+        self.assertEqual(status, 408)
+        self.assertLess(took, 4)
+        self.assertEqual(self.engine.calls, [])
+
+    def test_an_unread_body_is_drained_within_its_own_deadline(self):
+        with mock.patch.object(vb, "DRAIN_SECONDS", 1):
+            status, took = self.drip(self.drip_head("0" * 48))  # refused for its code before the body is read
+        self.assertEqual(status, 401)
+        self.assertLess(took, 4)
+
     def test_curl_waiting_for_100_continue_is_served(self):
         audio = wav_bytes(1)
         body = multipart([("file", audio)], "b")
@@ -654,6 +704,19 @@ class QuietWindowTests(BridgeCase):
             "--kenobi https://evil.test",
         ])
 
+    def test_an_unexpected_error_names_its_class_in_the_window_never_its_message(self):
+        self.engine.error = RuntimeError("Phrase confidentielle de Camille")
+        written = io.StringIO()
+        with contextlib.redirect_stdout(written), contextlib.redirect_stderr(written):
+            for _ in range(2):
+                status, _, data = self.speech({"input": "Phrase confidentielle"}, origin=ORIGIN)
+                self.assertEqual(status, 500)
+                self.assertEqual(json.loads(data)["error"]["message"], "Erreur inattendue du pont de la voix.")
+        text = written.getvalue()
+        self.assertIn("Erreur interne du pont : RuntimeError.", text)
+        self.assertEqual(text.count("Erreur interne"), 1)  # once every 20 s: a page may retry in a loop
+        self.assertNotIn("confidentielle", text)
+
 
 class PortTests(unittest.TestCase):
     def setUp(self):
@@ -734,7 +797,8 @@ class ManifestTests(unittest.TestCase):
         return json.loads((self.root / "manifest.json").read_text(encoding="utf-8")), python
 
     def test_the_install_is_the_one_of_the_installer(self):
-        for name in ("PACKAGES", "VOICE", "VOICE_URL", "VOICE_FILES", "WHISPER_MODELS", "TEST_SENTENCE"):
+        for name in ("PACKAGES", "PACKAGE_HASHES", "VOICE", "VOICE_REVISION", "VOICE_URL", "VOICE_FILES",
+                     "WHISPER_MODELS", "WHISPER_REVISIONS", "WHISPER_FILES", "TEST_SENTENCE"):
             with self.subTest(name=name):
                 self.assertEqual(getattr(vb, name), getattr(self.installer, name))
         self.assertEqual(vb.venv_python(self.root), self.installer.venv_python(self.root))
@@ -795,6 +859,386 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("L'environnement Python de la voix manque", vb.load_manifest(self.root)[1])
         self.assertEqual(vb.installed_model(self.root), "small")  # kept for the repair
 
+    def test_a_manifest_of_a_model_the_installer_never_writes_is_unreadable(self):
+        _manifest, python = self.run_installer()
+        (self.root / "models" / "piper" / f"{vb.VOICE}.onnx").write_bytes(b"onnx")
+        path = self.root / "manifest.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for model in ("tiny", "", 3, ["small"]):
+            with self.subTest(model=model):
+                data["whisper"]["model"] = model
+                path.write_text(json.dumps(data), encoding="utf-8")
+                loaded, problem = vb.load_manifest(self.root)
+                if model == "":
+                    self.assertEqual((loaded["_model"], problem), (vb.DEFAULT_WHISPER, None))  # no model: the default
+                else:
+                    self.assertIsNone(loaded)
+                    self.assertIn("illisible", problem)
+                    self.assertIsNone(vb.installed_model(self.root))
+
+
+# ── Installation: nothing half done, nothing unchecked ──────────────────────
+
+DIGEST_RE = re.compile(r"^(sha256:[0-9a-f]{64}|git:[0-9a-f]{40})$")
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def sha256_of(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def git_of(data):
+    return "git:" + hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def quiet(*arguments, **options):
+    pass
+
+
+class FakeResponse:
+    """What urlopen returns: Content-Length, then pieces, then `error` (or the end)."""
+
+    def __init__(self, pieces, error=None, length=None):
+        self.pieces, self.error = list(pieces), error
+        self.headers = {} if length is None else {"Content-Length": str(length)}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        return False
+
+    def read(self, size):
+        if self.pieces:
+            return self.pieces.pop(0)
+        if self.error:
+            raise self.error
+        return b""
+
+
+class PinnedFilesTests(unittest.TestCase):
+    def test_everything_downloaded_has_a_fixed_revision_and_a_fingerprint(self):
+        self.assertRegex(vb.VOICE_REVISION, REVISION_RE)
+        self.assertIn(f"/resolve/{vb.VOICE_REVISION}/", vb.VOICE_URL)  # never a branch, which moves
+        self.assertEqual([name for name, _size, _digest in vb.VOICE_FILES],
+                         [vb.VOICE + ".onnx", vb.VOICE + ".onnx.json"])
+        for name, size, digest in vb.VOICE_FILES:
+            self.assertGreater(size, 0, name)
+            self.assertRegex(digest, DIGEST_RE)
+        self.assertTrue(vb.VOICE_FILES[0][2].startswith("sha256:"))  # the big file has a real SHA-256
+        self.assertEqual(set(vb.WHISPER_REVISIONS), set(vb.WHISPER_MODELS))
+        self.assertEqual(set(vb.WHISPER_FILES), set(vb.WHISPER_MODELS))
+        for model, files in vb.WHISPER_FILES.items():
+            self.assertRegex(vb.WHISPER_REVISIONS[model], REVISION_RE)
+            names = [name for name, _size, _digest in files]
+            self.assertIn("model.bin", names)
+            self.assertIn("config.json", names)
+            self.assertTrue(any(name.startswith("vocabulary.") for name in names), model)
+            for name, size, digest in files:
+                self.assertRegex(digest, DIGEST_RE)
+                self.assertGreater(size, 0)
+                if name == "model.bin":
+                    self.assertTrue(digest.startswith("sha256:"), model)
+
+    def test_every_package_has_the_hashes_of_its_files(self):
+        self.assertEqual(set(vb.PACKAGE_HASHES), set(vb.PACKAGES))
+        for package, hashes in vb.PACKAGE_HASHES.items():
+            self.assertGreater(len(hashes), 0, package)
+            self.assertEqual(len(set(hashes)), len(hashes), package)
+            for digest in hashes:
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        lines = vb._requirements().splitlines()
+        self.assertEqual(len(lines), len(vb.PACKAGES))
+        for package, line in zip(vb.PACKAGES, lines):
+            self.assertTrue(line.startswith(package + " --hash=sha256:"))
+            self.assertEqual(line.count("--hash=sha256:"), len(vb.PACKAGE_HASHES[package]))
+
+    def test_the_two_fingerprints(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "file"
+            path.write_bytes(b"hello\n")
+            self.assertTrue(vb._fingerprint_ok(path, sha256_of(b"hello\n")))
+            self.assertTrue(vb._fingerprint_ok(path, "git:ce013625030ba8dba906f756967f9e9ca394464a"))  # git hash-object
+            self.assertFalse(vb._fingerprint_ok(path, sha256_of(b"hello!\n")))
+            self.assertFalse(vb._fingerprint_ok(path, git_of(b"hello!\n")))
+            self.assertFalse(vb._fingerprint_ok(path, "md5:" + "0" * 32))
+            self.assertFalse(vb._fingerprint_ok(path, "no colon"))
+            self.assertFalse(vb._fingerprint_ok(Path(folder) / "absent", sha256_of(b"")))
+
+
+class FetchTests(unittest.TestCase):
+    DATA = b"voix " * 400
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.target = Path(self.folder.name) / "voix.onnx"
+        self.part = self.target.with_name("voix.onnx.part")
+
+    def fetch(self, response, size=None, digest=None):
+        size = len(self.DATA) if size is None else size
+        with mock.patch.object(vb.urllib.request, "urlopen", return_value=response):
+            vb._fetch("https://example.test/voix.onnx", self.target, size, digest or sha256_of(self.DATA), quiet,
+                      "Voix", 48, 60, None)
+
+    def test_the_file_appears_once_complete_and_checked(self):
+        self.fetch(FakeResponse([self.DATA[:700], self.DATA[700:]], length=len(self.DATA)))
+        self.assertEqual(self.target.read_bytes(), self.DATA)
+        self.assertFalse(self.part.exists())
+
+    def test_a_disk_error_is_not_a_download_error(self):
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(vb.os, "replace", side_effect=full), self.assertRaises(OSError) as caught:
+            self.fetch(FakeResponse([self.DATA]))
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.target.exists())
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "no /dev/full")
+    def test_a_disk_filling_up_while_writing_reaches_the_caller_as_a_disk_error(self):
+        os.symlink("/dev/full", self.part)  # every write fails with ENOSPC
+        with self.assertRaises(OSError) as caught:
+            self.fetch(FakeResponse([self.DATA]))
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertFalse(os.path.lexists(self.part))
+
+    def test_a_network_error_is_a_failure_naming_the_address(self):
+        cases = (
+            urllib.error.URLError("unreachable"),
+            urllib.error.HTTPError("https://example.test/voix.onnx", 404, "Not Found", {}, None),
+            socket.timeout("timed out"),
+        )
+        for error in cases:
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(vb.urllib.request, "urlopen", side_effect=error), \
+                        self.assertRaises(vb.Failure) as caught:
+                    vb._fetch("https://example.test/voix.onnx", self.target, 10, sha256_of(b""), quiet, "V", 0, 1, None)
+                self.assertIn("Téléchargement impossible : https://example.test/voix.onnx", str(caught.exception))
+        with self.assertRaises(vb.Failure) as caught:  # cut in the middle of the file
+            self.fetch(FakeResponse([self.DATA[:100]], error=ConnectionResetError()))
+        self.assertIn("Téléchargement impossible", str(caught.exception))
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_a_certificate_problem_is_told_apart(self):
+        error = urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer certificate"))
+        with mock.patch.object(vb.urllib.request, "urlopen", side_effect=error), self.assertRaises(vb._CertificateError):
+            vb._fetch("https://example.test/voix.onnx", self.target, 10, sha256_of(b""), quiet, "V", 0, 1, None)
+
+    def test_ctrl_c_leaves_no_half_file(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.fetch(FakeResponse([self.DATA[:100]], error=KeyboardInterrupt()))
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_a_file_that_is_not_the_pinned_one_is_refused_and_not_kept(self):
+        wrong = b"autre " * 200 + b"x" * (len(self.DATA) - 1200)
+        self.assertEqual(len(wrong), len(self.DATA))
+        with self.assertRaises(vb.Failure) as caught:
+            self.fetch(FakeResponse([wrong]))
+        self.assertIn("empreinte", str(caught.exception))
+        with self.assertRaises(vb.Failure) as caught:  # more than expected: stopped before the disk fills
+            self.fetch(FakeResponse([self.DATA, b"plus"]))
+        self.assertIn("empreinte", str(caught.exception))
+        with self.assertRaises(vb.Failure) as caught:  # less: a cut download, to retry
+            self.fetch(FakeResponse([self.DATA[:-1]]))
+        self.assertIn("incomplet", str(caught.exception))
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_a_checked_file_is_kept_and_any_other_is_downloaded_again(self):
+        self.target.write_bytes(self.DATA)
+        with mock.patch.object(vb.urllib.request, "urlopen", side_effect=AssertionError("downloaded again")):
+            vb.download("https://example.test/voix.onnx", self.target, len(self.DATA), sha256_of(self.DATA), quiet,
+                        "Voix", 48, 60)
+        self.target.write_bytes(b"x" * len(self.DATA))  # same size, other content: a file left by something else
+        with mock.patch.object(vb.urllib.request, "urlopen", return_value=FakeResponse([self.DATA])):
+            vb.download("https://example.test/voix.onnx", self.target, len(self.DATA), sha256_of(self.DATA), quiet,
+                        "Voix", 48, 60)
+        self.assertEqual(self.target.read_bytes(), self.DATA)
+
+    def test_the_installation_says_when_the_disk_is_full(self):
+        if sys.version_info < (3, 9):
+            self.skipTest("installing the local voice requires Python 3.9+")
+        root = Path(self.folder.name) / "voice"
+        for error, words in ((OSError(errno.ENOSPC, "No space left on device"), "le disque est plein"),
+                             (OSError(errno.EACCES, "Permission denied"), "erreur du disque")):
+            with self.subTest(words=words):
+                written = io.StringIO()
+                with mock.patch.object(vb, "install_voice", side_effect=error), mock.patch.object(vb, "_free_space",
+                                                                                                  return_value=None), \
+                        contextlib.redirect_stdout(written):
+                    self.assertFalse(vb.offer_install(root, "small", "Test.", True))
+                self.assertIn(words, written.getvalue())
+
+
+class VenvTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        self.venv = self.root / "venv"
+        self.python = vb.venv_python(self.root)
+        self.calls = []
+
+    def leave_venv(self):
+        """What `python -m venv` has written when it stops before pip: configuration, interpreter, no pip."""
+        self.python.parent.mkdir(parents=True, exist_ok=True)
+        self.python.write_text("")
+        (self.venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+
+    def runner(self, *outcomes):
+        """A stand-in for run(): each call writes a venv, then succeeds (True) or fails (False)."""
+        outcomes = list(outcomes)
+
+        def run(arguments, failure, timeout=3600):
+            self.calls.append([str(item) for item in arguments])
+            self.leave_venv()
+            if not outcomes.pop(0):
+                raise vb.Failure(failure)
+
+        return run
+
+    def create(self, run, uv=None, pip=False):
+        with mock.patch.object(vb, "run", run), mock.patch.object(vb.shutil, "which", return_value=uv), \
+                mock.patch.object(vb, "_has_pip", return_value=pip):
+            return vb.create_venv(self.root, quiet)
+
+    def test_a_failed_creation_leaves_no_partial_venv(self):
+        with self.assertRaises(vb.Failure) as caught:
+            self.create(self.runner(False))
+        self.assertIn("python3-venv", str(caught.exception))
+        self.assertFalse(self.venv.exists())
+        self.assertEqual(self.create(self.runner(True)), self.python)  # the next run starts from nothing
+
+    def test_a_failure_with_uv_too_leaves_nothing_either(self):
+        with self.assertRaises(vb.Failure):
+            self.create(self.runner(False, False), uv="/usr/bin/uv")
+        self.assertEqual([call[1:3] for call in self.calls], [["-m", "venv"], ["venv", str(self.venv)]])
+        self.assertFalse(self.venv.exists())
+
+    def test_uv_takes_over_when_the_venv_module_fails(self):
+        self.assertEqual(self.create(self.runner(False, True), uv="/usr/bin/uv"), self.python)
+        self.assertEqual(self.calls[1][:2], ["/usr/bin/uv", "venv"])
+
+    def test_a_venv_left_without_pip_is_not_ready_and_is_made_again(self):
+        self.leave_venv()  # by an earlier run of an older version
+        (self.venv / "leftover.txt").write_text("x")
+        self.assertEqual(self.create(self.runner(True)), self.python)  # no uv, no pip
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse((self.venv / "leftover.txt").exists())
+
+    def test_a_ready_venv_is_kept(self):
+        self.leave_venv()
+        self.assertEqual(self.create(self.runner(), pip=True), self.python)  # pip answers
+        self.assertEqual(self.create(self.runner(), uv="/usr/bin/uv"), self.python)  # uv installs without pip
+        self.assertEqual(self.calls, [])
+
+    def test_a_folder_named_venv_that_is_not_ours_is_never_deleted(self):
+        for uv, outcomes in ((None, (False,)), ("/usr/bin/uv", (False, False))):
+            with self.subTest(uv=uv):
+                shutil.rmtree(self.venv, ignore_errors=True)
+                self.venv.mkdir()
+                (self.venv / "notes.txt").write_text("à moi")
+                with self.assertRaises(vb.Failure):
+                    self.create(self.runner(*outcomes), uv=uv)
+                self.assertEqual((self.venv / "notes.txt").read_text(), "à moi")
+
+
+class InstallPackagesTests(unittest.TestCase):
+    def install(self, uv=None, pip=True):
+        calls, requirements = [], []
+
+        def run(arguments, failure, timeout=3600):
+            calls.append([str(item) for item in arguments])
+            if "-r" in arguments:
+                requirements.append(Path(arguments[arguments.index("-r") + 1]).read_text(encoding="utf-8"))
+
+        with mock.patch.object(vb, "run", run), mock.patch.object(vb.shutil, "which", return_value=uv), \
+                mock.patch.object(vb, "_has_pip", return_value=pip):
+            vb.install_packages(Path("/voix/venv/bin/python"), quiet)
+        return calls, requirements
+
+    def test_the_named_packages_are_installed_only_if_every_file_matches_its_hash(self):
+        calls, requirements = self.install()
+        self.assertEqual(len(calls), 2)
+        first, second = calls
+        self.assertEqual(first[:5], ["/voix/venv/bin/python", "-m", "pip", "install", "--disable-pip-version-check"])
+        self.assertIn("--require-hashes", first)
+        self.assertIn("--no-deps", first)  # their dependencies are not in the file: pip resolves them next
+        self.assertEqual(requirements, [vb._requirements()])
+        self.assertNotIn("--require-hashes", second)
+        self.assertEqual(second[5:], list(vb.PACKAGES))
+        self.assertFalse(Path(first[first.index("-r") + 1]).exists())  # the temporary file is gone
+
+    def test_uv_does_the_same_without_pip(self):
+        calls, requirements = self.install(uv="/usr/bin/uv", pip=False)
+        self.assertEqual(calls[0][:5], ["/usr/bin/uv", "pip", "install", "--python", "/voix/venv/bin/python"])
+        self.assertIn("--require-hashes", calls[0])
+        self.assertEqual(calls[1][5:], list(vb.PACKAGES))
+        self.assertEqual(requirements, [vb._requirements()])
+
+    def test_neither_pip_nor_uv_is_said(self):
+        with self.assertRaises(vb.Failure) as caught:
+            self.install(pip=False)
+        self.assertIn("Ni pip ni uv", str(caught.exception))
+
+
+class WhisperFilesTests(unittest.TestCase):
+    FILES = {"config.json": b'{"a": 1}', "model.bin": b"M" * 5000, "vocabulary.txt": b"mot\n" * 50}
+    REVISION = "a" * 40
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name)
+        self.model = self.root / "models" / "whisper" / "models--Systran--faster-whisper-small"
+        self.snapshot = self.model / "snapshots" / self.REVISION
+        self.snapshot.mkdir(parents=True)
+        files = (("config.json", git_of), ("model.bin", sha256_of), ("vocabulary.txt", git_of))
+        patch = {"small": tuple((name, len(self.FILES[name]), fingerprint(self.FILES[name])) for name, fingerprint
+                                in files)}
+        for patcher in (mock.patch.dict(vb.WHISPER_FILES, patch),
+                        mock.patch.dict(vb.WHISPER_REVISIONS, {"small": self.REVISION})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write(self, **changes):
+        for name, content in dict(self.FILES, **changes).items():
+            (self.snapshot / name).write_bytes(content)
+
+    def test_checked_files_make_that_revision_the_one_to_load(self):
+        self.write()
+        vb.verify_whisper(self.root, "small")
+        self.assertEqual((self.model / "refs" / "main").read_text(), self.REVISION)
+
+    def test_a_file_that_differs_removes_the_whole_model(self):
+        self.write(**{"model.bin": b"X" * 5000})
+        with self.assertRaises(vb.Failure) as caught:
+            vb.verify_whisper(self.root, "small")
+        self.assertIn("empreintes", str(caught.exception))
+        self.assertFalse(self.model.exists())  # never loaded, never kept
+
+    def test_a_missing_file_or_model_is_refused(self):
+        self.write()
+        (self.snapshot / "vocabulary.txt").unlink()
+        with self.assertRaises(vb.Failure):
+            vb.verify_whisper(self.root, "small")
+        self.assertFalse(self.model.exists())
+        with self.assertRaises(vb.Failure) as caught:
+            vb.verify_whisper(self.root, "small")
+        self.assertIn("introuvable", str(caught.exception))
+
+    def test_the_model_is_downloaded_at_its_fixed_revision(self):
+        calls = []
+        with mock.patch.object(vb, "run", lambda arguments, failure, timeout=3600: calls.append(list(arguments))), \
+                mock.patch.object(vb, "verify_whisper") as verified:
+            vb.download_whisper(Path("/voix/python"), self.root, "small", quiet)
+        arguments = calls[0]
+        self.assertEqual(arguments[3:], ["small", str(self.root / "models" / "whisper"), self.REVISION])
+        self.assertIn("revision=sys.argv[3]", arguments[2])
+        verified.assert_called_once_with(self.root, "small")
+
 
 # ── Worker process ──────────────────────────────────────────────────────────
 
@@ -829,6 +1273,18 @@ for line in sys.stdin:
     else:
         reply = {"ok": False, "error": "unknown_op"}
     print(json.dumps(reply), flush=True)
+'''
+
+
+SLOW_WORKER = r'''
+import json
+import sys
+import time
+
+time.sleep(float(sys.argv[1]))  # the models are loading
+print(json.dumps({"ready": True, "speakers": {"jessica": 0, "pierre": 1}}), flush=True)
+for line in sys.stdin:
+    pass
 '''
 
 
@@ -922,6 +1378,35 @@ class LocalEngineTests(unittest.TestCase):
         with self.assertRaises(vb.VoiceBridgeError):
             engine.speak("Encore", "pierre")
         self.assertEqual(self.starts(), 1)
+
+    def test_closing_while_the_models_load_stops_the_worker_that_is_loading(self):
+        script = self.dir / "slow_worker.py"
+        script.write_text(SLOW_WORKER, encoding="utf-8")
+        engine = vb.LocalEngine(self.dir / "voice", command=[sys.executable, str(script), "30"], idle_seconds=60,
+                                say=self.messages.append)
+        failures = []
+
+        def request():
+            try:
+                engine.speak("Bonjour", "pierre")
+            except vb.VoiceBridgeError as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (engine.worker and engine.worker.process):
+            time.sleep(0.02)
+        process = engine.worker.process
+        begin = time.monotonic()
+        engine.close()
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.monotonic() - begin, 10)  # not the 30 s the models would take
+        self.assertIsNotNone(process.poll())  # stopped, not left running after close() returned
+        self.assertEqual([error.status for error in failures], [503])
+        self.assertIsNone(engine.worker)
+        self.assertEqual(self.messages, ["Démarrage de Piper et Whisper…"])  # no "ready", no false alarm
 
 
 FAKE_PIPER = r'''
@@ -1157,6 +1642,18 @@ class CommandLineTests(unittest.TestCase):
         process = self.start("--port", "0", "--whisper", "base")
         self.assertEqual(process.wait(20), 1)
         self.assertIn("« small » devient « base »", process.stdout.read().decode("utf-8"))
+
+    def test_a_manifest_of_an_unknown_model_is_to_reinstall_not_a_traceback(self):
+        self.install_fake_voice()
+        path = self.voice / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["whisper"]["model"] = "tiny"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        process = self.start("--installer", "--port", "0")  # no terminal: nothing is asked, nothing is installed
+        self.assertEqual(process.wait(20), 1)
+        text = process.stdout.read().decode("utf-8")
+        self.assertIn("manifest.json de la voix est illisible", text)
+        self.assertNotIn("Traceback", text)
 
     def test_a_missing_voice_python_is_said(self):
         self.install_fake_voice(python=self.dir / "venv-disparu" / "bin" / "python")

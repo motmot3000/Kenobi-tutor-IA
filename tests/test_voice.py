@@ -1,11 +1,18 @@
 import base64
+import contextlib
+import errno
+import hashlib
+import importlib.util
 import io
 import json
+import os
+import shutil
 import struct
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import wave
 from pathlib import Path
@@ -14,6 +21,8 @@ from unittest import mock
 import speech_text
 import voice
 from settings import Settings
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def wav_bytes(seconds=1.0, rate=16000):
@@ -421,6 +430,313 @@ class LocalWorkerTests(unittest.TestCase):
             self.manager.local.speak("...")
         self.assertEqual((caught.exception.status, caught.exception.message), (400, "Rien à dire dans ce texte."))
         self.assertEqual(self.manager.local.speak("Bonjour.")[1], "audio/wav")  # the worker is still there
+
+
+# ── scripts/installer_voix.py ───────────────────────────────────────────────
+
+def load_installer():
+    spec = importlib.util.spec_from_file_location("installer_voix", ROOT / "scripts" / "installer_voix.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def sha256_of(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def git_of(data):
+    return "git:" + hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+class FakeResponse:
+    """What urlopen returns: Content-Length, then pieces, then `error` (or the end)."""
+
+    def __init__(self, pieces, error=None):
+        self.pieces, self.error = list(pieces), error
+        self.headers = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        return False
+
+    def read(self, size):
+        if self.pieces:
+            return self.pieces.pop(0)
+        if self.error:
+            raise self.error
+        return b""
+
+
+class InstallerCase(unittest.TestCase):
+    def setUp(self):
+        self.installer = load_installer()
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name) / "voice"
+        self.report = types.SimpleNamespace(step=lambda *arguments, **options: None)
+
+    def main(self, *arguments):
+        """The installer's command line: (exit code, the JSON lines it wrote)."""
+        written = io.StringIO()
+        with contextlib.redirect_stdout(written):
+            code = self.installer.main(["--json", "--dir", str(self.root), *arguments])
+        return code, [json.loads(line) for line in written.getvalue().splitlines()]
+
+
+class InstallerVerifyTests(InstallerCase):
+    def test_verifying_without_an_installation_says_it_is_not_installed(self):
+        code, lines = self.main("--verifier")
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, [{"step": "error", "label": "La voix locale n’est pas installée : lance l’installation.",
+                                  "percent": None}])
+
+    def test_verifying_with_an_unreadable_manifest_says_so(self):
+        self.root.mkdir(parents=True)
+        for content in ("{pas du json", "{}", '{"python": "x"}', "[]"):
+            with self.subTest(content=content):
+                (self.root / "manifest.json").write_text(content, encoding="utf-8")
+                code, lines = self.main("--verifier")
+                self.assertEqual(code, 1)
+                self.assertIn("manifest.json de la voix est illisible", lines[-1]["label"])
+
+    def test_a_voice_that_never_answers_is_stopped_with_a_message(self):
+        pids = Path(self.folder.name) / "pid"
+        worker_root = Path(self.folder.name) / "project"
+        worker_root.mkdir()
+        (worker_root / "voice_worker.py").write_text(
+            "import os, time\nopen(os.environ['FAKE_WORKER_PID'], 'w').write(str(os.getpid()))\ntime.sleep(60)\n",
+            encoding="utf-8")
+        self.root.mkdir(parents=True)
+        with mock.patch.object(self.installer, "PROJECT_ROOT", worker_root), \
+                mock.patch.object(self.installer, "SMOKE_SECONDS", 1), \
+                mock.patch.dict(os.environ, {"FAKE_WORKER_PID": str(pids)}):
+            begin = time.monotonic()
+            with self.assertRaises(self.installer.Failure) as caught:
+                self.installer.smoke_test(Path(sys.executable), self.root, "small")
+        self.assertLess(time.monotonic() - begin, 8)
+        self.assertIn("ne répond pas", str(caught.exception))
+        if os.name == "posix":
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pids.read_text()), 0)  # the process is gone, not left sleeping
+
+
+class InstallerFetchTests(InstallerCase):
+    DATA = b"voix " * 400
+
+    def setUp(self):
+        super().setUp()
+        self.target = Path(self.folder.name) / "voix.onnx"
+        self.part = self.target.with_name("voix.onnx.part")
+
+    def download(self, response, size=None, digest=None):
+        with mock.patch.object(self.installer.urllib.request, "urlopen", return_value=response):
+            self.installer.download("https://example.test/voix.onnx", self.target,
+                                    len(self.DATA) if size is None else size, digest or sha256_of(self.DATA),
+                                    self.report, "Voix", 48, 60)
+
+    def test_the_file_appears_once_complete_and_checked(self):
+        self.download(FakeResponse([self.DATA[:700], self.DATA[700:]]))
+        self.assertEqual(self.target.read_bytes(), self.DATA)
+        self.assertFalse(self.part.exists())
+
+    def test_a_disk_error_stays_a_disk_error_and_leaves_no_half_file(self):
+        with mock.patch.object(self.installer.os, "replace", side_effect=OSError(errno.ENOSPC, "No space left")), \
+                self.assertRaises(OSError) as caught:
+            self.download(FakeResponse([self.DATA]))
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertFalse(self.part.exists())
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "no /dev/full")
+    def test_a_disk_filling_up_while_writing_says_the_disk_is_full(self):
+        os.symlink("/dev/full", self.part)
+        with self.assertRaises(OSError) as caught:
+            self.download(FakeResponse([self.DATA]))
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertFalse(os.path.lexists(self.part))
+        with mock.patch.object(self.installer, "download", side_effect=OSError(errno.ENOSPC, "No space left")), \
+                mock.patch.object(self.installer, "create_venv", lambda root, report: root / "venv" / "bin" / "python"), \
+                mock.patch.object(self.installer, "install_packages", lambda *arguments: None):
+            if sys.version_info < (3, 9):
+                self.skipTest("installing the local voice requires Python 3.9+")
+            code, lines = self.main()
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[-1], {"step": "error", "percent": None,
+                                     "label": "Le disque est plein : libère de la place, puis relance l’installation."})
+
+    def test_a_network_error_is_a_failure_and_ctrl_c_leaves_no_half_file(self):
+        with mock.patch.object(self.installer.urllib.request, "urlopen", side_effect=OSError("unreachable")), \
+                self.assertRaises(self.installer.Failure) as caught:
+            self.installer.download("https://example.test/voix.onnx", self.target, 10, sha256_of(b""), self.report,
+                                    "V", 0, 1)
+        self.assertIn("Téléchargement impossible : https://example.test/voix.onnx", str(caught.exception))
+        with self.assertRaises(KeyboardInterrupt):
+            self.download(FakeResponse([self.DATA[:100]], error=KeyboardInterrupt()))
+        with self.assertRaises(self.installer.Failure):
+            self.download(FakeResponse([self.DATA[:100]], error=ConnectionResetError()))
+        self.assertFalse(self.part.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_a_file_that_is_not_the_pinned_one_is_refused_and_not_kept(self):
+        wrong = b"autre " * 200 + b"x" * (len(self.DATA) - 1200)
+        for pieces, words in (([wrong], "empreinte"), ([self.DATA, b"plus"], "empreinte"),
+                              ([self.DATA[:-1]], "incomplet")):
+            with self.subTest(words=words, size=sum(map(len, pieces))), \
+                    self.assertRaises(self.installer.Failure) as caught:
+                self.download(FakeResponse(pieces))
+            self.assertIn(words, str(caught.exception))
+            self.assertFalse(self.part.exists())
+            self.assertFalse(self.target.exists())
+
+    def test_a_checked_file_is_kept_and_any_other_is_downloaded_again(self):
+        self.target.write_bytes(self.DATA)
+        with mock.patch.object(self.installer.urllib.request, "urlopen", side_effect=AssertionError("again")):
+            self.download(FakeResponse([]))
+        self.target.write_bytes(b"x" * len(self.DATA))
+        self.download(FakeResponse([self.DATA]))
+        self.assertEqual(self.target.read_bytes(), self.DATA)
+
+
+class InstallerEnvironmentTests(InstallerCase):
+    def setUp(self):
+        super().setUp()
+        self.root.mkdir(parents=True)
+        self.venv = self.root / "venv"
+        self.python = self.installer.venv_python(self.root)
+        self.calls = []
+
+    def leave_venv(self):
+        self.python.parent.mkdir(parents=True, exist_ok=True)
+        self.python.write_text("")
+        (self.venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+
+    def runner(self, *outcomes):
+        outcomes = list(outcomes)
+
+        def run(arguments, failure, timeout=3600):
+            self.calls.append([str(item) for item in arguments])
+            self.leave_venv()
+            if not outcomes.pop(0):
+                raise self.installer.Failure(failure)
+
+        return run
+
+    def create(self, run, uv=None, pip=False):
+        with mock.patch.object(self.installer, "run", run), \
+                mock.patch.object(self.installer.shutil, "which", return_value=uv), \
+                mock.patch.object(self.installer, "_has_pip", return_value=pip):
+            return self.installer.create_venv(self.root, self.report)
+
+    def test_a_failed_creation_leaves_no_partial_venv_and_the_next_run_starts_again(self):
+        with self.assertRaises(self.installer.Failure) as caught:
+            self.create(self.runner(False))
+        self.assertIn("python3-venv", str(caught.exception))
+        self.assertFalse(self.venv.exists())
+        with self.assertRaises(self.installer.Failure):
+            self.create(self.runner(False, False), uv="/usr/bin/uv")
+        self.assertFalse(self.venv.exists())
+        self.assertEqual(self.create(self.runner(True)), self.python)
+
+    def test_a_venv_left_without_pip_is_made_again_unless_uv_can_fill_it(self):
+        self.leave_venv()
+        (self.venv / "leftover.txt").write_text("x")
+        self.calls.clear()
+        self.assertEqual(self.create(self.runner(), uv="/usr/bin/uv"), self.python)  # uv installs without pip
+        self.assertEqual(self.create(self.runner(), pip=True), self.python)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.create(self.runner(True)), self.python)  # neither: not ready
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse((self.venv / "leftover.txt").exists())
+
+    def test_a_folder_named_venv_that_is_not_ours_is_never_deleted(self):
+        for uv, outcomes in ((None, (False,)), ("/usr/bin/uv", (False, False))):
+            with self.subTest(uv=uv):
+                shutil.rmtree(self.venv, ignore_errors=True)
+                self.venv.mkdir()
+                (self.venv / "notes.txt").write_text("à moi")
+                with self.assertRaises(self.installer.Failure):
+                    self.create(self.runner(*outcomes), uv=uv)
+                self.assertEqual((self.venv / "notes.txt").read_text(), "à moi")
+
+    def test_the_named_packages_go_through_hashes_then_their_dependencies_are_resolved(self):
+        calls, requirements = [], []
+
+        def run(arguments, failure, timeout=3600):
+            calls.append([str(item) for item in arguments])
+            if "-r" in arguments:
+                requirements.append(Path(arguments[arguments.index("-r") + 1]).read_text(encoding="utf-8"))
+
+        for uv, pip, start in ((None, True, ["/p", "-m", "pip", "install", "--disable-pip-version-check"]),
+                               ("/usr/bin/uv", False, ["/usr/bin/uv", "pip", "install", "--python", "/p"])):
+            with self.subTest(uv=uv):
+                del calls[:], requirements[:]
+                with mock.patch.object(self.installer, "run", run), \
+                        mock.patch.object(self.installer.shutil, "which", return_value=uv), \
+                        mock.patch.object(self.installer, "_has_pip", return_value=pip):
+                    self.installer.install_packages(Path("/p"), self.report)
+                self.assertEqual([call[:len(start)] for call in calls], [start, start])
+                self.assertIn("--require-hashes", calls[0])
+                self.assertIn("--no-deps", calls[0])
+                self.assertEqual(calls[1][len(start):], list(self.installer.PACKAGES))
+                self.assertEqual(requirements, [self.installer._requirements()])
+        self.assertEqual(set(self.installer.PACKAGE_HASHES), set(self.installer.PACKAGES))
+        for line, package in zip(requirements[0].splitlines(), self.installer.PACKAGES):
+            self.assertTrue(line.startswith(package + " --hash=sha256:"))
+
+    def test_neither_pip_nor_uv_is_said(self):
+        with mock.patch.object(self.installer.shutil, "which", return_value=None), \
+                mock.patch.object(self.installer, "_has_pip", return_value=False), \
+                self.assertRaises(self.installer.Failure) as caught:
+            self.installer.install_packages(Path("/p"), self.report)
+        self.assertIn("Ni pip ni uv", str(caught.exception))
+
+
+class InstallerWhisperTests(InstallerCase):
+    FILES = {"config.json": b'{"a": 1}', "model.bin": b"M" * 5000, "vocabulary.txt": b"mot\n" * 50}
+    REVISION = "b" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.model = self.root / "models" / "whisper" / "models--Systran--faster-whisper-small"
+        self.snapshot = self.model / "snapshots" / self.REVISION
+        self.snapshot.mkdir(parents=True)
+        files = (("config.json", git_of), ("model.bin", sha256_of), ("vocabulary.txt", git_of))
+        patch = {"small": tuple((name, len(self.FILES[name]), fingerprint(self.FILES[name])) for name, fingerprint
+                                in files)}
+        for patcher in (mock.patch.dict(self.installer.WHISPER_FILES, patch),
+                        mock.patch.dict(self.installer.WHISPER_REVISIONS, {"small": self.REVISION})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write(self, **changes):
+        for name, content in dict(self.FILES, **changes).items():
+            (self.snapshot / name).write_bytes(content)
+
+    def test_checked_files_make_that_revision_the_one_the_voice_loads(self):
+        self.write()
+        self.installer.verify_whisper(self.root, "small")
+        self.assertEqual((self.model / "refs" / "main").read_text(), self.REVISION)
+
+    def test_a_file_that_differs_or_is_missing_removes_the_whole_model(self):
+        self.write(**{"model.bin": b"X" * 5000})
+        with self.assertRaises(self.installer.Failure) as caught:
+            self.installer.verify_whisper(self.root, "small")
+        self.assertIn("empreintes", str(caught.exception))
+        self.assertFalse(self.model.exists())
+        with self.assertRaises(self.installer.Failure) as caught:
+            self.installer.verify_whisper(self.root, "small")
+        self.assertIn("introuvable", str(caught.exception))
+
+    def test_the_model_is_downloaded_at_its_fixed_revision_then_checked(self):
+        calls = []
+        with mock.patch.object(self.installer, "run", lambda arguments, failure, timeout=3600: calls.append(arguments)), \
+                mock.patch.object(self.installer, "verify_whisper") as verified:
+            self.installer.download_whisper(Path("/voix/python"), self.root, "small", self.report)
+        self.assertEqual(calls[0][3:], ["small", str(self.root / "models" / "whisper"), self.REVISION])
+        self.assertIn("revision=sys.argv[3]", calls[0][2])
+        verified.assert_called_once_with(self.root, "small")
 
 
 if __name__ == "__main__":
