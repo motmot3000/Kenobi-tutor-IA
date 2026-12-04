@@ -63,6 +63,9 @@
   // A refused code is not retried by itself: the bridge would print a refusal in its window each time.
   const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "offline"]);
   const PROBE_TIMEOUT = 2500;
+  // After a Run, how long a second one is ignored when the shell has not said yet that the command started.
+  const LAUNCH_WINDOW = 1500;
+  const UNTRACKED_DELAY = 3000;
   const OS_NAMES = { windows: "Windows", macos: "macOS", linux: "Linux" };
   // Chrome and Edge refuse a page of the network (http) access to this computer (Local Network Access);
   // Firefox lets it through: checked with Firefox 153 ESR on 2026-11-10.
@@ -91,6 +94,10 @@
   let file = DEFAULT_FILE;
   let loadedKey = "";
   let savedText = "";
+  // Date of the file version this page holds (0: no file yet): sent back with save, so that the bridge refuses
+  // to replace a version it no longer has. conflict: the file on disk changed under the text being edited.
+  let fileMtime = null;
+  let conflict = null;
   let saveTimer = 0;
   let changeTimer = 0;
   let reconnectTimer = 0;
@@ -98,7 +105,16 @@
   let requestCounter = 0;
   let fitFrame = 0;
   let lastRun = null;
+  let barRunning = false;
+  // Code of Kenobi waiting for the terminal: { key, text }, only for the file it was asked for.
   let queuedCode = null;
+  // Unsaved text of files the learner left (or could not save), by file key, until the bridge has it.
+  const drafts = new Map();
+  const saves = new Set();
+  let offlineNoted = false;
+  let launching = false;
+  let launchTimer = 0;
+  let markerCount = 0;
   let plugOs = C.clientOs(navigator);
   let plugError = "";
   let plugDetail = {};
@@ -489,33 +505,41 @@
       term?.reset();
       info = event;
       busy = Boolean(event.busy);
+      offlineNoted = false;
       setStatus("ready");
       updateTitle();
       updateMenu();
-      editor?.setReadOnly(false);
-      if (dirty()) save();
-      else loadFile();
+      resumeDocument();
       hooks.onActiveChange?.(true);
     } else if (event.t === "state") {
       busy = Boolean(event.busy);
-      if (event.integration) info.integration = true;
+      if (event.integration) {
+        info.integration = true;
+        markerCount += 1;
+      }
       updateRunButton();
     } else if (event.t === "cwd") {
       info.cwd = event.cwd;
       updateTitle();
     } else if (event.t === "command-start") {
+      markerCount += 1;
+      endLaunch();
       busy = true;
       updateRunButton();
       editor?.setDiagnostic(null);
       if (C.isCourseCommand(event.cmd, lesson.language)) showLast({ running: true, cmd: event.cmd });
     } else if (event.t === "command-done") {
+      markerCount += 1;
+      endLaunch();
       busy = false;
       updateRunButton();
       commandDone(event);
     } else if (event.t === "exit") {
+      endLaunch();
       busy = false;
       setStatus("exited");
     } else if (event.t === "restarted") {
+      endLaunch();
       term?.reset();
     } else if (event.t === "fatal") {
       hooks.toast(event.message);
@@ -566,6 +590,7 @@
     $("terminal-plug").hidden = !NEEDS_PLUG.has(next) || !settings.open;
     updateOverlay();
     updateRunButton();
+    updateDirty();
     updateDetection();
   }
 
@@ -689,6 +714,7 @@
 
   function showLast({ run, running, cmd, delivery, reply = false, verdict = "" }) {
     const box = $("terminal-last");
+    barRunning = Boolean(running);
     if (running) {
       box.className = "terminal-last is-running";
       box.innerHTML = `<span class="last-pulse" aria-hidden="true"></span><span class="last-cmd">${e(cmd)}</span><span>en cours</span>`;
@@ -707,8 +733,15 @@
     box.hidden = false;
   }
 
+  // The bar shows the run in progress while one runs: the answer to an earlier run does not take its place.
   function setDelivery(runId, label, options = {}) {
-    if (lastRun && lastRun.id === runId) showLast({ run: lastRun, delivery: label, reply: Boolean(options.reply), verdict: options.verdict || "" });
+    if (barRunning || !lastRun || lastRun.id !== runId) return;
+    showLast({ run: lastRun, delivery: label, reply: Boolean(options.reply), verdict: options.verdict || "" });
+  }
+
+  function hideLast() {
+    barRunning = false;
+    $("terminal-last").hidden = true;
   }
 
   function updateRunButton() {
@@ -760,6 +793,7 @@
       return;
     }
     ensureEditor();
+    updateEditable();
     ensureTerminal();
     scheduleFit();
     if (!wasOpen && settings.own) {
@@ -791,11 +825,12 @@
     clearTimeout(saveTimer);
     connectSeq += 1;
     if (connected() && dirty()) await save();
+    if (saves.size) await settleSaves();
     if (settings.open) return;
     dropSocket();
     busy = false;
     lastRun = null;
-    $("terminal-last").hidden = true;
+    hideLast();
     editor?.setReadOnly(true);
     setStatus("off");
     hooks.onActiveChange?.(false);
@@ -847,22 +882,30 @@
       onMove(moveEvent);
       applyLayout();
     };
+    // A gesture the browser cancels (a touch that becomes a scroll) ends like a release.
     const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
       drawer.classList.remove("is-resizing");
       storeSettings();
     };
     drawer.classList.add("is-resizing");
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
+  // The drawer is never lower than 190 px, nor higher than the shell minus 150 px: mouse and keys alike.
+  function clampHeight(height) {
+    const shell = drawer.parentElement.getBoundingClientRect();
+    return Math.max(190, Math.min(Math.round(height), shell.height - 150));
   }
 
   function dragResize(event) {
-    const shell = drawer.parentElement.getBoundingClientRect();
     const bottom = drawer.getBoundingClientRect().bottom;
     drag(event, (moveEvent) => {
-      settings.height = Math.max(190, Math.min(Math.round(bottom - moveEvent.clientY), shell.height - 150));
+      settings.height = clampHeight(bottom - moveEvent.clientY);
       settings.maximized = false;
     });
   }
@@ -1011,11 +1054,25 @@
       onRun: run,
       onSave: () => save({ announce: true })
     });
-    editor.setReadOnly(status !== "ready");
+    updateEditable();
+  }
+
+  const docKey = () => `${lesson.course}/${lesson.id}/${file}`;
+
+  // The editor holds the text of the file named by the lesson and file once the bridge gave it (or a draft of it
+  // came back); until then its text is nobody's and nothing of it may be saved.
+  function loaded() {
+    return Boolean(editor) && loadedKey !== "" && loadedKey === docKey();
   }
 
   function dirty() {
-    return Boolean(editor) && editor.getValue() !== savedText;
+    return loaded() && editor.getValue() !== savedText;
+  }
+
+  const conflictHere = () => conflict !== null && conflict.key === docKey();
+
+  function updateEditable() {
+    editor?.setReadOnly(!loaded());
   }
 
   function notifyEditorChange() {
@@ -1024,7 +1081,15 @@
   }
 
   function updateDirty() {
-    $("file-dirty").hidden = !dirty();
+    // Back to the version it was loaded from: nothing is left to protect from the file that changed.
+    if (conflictHere() && !dirty()) conflict = null;
+    const dot = $("file-dirty");
+    dot.hidden = !dirty();
+    dot.title = conflictHere() ? "Pas enregistré : le fichier a changé sur le disque"
+      : connected() ? "Enregistrement en cours"
+        : "Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans cette page";
+    const notice = $("file-conflict");
+    if (notice) notice.hidden = !conflictHere();
   }
 
   // The lesson folder as the bridge names it; before the first answer, the one we expect.
@@ -1053,20 +1118,22 @@
 
   async function loadFile({ force = false } = {}) {
     if (!editor || !lesson.id || !connected()) return;
-    const key = `${lesson.id}/${file}`;
+    const key = docKey();
     if (!force && key === loadedKey && dirty()) return;
     try {
       const result = await request({ t: "open", lesson: lesson.id, course: lesson.course, file });
-      if (`${lesson.id}/${file}` !== key) return;
+      if (docKey() !== key) return;
+      // Typed while the file was coming: that text is newer than what the bridge answered.
+      if (key === loadedKey && dirty()) return;
       savedText = result.code || "";
+      fileMtime = result.exists ? result.mtime ?? null : 0;
       rememberFolder(result.path);
       editor.setValue(savedText, { keepPosition: key === loadedKey });
       if (key !== loadedKey) editor.setDiagnostic(null);
       loadedKey = key;
-      if (queuedCode !== null) {
-        editor.replaceAll(queuedCode);
-        queuedCode = null;
-      }
+      conflict = null;
+      updateEditable();
+      applyQueuedCode();
       updateDirty();
       updateFileLabels();
       notifyEditorChange();
@@ -1077,9 +1144,13 @@
 
   async function reloadFileIfChanged() {
     if (!editor || !lesson.id || !connected() || dirty()) return;
+    if (!loaded()) return loadFile();
+    const key = docKey();
     try {
       const result = await request({ t: "open", lesson: lesson.id, course: lesson.course, file });
-      if (!dirty() && `${lesson.id}/${file}` === loadedKey && result.code !== savedText) {
+      if (dirty() || docKey() !== key || loadedKey !== key) return;
+      fileMtime = result.exists ? result.mtime ?? null : 0;
+      if ((result.code || "") !== savedText) {
         savedText = result.code || "";
         editor.setValue(savedText, { keepPosition: true });
         updateDirty();
@@ -1089,30 +1160,223 @@
     }
   }
 
-  async function save({ announce = false } = {}) {
-    clearTimeout(saveTimer);
-    if (!editor || !lesson.id || !connected()) return false;
-    const text = editor.getValue();
-    if (text === savedText && !announce) return true;
+  // ── Saving, and the text that must not be lost ────────────────────────────
+
+  // The save on its way, followed until it is answered: the socket is not closed on it (that would report a
+  // failure for a request that had already left).
+  function track(work) {
+    saves.add(work);
+    const done = () => saves.delete(work);
+    work.then(done, done);
+    return work;
+  }
+
+  async function settleSaves() {
+    while (saves.size) await Promise.allSettled([...saves]);
+  }
+
+  // Our own earlier write, whose answer was lost with the connection, looks like a conflict: the same text on
+  // disk is none.
+  async function sameOnDisk(entry) {
     try {
-      await request({ t: "save", lesson: lesson.id, course: lesson.course, file, code: text });
-      if (`${lesson.id}/${file}` === loadedKey) savedText = text;
+      const result = await request({ t: "open", lesson: entry.lesson, course: entry.course, file: entry.file });
+      return result.exists && result.code === entry.text ? result : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Sends one file { key, lesson, course, file, text } and tells where the answer goes: the file being edited,
+  // or the draft kept for it. Resolves "saved" or "conflict"; a failure rejects.
+  function commit(entry, expected) {
+    return track((async () => {
+      let result = await request({ t: "save", lesson: entry.lesson, course: entry.course, file: entry.file, code: entry.text, mtime: expected ?? undefined });
+      if (result.t === "conflict") {
+        const same = await sameOnDisk(entry);
+        if (same) result = { t: "saved", mtime: same.mtime };
+      }
+      return afterSave(entry.key, entry.text, result) ? "saved" : "conflict";
+    })());
+  }
+
+  function afterSave(key, text, result) {
+    const kept = drafts.get(key);
+    const current = loadedKey === key && docKey() === key;
+    if (result.t === "conflict") {
+      if (current) conflict = { key, mtime: result.mtime };
+      else if (kept) kept.conflict = result.mtime;
+      return false;
+    }
+    if (kept) {
+      if (kept.text === text) drafts.delete(key);
+      else Object.assign(kept, { mtime: result.mtime ?? kept.mtime, savedText: text });
+    }
+    if (current) {
+      savedText = text;
+      fileMtime = result.mtime ?? fileMtime;
+      conflict = null;
+    }
+    return true;
+  }
+
+  function noteOffline(always = false) {
+    if (offlineNoted && !always) return;
+    offlineNoted = true;
+    hooks.toast("Le terminal n’est pas branché : ton texte reste dans la page et sera enregistré dès qu’il le sera.");
+  }
+
+  async function save({ announce = false, overwrite = false, create = false } = {}) {
+    clearTimeout(saveTimer);
+    if (!loaded()) {
+      if (announce) hooks.toast("Rien à enregistrer : le fichier de la leçon n’est pas encore chargé.");
+      return false;
+    }
+    const text = editor.getValue();
+    if (text === savedText && !announce && !(create && fileMtime === 0)) return true;
+    if (!connected()) {
+      noteOffline(announce);
+      return false;
+    }
+    if (conflictHere() && !overwrite) {
+      if (announce) hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier ».");
+      return false;
+    }
+    const name = file;
+    const expected = conflictHere() ? conflict.mtime : fileMtime;
+    try {
+      const outcome = await commit({ key: docKey(), lesson: lesson.id, course: lesson.course, file: name, text }, expected);
       updateDirty();
-      if (announce) hooks.toast(`${file} enregistré.`);
+      if (outcome === "conflict") {
+        hooks.toast(`${name} n’est pas enregistré : le fichier a changé sur le disque depuis que tu l’as ouvert.`);
+        return false;
+      }
+      if (announce) hooks.toast(`${name} enregistré.`);
       return true;
     } catch (error) {
-      hooks.toast(`${file} non enregistré : ${error.message}`);
+      hooks.toast(`${name} non enregistré : ${error.message}`);
       return false;
+    }
+  }
+
+  // The learner left the file (another lesson or file) with text not saved yet: it is put aside under the key of
+  // that file and sent there, never kept on screen for the next file to be saved with. Whatever cannot be sent
+  // stays, and is sent when the bridge is back or the file is opened again.
+  function leaveDocument() {
+    clearTimeout(saveTimer);
+    if (!dirty()) return;
+    const key = docKey();
+    const entry = {
+      key, lesson: lesson.id, course: lesson.course, file, text: editor.getValue(), savedText, mtime: fileMtime,
+      conflict: conflictHere() ? conflict.mtime : null
+    };
+    drafts.set(key, entry);
+    if (connected() && entry.conflict === null) flushDraft(key);
+    else if (entry.conflict === null) hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé dans la page, il le sera dès que le terminal sera de nouveau branché.`);
+    else hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
+  }
+
+  async function flushDraft(key) {
+    const entry = drafts.get(key);
+    if (!entry || entry.conflict !== null || !connected()) return;
+    try {
+      const outcome = await commit({ key, lesson: entry.lesson, course: entry.course, file: entry.file, text: entry.text }, entry.mtime);
+      if (outcome === "conflict") hooks.toast(`${entry.file} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
+    } catch (error) {
+      hooks.toast(`${entry.file} non enregistré : ${error.message}. Ton brouillon est gardé dans la page.`);
+    }
+  }
+
+  function flushDrafts() {
+    for (const key of [...drafts.keys()]) flushDraft(key);
+  }
+
+  // The editor now shows the file named by the lesson and file, which just changed: its draft if one was kept,
+  // otherwise nothing until the bridge gives the file.
+  function enterDocument() {
+    const key = docKey();
+    const draft = drafts.get(key);
+    loadedKey = "";
+    savedText = "";
+    fileMtime = null;
+    conflict = null;
+    if (queuedCode && queuedCode.key !== key) {
+      queuedCode = null;
+      hooks.toast("Le code de Kenobi n’a pas été placé dans l’éditeur : tu as changé de leçon ou de fichier entre-temps.");
+    }
+    if (editor) {
+      editor.setDiagnostic(null);
+      if (draft) {
+        drafts.delete(key);
+        ({ savedText, mtime: fileMtime } = draft);
+        loadedKey = key;
+        if (draft.conflict !== null) conflict = { key, mtime: draft.conflict };
+        editor.setValue(draft.text);
+      } else editor.setValue("");
+    }
+    updateEditable();
+    updateDirty();
+  }
+
+  // Back from the bridge (or the drawer opened again): save what was typed in the meantime where it belongs,
+  // otherwise read the file; then send the drafts of the files left behind.
+  function resumeDocument() {
+    if (dirty()) {
+      if (conflictHere()) applyQueuedCode();
+      else save().then(applyQueuedCode);
+    } else loadFile();
+    updateEditable();
+    updateDirty();
+    flushDrafts();
+  }
+
+  // After a file change: bring the draft of the new file back to the bridge, or read the file.
+  function openDocument() {
+    if (status !== "ready" || !available) return Promise.resolve();
+    if (!loaded()) return loadFile({ force: true });
+    if (dirty() && !conflictHere()) save();
+    return Promise.resolve();
+  }
+
+  function applyQueuedCode() {
+    if (!queuedCode || !loaded()) return;
+    if (queuedCode.key !== docKey()) {
+      queuedCode = null;
+      return;
+    }
+    const { text } = queuedCode;
+    queuedCode = null;
+    editor.replaceAll(text);
+  }
+
+  async function keepMine() {
+    if (conflictHere()) await save({ overwrite: true, announce: true });
+  }
+
+  // Takes the version on disk; Ctrl+Z in the editor brings the typed one back.
+  async function takeDisk() {
+    if (!conflictHere() || !connected()) return;
+    const key = docKey();
+    try {
+      const result = await request({ t: "open", lesson: lesson.id, course: lesson.course, file });
+      if (docKey() !== key || !conflictHere()) return;
+      savedText = result.code || "";
+      fileMtime = result.exists ? result.mtime ?? null : 0;
+      conflict = null;
+      editor.replaceAll(savedText);
+      updateDirty();
+      hooks.toast("Version du disque rechargée. Ctrl+Z pour retrouver la tienne.");
+    } catch (error) {
+      hooks.toast(error.message);
     }
   }
 
   async function switchFile(name) {
     if (name === file) return;
-    if (dirty()) await save();
+    leaveDocument();
     file = name;
-    loadedKey = "";
+    enterDocument();
     updateFileLabels();
-    await loadFile({ force: true });
+    await openDocument();
   }
 
   async function refreshFileList() {
@@ -1133,13 +1397,19 @@
   async function createFile(event) {
     event.preventDefault();
     const input = $("file-new-name");
-    let name = input.value.trim();
-    if (!name) return;
-    if (!/\.[A-Za-z0-9]+$/.test(name)) name += (lesson.file || DEFAULT_FILE).match(/\.[A-Za-z0-9]+$/)?.[0] || ".py";
     const error = $("file-error");
+    let name = input.value.trim();
+    if (!name) {
+      error.textContent = "Donne un nom au fichier.";
+      error.hidden = false;
+      input.focus();
+      return;
+    }
+    if (!/\.[A-Za-z0-9]+$/.test(name)) name += (lesson.file || DEFAULT_FILE).match(/\.[A-Za-z0-9]+$/)?.[0] || ".py";
+    error.hidden = true;
     try {
       const opened = await request({ t: "open", lesson: lesson.id, course: lesson.course, file: name });
-      if (!opened.exists) await request({ t: "save", lesson: lesson.id, course: lesson.course, file: name, code: "" });
+      if (!opened.exists) await request({ t: "save", lesson: lesson.id, course: lesson.course, file: name, code: "", mtime: 0 });
       input.value = "";
       $("file-popover").hidePopover();
       await switchFile(name);
@@ -1152,28 +1422,55 @@
 
   // ── Run ───────────────────────────────────────────────────────────────────
 
+  function endLaunch() {
+    clearTimeout(launchTimer);
+    launching = false;
+  }
+
+  // The shell says nothing about its commands (no integration): Kenobi would not see the output. Said only when
+  // no marker came since the Run, as the first prompt of a shell just started may still be on its way.
+  function watchUntracked() {
+    const before = markerCount;
+    setTimeout(() => {
+      if (connected() && markerCount === before && !info.integration) {
+        hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
+      }
+    }, UNTRACKED_DELAY);
+  }
+
   async function run() {
     if (busy && status === "ready") {
       send({ t: "interrupt" });
       return;
     }
+    if (launching) return;
     if (!lesson.id) return hooks.toast("Ouvre une leçon pour lancer ton code.");
     if (drawer.dataset.state !== "open") setOpen(true);
     if (!connected()) return hooks.toast(NEEDS_PLUG.has(status) ? "Branche d’abord le terminal de cet ordinateur." : "Le terminal n’est pas encore branché.");
-    clearTimeout(saveTimer);
-    const code = editor ? editor.getValue() : null;
+    if (status !== "ready") return hooks.toast(status === "exited" ? "Le terminal s’est fermé : relance-le, puis lance ton code." : "Le terminal n’est pas encore prêt : réessaie dans un instant.");
+    if (editor && !loaded()) return hooks.toast("Le fichier de la leçon n’est pas encore chargé : réessaie dans un instant.");
+    if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier » avant de lancer.");
+    // One gesture, one launch: until the shell says the command started, another Run is ignored.
+    launching = true;
+    let started = false;
     try {
-      const result = await request({ t: "run", lesson: lesson.id, course: lesson.course, file, code });
+      // The file goes through save, which refuses to replace a version changed on disk; the bridge then runs
+      // what is in the file, and never writes the page's text over it.
+      if (editor && !(await save({ create: true }))) return;
+      const result = await request({ t: "run", lesson: lesson.id, course: lesson.course, file });
       if (result.t === "run-refused") {
         hooks.toast(result.message);
         return;
       }
-      if (code !== null && `${lesson.id}/${file}` === loadedKey) savedText = code;
+      started = true;
       updateDirty();
-      if (!result.captured) hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
+      if (!result.captured) watchUntracked();
       term?.focus();
     } catch (error) {
       hooks.toast(error.message);
+    } finally {
+      if (started) launchTimer = setTimeout(endLaunch, LAUNCH_WINDOW);
+      else endLaunch();
     }
   }
 
@@ -1207,23 +1504,21 @@
   function setLesson(next) {
     const id = next?.id || "";
     const course = next?.course || "";
+    const same = id === lesson.id && course === lesson.course;
+    if (same) lesson.title = next?.title || lesson.title;
+    else {
+      // The text on screen is the old file's: put it aside before the editor shows the new one.
+      leaveDocument();
+      lesson = { id, title: next?.title || "", course, language: next?.language || "python", file: next?.file || DEFAULT_FILE };
+      file = lesson.file;
+      currentFolder = "";
+      enterDocument();
+    }
     setAvailable(next ? next.terminal !== false : true);
-    if (id === lesson.id && course === lesson.course) {
-      lesson.title = next?.title || lesson.title;
-      return;
-    }
-    if (dirty()) save();
-    lesson = { id, title: next?.title || "", course, language: next?.language || "python", file: next?.file || DEFAULT_FILE };
-    file = lesson.file;
-    loadedKey = "";
-    currentFolder = "";
-    if (editor) {
-      editor.setDiagnostic(null);
-      if (!id) editor.setValue("");
-    }
+    if (same) return;
     updateFileLabels();
     updateRunButton();
-    if (status === "ready") loadFile({ force: true });
+    openDocument();
   }
 
   // A course without terminal hides the drawer; the choice « open » comes back with the next course that has one.
@@ -1236,11 +1531,13 @@
       clearTimeout(reconnectTimer);
       connectSeq += 1;
       if (connected() && dirty()) save();
-      dropSocket();
       busy = false;
       lastRun = null;
-      $("terminal-last").hidden = true;
+      hideLast();
       hooks.onActiveChange?.(false);
+      // The saves on their way are answered first: closing the socket now would report them as failed.
+      if (!saves.size) dropSocket();
+      else settleSaves().then(() => { if (!available) dropSocket(); });
     } else if (settings.open) setOpen(true);
     else setStatus("off");
   }
@@ -1259,8 +1556,9 @@
     setOpen(true);
     if (!editor) return;
     const text = String(code || "").replace(/\n?$/, "\n");
-    if (status !== "ready" || !loadedKey) {
-      queuedCode = text;
+    if (status !== "ready" || !loaded()) {
+      // Kept for the file open now, and for that one only: another lesson or file must never receive it.
+      queuedCode = { key: docKey(), text };
       hooks.toast(NEEDS_PLUG.has(status) ? "Branche le terminal : le code ira dans l’éditeur." : "Le code ira dans l’éditeur dès que le terminal sera prêt.");
       return;
     }
@@ -1285,7 +1583,7 @@
   }
 
   function currentFile() {
-    if (!editor || !lesson.id || !loadedKey) return null;
+    if (!editor || !lesson.id || !loaded()) return null;
     return { file, code: editor.getValue(), lesson: lesson.id, course: lesson.course };
   }
 
@@ -1364,7 +1662,7 @@
     });
     $("terminal-resize").addEventListener("pointerdown", dragResize);
     $("terminal-resize").addEventListener("keydown", (event) => {
-      if (nudge(event.key, 24, (delta) => { settings.height = Math.max(190, settings.height + delta); settings.maximized = false; })) event.preventDefault();
+      if (nudge(event.key, 24, (delta) => { settings.height = clampHeight(settings.height + delta); settings.maximized = false; })) event.preventDefault();
     });
     $("pane-splitter").addEventListener("pointerdown", dragSplit);
     $("pane-splitter").addEventListener("keydown", (event) => {
@@ -1408,6 +1706,11 @@
       switchFile(choice.dataset.file);
     });
     $("file-new-form").addEventListener("submit", createFile);
+    $("file-conflict")?.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-conflict]")?.dataset.conflict;
+      if (action === "keep") keepMine();
+      else if (action === "reload") takeDisk();
+    });
 
     $("terminal-mode-popover").addEventListener("beforetoggle", (event) => {
       if (event.newState === "open") place(event.currentTarget, $("terminal-mode-button"), { alignEnd: true });
@@ -1430,7 +1733,7 @@
         setOpen(drawer.dataset.state !== "open", { focus: true });
       } else if (key === "enter" && drawer.contains(event.target) && !event.target.closest("#term-overlay")) {
         event.preventDefault();
-        run();
+        if (!event.repeat) run();
       }
     });
     // Back from the bridge's window: try at once instead of waiting for the next retry.

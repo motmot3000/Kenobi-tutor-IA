@@ -114,6 +114,14 @@ class BridgeError(Exception):
     """Demande refusée : le message est montré tel quel dans l'interface."""
 
 
+class FileConflict(BridgeError):
+    """The page wants to replace a version of the file that is no longer the one on disk."""
+
+    def __init__(self, mtime):
+        super().__init__("Le fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.")
+        self.mtime = mtime
+
+
 class ProtocolError(Exception):
     """Trame WebSocket non conforme : la connexion est fermée."""
 
@@ -1268,17 +1276,30 @@ class TerminalBridge:
             raise BridgeError("Ce fichier n'est pas du texte UTF-8.") from None
         return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": path.stat().st_mtime}
 
-    def save_file(self, lesson, name, code, course=None):
+    def save_file(self, lesson, name, code, course=None, mtime=None):
+        """Write the file; `mtime` is the modification date the page last saw (0: it saw no file).
+
+        Without `mtime` (a page from before the check, Run) the file is replaced as it always was.
+        """
         if not isinstance(code, str):
             raise BridgeError("Contenu de fichier invalide.")
         data = code.encode("utf-8")
         if len(data) > MAX_FILE:
             raise BridgeError("Fichier trop grand pour l'éditeur (512 Kio au plus).")
         path = self.file_path(lesson, name, course)
+        try:
+            existing = path.stat()
+        except OSError:
+            existing = None
+        if isinstance(mtime, (int, float)) and not isinstance(mtime, bool) and existing is not None:
+            # A file deleted since is simply written again: nothing of anyone's is lost.
+            if mtime == 0 or existing.st_mtime != mtime:
+                raise FileConflict(existing.st_mtime)
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.kenobi-{os.getpid()}")
         temporary.write_bytes(data)
-        os.chmod(temporary, 0o644)
+        # The mode of the file stays (chmod +x, a private 0600); 0644 only for a file that did not exist.
+        os.chmod(temporary, existing.st_mode & 0o7777 if existing is not None else 0o644)
         os.replace(temporary, path)
         return {"path": pretty_path(path, self.home), "mtime": path.stat().st_mtime}
 
@@ -1562,7 +1583,7 @@ class TerminalBridge:
             elif kind == "save":
                 reply({"t": "saved", "file": message.get("file"),
                        **self.save_file(message.get("lesson"), message.get("file"), message.get("code"),
-                                        message.get("course"))})
+                                        message.get("course"), message.get("mtime"))})
             elif kind == "list":
                 reply({"t": "files", **self.list_files(message.get("lesson"), message.get("course"))})
             elif kind == "run":
@@ -1571,6 +1592,8 @@ class TerminalBridge:
                                      code if isinstance(code, str) else None, message.get("course")))
             elif kind == "ping":
                 reply({"t": "pong"})
+        except FileConflict as conflict:
+            reply({"t": "conflict", "file": message.get("file"), "message": str(conflict), "mtime": conflict.mtime})
         except BridgeError as error:
             reply({"t": "error", "message": str(error)})
         except (OSError, ValueError, TypeError):

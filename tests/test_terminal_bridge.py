@@ -198,6 +198,82 @@ class FileTests(unittest.TestCase):
             with self.subTest(lesson=lesson, name=name), self.assertRaises(BridgeError):
                 self.bridge.file_path(lesson, name)
 
+    @unittest.skipIf(os.name == "nt", "les droits POSIX n'existent pas sous Windows")
+    def test_saving_keeps_the_mode_of_the_file(self):
+        path = Path(self.folder.name) / "shell" / "exercice.sh"
+        self.bridge.save_file("shell", "exercice.sh", "echo 1\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o644)  # a new file
+        path.chmod(0o755)
+        self.bridge.save_file("shell", "exercice.sh", "echo 2\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o755)
+        path.chmod(0o600)
+        self.bridge.save_file("shell", "exercice.sh", "echo 3\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
+        self.assertEqual(path.read_text(), "echo 3\n")
+
+    def test_saving_refuses_a_file_changed_since_it_was_opened(self):
+        path = Path(self.folder.name) / "mimo" / "exercice.py"
+        opened = self.bridge.save_file("mimo", "exercice.py", "print('v1')\n")
+        # Same version: the page saves as usual and gets the new date to send next time.
+        again = self.bridge.save_file("mimo", "exercice.py", "print('v1 bis')\n", mtime=opened["mtime"])
+        path.write_text("print('v2, ailleurs')\n", encoding="utf-8")
+        os.utime(path, (again["mtime"] + 5, again["mtime"] + 5))
+        with self.assertRaises(bridge_module.FileConflict) as caught:
+            self.bridge.save_file("mimo", "exercice.py", "print('v1 + une lettre')\n", mtime=again["mtime"])
+        self.assertEqual(caught.exception.mtime, path.stat().st_mtime)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('v2, ailleurs')\n")  # not overwritten
+        # Keeping their own version is a choice made with the date of the conflict.
+        kept = self.bridge.save_file("mimo", "exercice.py", "print('la mienne')\n", mtime=caught.exception.mtime)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('la mienne')\n")
+        self.assertEqual(kept["mtime"], path.stat().st_mtime)
+        # Without a date (a page from before the check) the file is replaced as it always was.
+        self.bridge.save_file("mimo", "exercice.py", "print('sans date')\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('sans date')\n")
+
+    def test_a_file_created_or_deleted_meanwhile_is_told_apart(self):
+        path = Path(self.folder.name) / "mimo" / "neuf.py"
+        path.parent.mkdir()
+        path.write_text("print('deja la')\n", encoding="utf-8")
+        # 0: the page saw no file, but one exists now.
+        with self.assertRaises(bridge_module.FileConflict):
+            self.bridge.save_file("mimo", "neuf.py", "print('mien')\n", mtime=0)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('deja la')\n")
+        # A file deleted since is written again: no conflict, nothing is lost.
+        path.unlink()
+        self.bridge.save_file("mimo", "neuf.py", "print('mien')\n", mtime=12345.5)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('mien')\n")
+        self.bridge.save_file("mimo", "autre.py", "print(1)\n", mtime=0)  # nothing there: first save
+        # Anything that is not a date asks for no check.
+        for value in (None, "12", True, [1]):
+            with self.subTest(mtime=value):
+                self.bridge.save_file("mimo", "autre.py", "print(2)\n", mtime=value)
+
+    def test_the_save_message_answers_saved_or_conflict(self):
+        class Recorder:
+            def __init__(self):
+                self.sent = []
+
+            def send_json(self, value):
+                self.sent.append(value)
+
+        client = Recorder()
+        message = {"t": "save", "id": "s1", "lesson": "mimo", "file": "exercice.py", "code": "print(1)\n", "mtime": 0}
+        self.bridge._dispatch(dict(message), client)
+        saved = client.sent[-1]
+        self.assertEqual((saved["t"], saved["id"], saved["file"]), ("saved", "s1", "exercice.py"))
+        path = Path(self.folder.name) / "mimo" / "exercice.py"
+        self.assertEqual(saved["mtime"], path.stat().st_mtime)
+        os.utime(path, (saved["mtime"] + 5, saved["mtime"] + 5))
+        self.bridge._dispatch({**message, "id": "s2", "code": "print(2)\n", "mtime": saved["mtime"]}, client)
+        conflict = client.sent[-1]
+        self.assertEqual((conflict["t"], conflict["id"], conflict["file"]), ("conflict", "s2", "exercice.py"))
+        self.assertEqual(conflict["mtime"], path.stat().st_mtime)
+        self.assertTrue(conflict["message"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "print(1)\n")
+        self.bridge._dispatch({**message, "id": "s3", "code": "print(3)\n", "mtime": conflict["mtime"]}, client)
+        self.assertEqual(client.sent[-1]["t"], "saved")
+        self.assertEqual(path.read_text(encoding="utf-8"), "print(3)\n")
+
     def test_each_course_has_its_own_folder_next_to_the_python_one(self):
         root = Path(self.folder.name)
         python_home = root / "Kenobi" / "python"

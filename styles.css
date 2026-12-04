@@ -657,7 +657,7 @@ textarea { caret-color: var(--blue); }
 .terminal-drawer[data-state="open"].is-maximized { height: max(260px, calc(100dvh - 164px)); }
 .terminal-drawer[data-state="open"]:not(.is-resizing) { transition: height 200ms var(--ease); }
 .terminal-drawer.is-resizing { user-select: none; }
-.terminal-resize { position: absolute; z-index: 3; top: -4px; right: 0; left: 0; height: 8px; cursor: ns-resize; }
+.terminal-resize { position: absolute; z-index: 3; top: -4px; right: 0; left: 0; height: 8px; cursor: ns-resize; touch-action: none; }
 .terminal-resize::after { content: ""; position: absolute; top: 3px; left: 50%; width: 46px; height: 3px; border-radius: 99px; background: var(--rail-line); transform: translateX(-50%); transition: background 150ms var(--ease), width 150ms var(--ease); }
 .terminal-resize:hover::after, .terminal-resize:focus-visible::after, .is-resizing .terminal-resize::after { width: 90px; background: var(--accent); }
 .terminal-resize:focus-visible { outline: none; }
@@ -709,6 +709,8 @@ textarea { caret-color: var(--blue); }
 .file-button .icon { width: 13px; height: 13px; color: var(--accent); }
 .file-button .file-caret { width: 10px; height: 10px; color: var(--rail-muted); }
 .file-dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.file-conflict { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 6px 12px; border-bottom: 1px solid var(--term-line); background: rgba(229, 96, 79, 0.16); color: var(--rail-text); font-size: var(--text-xs); line-height: 1.45; }
+.file-conflict .text-button { min-height: 28px; color: var(--accent); }
 .run-button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; margin-left: auto; padding: 0 13px 0 10px; border-radius: 7px; background: var(--blue); color: #fff; font: 650 var(--text-xs)/1 var(--heading); transition: background 150ms var(--ease), transform 150ms var(--ease); }
 .run-button:hover:not(:disabled) { background: var(--blue-dark); }
 .run-button:active:not(:disabled) { transform: scale(0.97); }
@@ -722,7 +724,7 @@ textarea { caret-color: var(--blue); }
 .pane-action .icon { width: 13px; height: 13px; }
 .pane-action.is-kenobi { color: var(--rail-text); }
 .pane-action.is-kenobi .icon { color: var(--accent); }
-.pane-splitter { position: relative; background: var(--term-line); cursor: ew-resize; }
+.pane-splitter { position: relative; background: var(--term-line); cursor: ew-resize; touch-action: none; }
 .pane-splitter::after { content: ""; position: absolute; inset: 0 2px; border-radius: 2px; transition: background 150ms var(--ease); }
 .pane-splitter:hover::after, .pane-splitter:focus-visible::after, .is-resizing .pane-splitter::after { background: var(--accent); }
 .xterm-host { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; background: var(--term-bg); }

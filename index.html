@@ -193,6 +193,11 @@
               <span class="pane-path" id="file-path"></span>
               <button class="run-button" id="run-button" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Run</span></button>
             </div>
+            <div class="file-conflict" id="file-conflict" role="alert" hidden>
+              <span>Ce fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.</span>
+              <button class="text-button" type="button" data-conflict="keep">Garder ma version</button>
+              <button class="text-button" type="button" data-conflict="reload">Recharger le fichier</button>
+            </div>
             <div class="code-editor" id="code-editor"></div>
           </section>
           <div class="pane-splitter" id="pane-splitter" role="separator" aria-orientation="vertical" aria-label="Largeur de l’éditeur" tabindex="0"></div>
