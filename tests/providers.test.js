@@ -618,3 +618,16 @@ test("an event and a stream have a size limit", async () => {
   error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(finish(...Array(35).fill(keepalive))).fetchImpl }));
   assert.equal(error.code, "too_long");
 });
+
+test("trimming is linear: a long run of spaces does not freeze the page", async () => {
+  const started = Date.now();
+  const run = " ".repeat(400000);
+  assert.equal(P._py.strip(`a${run}b`).length, 400002);
+  assert.equal(P._py.strip(`${run}a${run}`), "a");
+  assert.equal(P._py.lstrip(`${run}a${run}`).length, 400001);
+  assert.equal(P._errorDetail(JSON.stringify({ error: { message: `a${run}b` } })), "a b");
+  // A line of carriage returns, too, before its newline.
+  const { fetchImpl } = server(finish(`data: {"choices":[{"delta":{"content":"ok"}}]}${"\r".repeat(400000)}\n\n`));
+  assert.equal((await P.complete(config(), "", user("a"), { fetchImpl }))[0], "ok");
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});

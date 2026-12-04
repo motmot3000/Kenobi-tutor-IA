@@ -24,8 +24,7 @@
   // Python's \s (str.isspace), \w, and its re.IGNORECASE on letters ('i' also matches 'ı' and 'İ').
   const WS = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
   const WORD = "\\p{L}\\p{N}_";
-  const STRIP = new RegExp(`^[${WS}]+|[${WS}]+$`, "gu");
-  const LSTRIP = new RegExp(`^[${WS}]+`, "u");
+  const SPACE = new RegExp(`[${WS}]`, "u");
   const WS_RUN = new RegExp(`[${WS}]+`, "gu");
   const SURROGATE = /[\ud800-\udfff]/;
   const NOT_PRINTABLE = /[\p{C}\p{Z}]/u;
@@ -48,8 +47,25 @@
   const isDict = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   const has = (value, key) => isDict(value) && Object.prototype.hasOwnProperty.call(value, key);
   const get = (value, key) => (has(value, key) ? value[key] : null);
-  const strip = (text) => text.replace(STRIP, "");
-  const lstrip = (text) => text.replace(LSTRIP, "");
+
+  // Trimmed by index, one pass: a regex like ^[ws]+|[ws]+$ retries the end from every position of a long run of spaces.
+  function lstrip(text) {
+    let from = 0;
+    while (from < text.length && SPACE.test(text[from])) from += 1;
+    return from ? text.slice(from) : text;
+  }
+
+  function strip(text) {
+    let to = text.length;
+    while (to > 0 && SPACE.test(text[to - 1])) to -= 1;
+    return lstrip(to < text.length ? text.slice(0, to) : text);
+  }
+
+  function chomp(text) {
+    let to = text.length;
+    while (to > 0 && (text[to - 1] === "\n" || text[to - 1] === "\r")) to -= 1;
+    return to < text.length ? text.slice(0, to) : text;
+  }
 
   function truthy(value) {
     if (value === null || value === undefined || value === false || value === 0 || value === "") return false;
@@ -676,7 +692,7 @@
         }
         total += line.length;
         if (total > MAX_STREAM) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
-        const text = decoder.decode(line).replace(/[\r\n]+$/u, "");
+        const text = chomp(decoder.decode(line));
         if (!text) {
           if (data.length) yield [event, data.join("\n")];
           event = null;
