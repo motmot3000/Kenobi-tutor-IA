@@ -52,6 +52,7 @@
     explication: "explication", explanation: "explication", pourquoi: "explication",
     bouton: "bouton", boutons: "bouton", button: "bouton", question: "question"
   };
+  const KNOWN_FIELDS = new Set(Object.values(FIELD_ALIASES));
 
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -225,9 +226,14 @@
     for (const raw of String(body ?? "").split("\n")) {
       const line = raw.trim();
       if (!line) continue;
-      const pair = line.replace(/^[-*•]\s+/, "").match(/^([A-Za-zÀ-ÿ_ -]{2,30}?)\s*:\s*(.*)$/);
-      if (pair) {
-        const key = normalizeFieldName(pair[1]);
+      const bullet = /^[-*•]\s+/.test(line);
+      const text = line.replace(/^[-*•]\s+/, "");
+      const pair = text.match(/^([A-Za-zÀ-ÿ_ -]{2,30}?)\s*:\s*(.*)$/);
+      const key = pair ? normalizeFieldName(pair[1]) : "";
+      // In an open list a bullet is an item, « : » or not, unless it names another field of the block.
+      if (lastMulti && bullet && !KNOWN_FIELDS.has(key)) {
+        fields[lastMulti].push(text);
+      } else if (pair) {
         const value = pair[2].trim();
         if (MULTI_FIELDS.has(key)) {
           fields[key] = fields[key] || [];
@@ -237,8 +243,6 @@
           fields[key] = value;
           lastMulti = null;
         }
-      } else if (lastMulti && /^[-*•]\s+/.test(line)) {
-        fields[lastMulti].push(line.replace(/^[-*•]\s+/, ""));
       }
     }
     return fields;

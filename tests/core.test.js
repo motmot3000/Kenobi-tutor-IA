@@ -96,6 +96,21 @@ test("block fields accept accents, aliases and list continuation", () => {
   assert.ok(!C.isValidatedStatus("a-consolider"));
 });
 
+test("a bullet of an open list stays an item even when it holds a colon", () => {
+  const fields = C.parseBlockFields("objectif: Lire une liste\nacquis:\n- Boucle for : itérer sur une liste\n- Lecture d'une erreur\n* Écrire une fonction\nà revoir:\n- Portée : locale ou globale\nrésumé: séance courte");
+  assert.equal(fields.objectif, "Lire une liste");
+  assert.deepEqual(fields.acquis, ["Boucle for : itérer sur une liste", "Lecture d'une erreur", "Écrire une fonction"]);
+  assert.deepEqual(fields.a_revoir, ["Portée : locale ou globale"]);
+  assert.equal(fields.resume, "séance courte");
+  assert.equal(fields.boucle_for, undefined);
+  const quiz = C.parseBlockFields("choix:\n- A : une liste\n- B : un dictionnaire\nréponse: 2");
+  assert.deepEqual(quiz.choix, ["A : une liste", "B : un dictionnaire"]);
+  assert.equal(quiz.reponse, "2");
+  // A bullet that names another field of the block still starts that field.
+  const bulleted = C.parseBlockFields("- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien");
+  assert.deepEqual(bulleted, { statut: "acquise", acquis: ["écrit une boucle"], a_revoir: ["portée"], resume: "bien" });
+});
+
 test("a validated bilan closes the lesson, moves on and schedules reviews", () => {
   const clone = structuredClone(course);
   const session = C.createSession(clone, "functions-write", new Date("2026-11-08T10:00:00"), "session-bilan");
