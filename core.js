@@ -942,11 +942,12 @@
   function summarizeRun(run) {
     const status = runStatus(run);
     const error = status === "error" ? parseTraceback(run.output, run.file) : null;
+    const message = error?.message ? maskKnownValues(maskSecrets(error.message), commandSecretValues(run.cmd)) : "";
     return {
       status,
       errorType: error?.type || "",
       errorLine: error?.line || null,
-      errorMessage: clip(maskSecrets(error?.message || ""), 240)
+      errorMessage: clip(message, 240)
     };
   }
 
@@ -971,20 +972,53 @@
     };
   }
 
-  function maskSecrets(text) {
+  // The generic masking pass. When `found` is an array, it also receives each secret taken out, as written.
+  function redactSecrets(text, found) {
+    const hide = (secret) => {
+      if (found) found.push(secret);
+      return "[masqué]";
+    };
     let value = String(text ?? "");
-    for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, "[masqué]");
-    return value.replace(BEARER, "$1[masqué]").replace(URL_PASSWORD, "$1[masqué]").replace(SECRET_ASSIGNMENT, (whole, prefix, secret) =>
-      (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : `${prefix}[masqué]`));
+    for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, hide);
+    return value
+      .replace(BEARER, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
+      .replace(URL_PASSWORD, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
+      .replace(SECRET_ASSIGNMENT, (whole, prefix, secret) => (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : prefix + hide(secret)));
   }
 
-  // The strict command rules alone, so that they can also run line by line on a screen.
-  function maskTyped(line) {
-    return line.replace(COMMAND_VARIABLE, "$1[masqué]").replace(COMMAND_POWERSHELL, "$1[masqué]").replace(COMMAND_FLAG, "$1[masqué]");
+  function maskSecrets(text) {
+    return redactSecrets(text);
+  }
+
+  // The strict command rules alone, so that they can also run line by line on a screen. Same `found` as above, quotes off.
+  function maskTyped(line, found) {
+    const hide = (whole, prefix, secret) => {
+      if (found) found.push(secret.replace(/^(["'])(.*)\1$/, "$2"));
+      return `${prefix}[masqué]`;
+    };
+    return line.replace(COMMAND_VARIABLE, hide).replace(COMMAND_POWERSHELL, hide).replace(COMMAND_FLAG, hide);
   }
 
   function maskCommand(command) {
     return maskTyped(maskSecrets(command));
+  }
+
+  // The values that `maskCommand` takes out of a command line, without their quotes.
+  function commandSecretValues(command) {
+    const found = [];
+    maskTyped(redactSecrets(command, found), found);
+    return found;
+  }
+
+  // A program may print back the secret it was given (an error that copies its command line): the same values, word
+  // for word, are masked in its output. Short values would hide unrelated text, and the work stays linear: a plain
+  // string split per value, a handful of values at most.
+  function maskKnownValues(text, values) {
+    const wanted = [...new Set(values)].filter((secret) => secret.length >= 6 && !"[masqué]".includes(secret));
+    wanted.sort((a, b) => b.length - a.length);
+    let value = String(text ?? "");
+    for (const secret of wanted.slice(0, 20)) value = value.split(secret).join("[masqué]");
+    return value;
   }
 
   // The terminal screen shows each command the learner typed after the prompt, so it gets the strict rules too: generic
@@ -1043,7 +1077,8 @@
     if (room > 600) {
       const codeMax = run.code ? Math.min(5000, Math.floor(room * 0.55)) : 0;
       if (run.code) lines.push("", `Fichier \`${run.file || "exercice.py"}\` :`, fence(fileLanguage(run.file), truncateCode(maskSecrets(run.code), codeMax)));
-      const output = truncateLines(maskSecrets(run.output || ""), { max: Math.max(300, room - codeMax) });
+      const printed = maskKnownValues(maskSecrets(run.output || ""), commandSecretValues(run.cmd));
+      const output = truncateLines(printed, { max: Math.max(300, room - codeMax) });
       lines.push("", run.truncated ? "Sortie du terminal (début et fin) :" : "Sortie du terminal :", fence("text", output || "(aucune sortie)"));
     }
     return lines.join("\n");

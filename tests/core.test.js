@@ -388,6 +388,45 @@ test("the shared terminal screen masks typed commands, not program output or exe
   }
 });
 
+test("a secret masked in the command is masked where the same run prints it back", () => {
+  const failing = (cmd, echoed, more = {}) => ({
+    ...failingRun,
+    cmd,
+    output: `Traceback (most recent call last):\n  File "exercice.py", line 1, in <module>\nValueError: ${echoed}\n`,
+    ...more
+  });
+  const seen = (run) => `${C.formatRunForKenobi(run, { reason: "manual" })}\n${JSON.stringify(C.runRecord(run))}`;
+
+  // The program copies its own command line into the error.
+  const echo = failing("API_SECRET=\"hunter2hunter2\" node server.js", "bad value in API_SECRET=\"hunter2hunter2\" node server.js");
+  assert.ok(!seen(echo).includes("hunter2hunter2"));
+  assert.equal(C.runRecord(echo).errorMessage, "bad value in API_SECRET=\"[masqué]\" node server.js");
+  assert.match(C.formatRunForKenobi(echo), /Erreur repérée : ValueError à la ligne 1 — bad value in API_SECRET="\[masqué\]" node server\.js/);
+  // A value masked by the generic rules is echoed alone, and every occurrence goes.
+  const bare = failing("API_KEY=correcthorsebatterystaple python3 exercice.py", "bad key correcthorsebatterystaple");
+  assert.ok(!seen({ ...bare, output: `${bare.output}correcthorsebatterystaple et correcthorsebatterystaple\n` }).includes("correcthorse"));
+  const repeated = failing("PGPASSWORD=Short1pw psql", "Short1pw Short1pw", { output: "Short1pw, Short1pw puis Short1pw\n" });
+  assert.match(C.formatRunForKenobi(repeated), /```text\n\[masqué\], \[masqué\] puis \[masqué\]\n/);
+  // Characters that mean something in a regular expression are taken literally, and the text around stays.
+  const special = failing("python3 app.py --token 'a.b(c)[d]*+?^$|e\\f'", "near a.b(c)[d]*+?^$|e\\f and a.b done");
+  assert.equal(C.runRecord(special).errorMessage, "near [masqué] and a.b done");
+  assert.ok(!seen(special).includes("a.b(c)[d]"));
+  // Under 6 characters a value would hide unrelated text: only the command itself is masked.
+  const short = failing("PASSWORD=abc python3 exercice.py", "abcdef écrit par abc", { output: "abcdef écrit par abc\n" });
+  assert.match(C.formatRunForKenobi(short), /Commande : `PASSWORD=\[masqué\] python3 exercice\.py`/);
+  assert.match(C.formatRunForKenobi(short), /```text\nabcdef écrit par abc\n/);
+  assert.equal(C.runRecord(short).errorMessage, "");
+  // The exercise code stays readable, and so does a run without secret in its command.
+  const code = failing("API_SECRET=\"hunter2hunter2\" node server.js", "hunter2hunter2", { code: "secret = \"hunter2hunter2\"\nprint(secret)\n" });
+  assert.match(C.formatRunForKenobi(code), /```python\nsecret = "hunter2hunter2"\nprint\(secret\)\n/);
+  assert.equal(C.runRecord(failing("python3 exercice.py", "hunter2hunter2")).errorMessage, "hunter2hunter2");
+  // A long output is read once per value: no quadratic work.
+  const huge = failing("PASSWORD=hunter2hunter2 python3 exercice.py", "x", { output: `${"hunte".repeat(300000)}\nhunter2hunter2\n` });
+  const started = Date.now();
+  assert.ok(!C.formatRunForKenobi(huge).includes("hunter2hunter2"));
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+});
+
 test("a run sent to Kenobi carries the real command, code and output within budget", () => {
   const message = C.formatRunForKenobi(failingRun, { reason: "error" });
   assert.match(message, /^\[Exécution — exécution libre, envoyée seule : le programme s'est arrêté sur une erreur\.\]/);
