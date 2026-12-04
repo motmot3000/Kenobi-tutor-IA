@@ -10,6 +10,7 @@ Le tour d'appel : la phrase est transcrite, le modèle répond en flux, chaque p
 dite pendant que la suite s'écrit, dans l'ordre, et tout s'arrête dès que la personne reprend la parole.
 """
 import base64
+import collections
 import io
 import json
 import os
@@ -24,7 +25,7 @@ import time
 import urllib.error
 import urllib.request
 import wave
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 from urllib.parse import quote
 
@@ -44,8 +45,16 @@ MISTRAL_TTS_MODEL = "voxtral-mini-tts-3-0"
 ELEVEN_API = "https://api.elevenlabs.io"
 ELEVEN_STT_MODEL = "scribe_v2"
 # Ce que les reconnaissances vocales écrivent sur du bruit ou du silence : jamais envoyé au tuteur.
+# Only whole typical phrases count: a real question that starts with one of these words goes to the tutor.
 NOISE_TRANSCRIPTS = re.compile(
-    r"^\W*(sous-titr\w*.*|merci d'avoir regardé.*|abonnez-vous.*|amara\.org.*|\.{2,}|…|\[.*\]|\(.*\))\W*$", re.I)
+    r"^\W*(sous-titr\w*(\W+réalis\w*)?(\W+par\W[^?\n]{1,60}|\W+st\W*\d+|\W+société\W[^?\n]{1,40})?"
+    r"|merci d'avoir regardé(\W+cette\W+vidéo)?|abonnez-vous(\W+à\W+(la|ma|notre)\W+chaîne)?|amara\.org"
+    r"|\.{2,}|…|\[.*\]|\(.*\))[^\w?]*$", re.I)
+NOTHING_TO_SAY = "Rien à dire dans ce texte."
+RETRY_SECONDS = 0.5
+_BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+_PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
+_SPEECH = re.compile(r"[^\W_]")
 # Dites dans la voix de Kenobi si la réponse tarde ; courtes, sans promesse.
 FILLERS = ("Mmh, une seconde.", "Voyons voir.", "Attends, je regarde.", "Un instant.", "Ok, je réfléchis.",
            "Alors, attends voir.")
@@ -62,6 +71,13 @@ class VoiceError(Exception):
         self.message = message
 
 
+class NothingToSay(VoiceError):
+    """The text holds no sound (a lone "…"): the piece is skipped, the rest of the reply is still said."""
+
+    def __init__(self):
+        super().__init__(NOTHING_TO_SAY, 400)
+
+
 def voice_dir():
     override = os.environ.get("KENOBI_VOICE_DIR")
     if override:
@@ -73,12 +89,27 @@ def voice_dir():
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "kenobi" / "voice"
 
 
+def _plain_pcm(audio):
+    """Python 3.8 and 3.9 refuse WAVE_FORMAT_EXTENSIBLE: a PCM one is given to `wave` as a plain PCM header, which is
+    how later versions (and browser/voice.js) read it. Anything else is left as it is."""
+    position = 12
+    while audio[:4] == b"RIFF" and audio[8:12] == b"WAVE" and position + 8 <= len(audio):
+        size = int.from_bytes(audio[position + 4:position + 8], "little")
+        if audio[position:position + 4] == b"fmt ":
+            body = audio[position + 8:position + 8 + size]
+            if size >= 40 and body[:2] == b"\xfe\xff" and body[24:40] == _PCM_SUBFORMAT:
+                return audio[:position + 8] + b"\x01\x00" + audio[position + 10:]
+            return audio
+        position += 8 + size + size % 2
+    return audio
+
+
 def check_wav(audio):
     """Durée d'un enregistrement WAV mono 16 bits envoyé par la page, ou VoiceError."""
     if not audio or len(audio) > MAX_AUDIO:
         raise VoiceError("Enregistrement vide ou trop volumineux.", 413)
     try:
-        with wave.open(io.BytesIO(audio), "rb") as source:
+        with wave.open(io.BytesIO(_plain_pcm(audio)), "rb") as source:
             if source.getsampwidth() != 2 or source.getnchannels() not in (1, 2):
                 raise VoiceError("Format audio inattendu.", 400)
             seconds = source.getnframes() / max(1, source.getframerate())
@@ -137,6 +168,7 @@ class LocalVoice:
         self.last_used = 0.0
         self.install_lock = threading.Lock()
         self.install_state = {"running": False, "step": "", "label": "", "percent": None, "error": ""}
+        self.start_error = ""  # why the worker did not start, until it starts or the voice is installed again
 
     # Installation
 
@@ -186,6 +218,7 @@ class LocalVoice:
             if self.install_state["running"]:
                 return
             self.install_state.update(running=True, step="start", label="Préparation…", percent=1, error="")
+        self.start_error = ""
         self.close()
 
         def run():
@@ -233,6 +266,21 @@ class LocalVoice:
         finally:
             replies.put(None)
 
+    @staticmethod
+    def _read_errors(process, errors, loading):
+        """Drains the worker's error output; only what it says while loading is kept (the last lines, no content)."""
+        try:
+            for line in process.stderr:
+                if loading.is_set() and line.strip():
+                    errors.append(line.strip()[:300])
+        except (ValueError, OSError):
+            pass
+
+    def _failed_start(self, detail=""):
+        detail = f" ({detail[:200]})" if detail else ""
+        self.start_error = f"La voix locale n’a pas démarré{detail} : relance son installation dans les réglages de la voix."
+        return VoiceError(self.start_error, 503)
+
     def _start(self):
         if self.process and self.process.poll() is None:
             return
@@ -246,15 +294,34 @@ class LocalVoice:
         self.replies = queue.Queue()
         try:
             self.process = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+                                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         except OSError:
-            raise VoiceError("Impossible de lancer la voix locale.", 503) from None
-        threading.Thread(target=self._read, args=(self.process, self.replies), daemon=True).start()
-        ready = self._receive(120)
+            raise self._failed_start("le programme de la voix ne se lance pas") from None
+        process, errors, loading = self.process, collections.deque(maxlen=4), threading.Event()
+        loading.set()
+        threading.Thread(target=self._read, args=(process, self.replies), daemon=True).start()
+        reader = threading.Thread(target=self._read_errors, args=(process, errors, loading), daemon=True)
+        reader.start()
+        try:
+            ready = self._receive(120)
+        except VoiceError as error:
+            if error.status == 504:
+                raise  # still loading after two minutes: not told as a broken installation
+            # The worker ended before saying "ready" (a missing library, a broken model): say why.
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            reader.join(2)
+            self._stop()
+            raise self._failed_start(errors[-1] if errors else "") from None
+        loading.clear()
+        errors.clear()
         if not ready.get("ready"):
             self._stop()
-            raise VoiceError("La voix locale n'a pas démarré : relance son installation.", 503)
-        threading.Thread(target=self._watch_idle, args=(self.process,), daemon=True).start()
+            raise self._failed_start("réponse inattendue")
+        self.start_error = ""
+        threading.Thread(target=self._watch_idle, args=(process,), daemon=True).start()
 
     def _receive(self, timeout):
         try:
@@ -283,7 +350,7 @@ class LocalVoice:
                 process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 process.kill()
-        for stream in (process.stdin, process.stdout):
+        for stream in (process.stdin, process.stdout, process.stderr):
             try:
                 if stream:
                     stream.close()
@@ -311,9 +378,6 @@ class LocalVoice:
             self.last_used = time.monotonic()
         return reply
 
-    def warm(self):
-        self._request({"op": "ping"}, timeout=130)
-
     def transcribe(self, audio, terms=()):
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
@@ -330,11 +394,20 @@ class LocalVoice:
             path = Path(folder) / "phrase.wav"
             reply = self._request({"op": "tts", "text": text[:MAX_SPOKEN], "path": str(path), "speaker": voice or "pierre"})
             if not reply.get("ok"):
+                if reply.get("error") in ("invalid_text", "empty_synthesis"):
+                    raise NothingToSay()
                 raise VoiceError("Synthèse locale impossible.")
             return path.read_bytes(), "audio/wav"
 
 
 # ── Voxtral (Mistral) ───────────────────────────────────────────────────────
+
+
+def _decode_base64(text):
+    """b64decode(validate=True) as Python 3.13 reads it, on every version (3.8 and 3.9 accept excess padding)."""
+    if not isinstance(text, str) or not _BASE64.fullmatch(text):
+        raise ValueError("invalid base64")
+    return base64.b64decode(text)
 
 
 class MistralVoice:
@@ -368,7 +441,7 @@ class MistralVoice:
                                          {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
         raw = _send(request, 60, 64 * 1024 * 1024, "Mistral")
         try:
-            audio = base64.b64decode(json.loads(raw).get("audio_data", ""), validate=True)
+            audio = _decode_base64(json.loads(raw).get("audio_data", ""))
         except (ValueError, TypeError, AttributeError):
             raise VoiceError("Réponse de synthèse Voxtral illisible.") from None
         if len(audio) < 44 or not audio.startswith(b"RIFF"):
@@ -458,6 +531,8 @@ class _Speaker:
     """Synthétise les morceaux en file, dans l'ordre, sur un seul fil, et publie chacun dès qu'il est prêt.
 
     Après un échec de synthèse ou un arrêt, plus rien n'est dit : ni trou, ni morceau dans le désordre.
+    Two things are no failure: a piece without any letter or digit, or that the engine finds empty, is skipped; a
+    service that is busy or restarting (503, 504) is asked once more before the voice is given up.
     """
 
     def __init__(self, synth, publish, cancel):
@@ -472,15 +547,28 @@ class _Speaker:
     def put(self, text):
         self.queue.put(text)
 
+    def _synthesize(self, text):
+        try:
+            return self.synth(text)
+        except VoiceError as error:
+            if error.status not in (503, 504) or self.cancel.is_set():
+                raise
+        time.sleep(RETRY_SECONDS)
+        if self.cancel.is_set():
+            raise VoiceError("Réponse interrompue.", 499)
+        return self.synth(text)
+
     def _run(self):
         while True:
             text = self.queue.get()
             if text is None:
                 return
-            if self.failed or self.cancel.is_set() or not text.strip():
+            if self.failed or self.cancel.is_set() or not _SPEECH.search(text):
                 continue
             try:
-                audio, mime = self.synth(text)
+                audio, mime = self._synthesize(text)
+            except NothingToSay:
+                continue
             except Exception as error:
                 self.failed = True
                 self.error = getattr(error, "message", "") or "Voix indisponible."
@@ -520,7 +608,8 @@ class VoiceManager:
     def status(self):
         config = self.settings.voice()
         engine, _voice = self.engine(config)
-        problem = engine.problem()
+        # A worker that did not start is not ready, though its files are there; the next attempt tries again.
+        problem = engine.problem() or getattr(engine, "start_error", "") or None
         return {"engine": config["engine"], "label": engine.label, "ready": problem is None, "problem": problem or "",
                 "local": self.local.status(), "fillers": config["fillers"], "fillerDelayMs": FILLER_DELAY_MS}
 
@@ -562,19 +651,32 @@ class VoiceManager:
         texts = [("greetings", text) for text in greetings]
         texts += [("fillers", text) for text in FILLERS] if config["fillers"] else []
 
+        stop = threading.Event()
+
         def one(item):
+            if stop.is_set():
+                return None  # a sentence already failed: no other synthesis starts
             kind, text = item
-            audio, mime = engine.speak(self._spoken(text, config), voice)
+            try:
+                audio, mime = engine.speak(self._spoken(text, config), voice)
+            except Exception:
+                stop.set()
+                raise
             return kind, {"text": text, "mime": mime, "audio": base64.b64encode(audio).decode("ascii")}
 
         built = {"greetings": [], "fillers": [], "at": time.monotonic()}
-        try:
-            # Le moteur local traite une phrase à la fois ; les API en acceptent plusieurs de front.
-            with ThreadPoolExecutor(max_workers=1 if engine is self.local else 4) as pool:
-                for kind, entry in pool.map(one, texts):
-                    built[kind].append(entry)
-        except Exception:
+        # Le moteur local traite une phrase à la fois ; les API en acceptent plusieurs de front.
+        pool = ThreadPoolExecutor(max_workers=1 if engine is self.local else 4)
+        futures = [pool.submit(one, item) for item in texts]
+        done, _pending = wait(futures, return_when=FIRST_EXCEPTION)
+        failed = any(future.exception() for future in done)
+        pool.shutdown(wait=False)  # after a failure, the syntheses already started end by themselves
+        if failed:
             built = {"greetings": [], "fillers": [], "at": time.monotonic()}  # jamais une banque à moitié dite
+        else:
+            for future in futures:
+                kind, entry = future.result()
+                built[kind].append(entry)
         with self._phrases_lock:
             self._phrases = {key: built}
         return {"greetings": built["greetings"], "fillers": built["fillers"]}
@@ -602,7 +704,9 @@ class VoiceManager:
                 if audio is not None:
                     if problem:
                         raise VoiceError(problem, 503)
-                    check_wav(audio)
+                    if check_wav(audio) < MIN_SECONDS:
+                        publish("empty")  # too short to hold a word: nothing is sent to the engine
+                        return
                     publish("stage", name="transcription")
                     begin = time.monotonic()
                     heard = engine.transcribe(audio, terms)

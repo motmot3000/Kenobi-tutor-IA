@@ -297,6 +297,23 @@ test("voice bridge pairing codes are checked", async () => {
   assert.doesNotMatch(JSON.stringify(info), /aaaaaaaaaaaa/);
 });
 
+test("another speech server keeps the names of its models and voice, the paired bridge does not", async () => {
+  const names = { sttModel: "Systran/faster-whisper-small", ttsModel: "speaches-ai/piper-fr_FR-siwis-medium", ttsVoice: "siwis" };
+  const other = await (await post("settings", { voice: { engine: "local", local: { url: "http://127.0.0.1:8000", token: "jeton-secret", ...names } } })).json();
+  assert.equal(other.voice.local.bridge, false);
+  assert.deepEqual({ sttModel: other.voice.local.sttModel, ttsModel: other.voice.local.ttsModel, ttsVoice: other.voice.local.ttsVoice }, names);
+  assert.doesNotMatch(JSON.stringify(other), /jeton-secret/);
+  assert.equal((await post("settings", { voice: { local: { sttModel: "pas un nom !" } } })).status, 400);
+  assert.equal((await post("settings", { voice: { local: { ttsVoice: "voix/avec/barres" } } })).status, 400);
+  const paired = await (await post("settings", { voice: { local: { code: `8196-${"a".repeat(43)}` } } })).json();
+  assert.equal(paired.voice.local.bridge, true);
+  assert.deepEqual([paired.voice.local.sttModel, paired.voice.local.ttsModel, paired.voice.local.ttsVoice], ["", "", ""]);
+  const again = await (await post("settings", { voice: { local: { url: "http://127.0.0.1:8000", ...names } } })).json();
+  assert.equal(again.voice.local.ttsVoice, "siwis");
+  const unpaired = await (await post("settings", { voice: { local: { clear: true } } })).json();
+  assert.deepEqual([unpaired.voice.local.paired, unpaired.voice.local.sttModel, unpaired.voice.local.ttsVoice], [false, "", ""]);
+});
+
 test("unknown routes and methods", async () => {
   assert.equal((await api("nope")).status, 404);
   assert.equal((await api("state", { method: "DELETE" })).status, 405);

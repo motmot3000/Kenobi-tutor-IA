@@ -3,6 +3,8 @@
 
 const V = require("../../browser/voice.js");
 
+V._timing.retryMs = 5;  // the pause before the one new try of a piece
+
 const encoder = new TextEncoder();
 const bytesOf = (text) => new Uint8Array(Buffer.from(text || "", "base64"));
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
@@ -84,11 +86,12 @@ async function localPrompts(termsLists) {
 }
 
 class FakeEngine {
-  constructor({ heard = "c'est quoi une boucle", failOn = null, problem = null } = {}) {
+  constructor({ heard = "c'est quoi une boucle", failOn = null, problem = null, failStatus = null, failTimes = null, nothing = null } = {}) {
     this.name = "fake";
     this.label = "Voix d'essai";
-    Object.assign(this, { heard, failOn, issue: problem });
+    Object.assign(this, { heard, failOn, issue: problem, failStatus, failTimes, nothing });
     this.spoken = [];
+    this.asked = [];
     this.terms = null;
   }
 
@@ -102,7 +105,12 @@ class FakeEngine {
   }
 
   async speak(text) {
-    if (this.failOn && text.includes(this.failOn)) throw new V.VoiceError("Voix en panne.");
+    this.asked.push(text);
+    if (this.nothing && text.includes(this.nothing)) throw new V.NothingToSay();
+    const attempt = this.asked.filter((asked) => asked === text).length;
+    if (this.failOn && text.includes(this.failOn) && (this.failTimes === null || attempt <= this.failTimes)) {
+      throw new V.VoiceError("Voix en panne.", this.failStatus === null ? 502 : this.failStatus);
+    }
     this.spoken.push(text);
     return { audio: encoder.encode("RIFF" + text), mime: "audio/wav" };
   }
@@ -137,13 +145,14 @@ function replyFrom(scenario) {
 async function turns(scenarios) {
   const results = [];
   for (const scenario of scenarios) {
-    const engine = new FakeEngine({ heard: scenario.heard, failOn: scenario.failOn, problem: scenario.problem });
+    const engine = new FakeEngine({ heard: scenario.heard, failOn: scenario.failOn, problem: scenario.problem,
+      failStatus: scenario.failStatus, failTimes: scenario.failTimes, nothing: scenario.nothing });
     const events = [];
     for await (const event of V.turn({
       config: voiceConfig(scenario.swiss), engine: [engine, "voix"], startReply: replyFrom(scenario),
       audio: scenario.audio === null ? null : bytesOf(scenario.audio), text: scenario.text, carry: scenario.carry, terms: scenario.terms,
     })) events.push(event);
-    results.push({ events, spoken: engine.spoken, terms: engine.terms });
+    results.push({ events, spoken: engine.spoken, asked: engine.asked, terms: engine.terms });
   }
   return results;
 }
