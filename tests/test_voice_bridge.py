@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import wave
@@ -560,6 +561,51 @@ class TranscriptionTests(BridgeCase):
             self.assertLess(time.monotonic() - begin, 5)
         self.assertEqual(self.engine.calls, [])
 
+    def drip(self, head):
+        """Send `head`, then one byte every 0.2 s, and wait for the answer: (status, seconds until it came)."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(head)
+            stop = threading.Event()
+
+            def send():
+                while not stop.is_set():
+                    try:
+                        sock.sendall(b"x")
+                    except OSError:
+                        return
+                    stop.wait(0.2)
+
+            threading.Thread(target=send, daemon=True).start()
+            begin = time.monotonic()
+            data = b""
+            try:
+                while b"\r\n\r\n" not in data:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            finally:
+                stop.set()
+            return int(data.split(b" ")[1]), time.monotonic() - begin
+
+    def drip_head(self, token):
+        return (f"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nAuthorization: Bearer {token}\r\n"
+                "Content-Type: application/json\r\nContent-Length: 2000\r\n\r\n").encode()
+
+    def test_a_body_sent_a_few_bytes_at_a_time_is_cut_at_its_deadline(self):
+        # read(n) waits for all n bytes: only the time left before each read keeps a slow sender from holding on.
+        with mock.patch.object(vb, "BODY_SECONDS", 1):
+            status, took = self.drip(self.drip_head(self.token))
+        self.assertEqual(status, 408)
+        self.assertLess(took, 4)
+        self.assertEqual(self.engine.calls, [])
+
+    def test_an_unread_body_is_drained_within_its_own_deadline(self):
+        with mock.patch.object(vb, "DRAIN_SECONDS", 1):
+            status, took = self.drip(self.drip_head("0" * 48))  # refused for its code before the body is read
+        self.assertEqual(status, 401)
+        self.assertLess(took, 4)
+
     def test_curl_waiting_for_100_continue_is_served(self):
         audio = wav_bytes(1)
         body = multipart([("file", audio)], "b")
@@ -653,6 +699,19 @@ class QuietWindowTests(BridgeCase):
             "Refusé : la page https://evil.test n'est pas Kenobi. Si c'en est bien un, relance ce pont avec : "
             "--kenobi https://evil.test",
         ])
+
+    def test_an_unexpected_error_names_its_class_in_the_window_never_its_message(self):
+        self.engine.error = RuntimeError("Phrase confidentielle de Camille")
+        written = io.StringIO()
+        with contextlib.redirect_stdout(written), contextlib.redirect_stderr(written):
+            for _ in range(2):
+                status, _, data = self.speech({"input": "Phrase confidentielle"}, origin=ORIGIN)
+                self.assertEqual(status, 500)
+                self.assertEqual(json.loads(data)["error"]["message"], "Erreur inattendue du pont de la voix.")
+        text = written.getvalue()
+        self.assertIn("Erreur interne du pont : RuntimeError.", text)
+        self.assertEqual(text.count("Erreur interne"), 1)  # once every 20 s: a page may retry in a loop
+        self.assertNotIn("confidentielle", text)
 
 
 class PortTests(unittest.TestCase):
@@ -832,6 +891,18 @@ for line in sys.stdin:
 '''
 
 
+SLOW_WORKER = r'''
+import json
+import sys
+import time
+
+time.sleep(float(sys.argv[1]))  # the models are loading
+print(json.dumps({"ready": True, "speakers": {"jessica": 0, "pierre": 1}}), flush=True)
+for line in sys.stdin:
+    pass
+'''
+
+
 class LocalEngineTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -922,6 +993,35 @@ class LocalEngineTests(unittest.TestCase):
         with self.assertRaises(vb.VoiceBridgeError):
             engine.speak("Encore", "pierre")
         self.assertEqual(self.starts(), 1)
+
+    def test_closing_while_the_models_load_stops_the_worker_that_is_loading(self):
+        script = self.dir / "slow_worker.py"
+        script.write_text(SLOW_WORKER, encoding="utf-8")
+        engine = vb.LocalEngine(self.dir / "voice", command=[sys.executable, str(script), "30"], idle_seconds=60,
+                                say=self.messages.append)
+        failures = []
+
+        def request():
+            try:
+                engine.speak("Bonjour", "pierre")
+            except vb.VoiceBridgeError as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (engine.worker and engine.worker.process):
+            time.sleep(0.02)
+        process = engine.worker.process
+        begin = time.monotonic()
+        engine.close()
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.monotonic() - begin, 10)  # not the 30 s the models would take
+        self.assertIsNotNone(process.poll())  # stopped, not left running after close() returned
+        self.assertEqual([error.status for error in failures], [503])
+        self.assertIsNone(engine.worker)
+        self.assertEqual(self.messages, ["Démarrage de Piper et Whisper…"])  # no "ready", no false alarm
 
 
 FAKE_PIPER = r'''

@@ -83,6 +83,7 @@ MAX_BODY = MAX_AUDIO + 256 * 1024
 MAX_JSON = 64 * 1024
 MAX_PARTS = 16
 DRAIN_LIMIT = 32 * 1024 * 1024
+DRAIN_SECONDS = 10
 SOCKET_SECONDS = 30
 BODY_SECONDS = 60
 LANGUAGE_RE = re.compile(r"[a-z]{2,3}")
@@ -483,9 +484,9 @@ class LocalEngine:
                 raise VoiceBridgeError("La synthèse de la voix n'a rien produit.", 500) from None
 
     def close(self):
+        self.closed = True  # first: no worker starts from now on, one that is loading is stopped below
         acquired = self.lock.acquire(timeout=1)
         try:
-            self.closed = True
             self._stop_worker()
         finally:
             if acquired:
@@ -536,12 +537,21 @@ class LocalEngine:
         self.say("Démarrage de Piper et Whisper…")
         begin = time.monotonic()
         worker = Worker(command)
+        # Set before it loads, so that close() finds it and stops it even while the models are loading.
+        self.worker = worker
         try:
             worker.start()
         except VoiceBridgeError as error:
-            self.say(error.message)
+            if self.worker is worker:
+                self.worker = None
+            if not self.closed:
+                self.say(error.message)
             raise
-        self.worker = worker
+        if self.closed:
+            worker.stop()
+            if self.worker is worker:
+                self.worker = None
+            raise unavailable("Le pont de la voix s'arrête.")
         self.say(f"Voix prête en {_decimal(time.monotonic() - begin)} s.")
         threading.Thread(target=self._watch_idle, args=(worker,), daemon=True).start()
         return worker
@@ -730,7 +740,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._fail(error)
         except (ConnectionError, socket.timeout):
             pass
-        except Exception:  # noqa: BLE001 - the page gets a clean error, never a traceback
+        except Exception as error:  # noqa: BLE001 - the page gets a clean error, never a traceback
+            self.server.bridge.crashed(error)
             self._fail(VoiceBridgeError("Erreur inattendue du pont de la voix.", 500))
 
     def _route(self, bridge):
@@ -840,9 +851,7 @@ class _Handler(BaseHTTPRequestHandler):
         deadline = time.monotonic() + BODY_SECONDS
         try:
             while remaining > 0:
-                if time.monotonic() > deadline:
-                    raise socket.timeout()
-                chunk = self.rfile.read(min(remaining, 65536))
+                chunk = self._read_before(deadline, min(remaining, 65536))
                 if not chunk:
                     break
                 chunks.append(chunk)
@@ -855,6 +864,18 @@ class _Handler(BaseHTTPRequestHandler):
             raise bad_request("Envoi incomplet.")
         return b"".join(chunks)
 
+    def _read_before(self, deadline, size):
+        """Up to `size` bytes of the request, waiting for them no longer than `deadline`: read(n) alone would wait
+        for all n bytes, so a body sent a few bytes at a time could keep the window open as long as it likes."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout()
+        self.connection.settimeout(min(left, self.timeout))
+        try:
+            return self.rfile.read1(size)
+        finally:
+            self.connection.settimeout(self.timeout)
+
     def _drain(self):
         """Read an unread request body, so that the client gets the answer instead of a reset connection."""
         if self.body_read or self.headers.get("Transfer-Encoding"):
@@ -866,10 +887,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if remaining > DRAIN_LIMIT:
             return
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + DRAIN_SECONDS
         try:
-            while remaining > 0 and time.monotonic() < deadline:
-                chunk = self.rfile.read(min(remaining, 65536))
+            while remaining > 0:
+                chunk = self._read_before(deadline, min(remaining, 65536))
                 if not chunk:
                     return
                 remaining -= len(chunk)
@@ -981,15 +1002,25 @@ class VoiceBridge:
                 "voice": info.get("voice") or VOICE, "speakers": list(info.get("speakers") or SPEAKERS),
                 "stt": info.get("stt") or ""}
 
-    def refused(self, reason, origin=None):
-        """Explain a refusal in the window, at most once every 20 s per reason: a page may retry in a loop."""
-        if not self.announce:
-            return
+    def _due(self, reason):
+        """True when `reason` may be written in the window: at most once every 20 s, a page may retry in a loop."""
         now = time.monotonic()
         with self._lock:
             if now - self._said.get(reason, -60.0) < 20:
-                return
+                return False
             self._said[reason] = now
+            return True
+
+    def crashed(self, error):
+        """Name the class of an unexpected error in the window, never its message: it could hold the text or the sound."""
+        if self.announce and self._due("crash"):
+            with contextlib.suppress(OSError, ValueError):  # a closed window must not turn the 500 into a dropped reply
+                _print(f"Erreur interne du pont : {type(error).__name__}.")
+
+    def refused(self, reason, origin=None):
+        """Explain a refusal in the window, at most once every 20 s per reason: a page may retry in a loop."""
+        if not self.announce or not self._due(reason):
+            return
         if reason == "token":
             _print("Refusé : une demande avec un code faux ou ancien. Le code à coller dans Kenobi est :")
             _print(f"  {self.pairing_code}")
