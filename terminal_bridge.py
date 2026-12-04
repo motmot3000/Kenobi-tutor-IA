@@ -364,7 +364,10 @@ def kenobi_page(value):
     origin = normalize_origin(text)
     if origin:
         return origin, origin + "/"
-    parts = urlsplit(text)
+    try:
+        parts = urlsplit(text)
+    except ValueError:  # crochet IPv6 non fermé…
+        return None, None
     if parts.query or parts.fragment or parts.username or parts.password:
         return None, None
     origin = normalize_origin(f"{parts.scheme}://{parts.netloc}") if parts.scheme and parts.netloc else None
@@ -372,7 +375,9 @@ def kenobi_page(value):
         return None, None
     path = parts.path or "/"
     if not path.endswith("/"):
-        path = path.rsplit("/", 1)[0] + "/" if "." in path.rsplit("/", 1)[-1] else path + "/"
+        # Seul un nom de page (index.html) se retire : un nom de dépôt peut contenir un point (kenobi.v2).
+        last = path.rsplit("/", 1)[-1]
+        path = path[:-len(last)] if last.lower().endswith((".html", ".htm")) else path + "/"
     return origin, origin + path
 
 
@@ -425,7 +430,8 @@ def powershell_path(path, home=None):
     text = str(path)
     if text.startswith(home + os.sep) and re.fullmatch(r"[A-Za-z0-9_.\\/-]+", text[len(home) + 1:]):
         return "~" + os.sep + text[len(home) + 1:]
-    return "'" + text.replace("'", "''") + "'"
+    # PowerShell prend aussi ‘ ’ ‚ ‛ pour des guillemets simples : on double chacun, comme l'apostrophe.
+    return "'" + re.sub("['\u2018\u2019\u201a\u201b]", lambda match: match.group(0) * 2, text) + "'"
 
 
 def shell_kind(path):
@@ -433,14 +439,36 @@ def shell_kind(path):
     return name[:-4] if name.endswith(".exe") else name
 
 
+def find_executable(name, folders=None):
+    """Chemin absolu d'un programme des dossiers du PATH, jamais celui du dossier courant : sous Windows,
+    shutil.which le cherche d'abord là (un pwsh.exe posé dans Téléchargements serait lancé), et un élément vide ou
+    relatif du PATH y mène aussi."""
+    if folders is None:
+        folders = os.environ.get("PATH", "").split(os.pathsep)
+    names = [name]
+    if WINDOWS:
+        extensions = [item for item in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if item]
+        if not name.lower().endswith(tuple(item.lower() for item in extensions)):
+            names = [name + item for item in extensions]
+    for folder in folders:
+        folder = folder.strip('"')
+        if not folder or not os.path.isabs(folder):
+            continue
+        for candidate in names:
+            path = os.path.join(folder, candidate)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
+    return None
+
+
 def detect_shell():
     explicit = os.environ.get("KENOBI_TERMINAL_SHELL")
     if WINDOWS:
         root = os.environ.get("SystemRoot", r"C:\Windows")
         candidates = [
-            explicit,
-            shutil.which("pwsh"),
-            shutil.which("powershell") or os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+            explicit if not explicit or os.path.isabs(explicit) else find_executable(explicit),
+            find_executable("pwsh"),
+            find_executable("powershell") or os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
             os.environ.get("ComSpec") or os.path.join(root, "System32", "cmd.exe"),
         ]
         for candidate in candidates:
@@ -462,14 +490,14 @@ def detect_shell():
 def detect_python():
     """Commande à taper pour lancer Python dans le terminal, et sa version."""
     if WINDOWS:
-        python = shutil.which("python")
+        python = find_executable("python")
         names = ["python"] if python and "windowsapps" not in python.lower() else []
-        names += ["py"] if shutil.which("py") else []
+        names += ["py"] if find_executable("py") else []
     else:
-        names = [name for name in ("python3", "python") if shutil.which(name)]
+        names = [name for name in ("python3", "python") if find_executable(name)]
     for name in names:
         try:
-            result = subprocess.run([shutil.which(name), "--version"], capture_output=True, text=True, timeout=5)
+            result = subprocess.run([find_executable(name), "--version"], capture_output=True, text=True, timeout=5)
             version = (result.stdout or result.stderr).strip()
         except (OSError, subprocess.SubprocessError):
             continue
@@ -786,6 +814,11 @@ class PosixPty:
         pid, fd = pty.fork()
         if pid == 0:  # pragma: no cover - processus enfant
             try:
+                # Python ignore SIGPIPE et SIGXFSZ, et l'enfant en hérite : le shell et ses programmes les retrouvent
+                # comme dans un terminal ordinaire (sinon « commande | head » affiche des erreurs d'écriture).
+                for name in ("SIGPIPE", "SIGXFSZ"):
+                    if hasattr(signal, name):
+                        signal.signal(getattr(signal, name), signal.SIG_DFL)
                 os.chdir(cwd)
                 os.execvpe(argv[0], argv, env)
             finally:

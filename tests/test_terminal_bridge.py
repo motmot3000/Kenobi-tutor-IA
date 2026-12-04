@@ -8,6 +8,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -171,6 +172,68 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(bridge.current_token(), "c" * 48)
 
 
+def run_in_pty(argv, timeout=10):
+    """Lance une commande dans un pseudo-terminal du pont et rend tout ce qu'elle a affiché."""
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        chunks = []
+        done = loop.create_future()
+        pty = bridge_module.PosixPty(loop, chunks.append, lambda code: done.done() or done.set_result(code))
+        pty.spawn(argv, dict(os.environ), tempfile.gettempdir(), 80, 24)
+        await asyncio.wait_for(done, timeout)
+        return b"".join(chunks).decode("utf-8", "replace")
+
+    return asyncio.run(scenario())
+
+
+@unittest.skipIf(os.name == "nt", "pseudo-terminal POSIX")
+class ShellProcessTests(unittest.TestCase):
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "lit /proc")
+    def test_the_shell_gets_sigpipe_and_sigxfsz_back_at_their_default(self):
+        self.assertEqual(signal.getsignal(signal.SIGPIPE), signal.SIG_IGN)  # ce que Python transmettrait
+        text = run_in_pty(["/bin/sh", "-c", "grep SigIgn /proc/self/status"])
+        ignored = int(re.search(r"SigIgn:\s+([0-9a-f]+)", text).group(1), 16)
+        for number in (signal.SIGPIPE, signal.SIGXFSZ):
+            self.assertEqual(ignored & (1 << (number - 1)), 0, f"signal {number} encore ignoré")
+
+    def test_a_pipe_closed_early_prints_no_write_error(self):
+        if not shutil.which("yes") or not shutil.which("head"):
+            self.skipTest("yes ou head absent")
+        text = run_in_pty(["/bin/sh", "-c", "yes | head -n 1; echo fin"])
+        self.assertIn("fin", text)
+        self.assertNotIn("Broken pipe", text)
+        self.assertNotIn("write error", text)
+
+
+class SmallFixTests(unittest.TestCase):
+    def test_a_relative_or_empty_path_entry_never_finds_a_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tool = Path(folder) / "outil-kenobi"
+            tool.write_text("#!/bin/sh\n", encoding="utf-8")
+            os.chmod(tool, 0o755)
+            previous = os.getcwd()
+            os.chdir(folder)
+            try:
+                for path in ("", ":", ".", ":.:rel", f"rel{os.pathsep}"):
+                    with self.subTest(path=path), mock.patch.dict(os.environ, {"PATH": path}):
+                        self.assertIsNone(bridge_module.find_executable("outil-kenobi"))
+                self.assertEqual(bridge_module.find_executable("outil-kenobi", [folder]), str(tool))
+            finally:
+                os.chdir(previous)
+
+    def test_windows_names_get_their_extension_from_pathext(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "pwsh.EXE"
+            program.write_text("", encoding="utf-8")
+            os.chmod(program, 0o755)
+            with mock.patch.object(bridge_module, "WINDOWS", True), \
+                    mock.patch.dict(os.environ, {"PATHEXT": ".COM;.EXE"}):
+                self.assertEqual(bridge_module.find_executable("pwsh", [folder]), str(program))
+                self.assertEqual(bridge_module.find_executable("pwsh.EXE", [folder]), str(program))
+                self.assertIsNone(bridge_module.find_executable("pwsh", ["pwsh-relatif", ""]))
+                self.assertIsNone(bridge_module.find_executable("cmd", [folder]))
+
+
 class TrackerTests(unittest.TestCase):
     def test_command_is_captured_even_when_marks_are_split(self):
         tracker = CommandTracker(home="/home/thomas")
@@ -276,6 +339,11 @@ class FileTests(unittest.TestCase):
                          f'cd /d "{target.resolve()}" && {python} exercice.py')
         self.assertEqual(bridge_module.powershell_path("/home/t/Kenobi/python", home="/home/t"), "~/Kenobi/python")
         self.assertEqual(bridge_module.powershell_path("/srv/it's here", home="/home/t"), "'/srv/it''s here'")
+        # PowerShell prend aussi U+2018 à U+201B pour des guillemets simples : chacun est doublé.
+        self.assertEqual(bridge_module.powershell_path("/srv/Cours d\u2019Info/x", home="/home/t"),
+                         "'/srv/Cours d\u2019\u2019Info/x'")
+        self.assertEqual(bridge_module.powershell_path("/srv/\u2018a\u201a\u201b'", home="/home/t"),
+                         "'/srv/\u2018\u2018a\u201a\u201a\u201b\u201b'''")
 
     def test_powershell_receives_its_integration_without_a_script_file(self):
         self.bridge.shell, self.bridge.shell_kind = "/usr/bin/pwsh", "pwsh"
@@ -758,11 +826,18 @@ class KenobiPageTests(unittest.TestCase):
                                                           "https://exemple.github.io/Kenobi-tutor-IA/"),
             "https://exemple.github.io/Kenobi-tutor-IA/index.html": ("https://exemple.github.io",
                                                                      "https://exemple.github.io/Kenobi-tutor-IA/"),
+            # Un nom de dépôt peut contenir un point : seul un nom de page se retire.
+            "https://exemple.github.io/kenobi.v2": ("https://exemple.github.io", "https://exemple.github.io/kenobi.v2/"),
+            "https://exemple.github.io/kenobi.v2/": ("https://exemple.github.io", "https://exemple.github.io/kenobi.v2/"),
+            "https://exemple.github.io/kenobi.v2/index.htm": ("https://exemple.github.io",
+                                                              "https://exemple.github.io/kenobi.v2/"),
+            "https://exemple.github.io/index.html": ("https://exemple.github.io", "https://exemple.github.io/"),
         }
         for value, expected in cases.items():
             self.assertEqual(bridge_module.kenobi_page(value), expected, value)
         for value in ("", "ftp://exemple.org", "https://exemple.org/?x=1", "https://exemple.org/#a",
-                      "https://moi:secret@exemple.org/", "pas une adresse", "https://exemple.org/<script>"):
+                      "https://moi:secret@exemple.org/", "pas une adresse", "https://exemple.org/<script>",
+                      "http://[::1", "http://[::1/x", "https://[exemple.org/"):
             self.assertEqual(bridge_module.kenobi_page(value), (None, None), value)
 
     def test_embedded_marker_stays_unique(self):
