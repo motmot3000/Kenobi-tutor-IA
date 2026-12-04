@@ -19,7 +19,8 @@ The visual language: midnight blue, cream, orange and blue; Sora and Inter typef
 | Secondary text | `#333a4c` | Body content |
 | Muted text | `#545b6c` | Metadata, help (6.4:1 on the cream background) |
 
-Green `#78ba87` is kept for success. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
+Green `#3f8a52` is kept for success (a white check on it reaches 4.2:1); its light tint `#78ba87` marks success on the
+dark terminal. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
 tints give the verdict of a run: pale green (« Bravo, c'est réussi ! »), pale orange (« La sortie est juste, mais ce
 n'est pas encore la consigne »), pale red (« Pas encore réussi »).
 
@@ -155,6 +156,17 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 
 Going from the plan to the conversation uses View Transitions when available. Reduced motion is respected. Controls
 have labels, a visible focus and suitable touch targets. Content stays visible without animation.
+
+- A sliding panel (the context under 960 px, the rail under 760 px) is hidden for good once closed, so Tab and screen
+  readers skip it; opening it moves the focus in, closing it gives the focus back to its button, and growing the
+  window past its breakpoint closes it.
+- The top bar never overflows: its buttons keep their size and the breadcrumb gives way (ellipsis). « Théorie » shrinks
+  to its icon under 960 px and « Appeler le tuteur » under 760 px; their labels stay their names for screen readers.
+- Toasts sit under the top bar, at the right, and never take a click. A failed save shows as a red mark in the bar
+  under 1180 px.
+- Focus outlines are 2 px blue (accent on the dark surfaces) and reach 3:1; text reaches 4.5:1, placeholders included.
+- The tabs of a dialog lose their icons and may wrap under 480 px, and scroll sideways if they still do not fit.
+- « Mon compte » tabs follow the tabs pattern: arrow keys, Home and End move between them.
 
 ## Visual evidence
 

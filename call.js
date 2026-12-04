@@ -29,7 +29,7 @@
   const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
   const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
   const THREAD_MAX = 40;
-  const STATUS = { off: "Prêt", listen: "Écoute", think: "Réfléchit", speak: "Parle", reconnect: "Reconnecte…" };
+  const STATUS = { off: "Prêt", listen: "Écoute", think: "Réfléchit", speak: "Parle" };
 
   let hooks = { place: () => ({ view: "home" }), placeLabel: () => "", beforeTurn: async () => {}, toast: () => {},
     openSettings: () => {} };
