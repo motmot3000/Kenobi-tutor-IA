@@ -89,7 +89,9 @@ The state holds the courses, their modules and lessons (with status), the sessio
 each course's memory (acquired skills, points to review, spaced reviews J+1 → J+7 → J+21, facts, next focus).
 `memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git) with
 `data/default-state.json` (titles, durations, goals; renamed lessons keep their progress) and render the course memory
-as Markdown.
+as Markdown (the session times are written in UTC, « 2026-12-04 18:42 UTC »: the server does not know the learner's time
+zone; the percentage rounds halves up like the course list). A refused state is told in a sentence without field names
+(`StateValidationError`, whose `detail` keeps the technical path).
 
 Several pages can share a state (two tabs, or a call through the voice gateway): each save carries the version it
 started from; a page that saved on an old version gets a conflict, merges the messages it did not have, and saves

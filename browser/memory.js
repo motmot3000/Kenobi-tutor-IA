@@ -13,10 +13,13 @@
   // memory.COURSE_ID_RE is used with fullmatch: anchored here.
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
 
+  // `message` is a sentence for the person who imports or saves the backup; `detail` keeps the technical path
+  // (« state.courses doit être un tableau. »), for the logs.
   class StateValidationError extends Error {
-    constructor(message) {
+    constructor(message, detail = "") {
       super(message);
       this.name = "StateValidationError";
+      this.detail = detail || message;
     }
   }
 
@@ -227,55 +230,97 @@
     return entries.map((entry) => entry.value);
   }
 
-  // round(): halves go to the even neighbour.
-  function round(number) {
-    const floor = Math.floor(number);
-    const rest = number - floor;
-    if (rest !== 0.5) return rest > 0.5 ? floor + 1 : floor;
-    return floor % 2 === 0 ? floor : floor + 1;
-  }
-
   // ── Validation ──────────────────────────────────────────────────────────────
 
-  function fail(message) {
-    throw new StateValidationError(message);
+  // What a validation sentence says, without a field name: the usual name of each key of the state. The keys that exist
+  // at several levels (id, title…) also carry the one of their container. Same text as memory.py.
+  const KEY_NAMES = {
+    activeCourseId: "le cours ouvert", courses: "la liste des cours", id: "l'identifiant", title: "le titre",
+    description: "la description", updatedAt: "la date de mise à jour", goals: "les objectifs du cours",
+    tools: "les outils du cours", language: "le langage des outils", file: "le fichier des outils",
+    modules: "la liste des modules", brief: "la présentation du module", source: "le titre d'origine du module",
+    lessons: "la liste des leçons", objectives: "les objectifs de la leçon", duration: "la durée",
+    status: "l'état", sessions: "la liste des séances", startedAt: "la date de début",
+    lessonId: "la leçon d'une séance", summary: "le résumé", messages: "la liste des messages",
+    role: "l'auteur d'un message", createdAt: "la date d'un message", content: "le texte d'un message",
+    memory: "la mémoire du cours", lastSessionId: "la dernière séance de la mémoire", acquired: "les points acquis",
+    toReview: "les points à revoir", nextFocus: "la prochaine étape", notes: "les notes",
+    facts: "ce que Kenobi a retenu", reviews: "les révisions prévues", item: "la notion d'une révision",
+    due: "la date d'une révision",
+  };
+  const CONTAINER_NAMES = {
+    state: "de la sauvegarde", courses: "d'un cours", modules: "d'un module", lessons: "d'une leçon",
+    sessions: "d'une séance", messages: "d'un message", reviews: "d'une révision",
+  };
+  const AT_SEVERAL_LEVELS = new Set(["id", "title", "description", "updatedAt", "status", "duration", "summary"]);
+  const PATH_PART = /^([A-Za-z]+)(?:\[[0-9]+\])?$/;
+
+  // The usual name of what a path of the state designates (« le titre d'une leçon »).
+  function whatIs(path) {
+    const parts = path.split(".");
+    const last = PATH_PART.exec(parts[parts.length - 1]);
+    const key = last ? last[1] : parts[parts.length - 1];
+    let name = hasOwn(KEY_NAMES, key) ? KEY_NAMES[key] : "une valeur";
+    if (AT_SEVERAL_LEVELS.has(key) && parts.length > 1) {
+      const container = PATH_PART.exec(parts[parts.length - 2]);
+      const holder = container ? container[1] : parts[parts.length - 2];
+      name += " " + (hasOwn(CONTAINER_NAMES, holder) ? CONTAINER_NAMES[holder] : "");
+    }
+    return name.replace(/ +$/, "");
+  }
+
+  // The validation error: a sentence without a field name, and the technical detail apart.
+  function fail(rule, path, detail) {
+    const what = whatIs(path);
+    const many = what.startsWith("les "); // the subject is plural: « les points acquis contiennent… »
+    let message;
+    if (path === "state") message = "Ce fichier n'est pas une sauvegarde de Kenobi.";
+    else if (rule === "version") message = "Cette sauvegarde vient d'une autre version de Kenobi : elle ne peut pas être lue ici.";
+    else if (rule === "unique") message = "Cette sauvegarde est incohérente : deux cours ont le même identifiant.";
+    else if (rule === "active") message = "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours.";
+    else if (rule === "missing") message = `Cette sauvegarde est incomplète : ${what} ${many ? "manquent" : "manque"}.`;
+    else if (rule === "characters") message = `Cette sauvegarde est abîmée : ${what} ${many ? "contiennent" : "contient"} des caractères interdits.`;
+    else if (rule === "value") message = `Cette sauvegarde est abîmée : ${what} ${many ? "ont" : "a"} une valeur inconnue.`;
+    else if (path.endsWith("]")) message = `Cette sauvegarde est incomplète : ${what} ${many ? "contiennent" : "contient"} une valeur illisible.`;
+    else message = `Cette sauvegarde est incomplète : ${what} ${many ? "sont illisibles" : "est illisible"}.`;
+    throw new StateValidationError(message, detail);
   }
 
   function mapping(value, path) {
-    if (!isDict(value)) fail(`${path} doit être un objet.`);
+    if (!isDict(value)) fail("type", path, `${path} doit être un objet.`);
     return value;
   }
 
   function string(value, path, nonempty = false) {
     if (typeof value !== "string" || (nonempty && !strip(value))) {
-      fail(`${path} doit être une chaîne${nonempty ? " non vide" : ""}.`);
+      fail("type", path, `${path} doit être une chaîne${nonempty ? " non vide" : ""}.`);
     }
     return value;
   }
 
   function duration(value, path) {
-    if (typeof value !== "string" && typeof value !== "number") fail(`${path} doit être une chaîne ou un nombre.`);
+    if (typeof value !== "string" && typeof value !== "number") fail("type", path, `${path} doit être une chaîne ou un nombre.`);
     return value;
   }
 
   function stringList(value, path) {
-    if (!Array.isArray(value)) fail(`${path} doit être un tableau.`);
+    if (!Array.isArray(value)) fail("type", path, `${path} doit être un tableau.`);
     for (let index = 0; index < value.length; index += 1) string(value[index], `${path}[${index}]`);
     return value;
   }
 
   function requiredString(object, key, path, nonempty = false) {
-    if (!hasOwn(object, key)) fail(`${path}.${key} est requis.`);
+    if (!hasOwn(object, key)) fail("missing", `${path}.${key}`, `${path}.${key} est requis.`);
     return string(object[key], `${path}.${key}`, nonempty);
   }
 
   /** Validates the whole state and returns it unchanged; throws StateValidationError. */
   function validateState(state) {
     mapping(state, "state");
-    if (get(state, "version") !== 1) fail("state.version doit être égal à 1.");
+    if (get(state, "version") !== 1) fail("version", "state.version", "state.version doit être égal à 1.");
     const activeCourseId = requiredString(state, "activeCourseId", "state");
     const courses = get(state, "courses");
-    if (!Array.isArray(courses)) fail("state.courses doit être un tableau.");
+    if (!Array.isArray(courses)) fail("type", "state.courses", "state.courses doit être un tableau.");
     if (hasOwn(state, "updatedAt")) string(state.updatedAt, "state.updatedAt");
 
     const courseIds = [];
@@ -283,7 +328,7 @@
       const path = `state.courses[${courseIndex}]`;
       mapping(course, path);
       const courseId = requiredString(course, "id", path, true);
-      if (!COURSE_ID_RE.test(courseId)) fail(`${path}.id ne peut contenir que les caractères a-z, 0-9 et -.`);
+      if (!COURSE_ID_RE.test(courseId)) fail("characters", `${path}.id`, `${path}.id ne peut contenir que les caractères a-z, 0-9 et -.`);
       courseIds.push(courseId);
       for (const key of ["title", "description"]) requiredString(course, key, path);
       if (hasOwn(course, "updatedAt")) string(course.updatedAt, `${path}.updatedAt`);
@@ -296,7 +341,7 @@
       }
 
       const modules = get(course, "modules");
-      if (!Array.isArray(modules)) fail(`${path}.modules doit être un tableau.`);
+      if (!Array.isArray(modules)) fail("type", `${path}.modules`, `${path}.modules doit être un tableau.`);
       modules.forEach((module, moduleIndex) => {
         const modulePath = `${path}.modules[${moduleIndex}]`;
         mapping(module, modulePath);
@@ -306,24 +351,24 @@
           if (hasOwn(module, key)) string(module[key], `${modulePath}.${key}`);
         }
         const lessons = get(module, "lessons");
-        if (!Array.isArray(lessons)) fail(`${modulePath}.lessons doit être un tableau.`);
+        if (!Array.isArray(lessons)) fail("type", `${modulePath}.lessons`, `${modulePath}.lessons doit être un tableau.`);
         lessons.forEach((lesson, lessonIndex) => {
           const lessonPath = `${modulePath}.lessons[${lessonIndex}]`;
           mapping(lesson, lessonPath);
           requiredString(lesson, "id", lessonPath, true);
           requiredString(lesson, "title", lessonPath);
           if (hasOwn(lesson, "objectives")) stringList(lesson.objectives, `${lessonPath}.objectives`);
-          if (!hasOwn(lesson, "duration")) fail(`${lessonPath}.duration est requis.`);
+          if (!hasOwn(lesson, "duration")) fail("missing", `${lessonPath}.duration`, `${lessonPath}.duration est requis.`);
           duration(lesson.duration, `${lessonPath}.duration`);
           const status = requiredString(lesson, "status", lessonPath);
           if (!LESSON_STATUSES.includes(status)) {
-            fail(`${lessonPath}.status doit valoir : ${[...LESSON_STATUSES].sort().join(", ")}.`);
+            fail("value", `${lessonPath}.status`, `${lessonPath}.status doit valoir : ${[...LESSON_STATUSES].sort().join(", ")}.`);
           }
         });
       });
 
       const sessions = get(course, "sessions");
-      if (!Array.isArray(sessions)) fail(`${path}.sessions doit être un tableau.`);
+      if (!Array.isArray(sessions)) fail("type", `${path}.sessions`, `${path}.sessions doit être un tableau.`);
       sessions.forEach((session, sessionIndex) => {
         const sessionPath = `${path}.sessions[${sessionIndex}]`;
         mapping(session, sessionPath);
@@ -331,10 +376,10 @@
         for (const key of ["title", "startedAt", "updatedAt", "status", "lessonId", "summary"]) {
           requiredString(session, key, sessionPath);
         }
-        if (!hasOwn(session, "duration")) fail(`${sessionPath}.duration est requis.`);
+        if (!hasOwn(session, "duration")) fail("missing", `${sessionPath}.duration`, `${sessionPath}.duration est requis.`);
         duration(session.duration, `${sessionPath}.duration`);
         const messages = get(session, "messages");
-        if (!Array.isArray(messages)) fail(`${sessionPath}.messages doit être un tableau.`);
+        if (!Array.isArray(messages)) fail("type", `${sessionPath}.messages`, `${sessionPath}.messages doit être un tableau.`);
         messages.forEach((message, messageIndex) => {
           const messagePath = `${sessionPath}.messages[${messageIndex}]`;
           mapping(message, messagePath);
@@ -344,17 +389,17 @@
       });
 
       const memory = mapping(get(course, "memory"), `${path}.memory`);
-      if (!hasOwn(memory, "lastSessionId")) fail(`${path}.memory.lastSessionId est requis.`);
+      if (!hasOwn(memory, "lastSessionId")) fail("missing", `${path}.memory.lastSessionId`, `${path}.memory.lastSessionId est requis.`);
       if (!isNone(memory.lastSessionId)) string(memory.lastSessionId, `${path}.memory.lastSessionId`);
       for (const key of ["acquired", "toReview"]) {
-        if (!hasOwn(memory, key)) fail(`${path}.memory.${key} est requis.`);
+        if (!hasOwn(memory, key)) fail("missing", `${path}.memory.${key}`, `${path}.memory.${key} est requis.`);
         stringList(memory[key], `${path}.memory.${key}`);
       }
       for (const key of ["nextFocus", "notes"]) requiredString(memory, key, `${path}.memory`);
       if (hasOwn(memory, "facts")) stringList(memory.facts, `${path}.memory.facts`);
       if (hasOwn(memory, "reviews")) {
         const reviews = memory.reviews;
-        if (!Array.isArray(reviews)) fail(`${path}.memory.reviews doit être un tableau.`);
+        if (!Array.isArray(reviews)) fail("type", `${path}.memory.reviews`, `${path}.memory.reviews doit être un tableau.`);
         reviews.forEach((review, reviewIndex) => {
           const reviewPath = `${path}.memory.reviews[${reviewIndex}]`;
           mapping(review, reviewPath);
@@ -364,9 +409,9 @@
       }
     });
 
-    if (new Set(courseIds).size !== courseIds.length) fail("Les identifiants de cours doivent être uniques.");
+    if (new Set(courseIds).size !== courseIds.length) fail("unique", "state.courses", "Les identifiants de cours doivent être uniques.");
     if (!courseIds.includes(activeCourseId) && (courses.length > 0 || activeCourseId !== "")) {
-      fail("state.activeCourseId doit désigner un cours existant.");
+      fail("active", "state.activeCourseId", "state.activeCourseId doit désigner un cours existant.");
     }
     return state;
   }
@@ -467,11 +512,21 @@
 
   const orText = (value, fallback) => (truthy(value) ? value : fallback);
 
+  const UTC_STAMP = /^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2})(?::[0-9]{2}(?:\.[0-9]+)?)?Z$/;
+
+  // "2026-12-04T18:42:13.123Z" becomes "2026-12-04 18:42 UTC"; another text stays as it is. The server does not know the
+  // learner's time zone: the time is said in UTC, and says so (memory.py writes the same).
+  function utcLabel(stamp) {
+    const match = UTC_STAMP.exec(stamp);
+    return match ? `${match[1]} ${match[2]} UTC` : stamp;
+  }
+
   /** French MEMORY.md of a course, from the course data only (state accepted by validateState). */
   function renderCourseMemory(state, course) {
     const lessons = Array.from(lessonsOf(course), ([, lesson]) => lesson);
     const doneCount = lessons.filter((lesson) => item(lesson, "status") === "done").length;
-    const percent = lessons.length ? round((doneCount * 100) / lessons.length) : 0;
+    // Halves go up, like the interface (core.js, getProgress) and memory.py: 1 lesson out of 8 is 13 %, not 12 %.
+    const percent = lessons.length ? Math.round((doneCount * 100) / lessons.length) : 0;
     const nextLesson = lessons.find((lesson) => item(lesson, "status") === "current") ||
       lessons.find((lesson) => item(lesson, "status") === "todo") || null;
 
@@ -506,7 +561,7 @@
     const sessions = sortedBy(item(course, "sessions"), (session) => item(session, "updatedAt"), true);
     if (!sessions.length) lines.push("Aucune session enregistrée.");
     for (const session of sessions) {
-      lines.push(`### ${str(item(session, "title"))}`, "", `Mis à jour : ${str(item(session, "updatedAt"))}`, "",
+      lines.push(`### ${str(item(session, "title"))}`, "", `Mis à jour : ${utcLabel(str(item(session, "updatedAt")))}`, "",
         str(orText(item(session, "summary"), "Aucun résumé enregistré.")), "");
     }
     return `${rstrip(lines.join("\n"))}\n`;

@@ -412,7 +412,8 @@
     const done = lessons.filter((lesson) => lesson.status === "done").length;
     const total = lessons.length;
     const current = lessons.find((lesson) => lesson.status === "current") || lessons.find((lesson) => lesson.status !== "done") || null;
-    return { done, total, percent: total ? Math.round((done / total) * 100) : 0, current };
+    // The same percentage as MEMORY.md (memory.py, browser/memory.js): one multiplication first, then halves go up.
+    return { done, total, percent: total ? Math.round((done * 100) / total) : 0, current };
   }
 
   function normalizeCourseProgress(course) {

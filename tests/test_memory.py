@@ -119,6 +119,27 @@ class MemoryTests(unittest.TestCase):
         self.assertLess(markdown.index("Résumé récent."), markdown.index("Résumé ancien."))
         self.assertNotIn("MESSAGE_COMPLET_A_NE_PAS_EXPORTER", markdown)
 
+    def test_the_session_time_is_said_in_utc(self):
+        state = sample_state()
+        course = state["courses"][0]
+        course["sessions"][0]["updatedAt"] = "2026-12-04T23:30:13.123Z"
+        course["sessions"][1]["updatedAt"] = "hier"
+        markdown = render_course_memory(state, course)
+        self.assertIn("Mis à jour : 2026-12-04 23:30 UTC", markdown)  # 00 h 30 le 5 décembre à Genève
+        self.assertIn("Mis à jour : hier", markdown)
+        self.assertNotIn("23:30:13", markdown)
+        self.assertIn('mis_a_jour: "2026-11-03T09:30:00Z"', markdown, "l'en-tête garde l'horodatage tel quel")
+
+    def test_the_percentage_rounds_halves_up_like_the_interface(self):
+        for done, total, expected in ((1, 8, 13), (5, 8, 63), (23, 40, 58), (0, 8, 0), (8, 8, 100), (1, 3, 33), (2, 3, 67)):
+            with self.subTest(done=done, total=total):
+                state = sample_state()
+                course = state["courses"][0]
+                course["modules"] = [{"id": "m", "title": "M", "description": "", "lessons": [
+                    {"id": f"l{index}", "title": f"L{index}", "duration": "5 min", "status": "done" if index < done else "todo"}
+                    for index in range(total)]}]
+                self.assertIn(f"{done} / {total} leçons terminées ({expected} %).", render_course_memory(state, course))
+
     def test_first_todo_is_used_without_current_lesson(self):
         state = sample_state()
         course = state["courses"][0]
@@ -153,14 +174,12 @@ class MemoryTests(unittest.TestCase):
     def test_invalid_lesson_status_is_rejected(self):
         state = sample_state()
         state["courses"][0]["modules"][0]["lessons"][0]["status"] = "finished"
-        with self.assertRaisesRegex(StateValidationError, "status"):
-            validate_state(state)
+        self.assertInvalid(state, "status")
 
     def test_memory_arrays_must_contain_strings(self):
         state = sample_state()
         state["courses"][0]["memory"]["acquired"] = ["Variables", 3]
-        with self.assertRaisesRegex(StateValidationError, "acquired"):
-            validate_state(state)
+        self.assertInvalid(state, "acquired")
 
     def test_reviews_are_validated_and_listed_by_due_date(self):
         state = sample_state()
@@ -178,11 +197,9 @@ class MemoryTests(unittest.TestCase):
         )
 
         memory["reviews"] = [{"item": "", "due": "2026-11-09"}]
-        with self.assertRaisesRegex(StateValidationError, "reviews"):
-            validate_state(state)
+        self.assertInvalid(state, "reviews")
         memory["reviews"] = "pas une liste"
-        with self.assertRaisesRegex(StateValidationError, "reviews"):
-            validate_state(state)
+        self.assertInvalid(state, "reviews")
 
     def test_imported_course_fields_are_checked_and_written_to_the_memory(self):
         state = sample_state()
@@ -204,8 +221,50 @@ class MemoryTests(unittest.TestCase):
                 for key in path[:-1]:
                     target = target[key]
                 target[path[-1]] = value
-                with self.assertRaisesRegex(StateValidationError, word):
-                    validate_state(broken)
+                self.assertInvalid(broken, word)
+
+    def assertInvalid(self, state, word):
+        """L'état est refusé par une phrase sans nom de champ ; le chemin technique reste dans `detail`."""
+        with self.assertRaises(StateValidationError) as caught:
+            validate_state(state)
+        self.assertRegex(caught.exception.detail, word)
+        self.assertNotRegex(str(caught.exception), r"state\.|\.[a-z]|[a-z][A-Z]|doit être|est requis")
+        self.assertRegex(str(caught.exception), r"^(Cette sauvegarde|Ce fichier)")
+
+    def test_a_refused_backup_is_told_in_plain_words(self):
+        cases = []
+        for label, change, sentence in (
+            ("version", lambda s: s.update(version=2),
+             "Cette sauvegarde vient d'une autre version de Kenobi : elle ne peut pas être lue ici."),
+            ("courses", lambda s: s.update(courses={}), "Cette sauvegarde est incomplète : la liste des cours est illisible."),
+            ("active course", lambda s: s.update(activeCourseId="autre"),
+             "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours."),
+            ("course id", lambda s: s["courses"][0].update(id="Python 3"),
+             "Cette sauvegarde est abîmée : l'identifiant d'un cours contient des caractères interdits."),
+            ("lesson title", lambda s: s["courses"][0]["modules"][0]["lessons"][0].update(title=3),
+             "Cette sauvegarde est incomplète : le titre d'une leçon est illisible."),
+            ("lesson status", lambda s: s["courses"][0]["modules"][0]["lessons"][0].update(status="fini"),
+             "Cette sauvegarde est abîmée : l'état d'une leçon a une valeur inconnue."),
+            ("session duration", lambda s: s["courses"][0]["sessions"][0].pop("duration"),
+             "Cette sauvegarde est incomplète : la durée d'une séance manque."),
+            ("memory", lambda s: s["courses"][0].update(memory=[]), "Cette sauvegarde est incomplète : la mémoire du cours est illisible."),
+            ("acquired", lambda s: s["courses"][0]["memory"].update(acquired=["a", 3]),
+             "Cette sauvegarde est incomplète : les points acquis contiennent une valeur illisible."),
+            ("review", lambda s: s["courses"][0]["memory"].update(reviews=[{"item": "", "due": "x"}]),
+             "Cette sauvegarde est incomplète : la notion d'une révision est illisible."),
+            ("state", lambda s: None, "Ce fichier n'est pas une sauvegarde de Kenobi."),
+        ):
+            state = sample_state()
+            change(state)
+            with self.subTest(label):
+                with self.assertRaises(StateValidationError) as caught:
+                    validate_state([] if label == "state" else state)
+                self.assertEqual(str(caught.exception), sentence)
+                self.assertNotEqual(caught.exception.detail, sentence)
+        duplicate = sample_state()
+        duplicate["courses"].append(copy.deepcopy(duplicate["courses"][0]))
+        with self.assertRaisesRegex(StateValidationError, "deux cours ont le même identifiant"):
+            validate_state(duplicate)
 
     def test_validation_does_not_mutate_state(self):
         state = sample_state()

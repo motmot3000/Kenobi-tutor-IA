@@ -353,7 +353,10 @@ def render_states():
         dict(base_session, id=f"s{index}", title=f"Séance {index}", updatedAt=updated, summary=summary)
         for index, (updated, summary) in enumerate([
             ("2026-11-02T09:00:00Z", "A"), ("2026-11-03T09:00:00Z", ""), ("2026-11-02T09:00:00Z", "C"),
-            ("\U0001F600", "D"), ("\uff01", "E"), ("2026-11-03T09:00:00Z", "F\u3000"), ("", "G")])]
+            ("\U0001F600", "D"), ("\uff01", "E"), ("2026-11-03T09:00:00Z", "F\u3000"), ("", "G"),
+            ("2026-12-04T23:30:13.123Z", "H"), ("2026-12-04T23:30Z", "I"), ("2026-11-02T09:00:00+01:00", "J"),
+            ("2026-11-02T09:00:00Z\n", "K"), ("2026-11-02 09:00:00Z", "L"), ("2026-11-02T09:00:00.Z", "M"),
+            ("٢٠٢٦-11-02T09:00:00Z", "N"), ("2026-11-02T09:00:00z", "O")])]
     cases.append((sessions, 0))
     no_sessions = state()
     no_sessions["courses"][0]["sessions"] = []
@@ -387,7 +390,15 @@ class ValidationParityTests(unittest.TestCase):
     def test_the_error_is_a_state_validation_error(self):
         [answer] = js_many([("memory", "validateState", [{"version": 2}])])
         self.assertIsInstance(answer, JsError)
-        self.assertEqual((answer.name, answer.message), ("StateValidationError", "state.version doit être égal à 1."))
+        self.assertEqual((answer.name, answer.message), ("StateValidationError", str(self.version_error())))
+        self.assertNotIn("state.", answer.message)
+
+    @staticmethod
+    def version_error():
+        try:
+            memory.validate_state({"version": 2})
+        except memory.StateValidationError as error:
+            return error
 
 
 @unittest.skipUnless(NODE, "node absent")
