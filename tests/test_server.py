@@ -997,6 +997,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(headers["content-disposition"], f'attachment; filename="{course_id}.md"')
         self.assertEqual(body.decode("utf-8"), COURSE_DOCUMENT)
 
+    def test_a_call_text_is_stripped_like_python_does(self):
+        self.plug_model()
+        for text, expected in (("\ufeff", 200), ("\x1c", 400), ("\u0085", 400), ("  \n", 400)):
+            with self.subTest(text=text):
+                status, _, raw = self.post("/api/call/turn", {"text": text, "place": {"view": "home"}})
+                self.assertEqual(status, expected, raw)
+
     def test_the_port_is_not_shared_on_windows(self):
         self.assertEqual(server.KenobiServer.allow_reuse_address, os.name != "nt")
         instance = server.KenobiServer.__new__(server.KenobiServer)

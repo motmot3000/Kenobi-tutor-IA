@@ -28,7 +28,7 @@
   };
 
   const VERSION = "0.8.0";
-  const MAX_STATE_CHARS = 16 * 1024 * 1024;
+  const MAX_STATE_BYTES = 16 * 1024 * 1024;
   const TRASH_MAX = 20;
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
   const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
@@ -77,7 +77,7 @@
   }
 
   function errorMessage(error) {
-    return error && KNOWN_ERRORS.includes(error.name) ? error.message : "Erreur interne de Kenobi.";
+    return error && KNOWN_ERRORS.includes(error.name) ? error.message : "Erreur interne du serveur.";
   }
 
   // ── Responses ─────────────────────────────────────────────────────────────
@@ -427,13 +427,17 @@
     return record;
   }
 
+  // Size in UTF-8 bytes, what server.py counts (a string length counts UTF-16 units: accents would weigh half).
+  const byteLength = (value) => new TextEncoder().encode(value).length;
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
   async function saveState(state, expectedTag) {
     const Memory = lazy.memory();
     const defaults = await defaultState();
     Memory.validateState(state);
     Memory.syncBuiltinPlan(state, defaults);
     Memory.validateState(state);
-    if (JSON.stringify(state).length > MAX_STATE_CHARS) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    if (byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
     const previous = await Store.get("state");
     if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
       const conflict = new ApiError(409, "L'état a changé ailleurs (appel, autre onglet) : la page le relit.");
@@ -469,16 +473,22 @@
 
   // ── Routes ────────────────────────────────────────────────────────────────
 
-  async function readJson(request) {
+  // Like server.py `_read_json_body`: limited in bytes, strict UTF-8, and an object unless the route says otherwise.
+  async function readJson(request, { object = true } = {}) {
     const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") throw new ApiError(415, "Content-Type application/json requis.");
-    const body = await request.text();
-    if (body.length > MAX_STATE_CHARS) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.length > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    let value;
     try {
-      return JSON.parse(body);
+      value = JSON.parse(utf8.decode(bytes));
     } catch {
       throw new ApiError(400, "Corps JSON invalide.");
     }
+    if (object && (value === null || typeof value !== "object" || Array.isArray(value))) {
+      throw new ApiError(400, "Un objet JSON est attendu.");
+    }
+    return value;
   }
 
   function remember(ok, message = "") {
@@ -690,6 +700,7 @@
         const { audio, mime } = await Voice.speak({ config, text: textValue });
         Object.assign(value, { audio: Voice.base64(audio), mime });
       } catch (error) {
+        if (error?.name !== "VoiceError") throw error; // as server.py: only the voice failing is told, not a bug
         value.problem = errorMessage(error);
       }
     }
@@ -709,7 +720,7 @@
       audio = Voice.fromBase64(payload.audio);
       if (!audio) throw new ApiError(400, "Enregistrement illisible.");
     } else {
-      textValue = String(payload.text || "").trim();
+      textValue = lazy.providers()._py.strip(String(payload.text || "")); // Python's strip(), not trim()
       if (!textValue) throw new ApiError(400, "Message vide.");
     }
     const carry = audio ? String(payload.carry || "").slice(0, 2000) : "";
@@ -772,7 +783,7 @@
   }
 
   async function importData(request) {
-    const value = await readJson(request);
+    const value = await readJson(request, { object: false });
     if (!value || value.app !== "kenobi" || value.kind !== "backup" || !value.state) {
       throw new ApiError(400, "Ce fichier n'est pas une sauvegarde de Kenobi.");
     }

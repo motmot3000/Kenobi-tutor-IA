@@ -5,7 +5,15 @@ The interface talks to this API with relative paths (`api/…`). `server.py` ans
 marked **server** or **web**.
 
 Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed routes send an `error` event
-`{message, status}` instead once the stream has started.
+`{message, status}` instead once the stream has started. Both versions answer the same way to a request they cannot
+serve:
+
+- a body that is not a JSON object: **400** `Un objet JSON est attendu.` (invalid JSON or UTF-8: **400**
+  `Corps JSON invalide.`); a body past 16 MiB, counted in bytes: **413**;
+- an unexpected failure: **500** `Erreur interne du serveur.` (also the `message` of a stream's `error` event);
+- **server** only: a `Host` that does not name the server's computer: **403** (see
+  [self-hosting.md](self-hosting.md#use-it-from-other-devices)); a known path asked with another method: **405**
+  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**.
 
 ## Health and state
 
