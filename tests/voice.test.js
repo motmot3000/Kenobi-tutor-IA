@@ -505,6 +505,12 @@ test("a service that is busy or restarting is asked once more, then the voice is
   }
 });
 
+test("the text of an empty piece is the one the bridge sends", () => {
+  // The page recognises the bridge's 400 by this text: the two must not drift apart.
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "voice_bridge.py"), "utf-8");
+  assert.ok(source.includes(`bad_request("${new V.NothingToSay().message}")`));
+});
+
 test("a piece without sound is skipped and the rest of the reply is still said", async () => {
   const quiet = new FakeEngine({ behave: (text) => { if (text.includes("Chut")) throw new V.NothingToSay(); } });
   const { events } = await runTurn(quiet, ["Voici un exemple clair. ", "Chut. ", "… ", "Et la suite arrive ensuite."], { audio: wav() });

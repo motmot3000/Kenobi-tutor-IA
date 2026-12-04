@@ -316,6 +316,14 @@ class TurnTests(unittest.TestCase):
             self.manager.test()
 
 
+class BridgeTextTests(unittest.TestCase):
+    def test_the_text_of_an_empty_piece_is_the_one_the_bridge_sends(self):
+        # voice.js recognises the bridge's 400 by this text: the two must not drift apart.
+        source = (Path(__file__).resolve().parent.parent / "voice_bridge.py").read_text(encoding="utf-8")
+        self.assertIn(f'bad_request("{voice.NOTHING_TO_SAY}")', source)
+        self.assertEqual(voice.NothingToSay().message, voice.NOTHING_TO_SAY)
+
+
 class MistralAnswerTests(unittest.TestCase):
     def speak_with(self, answer):
         class Body(io.BytesIO):
