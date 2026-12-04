@@ -136,6 +136,19 @@ test("the message does not go to the model when it could not be saved", async ()
   assert.equal(app.control.chatStreams.length, 1, "retrying sends it");
 });
 
+test("a course of one lesson says « 1 leçon », in the sidebar and in the plan", async () => {
+  const server = createServer();
+  addCourse(server, "mini", { modules: [{ id: "m1", title: "Module un", description: "", lessons: [
+    { id: "l1", title: "Seule leçon", duration: 5, status: "todo" }] }] });
+  const app = await bootApp({ server });
+  const sidebar = () => app.node("course-list").innerHTML;
+  assert.match(sidebar(), /0\/1 leçon</, "the course of one lesson is in the singular");
+  assert.match(sidebar(), /\d+\/\d+ leçons</, "a longer course keeps the plural");
+  app.run("switchCourse('mini')");
+  assert.match(app.html(), /0 sur 1 leçon</);
+  assert.match(app.html(), /<span>1 leçon · 1 module<\/span>/);
+});
+
 test("blocks of a reply go to the course that owns the session, not the one on screen", async () => {
   const server = createServer();
   addCourse(server, "cours-b", { tools: { terminal: false } });

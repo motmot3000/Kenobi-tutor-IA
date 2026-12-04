@@ -140,6 +140,17 @@ class MemoryTests(unittest.TestCase):
                     for index in range(total)]}]
                 self.assertIn(f"{done} / {total} leçons terminées ({expected} %).", render_course_memory(state, course))
 
+    def test_a_course_of_one_lesson_says_it_in_the_singular(self):
+        for done, expected in ((0, 0), (1, 100)):
+            with self.subTest(done=done):
+                state = sample_state()
+                course = state["courses"][0]
+                course["modules"] = [{"id": "m", "title": "M", "description": "", "lessons": [
+                    {"id": "l0", "title": "L0", "duration": "5 min", "status": "done" if done else "todo"}]}]
+                markdown = render_course_memory(state, course)
+                self.assertIn(f"{done} / 1 leçon terminée ({expected} %).", markdown)
+                self.assertNotIn("leçons terminées", markdown)
+
     def test_first_todo_is_used_without_current_lesson(self):
         state = sample_state()
         course = state["courses"][0]

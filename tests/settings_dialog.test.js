@@ -69,6 +69,18 @@ test("the list of models only asks for the provider, the address and the key", a
     [{ ai: { provider: "openai", apiKey: "cle-factice" } }]);
 });
 
+test("the models note counts one model in the singular", async () => {
+  for (const [models, expected] of [[[{ id: "gpt-4o", label: "" }], /^1 modèle\s: /], [[{ id: "gpt-4o", label: "" }, { id: "gpt-4.1", label: "" }], /^2 modèles\s: /]]) {
+    const { settings, doc } = mount({ routes: { "api/settings/models": () => json(200, { models }) } });
+    await settings.open("ai");
+    await tick();
+    doc.getElementById("ai-model").value = "";
+    q(doc, '[data-settings="load-models"]').click();
+    await tick();
+    assert.match(doc.getElementById("ai-models-note").textContent, expected);
+  }
+});
+
 test("a list that arrives for another provider or address is ignored", async () => {
   for (const change of ["provider", "address"]) {
     let release;

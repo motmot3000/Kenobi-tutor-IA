@@ -132,6 +132,25 @@ test("the course file is chosen with a button, and the focus comes back to it", 
   assert.match(dialogHtml(doc, "import-dialog"), /cours-a\.md/);
 });
 
+test("the file and the preview count one line, one lesson and one more module in the singular", async () => {
+  const modules = Array.from({ length: 13 }, (_, index) => ({ title: `Module ${index + 1}`, lessons: [{ title: "Leçon" }] }));
+  const { settings, doc } = mount({ routes: { "api/courses/import": () => streamOf(events(["done", { course: { ...COURSE, modules }, notice: "" }])) } });
+  await settings.load();
+  await settings.openImport();
+  await tick();
+  const input = doc.getElementById("import-file");
+  input.files = [file("cours-a.md", "# Cours A")];
+  input.emit("change");
+  await tick();
+  assert.match(dialogHtml(doc, "import-dialog"), /<span>1 ligne\s· clique/);
+  q(doc, '[data-import="run"]').click();
+  await tick(30);
+  const html = dialogHtml(doc, "import-dialog");
+  assert.match(html, /… et 1 autre</);
+  assert.match(html, /<span>1 leçon<\/span>/);
+  assert.match(html, /13 modules · 13 leçons/);
+});
+
 test("« Choisir un autre document » opens the file picker", async () => {
   const { settings, doc } = mount({ routes: { "api/courses/import": () => streamOf(events(["done", { course: COURSE, notice: "" }])) } });
   await settings.load();

@@ -280,7 +280,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       const data = await requestJson("api/settings/models", { ai: { provider: id, baseUrl, apiKey } });
       if (!current()) return;
       models = data.models || [];
-      setStatus("ai-models-note", models.length ? `${models.length} modèles : clique pour choisir, ou tape pour filtrer.` : "Le fournisseur n’a renvoyé aucun modèle : saisis son nom.");
+      setStatus("ai-models-note", models.length ? `${C.plural(models.length, "modèle")} : clique pour choisir, ou tape pour filtrer.` : "Le fournisseur n’a renvoyé aucun modèle : saisis son nom.");
       renderModels();
     } catch (error) {
       if (!current()) return;
@@ -770,13 +770,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <section class="import-result" aria-label="Cours analysé">
           <div class="import-result-head"><span class="course-monogram" aria-hidden="true">${e(C.courseMonogram(course))}</span><div><h3>${e(course.title)}</h3><p>${e(course.description || "")}</p></div></div>
           <dl class="import-facts">
-            <div><dt>Plan</dt><dd>${course.modules.length} module${course.modules.length > 1 ? "s" : ""} · ${lessons} leçon${lessons > 1 ? "s" : ""}</dd></div>
+            <div><dt>Plan</dt><dd>${C.plural(course.modules.length, "module")} · ${C.plural(lessons, "leçon")}</dd></div>
             <div><dt>Outils</dt><dd>${tools.terminal ? `Éditeur et terminal · ${e(tools.label)}` : "Sans terminal"}</dd></div>
             <div><dt>Niveau</dt><dd>${e(course.level)}</dd></div>
           </dl>
           ${course.goals.length ? `<h4>Objectifs</h4><ul class="import-goals">${course.goals.slice(0, 5).map((goal) => `<li>${e(goal)}</li>`).join("")}</ul>` : ""}
           <h4>Modules</h4>
-          <ol class="import-modules">${course.modules.slice(0, 12).map((module) => `<li><strong>${e(module.title)}</strong><span>${module.lessons.length} leçon${module.lessons.length > 1 ? "s" : ""}</span></li>`).join("")}${course.modules.length > 12 ? `<li><span>… et ${course.modules.length - 12} autres</span></li>` : ""}</ol>
+          <ol class="import-modules">${course.modules.slice(0, 12).map((module) => `<li><strong>${e(module.title)}</strong><span>${C.plural(module.lessons.length, "leçon")}</span></li>`).join("")}${course.modules.length > 12 ? `<li><span>… et ${C.plural(course.modules.length - 12, "autre")}</span></li>` : ""}</ol>
         </section>
         <div class="sheet-actions"><button class="button ghost" type="button" data-import="reset">Choisir un autre document</button><button class="button primary" type="button" data-import="accept">${icon("check")}Ajouter ce cours</button></div>`;
     } else if (state.mode === "write") {
@@ -787,7 +787,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <p class="sheet-intro">Donne à Kenobi le document Markdown d’un cours d’informatique ou de code : ses objectifs, ses modules, ses leçons. Il en tire le plan, ce que chaque leçon doit t’apprendre, et ouvre une mémoire propre à ce cours.</p>
         <button class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop" type="button" data-import="pick-file">
           ${icon(state.text ? "file" : "upload")}
-          ${state.text ? `<strong>${e(state.name)}</strong><span>${state.lines.toLocaleString("fr-FR")} lignes · clique pour changer de fichier</span>` : `<strong>Dépose le fichier .md du cours</strong><span>ou clique pour le choisir</span>`}
+          ${state.text ? `<strong>${e(state.name)}</strong><span>${C.plural(state.lines, "ligne", state.lines.toLocaleString("fr-FR"))} · clique pour changer de fichier</span>` : `<strong>Dépose le fichier .md du cours</strong><span>ou clique pour le choisir</span>`}
         </button>
         <input id="import-file" class="sr-only" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" tabindex="-1" aria-hidden="true">
         ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}

@@ -64,6 +64,11 @@
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
 
+  // « 0 ligne », « 1 ligne », « 2 lignes » : French keeps the singular up to one. `shown` is the number as displayed.
+  function plural(count, word, shown = count) {
+    return `${shown} ${word}${count > 1 ? "s" : ""}`;
+  }
+
   // Cuts by code points: a UTF-16 cut inside an emoji leaves a lone surrogate, which the server cannot write as UTF-8.
   function clip(value, max) {
     const text = String(value ?? "");
@@ -1413,6 +1418,7 @@
     stripAccents,
     ATTACH_LIMITS,
     ATTACH_ACCEPT,
+    plural,
     cleanFileName,
     attachedFileLanguage,
     attachmentProblem,

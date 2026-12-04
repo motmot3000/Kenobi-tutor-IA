@@ -542,7 +542,8 @@
       for (const goal of goals) lines.push(`- ${str(goal)}`);
       lines.push("");
     }
-    lines.push("## Progression", "", `${doneCount} / ${lessons.length} leçons terminées (${percent} %).`, "",
+    const suffix = lessons.length > 1 ? "s" : "";
+    lines.push("## Progression", "", `${doneCount} / ${lessons.length} leçon${suffix} terminée${suffix} (${percent} %).`, "",
       "## Prochaine leçon", "", nextLesson ? str(item(nextLesson, "title")) : "Aucune leçon à venir.", "",
       "## Points acquis", "");
     listSection(lines, item(memory, "acquired"), "Aucun point acquis enregistré.");

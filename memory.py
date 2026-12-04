@@ -363,10 +363,11 @@ def render_course_memory(state, course):
         lines.extend(["## Objectifs du cours", ""])
         lines.extend(f"- {goal}" for goal in goals)
         lines.append("")
+    suffix = "s" if len(lessons) > 1 else ""
     lines += [
         "## Progression",
         "",
-        f"{done_count} / {len(lessons)} leçons terminées ({percent} %).",
+        f"{done_count} / {len(lessons)} leçon{suffix} terminée{suffix} ({percent} %).",
         "",
         "## Prochaine leçon",
         "",

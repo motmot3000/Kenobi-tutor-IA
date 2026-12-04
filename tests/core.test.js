@@ -10,6 +10,14 @@ const state = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/demo-sta
 const course = C.getCourse(state);
 const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "../data/default-state.json"), "utf8"));
 
+test("plural keeps the singular up to one, as French does", () => {
+  assert.equal(C.plural(0, "leçon"), "0 leçon");
+  assert.equal(C.plural(1, "leçon"), "1 leçon");
+  assert.equal(C.plural(2, "leçon"), "2 leçons");
+  assert.equal(C.plural(1500, "ligne", "1 500"), "1 500 lignes", "the number is shown as given");
+  assert.equal(C.plural(1, "modèle", "un"), "un modèle");
+});
+
 test("demo course exposes its linear progress and current lesson", () => {
   const progress = C.getProgress(course);
   assert.equal(progress.total, 18);

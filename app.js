@@ -74,7 +74,7 @@ const OWN_TERMINAL_MESSAGE = "[Terminal] Je passe sur mon propre terminal (VS Co
 const e = C.escapeHtml;
 const icon = (name, className = "") => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const newId = (prefix) => `${prefix}-${crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
-const plural = (count, word) => `${count} ${word}${count > 1 ? "s" : ""}`;
+const plural = C.plural;
 const layout = readLayout();
 const isBusy = () => Boolean(streaming);
 const learnerName = () => settingsInfo?.learner?.name?.trim() || "Toi";
@@ -409,7 +409,7 @@ function renderSidebar(currentCourse) {
     return `
       <button class="course-button ${active ? "is-active" : ""}" type="button" data-action="switch-course" data-course-id="${e(item.id)}" ${active ? 'aria-current="true"' : ""} title="${e(item.title)}">
         <span class="course-monogram" aria-hidden="true">${e(C.courseMonogram(item))}</span>
-        <span class="course-button-copy"><strong>${e(C.courseShort(item))}</strong><span>${progress.percent} % · ${progress.done}/${progress.total} leçons</span></span>
+        <span class="course-button-copy"><strong>${e(C.courseShort(item))}</strong><span>${progress.percent} % · ${progress.done}/${plural(progress.total, "leçon")}</span></span>
         <span class="course-progress" aria-hidden="true"><span style="width:${progress.percent}%"></span></span>
       </button>`;
   }).join("");
@@ -615,7 +615,7 @@ function renderOverview() {
             <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}${due.length ? `<span class="due-pill">${icon("repeat")}${plural(due.length, "révision")} aujourd’hui</span>` : ""}</div>
           </div>
           <div class="next-lesson-action">
-            <div class="progress-copy"><strong>${progress.done} sur ${progress.total} leçons</strong><span>${progress.percent} % du cours</span></div>
+            <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
             <button class="button primary" type="button" data-action="resume-course">Reprendre le cours${icon("arrow")}</button>
           </div>
         </section>` : `
@@ -626,7 +626,7 @@ function renderOverview() {
           <ul>${goals.slice(0, 8).map((goal) => `<li>${icon("check")}<span>${C.inlineMarkdown(goal)}</span></li>`).join("")}</ul>
         </section>` : ""}
       <section class="curriculum" aria-labelledby="curriculum-title">
-        <div class="section-heading"><h2 id="curriculum-title">Le plan du cours</h2><span>${progress.total} leçons · ${plural(currentCourse.modules.length, "module")}</span></div>
+        <div class="section-heading"><h2 id="curriculum-title">Le plan du cours</h2><span>${plural(progress.total, "leçon")} · ${plural(currentCourse.modules.length, "module")}</span></div>
         <div class="module-list">${currentCourse.modules.map((module) => renderModule(module, next)).join("")}</div>
       </section>
     </section>`;
