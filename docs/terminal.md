@@ -27,7 +27,8 @@ Keep the bridge's window open while you code; close it (or Ctrl+C) to unplug the
   (cmd as a last resort, without command tracking).
 - Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course).
 - **Run** saves the editor's file and types the real command: `python3 exercice.py`, `node exercice.js`,
-  `bash exercice.sh`, `ruby`, `php`, `go run`, `java`.
+  `bash exercice.sh`, `ruby`, `php`, `go run`, `java`. A second Run is ignored until the shell says the command
+  started, and a shell that has exited must be restarted first.
 - Saving keeps the file's permissions (an executable script stays executable). Each save carries the modification
   date of the version the editor holds: if the file changed on disk since (another editor, a command of the
   terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le

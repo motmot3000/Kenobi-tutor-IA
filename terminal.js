@@ -63,6 +63,9 @@
   // A refused code is not retried by itself: the bridge would print a refusal in its window each time.
   const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "offline"]);
   const PROBE_TIMEOUT = 2500;
+  // After a Run, how long a second one is ignored when the shell has not said yet that the command started.
+  const LAUNCH_WINDOW = 1500;
+  const UNTRACKED_DELAY = 3000;
   const OS_NAMES = { windows: "Windows", macos: "macOS", linux: "Linux" };
   // Chrome and Edge refuse a page of the network (http) access to this computer (Local Network Access);
   // Firefox lets it through: checked with Firefox 153 ESR on 2026-11-10.
@@ -102,12 +105,16 @@
   let requestCounter = 0;
   let fitFrame = 0;
   let lastRun = null;
+  let barRunning = false;
   // Code of Kenobi waiting for the terminal: { key, text }, only for the file it was asked for.
   let queuedCode = null;
   // Unsaved text of files the learner left (or could not save), by file key, until the bridge has it.
   const drafts = new Map();
   const saves = new Set();
   let offlineNoted = false;
+  let launching = false;
+  let launchTimer = 0;
+  let markerCount = 0;
   let plugOs = C.clientOs(navigator);
   let plugError = "";
   let plugDetail = {};
@@ -506,24 +513,33 @@
       hooks.onActiveChange?.(true);
     } else if (event.t === "state") {
       busy = Boolean(event.busy);
-      if (event.integration) info.integration = true;
+      if (event.integration) {
+        info.integration = true;
+        markerCount += 1;
+      }
       updateRunButton();
     } else if (event.t === "cwd") {
       info.cwd = event.cwd;
       updateTitle();
     } else if (event.t === "command-start") {
+      markerCount += 1;
+      endLaunch();
       busy = true;
       updateRunButton();
       editor?.setDiagnostic(null);
       if (C.isCourseCommand(event.cmd, lesson.language)) showLast({ running: true, cmd: event.cmd });
     } else if (event.t === "command-done") {
+      markerCount += 1;
+      endLaunch();
       busy = false;
       updateRunButton();
       commandDone(event);
     } else if (event.t === "exit") {
+      endLaunch();
       busy = false;
       setStatus("exited");
     } else if (event.t === "restarted") {
+      endLaunch();
       term?.reset();
     } else if (event.t === "fatal") {
       hooks.toast(event.message);
@@ -698,6 +714,7 @@
 
   function showLast({ run, running, cmd, delivery, reply = false, verdict = "" }) {
     const box = $("terminal-last");
+    barRunning = Boolean(running);
     if (running) {
       box.className = "terminal-last is-running";
       box.innerHTML = `<span class="last-pulse" aria-hidden="true"></span><span class="last-cmd">${e(cmd)}</span><span>en cours</span>`;
@@ -716,8 +733,15 @@
     box.hidden = false;
   }
 
+  // The bar shows the run in progress while one runs: the answer to an earlier run does not take its place.
   function setDelivery(runId, label, options = {}) {
-    if (lastRun && lastRun.id === runId) showLast({ run: lastRun, delivery: label, reply: Boolean(options.reply), verdict: options.verdict || "" });
+    if (barRunning || !lastRun || lastRun.id !== runId) return;
+    showLast({ run: lastRun, delivery: label, reply: Boolean(options.reply), verdict: options.verdict || "" });
+  }
+
+  function hideLast() {
+    barRunning = false;
+    $("terminal-last").hidden = true;
   }
 
   function updateRunButton() {
@@ -806,7 +830,7 @@
     dropSocket();
     busy = false;
     lastRun = null;
-    $("terminal-last").hidden = true;
+    hideLast();
     editor?.setReadOnly(true);
     setStatus("off");
     hooks.onActiveChange?.(false);
@@ -858,22 +882,30 @@
       onMove(moveEvent);
       applyLayout();
     };
+    // A gesture the browser cancels (a touch that becomes a scroll) ends like a release.
     const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
       drawer.classList.remove("is-resizing");
       storeSettings();
     };
     drawer.classList.add("is-resizing");
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
+  // The drawer is never lower than 190 px, nor higher than the shell minus 150 px: mouse and keys alike.
+  function clampHeight(height) {
+    const shell = drawer.parentElement.getBoundingClientRect();
+    return Math.max(190, Math.min(Math.round(height), shell.height - 150));
   }
 
   function dragResize(event) {
-    const shell = drawer.parentElement.getBoundingClientRect();
     const bottom = drawer.getBoundingClientRect().bottom;
     drag(event, (moveEvent) => {
-      settings.height = Math.max(190, Math.min(Math.round(bottom - moveEvent.clientY), shell.height - 150));
+      settings.height = clampHeight(bottom - moveEvent.clientY);
       settings.maximized = false;
     });
   }
@@ -1390,16 +1422,37 @@
 
   // ── Run ───────────────────────────────────────────────────────────────────
 
+  function endLaunch() {
+    clearTimeout(launchTimer);
+    launching = false;
+  }
+
+  // The shell says nothing about its commands (no integration): Kenobi would not see the output. Said only when
+  // no marker came since the Run, as the first prompt of a shell just started may still be on its way.
+  function watchUntracked() {
+    const before = markerCount;
+    setTimeout(() => {
+      if (connected() && markerCount === before && !info.integration) {
+        hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
+      }
+    }, UNTRACKED_DELAY);
+  }
+
   async function run() {
     if (busy && status === "ready") {
       send({ t: "interrupt" });
       return;
     }
+    if (launching) return;
     if (!lesson.id) return hooks.toast("Ouvre une leçon pour lancer ton code.");
     if (drawer.dataset.state !== "open") setOpen(true);
     if (!connected()) return hooks.toast(NEEDS_PLUG.has(status) ? "Branche d’abord le terminal de cet ordinateur." : "Le terminal n’est pas encore branché.");
+    if (status !== "ready") return hooks.toast(status === "exited" ? "Le terminal s’est fermé : relance-le, puis lance ton code." : "Le terminal n’est pas encore prêt : réessaie dans un instant.");
     if (editor && !loaded()) return hooks.toast("Le fichier de la leçon n’est pas encore chargé : réessaie dans un instant.");
     if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier » avant de lancer.");
+    // One gesture, one launch: until the shell says the command started, another Run is ignored.
+    launching = true;
+    let started = false;
     try {
       // The file goes through save, which refuses to replace a version changed on disk; the bridge then runs
       // what is in the file, and never writes the page's text over it.
@@ -1409,11 +1462,15 @@
         hooks.toast(result.message);
         return;
       }
+      started = true;
       updateDirty();
-      if (!result.captured) hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
+      if (!result.captured) watchUntracked();
       term?.focus();
     } catch (error) {
       hooks.toast(error.message);
+    } finally {
+      if (started) launchTimer = setTimeout(endLaunch, LAUNCH_WINDOW);
+      else endLaunch();
     }
   }
 
@@ -1476,7 +1533,7 @@
       if (connected() && dirty()) save();
       busy = false;
       lastRun = null;
-      $("terminal-last").hidden = true;
+      hideLast();
       hooks.onActiveChange?.(false);
       // The saves on their way are answered first: closing the socket now would report them as failed.
       if (!saves.size) dropSocket();
@@ -1605,7 +1662,7 @@
     });
     $("terminal-resize").addEventListener("pointerdown", dragResize);
     $("terminal-resize").addEventListener("keydown", (event) => {
-      if (nudge(event.key, 24, (delta) => { settings.height = Math.max(190, settings.height + delta); settings.maximized = false; })) event.preventDefault();
+      if (nudge(event.key, 24, (delta) => { settings.height = clampHeight(settings.height + delta); settings.maximized = false; })) event.preventDefault();
     });
     $("pane-splitter").addEventListener("pointerdown", dragSplit);
     $("pane-splitter").addEventListener("keydown", (event) => {
@@ -1676,7 +1733,7 @@
         setOpen(drawer.dataset.state !== "open", { focus: true });
       } else if (key === "enter" && drawer.contains(event.target) && !event.target.closest("#term-overlay")) {
         event.preventDefault();
-        run();
+        if (!event.repeat) run();
       }
     });
     // Back from the bridge's window: try at once instead of waiting for the next retry.

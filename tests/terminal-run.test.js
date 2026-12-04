@@ -1,0 +1,189 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { boot } = require("./support/editor-bench.js");
+
+const COMMAND = "python3 exercice.py";
+
+function done(runId, extra = {}) {
+  return { t: "command-done", cmd: COMMAND, exit: 0, output: "1", durationMs: 100, source: "run", runId, file: "exercice.py", lesson: "boucles-1", code: "print(1)\n", ...extra };
+}
+
+// ── Run ────────────────────────────────────────────────────────────────────
+
+test("Ctrl+Enter does nothing, and says why, once the shell has exited", async () => {
+  const bench = await boot();
+  await bench.emit({ t: "exit", code: 0 });
+  assert.equal(bench.$("run-button").disabled, true);
+  bench.clearSent();
+  await bench.ctrlEnter();
+  assert.deepEqual(bench.of("run"), []);
+  assert.match(bench.toasts.at(-1), /Le terminal s’est fermé/);
+  bench.$("run-button").dispatchEvent({ type: "click" });
+  await bench.settle();
+  assert.deepEqual(bench.of("run"), []);
+});
+
+test("two Run gestures before the shell says the command started launch the program once", async () => {
+  const bench = await boot();
+  bench.clearSent();
+  const button = bench.$("run-button");
+  button.dispatchEvent({ type: "click" });
+  button.dispatchEvent({ type: "click" });
+  await bench.ctrlEnter();
+  await bench.settle();
+  assert.equal(bench.of("run").length, 1);
+  assert.equal(bench.of("interrupt").length, 0);
+});
+
+test("a key held down launches once and never turns into an interruption", async () => {
+  const bench = await boot();
+  bench.clearSent();
+  await bench.ctrlEnter();
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  assert.match(bench.$("run-button").innerHTML, /Arrêter/);
+  await bench.ctrlEnter({ repeat: true });
+  await bench.ctrlEnter({ repeat: true });
+  assert.equal(bench.of("run").length, 1);
+  assert.equal(bench.of("interrupt").length, 0);
+  // A deliberate second gesture is the interruption it always was.
+  await bench.ctrlEnter();
+  assert.equal(bench.of("interrupt").length, 1);
+});
+
+test("the next Run is possible once the program is done, or when the shell never said it started", async () => {
+  const bench = await boot();
+  await bench.ctrlEnter();
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  await bench.emit(done("run1"));
+  await bench.ctrlEnter();
+  assert.equal(bench.of("run").length, 2);
+  // No marker at all (a shell without integration): the window closes by itself.
+  await bench.ctrlEnter();
+  assert.equal(bench.of("run").length, 2);
+  await bench.advance(1600);
+  await bench.ctrlEnter();
+  assert.equal(bench.of("run").length, 3);
+});
+
+test("a refused Run lets the next one through", async () => {
+  const bench = await boot();
+  bench.bridge.handle = ((handle) => (message) => (message.t === "run"
+    ? { t: "run-refused", reason: "busy", message: "Un programme tourne encore dans le terminal : arrête-le (Ctrl+C), puis relance." }
+    : handle.call(bench.bridge, message)))(bench.bridge.handle);
+  await bench.ctrlEnter();
+  assert.match(bench.toasts.at(-1), /Un programme tourne encore/);
+  await bench.ctrlEnter();
+  assert.equal(bench.of("run").length, 2);
+});
+
+test("« Kenobi ne verra pas cette sortie » is not said when the shell starts reporting right after", async () => {
+  const bench = await boot({ ready: { integration: false } });
+  bench.bridge.captured = false;
+  await bench.ctrlEnter();
+  assert.equal(bench.of("run").length, 1);
+  await bench.emit({ t: "state", busy: false, integration: true });
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  await bench.emit(done("run1", { output: "premier" }));
+  await bench.advance(5000);
+  assert.doesNotMatch(bench.toasts.join("\n"), /ne verra pas/);
+  assert.equal(bench.runs.length, 1);
+  assert.equal(bench.runs[0].output, "premier");
+});
+
+test("« Kenobi ne verra pas cette sortie » is said once when nothing is ever reported", async () => {
+  const bench = await boot({ ready: { integration: false } });
+  bench.bridge.captured = false;
+  await bench.ctrlEnter();
+  await bench.advance(1000);
+  assert.doesNotMatch(bench.toasts.join("\n"), /ne verra pas/);
+  await bench.advance(3000);
+  assert.equal(bench.toasts.filter((message) => /ne verra pas/.test(message)).length, 1);
+});
+
+// ── The bar ────────────────────────────────────────────────────────────────
+
+test("the answer to an earlier run does not rewrite the bar while a new run is in progress", async () => {
+  const bench = await boot();
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  await bench.emit(done("r1"));
+  const bar = bench.$("terminal-last");
+  assert.match(bar.className, /is-ok/);
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  assert.match(bar.className, /is-running/);
+  bench.terminal.setDelivery("r1", "Kenobi a répondu");
+  assert.match(bar.className, /is-running/);
+  assert.match(bar.innerHTML, /en cours/);
+  assert.doesNotMatch(bar.innerHTML, /Kenobi a répondu/);
+  // The new run ends: its own bar, then its own answer.
+  await bench.emit(done("r2"));
+  assert.match(bar.className, /is-ok/);
+  bench.terminal.setDelivery("r1", "Kenobi a répondu à r1");
+  assert.doesNotMatch(bar.innerHTML, /répondu à r1/);
+  bench.terminal.setDelivery("r2", "Kenobi a répondu");
+  assert.match(bar.innerHTML, /Kenobi a répondu/);
+});
+
+test("the answer to the last run still shows on the bar when nothing runs", async () => {
+  const bench = await boot();
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  await bench.emit(done("r1"));
+  bench.terminal.setDelivery("r1", "Kenobi a répondu");
+  assert.match(bench.$("terminal-last").innerHTML, /Kenobi a répondu/);
+});
+
+test("the answer to a run shows when the command now running is not one of the course", async () => {
+  const bench = await boot();
+  await bench.emit({ t: "command-start", cmd: COMMAND });
+  await bench.emit(done("r1"));
+  await bench.emit({ t: "command-start", cmd: "sleep 100" });
+  bench.terminal.setDelivery("r1", "Kenobi a répondu");
+  assert.match(bench.$("terminal-last").innerHTML, /Kenobi a répondu/);
+});
+
+// ── The handle ─────────────────────────────────────────────────────────────
+
+const height = (bench) => bench.$("terminal-drawer").style["--terminal-height"];
+const stored = (bench) => JSON.parse(bench.realm.sandbox.localStorage.getItem("kenobi.terminal.v1"));
+const pointer = (bench, type, clientY) => bench.realm.sandbox.dispatchEvent({ type, clientY });
+
+test("a cancelled gesture ends the resize: no listener is left and the pointer no longer drags", async () => {
+  const bench = await boot();
+  const handle = bench.$("terminal-resize");
+  handle.dispatchEvent({ type: "pointerdown", clientY: 500 });
+  assert.equal(bench.realm.sandbox.listenerCount("pointermove"), 1);
+  pointer(bench, "pointermove", 600);
+  assert.equal(height(bench), "200px");
+  pointer(bench, "pointercancel");
+  assert.equal(bench.realm.sandbox.listenerCount("pointermove"), 0);
+  assert.equal(bench.realm.sandbox.listenerCount("pointerup"), 0);
+  assert.equal(bench.realm.sandbox.listenerCount("pointercancel"), 0);
+  assert.equal(bench.$("terminal-drawer").classList.contains("is-resizing"), false);
+  pointer(bench, "pointermove", 300);
+  assert.equal(height(bench), "200px");
+  assert.equal(stored(bench).height, 200);
+});
+
+test("a released gesture still ends the resize and drops its listeners", async () => {
+  const bench = await boot();
+  bench.$("pane-splitter").dispatchEvent({ type: "pointerdown", clientX: 100 });
+  assert.equal(bench.realm.sandbox.listenerCount("pointercancel"), 1);
+  pointer(bench, "pointerup");
+  assert.equal(bench.realm.sandbox.listenerCount("pointermove"), 0);
+  assert.equal(bench.realm.sandbox.listenerCount("pointercancel"), 0);
+});
+
+test("the arrow keys keep the handle between the same bounds as the mouse", async () => {
+  const bench = await boot({ settings: { height: 1080 } });
+  const handle = bench.$("terminal-resize");
+  const press = (key) => handle.dispatchEvent({ type: "keydown", key });
+  press("ArrowDown");
+  assert.equal(stored(bench).height, 650, "an inflated value comes back to the shell height minus 150");
+  for (let index = 0; index < 30; index += 1) press("ArrowUp");
+  assert.equal(stored(bench).height, 650);
+  assert.equal(height(bench), "650px");
+  for (let index = 0; index < 40; index += 1) press("ArrowDown");
+  assert.equal(stored(bench).height, 190);
+  press("ArrowUp");
+  assert.equal(stored(bench).height, 214);
+});

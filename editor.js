@@ -219,7 +219,7 @@
       const mod = event.ctrlKey || event.metaKey;
       if (input.readOnly) {
         // Nothing is typed, indented or commented; Tab keeps moving the focus. Only Run and Save keep answering.
-        if (mod && event.key === "Enter") { event.preventDefault(); onRun(); }
+        if (mod && event.key === "Enter") { event.preventDefault(); if (!event.repeat) onRun(); }
         else if (mod && event.key.toLowerCase() === "s") { event.preventDefault(); onSave(); }
         return;
       }
@@ -232,7 +232,7 @@
         return;
       }
       escaped = false;
-      if (mod && event.key === "Enter") { event.preventDefault(); onRun(); return; }
+      if (mod && event.key === "Enter") { event.preventDefault(); if (!event.repeat) onRun(); return; }
       if (mod && event.key.toLowerCase() === "s") { event.preventDefault(); onSave(); return; }
       if (mod && event.key === "/") { event.preventDefault(); toggleComment(); return; }
       if (event.key === "Enter" && !mod && !event.shiftKey && !event.altKey) { event.preventDefault(); newline(); return; }
