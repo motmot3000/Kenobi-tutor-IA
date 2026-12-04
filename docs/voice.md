@@ -35,7 +35,8 @@ A web page cannot run Whisper by itself, so a small program does it on your comp
 
 3. **The first time**, it tells you what it will install and where, and asks for confirmation (answer `o`):
    a separate Python environment with `faster-whisper` and `piper-tts`, the French Piper voice `fr_FR-upmc-medium`
-   and the Whisper model `small`. Nothing else on your computer is changed.
+   and the Whisper model `small`. Nothing else on your computer is changed. Every voice and model file is checked
+   against a fixed fingerprint before it is used; a file that does not match is refused.
 
    | System | Installed in |
    |---|---|
