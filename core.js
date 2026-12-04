@@ -817,8 +817,13 @@
     /\bAIza[0-9A-Za-z_-]{35}\b/g,
     /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
   ];
-  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?)([A-Za-z0-9_\-./+=]{16,})/gi;
+  // A long value under a secret name is masked even without a digit; only a call (`secrets.token_hex(16)`) is code.
+  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?)[A-Za-z0-9_\-./+=]{16,}(?![A-Za-z0-9_\-./+=(])/gi;
   const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
+  const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
+  // On a command line nothing is an exercise value: what a secret-looking variable or flag receives is a secret.
+  const COMMAND_VARIABLE = /(\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*=)(?!\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
+  const COMMAND_FLAG = /(--[A-Za-z-]*?(?:api[-_]?key|secret|token|passw(?:or)?d|pwd)(?:=|\s+))(?![-$]|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s;&|]+)/gi;
   const RUN_HEADERS = {
     error: "exécution libre, envoyée seule : le programme s'est arrêté sur une erreur.",
     fixed: "exécution libre, envoyée seule : nouvelle version après ton indice, terminée sans erreur.",
@@ -925,7 +930,7 @@
       status,
       errorType: error?.type || "",
       errorLine: error?.line || null,
-      errorMessage: (error?.message || "").slice(0, 240)
+      errorMessage: maskSecrets(error?.message || "").slice(0, 240)
     };
   }
 
@@ -937,10 +942,10 @@
     return `Erreur · code ${exit ?? "?"}`;
   }
 
-  // What the conversation keeps of a run: enough for the card, never the whole output.
+  // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut.
   function runRecord(run) {
     return {
-      cmd: String(run.cmd || "").slice(0, 300),
+      cmd: maskCommand(run.cmd).slice(0, 300),
       exit: Number.isInteger(run.exit) ? run.exit : null,
       file: run.file || "",
       lesson: run.lesson || "",
@@ -953,8 +958,11 @@
   function maskSecrets(text) {
     let value = String(text ?? "");
     for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, "[masqué]");
-    value = value.replace(BEARER, "$1[masqué]");
-    return value.replace(SECRET_ASSIGNMENT, (whole, prefix, secret) => (/[A-Za-z]/.test(secret) && /\d/.test(secret) ? `${prefix}[masqué]` : whole));
+    return value.replace(BEARER, "$1[masqué]").replace(URL_PASSWORD, "$1[masqué]").replace(SECRET_ASSIGNMENT, "$1[masqué]");
+  }
+
+  function maskCommand(command) {
+    return maskSecrets(command).replace(COMMAND_VARIABLE, "$1[masqué]").replace(COMMAND_FLAG, "$1[masqué]");
   }
 
   function truncateLines(text, { head = 60, tail = 40, max = 4000 } = {}) {
@@ -995,7 +1003,8 @@
       ? `tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${String(expected).slice(0, 300)} ».` : ""}`
       : RUN_HEADERS[reason] || RUN_HEADERS.manual;
     const lines = [`[Exécution — ${header}]`];
-    lines.push(`Commande : \`${run.cmd}\`${run.cwd ? ` · dossier \`${run.cwd}\`` : ""} · code de retour ${run.exit ?? "inconnu"}${seconds ? ` · ${seconds}` : ""}`);
+    const folder = run.cwd ? maskSecrets(run.cwd) : "";
+    lines.push(`Commande : \`${maskCommand(run.cmd)}\`${folder ? ` · dossier \`${folder}\`` : ""} · code de retour ${run.exit ?? "inconnu"}${seconds ? ` · ${seconds}` : ""}`);
     if (summary.status === "error" && summary.errorType) {
       lines.push(`Erreur repérée : ${summary.errorType}${summary.errorLine ? ` à la ligne ${summary.errorLine}` : ""}${summary.errorMessage ? ` — ${summary.errorMessage}` : ""}`);
     }

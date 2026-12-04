@@ -219,6 +219,68 @@ test("secrets are masked but ordinary exercise values are kept", () => {
   assert.match(masked, /"1234"/);
 });
 
+test("a secret without a digit is masked, a function call or a short value is not", () => {
+  const masked = C.maskSecrets([
+    "password = \"correcthorsebatterystaple\"",
+    "token = \"abcdefghijklmnopqrstuvwx\"",
+    "API_KEY=abcdefghijklmnopqrstuvwx",
+    "secret_number = random.randrange(1, 100)",
+    "token = secrets.token_urlsafe(32)",
+    "mot_de_passe = \"abc\""
+  ].join("\n"));
+  assert.doesNotMatch(masked, /correcthorse|abcdefghijklmnop/);
+  assert.equal(masked.match(/\[masqué\]/g).length, 3);
+  assert.match(masked, /secret_number = random\.randrange\(1, 100\)/);
+  assert.match(masked, /token = secrets\.token_urlsafe\(32\)/);
+  assert.match(masked, /mot_de_passe = "abc"/);
+  assert.equal(C.maskSecrets(masked), masked);
+});
+
+test("a password inside an address is masked, a user name is not", () => {
+  assert.equal(C.maskSecrets("postgres://tom:Motdepasse@localhost/db"), "postgres://tom:[masqué]@localhost/db");
+  assert.equal(C.maskSecrets("git clone https://ghp_abcdefghijklmnopqrstuvwx@github.com/tom/x.git"), "git clone https://[masqué]@github.com/tom/x.git");
+  for (const harmless of ["git clone git@github.com:tom/x.git", "git clone ssh://git@github.com/tom/x.git", "http://localhost:8080/page", "https://exemple.fr/a:b@c"]) {
+    assert.equal(C.maskSecrets(harmless), harmless);
+  }
+});
+
+test("a secret typed in the command, folder or error never reaches Kenobi nor the conversation", () => {
+  const typed = [
+    ["OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234 python3 exercice.py", "sk-proj-abcdefghijklmnop1234"],
+    ["API_KEY=correcthorsebatterystaple python3 exercice.py", "correcthorsebatterystaple"],
+    ["PGPASSWORD=hunter2 python3 exercice.py", "hunter2"],
+    ["python3 exercice.py --password hunter2 --verbose", "hunter2"],
+    ["python3 exercice.py --api-key=hunter2", "hunter2"],
+    ["curl -H \"Authorization: Bearer abcdef123456789xyz\" https://api.exemple.fr/v1 && python3 exercice.py", "abcdef123456789xyz"],
+    ["git clone https://tom:Motdepasse@github.com/tom/projet.git && python3 exercice.py", "Motdepasse"],
+    ["git clone https://ghp_abcdefghijklmnopqrstuvwx@github.com/tom/projet.git", "ghp_abcdefghijklmnopqrstuvwx"],
+    ["curl 'https://api.exemple.fr/v1?token=hunter2'", "hunter2"]
+  ];
+  for (const [cmd, secret] of typed) {
+    const run = { ...failingRun, cmd, cwd: "~/Kenobi/python/sk-proj-abcdefghijklmnop1234" };
+    const message = C.formatRunForKenobi(run, { reason: "error" });
+    assert.ok(!message.includes(secret), `message : ${cmd}`);
+    assert.ok(!message.includes("sk-proj-abcdefghijklmnop1234"), "dossier");
+    assert.ok(!JSON.stringify(C.runRecord(run)).includes(secret), `enregistrement : ${cmd}`);
+    assert.match(message, /Commande : `[^`]*(?:python3 exercice\.py|projet\.git|api\.exemple\.fr)/);
+    assert.match(message, /\[masqué\]/);
+  }
+  const normal = { ...failingRun, cmd: "echo token is here && python3 exercice.py --token-file clef.txt --password-stdin" };
+  assert.equal(C.runRecord(normal).cmd, normal.cmd);
+  assert.match(C.formatRunForKenobi(normal), /Commande : `echo token is here && python3 exercice\.py --token-file clef\.txt --password-stdin`/);
+
+  const leaking = { ...failingRun, output: "Traceback (most recent call last):\n  File \"exercice.py\", line 3, in <module>\nValueError: clé refusée token=abcdefghijklmnopqrstuvwx" };
+  const summary = C.summarizeRun(leaking);
+  assert.equal(summary.errorMessage, "clé refusée token=[masqué]");
+  assert.ok(!C.formatRunForKenobi(leaking).includes("abcdefghijklmnop"));
+  assert.ok(!JSON.stringify(C.runRecord(leaking)).includes("abcdefghijklmnop"));
+  // Masked before the cut: a secret straddling the limit must not survive as a short, unmasked start.
+  const straddling = { ...failingRun, output: `  File "exercice.py", line 3, in <module>\nValueError: ${"x".repeat(222)} token=abcdefghijklmnopqrstuvwxyz` };
+  assert.ok(!C.summarizeRun(straddling).errorMessage.includes("abcdefgh"));
+  const longCommand = { ...failingRun, cmd: `${"x".repeat(285)} API_KEY=abcdefghijklmnopqrstuvwxyz` };
+  assert.ok(!C.runRecord(longCommand).cmd.includes("abcdefgh"));
+});
+
 test("a run sent to Kenobi carries the real command, code and output within budget", () => {
   const message = C.formatRunForKenobi(failingRun, { reason: "error" });
   assert.match(message, /^\[Exécution — exécution libre, envoyée seule : le programme s'est arrêté sur une erreur\.\]/);
