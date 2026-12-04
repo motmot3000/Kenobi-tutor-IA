@@ -1,5 +1,6 @@
 """Passerelle vocale (gateway.py) : une ligne d'appel extérieure parle à Kenobi comme à un agent."""
 import http.client
+import io
 import json
 import os
 import stat
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import gateway
 import providers
@@ -189,6 +191,71 @@ class GatewayTests(unittest.TestCase):
         spoken = "".join(choice["delta"].get("content", "") for chunk in chunks for choice in chunk["choices"])
         self.assertIn("Ouvre d'abord une leçon", spoken)
         self.assertEqual(self.stub.chat_requests(), [])
+
+    def spoken(self, raw):
+        chunks, done = openai_chunks(raw)
+        return "".join(choice["delta"].get("content", "") for chunk in chunks for choice in chunk["choices"]), done
+
+    def test_a_reply_that_cannot_be_recorded_is_traced_and_the_question_is_removed(self):
+        gateway.create_token(self.token_file)
+        self.stub.say("Réponse dite à l'appel.")
+        real = type(self.server)._write_locked
+        writes = []
+
+        def flaky(server, state, data):
+            writes.append(1)
+            if len(writes) == 2:  # the question is written (1), the reply is not (2), the question is removed (3)
+                raise OSError(28, "No space left SECRET-DISK")
+            return real(server, state, data)
+
+        with mock.patch.object(type(self.server), "_write_locked", flaky), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            status, _, raw = self.call("Question orale")
+        said, done = self.spoken(raw)
+        self.assertEqual((status, done, said), (200, True, "Réponse dite à l'appel."))  # the call is not an error
+        self.assertEqual(self.session()["messages"], [], "no question left alone in the discussion")
+        trace = stderr.getvalue()
+        self.assertEqual(len(trace.strip().splitlines()), 1)
+        self.assertIn("OSError", trace)
+        for content in ("SECRET-DISK", "Question orale", "Réponse dite"):
+            self.assertNotIn(content, trace)
+
+        # Writing fails every time: still no error for the call, and each failure is traced.
+        self.stub.say("Autre réponse.")
+        real_writes = len(writes)
+
+        def broken(server, state, data):
+            if len(writes) > real_writes:
+                raise OSError(5, "I/O")
+            writes.append(1)
+            return real(server, state, data)
+
+        with mock.patch.object(type(self.server), "_write_locked", broken), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            status, _, raw = self.call("Seconde question")
+        self.assertEqual((status, self.spoken(raw)), (200, ("Autre réponse.", True)))
+        self.assertEqual(stderr.getvalue().count("OSError"), 2)
+
+    def test_a_programming_error_while_recording_is_not_hidden(self):
+        gateway.create_token(self.token_file)
+        self.stub.say("Une réponse.")
+        real = type(self.server)._write_locked
+        writes = []
+
+        def buggy(server, state, data):
+            writes.append(1)
+            if len(writes) == 2:
+                raise TypeError("SECRET-BUG")  # not a disk or a validation problem: nobody expected it
+            return real(server, state, data)
+
+        with mock.patch.object(type(self.server), "_write_locked", buggy), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            status, _, raw = self.call("Question")
+        chunks, done = openai_chunks(raw)
+        self.assertEqual((status, done), (200, False))
+        self.assertEqual(chunks[-1]["error"]["message"], "Erreur interne de Kenobi.")
+        self.assertIn("TypeError", stderr.getvalue())
+        self.assertNotIn("SECRET-BUG", stderr.getvalue())
 
     def test_a_foreign_host_gets_the_gateway_error_shape(self):
         gateway.create_token(self.token_file)
