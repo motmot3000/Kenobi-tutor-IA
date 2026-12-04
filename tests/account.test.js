@@ -159,18 +159,19 @@ test("a 401 on the API sends the learner back to the home page, whatever the fol
   }
 });
 
-test("a 401 on the sign-in routes or on a form that asks for a password does not end the session", async () => {
+test("a 401 on the sign-in routes does not end the session, and a 401 anywhere else does", async () => {
   const reply = (url) => (url === "api/account" ? ok({ account: ACCOUNT, unread: 0 }) : { status: 401, body: {} });
   const { window, replaced } = boot({ baseURI: "https://lecagibi.ch/Kenobi-tutor-IA/", reply });
   await tick();
-  for (const route of ["api/auth/login", "api/account/password", "api/account/delete"]) await window.fetch(route, { method: "POST" });
+  await window.fetch("api/auth/login", { method: "POST" });
   assert.deepEqual(replaced, []);
-  await window.fetch("api/account/sessions");
+  await window.fetch("api/account/password", { method: "POST" });
   assert.deepEqual(replaced, ["./?session=expiree"]);
 });
 
 test("a wrong current password is reported in the form, and the learner stays on the page", async () => {
-  const wrong = { status: 401, body: { error: "Mot de passe actuel incorrect." } };
+  // The server answers 403 to a wrong password: a 401 is reserved for « no session », which ends the visit.
+  const wrong = { status: 403, body: { error: "Mot de passe actuel incorrect." } };
   const { doc, replaced } = await opened({ reply: server({ "api/account/password": wrong }) });
   doc.getElementById("account-new").value = "nouveau-mot-de-passe";
   doc.getElementById("account-current").value = "mauvais";

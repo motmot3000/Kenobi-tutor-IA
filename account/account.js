@@ -8,14 +8,12 @@
   // Session expirée ou fermée ailleurs : retour à l'accueil, qui le dit.
   const nativeFetch = window.fetch.bind(window);
   let leaving = false;
-  // A wrong password is answered with a 401 too: these two routes report it in their form, the session goes on.
-  const FORM_ROUTES = ["account/password", "account/delete"];
   // The API sits next to the page, in whatever folder the app is served from (« /Kenobi-tutor-IA/api/… » online).
   function endsSession(url) {
     const base = new URL("api/", document.baseURI);
     if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return false;
     const route = url.pathname.slice(base.pathname.length);
-    return !route.startsWith("auth/") && !FORM_ROUTES.includes(route);
+    return !route.startsWith("auth/");
   }
   window.fetch = async (input, init) => {
     const response = await nativeFetch(input, init);
