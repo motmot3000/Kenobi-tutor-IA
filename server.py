@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import ipaddress
 import json
 import mimetypes
 import os
@@ -32,6 +33,7 @@ VERSION = "0.8.0"
 _atomic_write = atomic_write
 LOOPBACK_CLIENTS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+HOST_LABEL = re.compile(r"[a-z0-9_-]+")
 STATIC_FILES = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -62,6 +64,40 @@ VOICE_TERMS = {
 
 def _reject_json_constant(value):
     raise ValueError(f"Valeur JSON non standard : {value}")
+
+
+def _host_without_port(value):
+    host = (value or "").strip().lower()
+    return host.split("]", 1)[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+
+
+def _extra_host_names():
+    """Names the owner chose: the address Kenobi listens on, and KENOBI_ALLOWED_HOSTS (comma-separated)."""
+    names = [HOST] + os.environ.get("KENOBI_ALLOWED_HOSTS", "").split(",")
+    return {_host_without_port(name).strip("[]").rstrip(".") for name in names if name.strip()}
+
+
+def is_known_host(name):
+    """Whether a `Host` name (port already removed) designates this computer, or a name its owner trusts.
+
+    A page can only reach this server under a name that resolves here, and DNS rebinding lets any domain do that:
+    such a page would read the state and use the saved key. So a name with dots is refused, unless it is a local
+    network name (.local, .ts.net) or listed by the owner. An IP address, `localhost` and a name without a dot
+    (the machine) cannot belong to someone else's domain.
+    """
+    name = name.strip("[]").rstrip(".")
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name.split("%", 1)[0])
+        return True
+    except ValueError:
+        pass
+    if name == "localhost" or name.endswith((".localhost", ".local", ".ts.net")):
+        return True
+    if name == socket.gethostname().lower() or name in _extra_host_names():
+        return True
+    return "." not in name and HOST_LABEL.fullmatch(name) is not None
 
 
 class KenobiServer(ThreadingHTTPServer, StateStore):
@@ -144,20 +180,37 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         except Exception:
             self._send_error_json(500, "Erreur interne du serveur.")
 
+    def _serve(self, route):
+        """Every method comes in here: a `Host` that is not this computer's is refused before any route runs.
+
+        The check lives in the `do_*` methods, never in `_get` or `_post`: the online version routes by itself and
+        calls those two, behind its own domain name.
+        """
+        def action():
+            self._require_known_host()
+            route()
+        self._handle_errors(action)
+
     def do_GET(self):
-        self._handle_errors(self._get)
+        self._serve(self._get)
 
     def do_POST(self):
-        self._handle_errors(self._post)
+        self._serve(self._post)
 
     def do_PUT(self):
-        self._handle_errors(lambda: self._method_not_allowed())
+        self._serve(self._method_not_allowed)
 
     def do_PATCH(self):
-        self._handle_errors(lambda: self._method_not_allowed())
+        self._serve(self._method_not_allowed)
 
     def do_DELETE(self):
-        self._handle_errors(lambda: self._method_not_allowed())
+        self._serve(self._method_not_allowed)
+
+    def do_OPTIONS(self):
+        self._serve(self._method_not_allowed)
+
+    def do_HEAD(self):
+        self._serve(self._method_not_allowed)
 
     def _method_not_allowed(self):
         self._send_error_json(405, "Méthode HTTP non autorisée.")
@@ -165,8 +218,17 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     # ── Qui demande ─────────────────────────────────────────────────────────
 
     def _host_name(self):
-        host = (self.headers.get("Host") or "").strip().lower()
-        return host.split("]", 1)[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+        return _host_without_port(self.headers.get("Host"))
+
+    def _require_known_host(self):
+        if is_known_host(self._host_name()):
+            return
+        port = self.server.server_address[1]
+        message = (f"Adresse refusée : l’en-tête Host ne désigne pas cet ordinateur. Ouvre Kenobi par "
+                   f"http://127.0.0.1:{port}, ou ajoute ce nom dans KENOBI_ALLOWED_HOSTS.")
+        if urlsplit(self.path).path.startswith("/v1/"):
+            raise gateway.GatewayError(403, message, "permission_error")
+        raise ApiError(403, message)
 
     def _local_page(self):
         """Vrai si la page est ouverte sur cet ordinateur (client et en-tête Host en boucle locale)."""

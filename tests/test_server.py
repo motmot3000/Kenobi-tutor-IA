@@ -588,14 +588,15 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(value["token"], "b" * 48)
         self.assertTrue(value["url"].startswith("ws://127.0.0.1:"))
 
-        # A DNS name pointing at the loopback (rebinding) or a LAN address never gets the token.
-        for host in ("evil.test", f"192.168.1.220:{self.port}"):
-            with self.subTest(host=host):
-                _, _, body = self.request("GET", "/api/terminal", headers={"Host": host})
-                value = json.loads(body)
-                self.assertEqual((value["available"], value["reason"]), (False, "remote"))
-                self.assertEqual(value["download"], "api/terminal/pont")
-                self.assertNotIn("token", value)
+        # A LAN address never gets the token ; a DNS name pointing at the loopback (rebinding) gets nothing at all.
+        _, _, body = self.request("GET", "/api/terminal", headers={"Host": f"192.168.1.220:{self.port}"})
+        value = json.loads(body)
+        self.assertEqual((value["available"], value["reason"]), (False, "remote"))
+        self.assertEqual(value["download"], "api/terminal/pont")
+        self.assertNotIn("token", value)
+        status, _, body = self.request("GET", "/api/terminal", headers={"Host": "evil.test"})
+        self.assertEqual(status, 403)
+        self.assertNotIn(b"b" * 48, body)
 
         status, _, body = self.request(
             "GET", "/api/terminal", headers={"Host": f"127.0.0.1:{self.port}", "Sec-Fetch-Site": "cross-site"}
@@ -646,17 +647,21 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(f'EMBEDDED_KENOBI_URL = "http://{host}"', body.decode("utf-8"))
 
+        other_host = f"192.168.1.221:{self.port}"
         for origin, sent_host in (
             ("http://evil.test", host),
             (f"http://{host}/x", host),
             ('http://a"+__import__("os")+"', host),
-            (f"http://{host}", "other.test"),
+            (f"http://{host}", other_host),  # the page's address is not the one the request came by
         ):
             with self.subTest(origin=origin, host=sent_host):
                 status, _, _ = self.request(
                     "GET", f"/api/terminal/pont?kenobi={quote(origin, safe='')}", headers={"Host": sent_host}
                 )
                 self.assertEqual(status, 400)
+        # A foreign domain name does not get the bridge either, whatever it asks for.
+        status, _, _ = self.request("GET", "/api/terminal/pont?kenobi=http%3A%2F%2Fother.test", headers={"Host": "other.test"})
+        self.assertEqual(status, 403)
 
     def test_data_project_files_and_traversal_are_not_exposed(self):
         paths = (
@@ -671,6 +676,112 @@ class ServerTests(unittest.TestCase):
                 status, _, body = self.request("GET", path)
                 self.assertEqual(status, 404)
                 self.assertIn("error", json.loads(body))
+
+    # ── Host, framing, routing, bodies ──────────────────────────────────────
+
+    def raw_request(self, data, timeout=5):
+        """A request written by hand (no Host header added): (status, headers, body)."""
+        with socket.create_connection((HOST, self.port), timeout=timeout) as connection:
+            connection.sendall(data)
+            raw = b""
+            while True:
+                chunk = connection.recv(65536)
+                if not chunk:
+                    break
+                raw += chunk
+        head, _, body = raw.partition(b"\r\n\r\n")
+        lines = head.decode("iso-8859-1").split("\r\n")
+        headers = {name.lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:])}
+        return int(lines[0].split()[1]), headers, body
+
+    def test_routes_refuse_a_host_that_is_not_this_computer(self):
+        self.request("GET", "/api/state")
+        foreign = {"Host": f"evil.test:{self.port}"}
+        post = {"Content-Type": "application/json", **foreign}
+        for method, path, body in (
+            ("GET", "/api/state", None),
+            ("GET", "/api/state/tag", None),
+            ("GET", "/api/memory?courseId=python", None),
+            ("GET", "/api/courses/source?courseId=python", None),
+            ("GET", "/api/settings", None),
+            ("GET", "/api/health", None),
+            ("GET", "/health", None),
+            ("GET", "/", None),
+            ("GET", "/config.js", None),
+            ("POST", "/api/state", json.dumps(sample_state()).encode()),
+            ("POST", "/api/chat", b'{"sessionId": "session-1", "message": "Salut"}'),
+            ("POST", "/api/chat/stream", b'{"sessionId": "session-1", "message": "Salut"}'),
+            ("POST", "/api/call/turn", b'{"text": "Salut"}'),
+            ("PUT", "/api/state", b"{}"),
+            ("DELETE", "/api/state", None),
+            ("OPTIONS", "/api/state", None),
+        ):
+            with self.subTest(method=method, path=path):
+                status, headers, raw = self.request(method, path, body=body, headers=post if body else foreign)
+                self.assertEqual(status, 403)
+                self.assertIn("application/json", headers["content-type"])
+                self.assertIn("KENOBI_ALLOWED_HOSTS", json.loads(raw)["error"])
+                self.assertNotIn(b"CONTENU_DE_MESSAGE", raw)
+        # The state was neither read nor written by those requests.
+        self.assertEqual(json.loads(self.request("GET", "/api/state")[2]), self.default_state)
+        # Nothing called the model: a provider with a key stays untouched by a foreign page.
+        self.plug_model()
+        status, _, _ = self.request("POST", "/api/chat", body=b'{"sessionId": "session-1", "message": "Salut"}',
+                                    headers=post)
+        self.assertEqual(status, 403)
+        self.assertEqual(self.stub.chat_requests(), [])
+        # The voice gateway says it in its own shape.
+        status, _, raw = self.request("POST", "/v1/chat/completions", body=b"{}", headers=post)
+        self.assertEqual((status, json.loads(raw)["error"]["type"]), (403, "permission_error"))
+        # No Host header at all is no one's page either.
+        status, _, _ = self.raw_request(b"GET /api/state HTTP/1.0\r\n\r\n")
+        self.assertEqual(status, 403)
+
+    def test_the_host_of_this_computer_is_accepted_under_all_its_names(self):
+        machine = socket.gethostname().lower()
+        for name in ("127.0.0.1", "localhost", "[::1]", "192.168.1.220", "[fd7a:115c:a1e0::1]", "LocalHost.",
+                     machine, f"{machine}.local", "salon.local", "minix.tail1234.ts.net", "minix-de-tom", "kenobi"):
+            with self.subTest(host=name):
+                status, _, _ = self.request("GET", "/api/health", headers={"Host": f"{name}:{self.port}"})
+                self.assertEqual(status, 200)
+        status, _, _ = self.request("GET", "/api/health", headers={"Host": "127.0.0.1"})  # a port is not required
+        self.assertEqual(status, 200)
+        for name in ("::1", "evil.test:80:90", "a b"):  # not a name a browser would send
+            with self.subTest(host=name):
+                self.assertEqual(self.request("GET", "/api/health", headers={"Host": name})[0], 403)
+
+    def test_known_hosts_are_decided_by_name_not_by_prefix(self):
+        for name in ("evil.test", "kenobi.example.org", "127.0.0.1.evil.test", "localhost.evil.test", "local.evil.test",
+                     "x.ts.net.evil.test", "x.local.evil.test", "evil.test.", "", ":", "a b", "é", "kenobi/x"):
+            with self.subTest(host=name):
+                self.assertFalse(server.is_known_host(name))
+        with mock.patch.dict(os.environ, {"KENOBI_ALLOWED_HOSTS": " Kenobi.Example.org, other.test:8443 ,"}):
+            for name in ("kenobi.example.org", "other.test"):
+                self.assertTrue(server.is_known_host(name))
+            self.assertFalse(server.is_known_host("evil.test"))
+            status, _, _ = self.request("GET", "/api/health", headers={"Host": f"kenobi.example.org:{self.port}"})
+            self.assertEqual(status, 200)
+            status, _, _ = self.request("GET", "/api/health", headers={"Host": f"evil.test:{self.port}"})
+            self.assertEqual(status, 403)
+        with mock.patch.object(server, "HOST", "kenobi.home.example"):  # the address it listens on, when it is a name
+            self.assertTrue(server.is_known_host("kenobi.home.example"))
+        self.assertFalse(server.is_known_host("kenobi.home.example"))
+
+    def test_the_online_version_can_route_by_itself_behind_its_own_domain(self):
+        class Online(server.KenobiRequestHandler):
+            def do_GET(self):
+                self._handle_errors(self._get)
+
+            def do_POST(self):
+                self._handle_errors(self._post)
+
+        self.server.RequestHandlerClass = Online
+        self.request("GET", "/api/state")
+        status, _, _ = self.request("GET", "/api/state", headers={"Host": "kenobi.lecagibi.ch"})
+        self.assertEqual(status, 200)
+        status, _, _ = self.post("/api/chat", {"sessionId": "session-1", "message": "Salut"},
+                                 {"Host": "kenobi.lecagibi.ch"})
+        self.assertEqual(status, 409)  # no model plugged: the route ran, the base class did not look at the Host
 
 
 if __name__ == "__main__":

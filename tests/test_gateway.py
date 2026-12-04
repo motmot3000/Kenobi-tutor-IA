@@ -190,6 +190,11 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("Ouvre d'abord une leçon", spoken)
         self.assertEqual(self.stub.chat_requests(), [])
 
+    def test_a_foreign_host_gets_the_gateway_error_shape(self):
+        gateway.create_token(self.token_file)
+        status, _, raw = self.call("Bonjour", host="evil.test")
+        self.assertEqual((status, json.loads(raw)["error"]["type"]), (403, "permission_error"))
+
     def test_non_streaming_request(self):
         gateway.create_token(self.token_file)
         self.stub.say("Réponse entière.")

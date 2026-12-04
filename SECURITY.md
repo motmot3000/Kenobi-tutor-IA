@@ -63,6 +63,9 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
 ## The self-hosted version (`server.py`)
 
 - Listens on `127.0.0.1` by default (`KENOBI_HOST` to open it to your network).
+- Every route refuses (403) a `Host` header that is not an IP address, `localhost`, the machine's name, a `.local` or
+  `.ts.net` name, a name without a dot, or a name listed in `KENOBI_ALLOWED_HOSTS` (protection against DNS rebinding:
+  a page cannot read the state or use the key through a domain that points here).
 - Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it), never sent back to the
   browser: the page only learns that a key exists.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
