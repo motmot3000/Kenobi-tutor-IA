@@ -50,11 +50,12 @@ async function failure(promise) {
 }
 
 class FakeEngine {
-  constructor({ heard = "c'est quoi une boucle", failOn = null, delay = 0, problem = null } = {}) {
+  constructor({ heard = "c'est quoi une boucle", failOn = null, delay = 0, problem = null, behave = null } = {}) {
     this.name = "fake";
     this.label = "Voix d'essai";
-    Object.assign(this, { heard, failOn, delay, issue: problem });
+    Object.assign(this, { heard, failOn, delay, issue: problem, behave });
     this.spoken = [];
+    this.asked = [];
     this.terms = null;
     this.signals = [];
   }
@@ -70,12 +71,17 @@ class FakeEngine {
 
   async speak(text, _voice, { signal } = {}) {
     this.signals.push(signal);
+    this.asked.push(text);
+    if (this.behave) this.behave(text, this.asked.filter((asked) => asked === text).length);
     if (this.failOn && text.includes(this.failOn)) throw new V.VoiceError("Voix en panne.");
     if (this.delay) await sleep(this.delay);
     this.spoken.push(text);
     return { audio: encoder.encode("RIFF" + text), mime: "audio/wav" };
   }
 }
+
+const BRIDGE_UNREACHABLE = "Le pont vocal de cet ordinateur est injoignable, ou il refuse cette adresse de Kenobi : "
+  + "vérifie qu’il est lancé, ou relance-le avec --kenobi suivi de l’adresse de cette page.";
 
 const voiceConfig = (extra = {}) => ({
   engine: "local", local: { voice: "pierre", url: "http://127.0.0.1:5111", token: "" },
@@ -123,10 +129,20 @@ test("recordings are checked like Python's check_wav", () => {
 
 test("noise transcripts are recognised, whatever the case", () => {
   for (const text of ["Sous-titres réalisés par la communauté d'Amara.org", "...", "Merci d'avoir regardé cette vidéo !", "[Musique]",
-    "  SOUS-TITRAGE ST' 501  ", "(rires)", "…", "Abonnez-vous !", "MERCI D'AVOIR REGARDÉ", "sous-tıtres"]) {
+    "  SOUS-TITRAGE ST' 501  ", "(rires)", "…", "Abonnez-vous !", "MERCI D'AVOIR REGARDÉ", "sous-tıtres",
+    "Sous-titrage Société Radio-Canada", "Sous-titres par Amara.org", "Abonnez-vous à la chaîne !", "Merci d'avoir regardé cette vidéo.",
+    "Amara.org"]) {
     assert.ok(V.NOISE_TRANSCRIPTS.test(text), text);
   }
   for (const text of ["Merci, j'ai compris la boucle.", "Bonjour...", "[x] puis y", "abonnez vous"]) {
+    assert.ok(!V.NOISE_TRANSCRIPTS.test(text), text);
+  }
+});
+
+test("a real question that starts like a noise phrase is not noise", () => {
+  for (const text of ["Sous-titres : c'est quoi une variable ?", "Abonnez-vous, comment on écrit une boucle for ?",
+    "Merci d'avoir regardé mon code, il plante ici.", "Sous-titres par exemple comment on fait ?", "Amara.org est un site de quoi ?",
+    "Sous-titres réalisés comment ?"]) {
     assert.ok(!V.NOISE_TRANSCRIPTS.test(text), text);
   }
 });
@@ -273,7 +289,7 @@ test("the local voice talks to the bridge with the OpenAI audio API", async () =
   assert.equal(plain.calls[0].body.get("prompt"), null);
   const cases = [
     [status(401), 502, "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre."],
-    [() => { throw new TypeError("Failed to fetch"); }, 503, "Le pont vocal de cet ordinateur ne répond pas : est-il lancé ?"],
+    [() => { throw new TypeError("Failed to fetch"); }, 503, BRIDGE_UNREACHABLE],
     [status(500), 502, "Le pont vocal a répondu par une erreur 500."],
     [bytes("pas un wav, pas du tout, vraiment pas du tout, non"), 502, "Synthèse locale impossible."],
   ];
@@ -281,6 +297,76 @@ test("the local voice talks to the bridge with the OpenAI audio API", async () =
     const error = await failure(new V.LocalVoice({ url: "http://127.0.0.1:5111", fetchImpl: server(reply).fetchImpl }).speak("Salut"));
     assert.deepEqual([error.status, error.message], [code, message]);
   }
+});
+
+test("the bridge's own message reaches the page, the body of another server does not", async () => {
+  const bridgeError = (message, code) => json({ error: { message, type: "server_error" } }, code);
+  const bridge = (reply, options = {}) => new V.LocalVoice({ url: "http://127.0.0.1:5111", fetchImpl: server(reply).fetchImpl, ...options });
+  const busy = "La voix est occupée par une autre demande : réessaie dans un instant.";
+  const notStarted = "La voix n'a pas démarré (ModuleNotFoundError: No module named 'numpy'). Relance kenobi-voice.py avec --installer pour la réparer.";
+  const cases = [
+    [bridgeError(busy, 503), 503, busy],
+    [bridgeError(notStarted, 503), 503, notStarted],
+    [bridgeError("La voix met trop de temps à démarrer (plus de 2 minutes).", 504), 504, "La voix met trop de temps à démarrer (plus de 2 minutes)."],
+    [bridgeError("Hôte refusé : le pont de la voix ne répond qu'à 127.0.0.1.", 403), 502, "Hôte refusé : le pont de la voix ne répond qu'à 127.0.0.1."],
+    [bridgeError("Enregistrement trop volumineux (8 Mio au plus).", 413), 502, "Enregistrement trop volumineux (8 Mio au plus)."],
+    // Code refused: the page's own text; a body that says nothing usable: the generic text.
+    [bridgeError("Code du pont absent ou faux.", 401), 502, "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre."],
+    [json({ error: "texte" }, 503), 503, "Le pont vocal a répondu par une erreur 503."],
+    [bytes("<html>Bad gateway</html>", 502), 502, "Le pont vocal a répondu par une erreur 502."],
+    [bridgeError("x".repeat(5000), 500), 502, "Le pont vocal a répondu par une erreur 500."],
+    [bridgeError("Ligne un\u0007\nLigne deux", 500), 502, "Ligne un Ligne deux"],
+  ];
+  for (const [reply, code, message] of cases) {
+    const error = await failure(bridge(reply).speak("Salut"));
+    assert.deepEqual([error.status, error.message], [code, message]);
+  }
+  const empty = await failure(bridge(bridgeError("Rien à dire dans ce texte.", 400)).speak("…"));
+  assert.ok(empty instanceof V.NothingToSay && empty instanceof V.VoiceError);
+  assert.deepEqual([empty.status, empty.message], [400, "Rien à dire dans ce texte."]);
+  // Another server: its body may repeat the request or a key, so it is never shown.
+  const other = new V.LocalVoice({ url: "http://127.0.0.1:8000", bridge: false,
+    fetchImpl: server(bridgeError("Incorrect API key provided: sk-secret-123", 500)).fetchImpl });
+  const error = await failure(other.speak("Salut"));
+  assert.deepEqual([error.status, error.message], [502, "Le serveur vocal a répondu par une erreur 500."]);
+});
+
+test("another speech server gets its own models and voice, and its errors name the server", async () => {
+  const config = voiceConfig({ local: { voice: "pierre", url: "http://127.0.0.1:8000", token: "clé-du-serveur", bridge: false,
+    sttModel: "Systran/faster-whisper-small", ttsModel: "speaches-ai/piper-fr_FR-siwis-medium", ttsVoice: "siwis" } });
+  const { fetchImpl, calls } = server(json({ text: "oui" }), bytes(riff(80)));
+  const [engine, voice] = V.createEngine(config, { fetchImpl });
+  assert.equal(voice, "siwis");
+  await engine.transcribe(wav(0.2));
+  assert.equal(calls[0].body.get("model"), "Systran/faster-whisper-small");
+  await engine.speak("Salut", voice);
+  assert.deepEqual(JSON.parse(calls[1].body), { model: "speaches-ai/piper-fr_FR-siwis-medium", input: "Salut", voice: "siwis", response_format: "wav" });
+  // Nothing named: the bridge's names. A paired bridge keeps its own names whatever the other fields say.
+  const plain = server(json({ text: "oui" }));
+  await new V.LocalVoice({ url: "http://127.0.0.1:8000", bridge: false, fetchImpl: plain.fetchImpl }).transcribe(wav(0.2));
+  assert.equal(plain.calls[0].body.get("model"), "whisper");
+  const paired = V.createEngine(voiceConfig({ local: { voice: "jessica", url: "http://127.0.0.1:5111", token: "t", bridge: true,
+    sttModel: "autre", ttsModel: "autre", ttsVoice: "autre" } }), { fetchImpl: plain.fetchImpl });
+  assert.equal(paired[1], "jessica");
+  await paired[0].speak("Salut", paired[1]).catch(() => {});
+  assert.deepEqual([JSON.parse(plain.calls[1].body).model, JSON.parse(plain.calls[1].body).voice], ["piper", "jessica"]);
+
+  const down = () => { throw new TypeError("Failed to fetch"); };
+  const cases = [
+    [down, 503, /^Le serveur vocal est injoignable, ou il refuse cette adresse de Kenobi \(CORS\)/],
+    [status(401), 502, /^Clé refusée par le serveur vocal/],
+    [status(429), 503, /^Le serveur vocal est occupé ou limité/],
+    [status(500), 502, /^Le serveur vocal a répondu par une erreur 500\./],
+    [bytes("pas un wav, pas du tout, vraiment pas du tout, non"), 502, /^Le serveur vocal n’a pas rendu un son WAV : vérifie le nom du modèle/],
+  ];
+  for (const [reply, code, message] of cases) {
+    const error = await failure(new V.LocalVoice({ url: "http://127.0.0.1:1", bridge: false, fetchImpl: server(reply).fetchImpl }).speak("Salut"));
+    assert.equal(error.status, code);
+    assert.match(error.message, message);
+    assert.doesNotMatch(error.message, /pont/);
+  }
+  const noText = await failure(new V.LocalVoice({ url: "http://127.0.0.1:1", bridge: false, fetchImpl: server(bytes("[]")).fetchImpl }).transcribe(wav(0.2)));
+  assert.match(noText.message, /^Le serveur vocal n’a pas rendu de texte/);
 });
 
 test("the engine, the status and the test sentence follow the settings", async () => {
@@ -394,6 +480,59 @@ test("when the voice breaks, the text still arrives and nothing more is said", a
   assert.deepEqual(engine.spoken, ["Presque."]);
 });
 
+test("a service that is busy or restarting is asked once more, then the voice is given up", async () => {
+  V._timing.retryMs = 1;
+  try {
+    const flaky = new FakeEngine({ behave: (text, attempt) => { if (text.includes("ligne") && attempt === 1) throw new V.VoiceError("Occupé.", 503); } });
+    const { events } = await runTurn(flaky, ["Presque. ", "Regarde la ligne 2. ", "Courage."], { audio: wav() });
+    const done = events[events.length - 1][1];
+    assert.deepEqual([done.voiceError, done.segments], ["", 3]);
+    assert.deepEqual(flaky.spoken, ["Presque.", "Regarde la ligne 2.", "Courage."]);
+    assert.equal(flaky.asked.filter((text) => text.includes("ligne")).length, 2);
+
+    const down = new FakeEngine({ behave: (text) => { if (text.includes("ligne")) throw new V.VoiceError("Le pont vocal est arrêté.", 504); } });
+    const broken = await runTurn(down, ["Presque. ", "Regarde la ligne 2. ", "Courage."], { audio: wav() });
+    const last = broken.events[broken.events.length - 1][1];
+    assert.deepEqual([last.voiceError, last.segments, last.reply], ["Le pont vocal est arrêté.", 1, "Presque. Regarde la ligne 2. Courage."]);
+    assert.equal(down.asked.filter((text) => text.includes("ligne")).length, 2);  // once more, no more
+    assert.deepEqual(down.spoken, ["Presque."]);
+
+    const wrong = new FakeEngine({ behave: (text) => { if (text.includes("ligne")) throw new V.VoiceError("Refusé.", 502); } });
+    await runTurn(wrong, ["Presque. ", "Regarde la ligne 2. ", "Courage."], { audio: wav() });
+    assert.equal(wrong.asked.filter((text) => text.includes("ligne")).length, 1);  // another error: no new try
+  } finally {
+    V._timing.retryMs = 500;
+  }
+});
+
+test("a piece without sound is skipped and the rest of the reply is still said", async () => {
+  const quiet = new FakeEngine({ behave: (text) => { if (text.includes("Chut")) throw new V.NothingToSay(); } });
+  const { events } = await runTurn(quiet, ["Voici un exemple clair. ", "Chut. ", "… ", "Et la suite arrive ensuite."], { audio: wav() });
+  const done = events[events.length - 1][1];
+  assert.deepEqual([done.voiceError, done.segments], ["", 2]);
+  assert.deepEqual(quiet.spoken, ["Voici un exemple clair.", "Et la suite arrive ensuite."]);
+  assert.ok(!quiet.asked.includes("…"));  // no letter, no digit: never asked
+  assert.deepEqual(quiet.asked.filter((text) => text.includes("Chut")).length, 1);
+});
+
+test("a recording too short to hold a word is ignored before any call to the engine", async () => {
+  const engine = new FakeEngine();
+  const short = await runTurn(engine, ["x"], { audio: wav(Shared.voice.MIN_SECONDS - 0.05) });
+  assert.deepEqual(short.events, [["empty", {}]]);
+  assert.equal(engine.terms, null);
+  const silence = await runTurn(engine, ["x"], { audio: wav(0) });
+  assert.deepEqual(silence.events, [["empty", {}]]);
+  const enough = await runTurn(new FakeEngine(), ["Oui. "], { audio: wav(Shared.voice.MIN_SECONDS) });
+  assert.equal(enough.events[0][0], "stage");
+});
+
+test("a question that starts like a noise phrase goes to the tutor", async () => {
+  const { events, seen } = await runTurn(new FakeEngine({ heard: "Sous-titres : c'est quoi une variable ?" }), ["Une variable garde une valeur. "],
+    { audio: wav() });
+  assert.deepEqual(events.slice(0, 2).map(([kind]) => kind), ["stage", "transcript"]);
+  assert.equal(seen.text, "Sous-titres : c'est quoi une variable ?");
+});
+
 test("without a voice: a spoken turn is an error, a written turn stays on screen", async () => {
   const silent = new FakeEngine({ problem: "La voix locale n'est pas branchée." });
   const spoken = await runTurn(silent, ["x"], { audio: wav() });
@@ -420,25 +559,31 @@ test("errors become an error event with the message and status of the applicatio
 
 test("closing the turn stops the model and the voice", async () => {
   const engine = new FakeEngine({ delay: 20 });
-  const state = {};
+  const state = { produced: 0, closed: false };
+  // A model that ignores the signal: it stops only because the turn closes its stream.
   async function* startReply(_text, signal) {
     state.signal = signal;
-    for (let index = 0; index < 200; index += 1) {
-      if (signal.aborted) {
-        state.stoppedAt = index;
-        return;
+    signal.addEventListener("abort", () => { state.producedAtAbort = state.produced; }, { once: true });
+    try {
+      for (let index = 0; index < 200; index += 1) {
+        state.produced += 1;
+        yield ["delta", { text: `Phrase numéro ${index}. ` }];
+        await sleep(5);
       }
-      yield ["delta", { text: `Phrase numéro ${index}. ` }];
-      await sleep(5);
+      yield ["done", {}];
+    } finally {
+      state.closed = true;
     }
-    yield ["done", {}];
   }
   for await (const [kind] of V.turn({ config: voiceConfig(), engine: [engine, "v"], startReply, audio: wav() })) {
     if (kind === "segment") break;
   }
   assert.equal(state.signal.aborted, true);
-  await sleep(60);
-  assert.ok(state.stoppedAt === undefined || state.stoppedAt < 200);
+  await sleep(100);
+  assert.equal(state.closed, true);
+  assert.notEqual(state.producedAtAbort, undefined);
+  // Without the stop, the model would go on for about 20 more phrases in this time.
+  assert.ok(state.produced - state.producedAtAbort <= 1, `${state.produced - state.producedAtAbort} phrases after the cancellation`);
   const spoken = engine.spoken.length;
   await sleep(100);
   assert.ok(engine.spoken.length <= spoken + 1);

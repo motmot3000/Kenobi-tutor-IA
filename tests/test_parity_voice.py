@@ -13,6 +13,7 @@ import types
 import unittest
 import urllib.error
 import wave
+from unittest import mock
 
 import voice
 
@@ -85,6 +86,15 @@ RECORDINGS = [
     b"RIFX" + wav_bytes(1)[4:], wav_bytes(1)[:8] + b"WAVX" + wav_bytes(1)[12:],
     riff(chunk(b"fmt ", fmt(channels=2)), chunk(b"data", b"\x00" * 7)),
     riff(chunk(b"fmt ", fmt()), chunk(b"fmt ", fmt(bits=8)), chunk(b"data", b"\x00" * 100)),
+    # WAVE_FORMAT_EXTENSIBLE after other chunks, with an odd chunk before it, mono, stereo, 8 bits, and cut short.
+    riff(chunk(b"LIST", b"INFOabcd"), chunk(b"fmt ", extensible(PCM_GUID)), chunk(b"data", b"\x00" * 3200)),
+    riff(chunk(b"junk", b"abc"), chunk(b"fmt ", extensible(PCM_GUID)), chunk(b"data", b"\x00" * 3200)),
+    riff(chunk(b"fmt ", extensible(PCM_GUID, bits=8)), chunk(b"data", b"\x00" * 3200)),
+    riff(chunk(b"fmt ", extensible(PCM_GUID)[:30]), chunk(b"data", b"\x00" * 3200)),
+    riff(chunk(b"fmt ", extensible(PCM_GUID) + b"\x00\x00"), chunk(b"data", b"\x00" * 3200)),
+    riff(chunk(b"fmt ", extensible(PCM_GUID)), chunk(b"data", b"")),
+    riff(chunk(b"fmt ", extensible(PCM_GUID)), chunk(b"data", b"\x00" * 3200), size=0xFFFFFFFF),
+    riff(chunk(b"fmt ", extensible(PCM_GUID), size=0xFFFFFFF0), chunk(b"data", b"\x00" * 3200)),
 ]
 
 NOISES = [
@@ -94,6 +104,13 @@ NOISES = [
     "Sous-titres\n\n", "[Musique]\n", "[Musique]\nencore", "(applaudissements) merci", "—Sous-titres—", "Amara.org",
     "amara.orgue", "« Merci d'avoir regardé »", "Sous_titres", "sous-titr", "Sous-titresé", "… …", "Merci d’avoir regardé",
     "\u0345sous-titres", "ſous-titres", "...\n", "x...", "[a]\n[b]", "(a\nb)",
+    # A real question that starts like a noise phrase is no noise; the whole typical phrases are.
+    "Sous-titres : c'est quoi une variable ?", "Abonnez-vous, comment on écrit une boucle for ?",
+    "Merci d'avoir regardé mon code, il plante ici.", "Sous-titres par exemple comment on fait ?", "Amara.org est un site de quoi ?",
+    "Sous-titrage ST' 501", "Sous-titrage Société Radio-Canada", "Sous-titres par Amara.org", "Abonnez-vous à la chaîne !",
+    "Merci d'avoir regardé cette vidéo.", "Sous-titres ?", "Sous-titres réalisés par la communauté d'Amara.org ?", "…?", "[Musique] ?",
+    "SOUS-TİTRES RÉALISÉS PAR LA COMMUNAUTÉ D'AMARA.ORG", "sous-titrage société radio-canada", "Abonnez-vous à ma chaîne", "Merci d'avoir regardé cette",
+    "Sous-titres réalisés", "sous-titres par " + "x" * 60, "sous-titres par " + "x" * 61, "Sous-titrage ST'501", "Sous-titrage ST'",
 ]
 
 
@@ -194,7 +211,8 @@ def engine_cases():
                  {"audio_data": None}, {}, {"audio_data": b64(b"ID3" + b"\x00" * 60)}, {"audio_data": b64(b"RIFF" + b"\x00" * 10)},
                  {"audio_data": 5}, [], b"not json", {"audio_data": " " + b64(b"RIFF" + b"\x00" * 60)},
                  {"audio_data": b64(b"RIFF" + b"\x00" * 60) + "\n"}, {"audio_data": "QQ=="}, {"audio_data": "QQ="},
-                 {"audio_data": "=QQ="}, {"audio_data": "QUJD="}, {"audio_data": "QQ==QQ=="}, {"audio_data": "é"}):
+                 {"audio_data": "=QQ="}, {"audio_data": "QUJD="}, {"audio_data": "QQ==QQ=="}, {"audio_data": "é"},
+                 {"audio_data": "QUJDRA=="}, {"audio_data": "QUJDRA="}, {"audio_data": "QUJDRA==="}, {"audio_data": "QUJD\nRA=="}):
         cases.append({**mistral, "method": "speak", "args": ["Salut"], "replies": [answer(body)]})
     cases.append({**mistral, "method": "speak", "args": ["é" * 5000], "replies": [wav_answer]})
     cases.append({**mistral, "method": "speak", "args": ["😀" * 4100, "voice_592"], "replies": [wav_answer]})
@@ -227,9 +245,11 @@ class FakeEngine:
     name = "fake"
     label = "Voix d'essai"
 
-    def __init__(self, heard="c'est quoi une boucle", fail_on=None, problem=None):
+    def __init__(self, heard="c'est quoi une boucle", fail_on=None, problem=None, fail_status=None, fail_times=None,
+                 nothing=None):
         self.heard, self.fail_on, self._problem = heard, fail_on, problem
-        self.spoken = []
+        self.fail_status, self.fail_times, self.nothing = fail_status, fail_times, nothing
+        self.spoken, self.asked = [], []
         self.terms = None
 
     def problem(self):
@@ -240,8 +260,11 @@ class FakeEngine:
         return self.heard
 
     def speak(self, text, voice_name=None):
-        if self.fail_on and self.fail_on in text:
-            raise voice.VoiceError("Voix en panne.")
+        self.asked.append(text)
+        if self.nothing and self.nothing in text:
+            raise voice.NothingToSay()
+        if self.fail_on and self.fail_on in text and (self.fail_times is None or self.asked.count(text) <= self.fail_times):
+            raise voice.VoiceError("Voix en panne.", 502 if self.fail_status is None else self.fail_status)
         self.spoken.append(text)
         return b"RIFF" + text.encode("utf-8"), "audio/wav"
 
@@ -281,8 +304,10 @@ def turn_scenarios():
     sound = b64(wav_bytes(1))
     long_reply = ("Une boucle for parcourt une séquence, élément par élément, et exécute son bloc pour chacun d'eux, "
                   "ce qui évite de répéter le même code. ") * 6 + "Tu veux un exemple ?"
+    short = b64(wav_bytes(0.1))
     base = {"audio": None, "text": None, "carry": "", "terms": [], "heard": "c'est quoi une boucle", "failOn": None,
-            "problem": None, "swiss": False, "raiseAt": None, "bug": False, "errorStatus": None, "errorMessage": None}
+            "problem": None, "swiss": False, "raiseAt": None, "bug": False, "errorStatus": None, "errorMessage": None,
+            "failStatus": None, "failTimes": None, "nothing": None}
     scenarios = [
         {"audio": sound, "chunks": ["Une boucle répète. ", "Par exemple avec for. ", "Tu vois ?"], "carry": "Kenobi,", "terms": ["Python"]},
         {"audio": sound, "heard": "Sous-titres réalisés par la communauté d'Amara.org", "chunks": ["x"]},
@@ -301,6 +326,23 @@ def turn_scenarios():
         {"text": "Combien ?", "chunks": ["Il y a 75 lignes ", "et 91 fichiers à 14h30. ", "Voilà."], "swiss": True},
         {"text": "Code", "chunks": ["Voici le code.\n\n```python\nprint(1)\n```\n\nTu vois ?\n\n```kenobi-boutons\nbouton: Oui\n```"]},
         {"audio": sound, "chunks": [long_reply[index:index + 9] for index in range(0, len(long_reply), 9)], "carry": "Et"},
+        # A recording too short to hold a word; a question that starts like a noise phrase.
+        {"audio": short, "chunks": ["x"]},
+        {"audio": b64(wav_bytes(0.25)), "chunks": ["Oui. "]},
+        {"audio": sound, "heard": "Sous-titres : c'est quoi une variable ?", "chunks": ["Une variable garde une valeur. "]},
+        {"audio": sound, "heard": "Sous-titrage ST' 501", "chunks": ["x"]},
+        # A piece that is busy or restarting (503, 504) is asked once more; another failure stops the voice.
+        {"audio": sound, "failOn": "ligne", "failStatus": 503, "failTimes": 1, "chunks": ["Presque. ", "Regarde la ligne 2. ", "Courage."]},
+        {"audio": sound, "failOn": "ligne", "failStatus": 504, "chunks": ["Presque. ", "Regarde la ligne 2. ", "Courage."]},
+        {"audio": sound, "failOn": "ligne", "failStatus": 503, "failTimes": 2, "chunks": ["Presque. ", "Regarde la ligne 2. ", "Courage."]},
+        {"audio": sound, "failOn": "ligne", "failStatus": 400, "chunks": ["Presque. ", "Regarde la ligne 2. ", "Courage."]},
+        # A piece without sound is skipped (no letter or digit, or the engine finds nothing to say).
+        {"audio": sound, "nothing": "Chut", "chunks": ["Voici un exemple clair. ", "Chut. ", "… ", "Et la suite arrive ensuite."]},
+        {"audio": sound, "chunks": ["Un. ", "... ", "?! ", "2. ", "Fin."]},
+        # A sentence end inside a code block, a bold, an hour or a number.
+        {"text": "Code", "chunks": ["Voici :\n", "```python\n", "print(\"Bonjour, je suis Kenobi.\")\n", "```", "\nFin de l'exemple."]},
+        {"text": "Gras", "chunks": ["**Attention. Il faut", "** lire la suite. Voilà la fin. "]},
+        {"text": "Nombres", "chunks": ["Il y a 2 500 élèves, ", "200 lignes à 21 h et 0,5 s. ", "Voilà."], "swiss": True},
     ]
     return [{**base, **scenario} for scenario in scenarios]
 
@@ -308,7 +350,8 @@ def turn_scenarios():
 def python_turns(scenarios):
     results = []
     for scenario in scenarios:
-        engine = FakeEngine(scenario["heard"], scenario["failOn"], scenario["problem"])
+        engine = FakeEngine(scenario["heard"], scenario["failOn"], scenario["problem"], scenario["failStatus"], scenario["failTimes"],
+                            scenario["nothing"])
         voices = manager(scenario["swiss"])
         voices.engine = lambda config=None, engine=engine: (engine, "voix")
 
@@ -324,7 +367,7 @@ def python_turns(scenarios):
         audio = base64.b64decode(scenario["audio"]) if scenario["audio"] is not None else None
         events = [[kind, data] for kind, data in voices.turn(start_reply, audio=audio, text=scenario["text"],
                                                               carry=scenario["carry"], terms=scenario["terms"])]
-        results.append({"events": events, "spoken": engine.spoken, "terms": engine.terms})
+        results.append({"events": events, "spoken": engine.spoken, "asked": engine.asked, "terms": engine.terms})
     return results
 
 
@@ -400,10 +443,13 @@ class VoiceParityTests(unittest.TestCase):
     def test_call_turns_give_the_same_events(self):
         scenarios = turn_scenarios()
         results = js(HARNESS, "turns", scenarios)
-        for index, (result, wanted) in enumerate(zip(results, python_turns(scenarios))):
+        with mock.patch.object(voice, "RETRY_SECONDS", 0.005):
+            expected = python_turns(scenarios)
+        for index, (result, wanted) in enumerate(zip(results, expected)):
             with self.subTest(index=index):
                 self.assertEqual(split_events(result["events"]), split_events(wanted["events"]))
-                self.assertEqual((result["spoken"], result["terms"]), (wanted["spoken"], wanted["terms"]))
+                self.assertEqual((result["spoken"], result["asked"], result["terms"]),
+                                 (wanted["spoken"], wanted["asked"], wanted["terms"]))
 
 
 if __name__ == "__main__":
