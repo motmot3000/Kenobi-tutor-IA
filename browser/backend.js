@@ -509,6 +509,7 @@
     try {
       lazy.memory().syncBuiltinPlan(record.state, await defaultState());
     } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
+    lazy.memory().offerBuiltinCourses(record.state, await defaultState());
     return record;
   }
 
@@ -520,7 +521,17 @@
     const Memory = lazy.memory();
     const defaults = await defaultState();
     Memory.validateState(state);
+    if (!Object.prototype.hasOwnProperty.call(state, "builtinCourses")) {
+      // A page opened before the state kept this list does not send it back: the stored one stands, or a shipped
+      // course that this page has just removed would come back (as in state_store.py).
+      let stored = null;
+      try {
+        stored = (await Store.get("state"))?.state?.builtinCourses;
+      } catch { /* no storage: the write below fails and says why */ }
+      if (Array.isArray(stored)) state.builtinCourses = stored;
+    }
     Memory.syncBuiltinPlan(state, defaults);
+    Memory.offerBuiltinCourses(state, defaults);
     Memory.validateState(state);
     if (byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
     return withStateLock(() => writeState(state, expectedTag));

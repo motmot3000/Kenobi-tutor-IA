@@ -51,6 +51,9 @@
   ]
  },
  "memory": {
+  "FIRST_BUILTIN_COURSES": [
+   "python"
+  ],
   "FORMER_LESSON_IDS": {
    "m8-api-rest": "m10-api-web",
    "mimo-basics": "m0-premiers-pas",

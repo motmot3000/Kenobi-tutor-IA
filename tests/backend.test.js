@@ -122,6 +122,31 @@ test("the built-in courses are served with a version tag", async () => {
   assert.equal((await (await api("state/tag")).json()).tag, tag);
 });
 
+test("a course shipped after the learner started joins once; removed on an old page, it stays removed", async () => {
+  const Store = require("../browser/store.js");
+  const before = (await (await api("state")).json());
+  const old = JSON.parse(JSON.stringify(before)); // a page of the time when Python was the only course
+  old.courses = old.courses.filter((item) => item.id === "python");
+  delete old.builtinCourses;
+  await Store.set("state", { state: old, tag: "b-before-linux-and-git" });
+  const served = await (await api("state")).json();
+  assert.deepEqual(served.courses.map((item) => item.id), ["python", "linux", "git"]);
+  assert.deepEqual(served.builtinCourses, ["python", "linux", "git"]);
+  // The old page saves without the list: the new courses join the saved state, then it removes Linux.
+  assert.equal((await post("state", old, { "If-Match": '"b-before-linux-and-git"' })).status, 200);
+  const saved = (await Store.get("state")).state;
+  assert.deepEqual(saved.courses.map((item) => item.id), ["python", "linux", "git"]);
+  const page = JSON.parse(JSON.stringify(saved));
+  page.courses = page.courses.filter((item) => item.id !== "linux");
+  delete page.builtinCourses;
+  const tag = (await Store.get("state")).tag;
+  assert.equal((await post("state", page, { "If-Match": `"${tag}"` })).status, 200);
+  const after = await (await api("state")).json();
+  assert.deepEqual(after.courses.map((item) => item.id), ["python", "git"]);
+  assert.deepEqual(after.builtinCourses, ["python", "linux", "git"]);
+  await Store.set("state", { state: before, tag: "b-restored" });
+});
+
 test("a stale page is refused, a fresh one saves", async () => {
   const response = await api("state");
   const tag = response.headers.get("ETag").replace(/"/g, "");

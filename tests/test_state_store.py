@@ -94,5 +94,44 @@ class StateStoreTests(unittest.TestCase):
             state_store.fsync_directory(self.root)
 
 
+class ShippedCourseTests(unittest.TestCase):
+    """A course shipped after the learner started (here Git) joins the saved state once, also through a page opened
+    before the update, which sends neither the new course nor the list of received courses."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        root = Path(self.directory.name)
+        default = sample_state()
+        git = json.loads(json.dumps(default["courses"][0]))
+        git["id"], git["title"] = "git", "Git"
+        default["courses"].append(git)
+        default["builtinCourses"] = ["python", "git"]
+        (root / "default-state.json").write_text(json.dumps(default), encoding="utf-8")
+        self.store = StateStore()
+        self.store.init_store(root / "runtime", DefaultPlan(root / "default-state.json"))
+        self.store.runtime_dir.mkdir(parents=True)
+        self.old_page = sample_state()  # what the learner had before Git was shipped
+        self.store.state_path.write_text(json.dumps(self.old_page), encoding="utf-8")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def written(self):
+        return json.loads(self.store.state_path.read_text(encoding="utf-8"))
+
+    def test_the_new_course_is_served_then_saved_with_the_list(self):
+        self.assertEqual([course["id"] for course in self.store.load_state()["courses"]], ["python", "git"])
+        self.store.save_state(json.loads(json.dumps(self.old_page)))
+        self.assertEqual([course["id"] for course in self.written()["courses"]], ["python", "git"])
+        self.assertEqual(self.written()["builtinCourses"], ["python", "git"])
+
+    def test_a_page_opened_before_the_update_can_remove_the_new_course(self):
+        self.store.save_state(json.loads(json.dumps(self.old_page)))  # Git joins the saved state
+        self.store.save_state(json.loads(json.dumps(self.old_page)))  # the old page removes it, and sends no list
+        self.assertEqual([course["id"] for course in self.written()["courses"]], ["python"])
+        self.assertEqual(self.written()["builtinCourses"], ["python", "git"])
+        self.assertEqual([course["id"] for course in self.store.load_state()["courses"]], ["python"])
+
+
 if __name__ == "__main__":
     unittest.main()

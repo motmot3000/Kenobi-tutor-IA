@@ -31,6 +31,9 @@ FORMER_LESSON_IDS = {
 PLAN_COURSE_FIELDS = ("title", "shortTitle", "description", "level", "goals")
 PLAN_MODULE_FIELDS = ("id", "title", "description", "brief", "source")
 PLAN_LESSON_FIELDS = ("id", "title", "duration", "objectives")
+# Le seul cours livré avec l'application avant que l'état ne garde la liste des cours livrés qu'il a reçus
+# (`builtinCourses`, 2026-12-05) : absent d'un état plus ancien, il a été retiré par l'apprenant et ne revient pas.
+FIRST_BUILTIN_COURSES = ("python",)
 
 
 class StateValidationError(ValueError):
@@ -300,6 +303,37 @@ def sync_builtin_plan(state, default_state):
                 course[key] = reference[key]
                 changed = True
     return changed
+
+
+def offer_builtin_courses(state, default_state):
+    """Un cours livré avec l'application après le début d'un parcours (Linux et Git, le 2026-12-04) rejoint l'état une
+    fois, tel que data/default-state.json le donne. `state.builtinCourses` liste les cours livrés déjà reçus : un cours
+    retiré par l'apprenant ne revient pas, un cours importé qui porte le même identifiant reste le sien. Sans liste, seul
+    FIRST_BUILTIN_COURSES a été reçu. Ne lève jamais d'erreur. Renvoie True si l'état a changé."""
+    courses = state.get("courses") if isinstance(state, dict) else None
+    references = default_state.get("courses") if isinstance(default_state, dict) else None
+    if not isinstance(courses, list) or not isinstance(references, list):
+        return False
+    known = state.get("builtinCourses")
+    offered = [item for item in known if isinstance(item, str)] if isinstance(known, list) else list(FIRST_BUILTIN_COURSES)
+    before = list(offered)
+    present = {course.get("id") for course in courses if isinstance(course, dict) and isinstance(course.get("id"), str)}
+    added = []
+    for reference in references:
+        course_id = reference.get("id") if isinstance(reference, dict) else None
+        if not isinstance(course_id, str) or not course_id or course_id in offered:
+            continue
+        offered.append(course_id)
+        if course_id not in present:
+            courses.append(copy.deepcopy(reference))
+            present.add(course_id)
+            added.append(course_id)
+    if offered == before and (known is None or known == offered):
+        return False
+    state["builtinCourses"] = offered
+    if added and state.get("activeCourseId") == "":
+        state["activeCourseId"] = added[0]  # un état sans cours n'en ouvrait aucun
+    return True
 
 
 def _lessons(course):

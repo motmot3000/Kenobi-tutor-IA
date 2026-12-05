@@ -3,7 +3,8 @@ import json
 import unittest
 from pathlib import Path
 
-from memory import FORMER_LESSON_IDS, StateValidationError, render_course_memory, sync_builtin_plan, validate_state
+from memory import (FORMER_LESSON_IDS, StateValidationError, offer_builtin_courses, render_course_memory, sync_builtin_plan,
+                    validate_state)
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 
@@ -377,6 +378,9 @@ class BuiltinPlanTests(unittest.TestCase):
         validate_state(self.default)
         self.assertEqual([course["id"] for course in self.default["courses"]], ["python", "linux", "git"])
         self.assertEqual([course["shortTitle"] for course in self.default["courses"]], ["Python", "Linux", "Git"])
+        # A new learner has received every shipped course: none is offered to them a second time.
+        self.assertEqual(self.default["builtinCourses"], ["python", "linux", "git"])
+        self.assertFalse(offer_builtin_courses(copy.deepcopy(self.default), self.default))
         text = (DATA / "default-state.json").read_text(encoding="utf-8") + (DATA / "plan-formation-python.md").read_text(encoding="utf-8")
         self.assertNotIn("mimo", text.lower())
         for course in self.default["courses"]:
@@ -419,6 +423,67 @@ class BuiltinPlanTests(unittest.TestCase):
             self.assertEqual(lessons[1]["status"], "current")
             self.assertEqual(lessons[1]["id"], second_lesson_id)
         self.assertFalse(sync_builtin_plan(state, self.default))
+
+    def begun_with_python_only(self):
+        """A state begun when Python was the only shipped course: some progress, no list of received courses."""
+        state = copy.deepcopy(self.default)
+        del state["builtinCourses"]
+        state["courses"] = state["courses"][:1]
+        state["courses"][0]["modules"][0]["lessons"][0]["status"] = "done"
+        return state
+
+    def test_a_state_begun_before_receives_linux_and_git_once(self):
+        state = self.begun_with_python_only()
+        python = copy.deepcopy(state["courses"][0])
+        self.assertTrue(offer_builtin_courses(state, self.default))
+        validate_state(state)
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "linux", "git"])
+        self.assertEqual(state["courses"][0], python)
+        self.assertEqual(state["courses"][1:], self.default["courses"][1:])
+        self.assertIsNot(state["courses"][1], self.default["courses"][1])
+        self.assertEqual(state["builtinCourses"], ["python", "linux", "git"])
+        self.assertEqual(state["activeCourseId"], "python")
+        self.assertFalse(offer_builtin_courses(state, self.default))
+
+    def test_a_course_the_learner_removed_does_not_come_back(self):
+        state = self.begun_with_python_only()
+        offer_builtin_courses(state, self.default)
+        state["courses"] = [course for course in state["courses"] if course["id"] != "linux"]
+        self.assertFalse(offer_builtin_courses(state, self.default))
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "git"])
+        # Python, removed before the list was kept, does not come back either; the new courses open the state.
+        empty = {"version": 1, "activeCourseId": "", "courses": []}
+        self.assertTrue(offer_builtin_courses(empty, self.default))
+        validate_state(empty)
+        self.assertEqual([course["id"] for course in empty["courses"]], ["linux", "git"])
+        self.assertEqual(empty["activeCourseId"], "linux")
+
+    def test_an_imported_course_with_the_same_id_stays_the_learners(self):
+        state = self.begun_with_python_only()
+        imported = copy.deepcopy(state["courses"][0])
+        imported.update(id="linux", title="Mon Linux")
+        state["courses"].append(imported)
+        self.assertTrue(offer_builtin_courses(state, self.default))
+        self.assertEqual([course["title"] for course in state["courses"]][1], "Mon Linux")
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "linux", "git"])
+        self.assertEqual(state["builtinCourses"], ["python", "linux", "git"])
+
+    def test_hand_written_states_are_offered_safely(self):
+        for value, default in (({"courses": "abc"}, self.default), ({}, self.default), (None, self.default),
+                               (self.begun_with_python_only(), None), (self.begun_with_python_only(), {"courses": 3})):
+            with self.subTest(value=str(value)[:40], default=str(default)[:40]):
+                before = copy.deepcopy(value)
+                self.assertFalse(offer_builtin_courses(value, default))
+                self.assertEqual(value, before)
+        state = self.begun_with_python_only()
+        state["builtinCourses"] = ["python", 3, "linux"]  # a value that is not a course id is dropped
+        self.assertTrue(offer_builtin_courses(state, self.default))
+        self.assertEqual(state["builtinCourses"], ["python", "linux", "git"])
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "git"])
+        unread = self.begun_with_python_only()
+        unread["builtinCourses"] = "python"  # unreadable: as if there were no list
+        self.assertTrue(offer_builtin_courses(unread, self.default))
+        self.assertEqual([course["id"] for course in unread["courses"]], ["python", "linux", "git"])
 
 
 if __name__ == "__main__":

@@ -96,6 +96,10 @@ The plan of each built-in course present in the learner's state follows these fi
 durations, goals and order are aligned, while progress and sessions are kept. A renamed lesson keeps its progress
 through `FORMER_LESSON_IDS` in `memory.py`.
 
+A built-in course shipped after the learner started (Linux and Git, on 2026-12-04) joins their state once, as
+`data/default-state.json` gives it. The state lists the built-in courses it has received in `builtinCourses`: a course
+the learner removed does not come back, and an imported course with the same id stays theirs.
+
 ## Share a course
 
 The official course library is coming. Until then, [`courses/`](../courses/) collects courses ready to import.

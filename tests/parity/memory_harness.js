@@ -24,4 +24,9 @@ function pipeline(state, defaultState) {
   }
 }
 
-module.exports = { syncPlan, pipeline };
+// offerBuiltinCourses changes the state it is given too.
+function offerCourses(state, defaultState) {
+  return { changed: Memory.offerBuiltinCourses(state, defaultState), state };
+}
+
+module.exports = { syncPlan, pipeline, offerCourses };

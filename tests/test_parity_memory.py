@@ -438,6 +438,47 @@ class SyncParityTests(unittest.TestCase):
         self.assertGreater(sum("memories" in py_pipeline(state, DEFAULT) for state in states), 40)
 
 
+def py_offer(state, default):
+    state = copy.deepcopy(state)
+    return {"changed": memory.offer_builtin_courses(state, copy.deepcopy(default)), "state": state}
+
+
+def offer_cases():
+    begun = copy.deepcopy(DEFAULT)
+    del begun["builtinCourses"]
+    begun["courses"] = begun["courses"][:1]
+    imported = dict(copy.deepcopy(begun["courses"][0]), id="git", title="Mon Git")
+    junk = {"courses": [None, 1, {"id": ""}, {"id": 2}, {"id": ["x"]}, {"id": "linux"}, {"id": "linux", "title": "x"}]}
+    cases = [(begun, DEFAULT), (copy.deepcopy(DEFAULT), DEFAULT), ({"version": 1, "activeCourseId": "", "courses": []}, DEFAULT),
+             (dict(begun, builtinCourses=["python", 3, None, "linux"]), DEFAULT), (dict(begun, builtinCourses="python"), DEFAULT),
+             (dict(begun, builtinCourses=None), DEFAULT), (dict(begun, builtinCourses=[]), DEFAULT),
+             (dict(begun, builtinCourses=["python", "linux", "git"]), DEFAULT), (dict(begun, courses=[*begun["courses"], imported]), DEFAULT),
+             (dict(begun, activeCourseId=""), DEFAULT), ({"courses": "abc"}, DEFAULT),
+             ({"courses": [None, 3, {"id": ["x"]}, {"id": 5}, {"id": "git"}]}, DEFAULT), ({}, DEFAULT), (None, DEFAULT), ([], DEFAULT),
+             (begun, None), (begun, {}), (begun, {"courses": None}), (begun, {"courses": "abc"}), (begun, junk),
+             (sample_state(), DEFAULT), (copy.deepcopy(DEMO), DEFAULT), (former_python_state(), DEFAULT), (rich_state(), DEFAULT)]
+    rng = random.Random(20261205)
+    for _ in range(60):
+        state = fuzz_state(rng)
+        if rng.random() < 0.7:
+            del state["builtinCourses"]
+        state["courses"] = [course for course in state["courses"] if rng.random() < 0.6]
+        cases.append((state, DEFAULT))
+    return cases
+
+
+@unittest.skipUnless(NODE, "node absent")
+class OfferParityTests(unittest.TestCase):
+    def test_shipped_courses_are_offered_alike(self):
+        cases = offer_cases()
+        answers = js_many([("test:memory_harness", "offerCourses", [state, default]) for state, default in cases], timeout=300)
+        for (state, default), answer in zip(cases, answers):
+            with self.subTest(state=json.dumps(state, ensure_ascii=False)[:200], default=str(default)[:80]):
+                self.assertNotIsInstance(answer, JsError)
+                self.assertEqual(answer, py_offer(state, default))
+        self.assertGreater(sum(py_offer(state, default)["changed"] for state, default in cases), 30)
+
+
 @unittest.skipUnless(NODE, "node absent")
 class RenderParityTests(unittest.TestCase):
     def test_memory_markdown_is_identical(self):

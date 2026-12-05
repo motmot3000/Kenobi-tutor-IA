@@ -1,6 +1,11 @@
 {
   "version": 1,
   "activeCourseId": "python",
+  "builtinCourses": [
+    "python",
+    "linux",
+    "git"
+  ],
   "courses": [
     {
       "id": "python",

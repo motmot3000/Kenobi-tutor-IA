@@ -8,7 +8,7 @@
   "use strict";
 
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
-  const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS } = Shared.memory;
+  const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES } = Shared.memory;
   const LESSON_STATUSES = Shared.memory.LESSON_STATUSES;
   // memory.COURSE_ID_RE is used with fullmatch: anchored here.
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
@@ -500,6 +500,39 @@
     return changed;
   }
 
+  /** A course shipped after a learner started joins the state once, as data/default-state.json gives it; a course the
+   * learner removed does not come back (see memory.offer_builtin_courses). Never throws. Mutates `state`; returns true
+   * if it changed. */
+  function offerBuiltinCourses(state, defaultState) {
+    const field = (mapping, key) => (isDict(mapping) && hasOwn(mapping, key) ? mapping[key] : null);
+    const courses = field(state, "courses");
+    const references = field(defaultState, "courses");
+    if (!Array.isArray(courses) || !Array.isArray(references)) return false;
+    const known = field(state, "builtinCourses");
+    const offered = Array.isArray(known) ? known.filter((id) => typeof id === "string") : [...FIRST_BUILTIN_COURSES];
+    const before = [...offered];
+    const present = new Set();
+    for (const course of courses) {
+      const id = field(course, "id");
+      if (typeof id === "string") present.add(id);
+    }
+    const added = [];
+    for (const reference of references) {
+      const id = field(reference, "id");
+      if (typeof id !== "string" || !id || offered.includes(id)) continue;
+      offered.push(id);
+      if (!present.has(id)) {
+        courses.push(deepCopy(reference));
+        present.add(id);
+        added.push(id);
+      }
+    }
+    if (equal(offered, before) && (isNone(known) || equal(known, offered))) return false;
+    state.builtinCourses = offered;
+    if (added.length && field(state, "activeCourseId") === "") state.activeCourseId = added[0];
+    return true;
+  }
+
   // ── MEMORY.md ───────────────────────────────────────────────────────────────
 
   function listSection(lines, values, emptyLabel) {
@@ -575,9 +608,11 @@
     PLAN_COURSE_FIELDS,
     PLAN_MODULE_FIELDS,
     PLAN_LESSON_FIELDS,
+    FIRST_BUILTIN_COURSES,
     StateValidationError,
     validateState,
     syncBuiltinPlan,
+    offerBuiltinCourses,
     renderCourseMemory
   });
 });

@@ -14,7 +14,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from memory import render_course_memory, sync_builtin_plan, validate_state
+from memory import offer_builtin_courses, render_course_memory, sync_builtin_plan, validate_state
 
 COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
 
@@ -135,6 +135,7 @@ class StateStore:
                 sync_builtin_plan(state, self.default_state())
             except (KeyError, TypeError, AttributeError):
                 pass  # état écrit à la main et incomplet : il est servi tel quel, la validation le dira
+            offer_builtin_courses(state, self.default_state())
         return state, state_tag(raw)
 
     def current_tag(self):
@@ -156,9 +157,24 @@ class StateStore:
 
     def serialize_state(self, state):
         validate_state(state)
+        if "builtinCourses" not in state:
+            # Une page ouverte avant que l'état ne garde cette liste ne la renvoie pas : celle du fichier vaut, sinon un
+            # cours livré qu'elle vient de retirer reviendrait.
+            stored = self._stored_builtin_courses()
+            if stored is not None:
+                state["builtinCourses"] = stored
         sync_builtin_plan(state, self.default_state())
+        offer_builtin_courses(state, self.default_state())
         validate_state(state)
         return (json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+    def _stored_builtin_courses(self):
+        try:
+            stored = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        offered = stored.get("builtinCourses") if isinstance(stored, dict) else None
+        return offered if isinstance(offered, list) else None
 
     def save_state(self, state, expected_tag=None):
         """Enregistre l'état de la page. Avec `expected_tag`, refuse (StateConflict) si l'état a changé entre-temps."""

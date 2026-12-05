@@ -59,7 +59,7 @@ def shared():
                     "AUTHOR_SYSTEM", "AUTHOR_MAX_WISH", "AUTHOR_TOKENS",
                     "_EDITOR_SUFFIXES"),
         "memory": ("LESSON_STATUSES", "FORMER_LESSON_IDS", "PLAN_COURSE_FIELDS", "PLAN_MODULE_FIELDS",
-                   "PLAN_LESSON_FIELDS"),
+                   "PLAN_LESSON_FIELDS", "FIRST_BUILTIN_COURSES"),
         "providers": ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_EVENT", "MAX_STREAM", "MAX_REPLY",
                       "ANTHROPIC_VERSION"),
         "speech": ("FIRST_MIN", "FIRST_MAX", "SEGMENT_MAX"),
