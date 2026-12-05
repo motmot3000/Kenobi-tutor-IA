@@ -6,6 +6,7 @@ est enregistrée. Une clé reste liée à l'adresse pour laquelle elle a été s
 d'adresse sans redonner la clé l'efface, pour qu'elle ne parte jamais ailleurs. Un fichier que Kenobi ne lit pas
 (droits ouverts, lien, JSON abîmé) est ignoré, mais jamais écrasé : l'enregistrement est refusé avec un message.
 """
+import ipaddress
 import json
 import os
 import re
@@ -62,8 +63,17 @@ _KEY_RE = re.compile(r"[\x21-\x7e]{1,%d}" % _KEY_MAX)
 # browser/backend.js (la page ne joint que ces adresses, voir la CSP de index.html).
 _URL_RE = re.compile(r"(https?)://(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?(/[\x21-\x7e]*)?",
                      re.ASCII | re.IGNORECASE)
-# Le HTTP simple n'est accepté que vers cet ordinateur : ailleurs, la clé partirait en clair. `::1` n'y est pas :
-# la CSP de la page ne sait pas nommer une adresse IPv6, donc la page ne pourrait pas l'appeler.
+# Plain HTTP is accepted only where the key does not cross the Internet. The server calls the model itself: it
+# reaches this computer and its owner's network (Ollama on another machine, a gateway of the local network or of the
+# tailnet), that is private addresses, the tailnet range (100.64.0.0/10) and the names that do not exist on the
+# Internet, as in terminal_bridge.py. Link-local addresses (169.254.0.0/16) are left out.
+_LOCAL_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7"))
+_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
+# A name without a dot starts with a letter: "2130706433" and "0x7f000001" are addresses written as numbers.
+_LOCAL_NAME = re.compile(r"[a-z][a-z0-9_-]*")
+# The page of the web version only reaches this computer: the CSP of index.html names these two hosts only (it cannot
+# name `::1`). This is the rule of browser/backend.js, kept here to compare the two.
 _PLAIN_HTTP_HOSTS = ("localhost", "127.0.0.1")
 _lock = threading.RLock()
 # Dotted paths of the saved keys, sorted: the web and the hosted versions name them the same way in `keyLost`.
@@ -116,10 +126,32 @@ def _clean_key(value):
     return key
 
 
-def normalize_base_url(value):
-    """Adresse d'une API : http(s)://hôte[:port][/chemin], sans identifiants ni paramètres.
+def _on_local_network(host):
+    """True for a host that plain HTTP reaches without crossing the Internet: this computer, a private address (local
+    network, tailnet) or a name that does not exist on the Internet (no dot, .local, .lan, .ts.net…)."""
+    name = host.lower()
+    if name.startswith("["):
+        try:
+            address = ipaddress.IPv6Address(name[1:-1])
+        except ValueError:
+            return False
+    else:
+        try:
+            address = ipaddress.IPv4Address(name)
+        except ValueError:
+            name = name.rstrip(".")
+            return bool(_LOCAL_NAME.fullmatch(name)) or name.endswith(_LOCAL_SUFFIXES)
+        if str(address) != name:
+            return False  # "010.0.0.1": decimal for an old Python, octal for the system
+    return any(address in network for network in _LOCAL_NETWORKS)
 
-    Le HTTP simple n'est accepté que vers cet ordinateur (localhost, 127.0.0.1) : la clé ne part jamais en clair.
+
+def normalize_base_url(value, local_network=True):
+    """An API address: http(s)://host[:port][/path], without credentials or parameters.
+
+    Plain HTTP is accepted only where the key does not cross the Internet: towards this computer and its owner's
+    network, which the server reaches itself. Without `local_network`, it is the rule of the page of the web version,
+    which only reaches this computer (localhost, 127.0.0.1).
     """
     text = _EDGE.sub("", str(value or "")).rstrip("/")
     if not text:
@@ -127,12 +159,17 @@ def normalize_base_url(value):
     head = re.split(r"[?#]", text, maxsplit=1)[0]
     found = _URL_RE.fullmatch(head)
     if not found or (found.group(3) and not 0 < int(found.group(3)) < 65536):
-        raise SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.")
+        raise SettingsError("Adresse de l’API invalide : attendu http(s)://hôte[:port]/v1.")
     if head != text or len(text) > 200:
         raise SettingsError("Adresse de l’API invalide : sans paramètres ni ancre.")
-    if found.group(1).lower() == "http" and found.group(2).lower() not in _PLAIN_HTTP_HOSTS:
-        raise SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur "
-                            "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.")
+    if found.group(1).lower() == "http":
+        host = found.group(2).lower()
+        if not local_network and host not in _PLAIN_HTTP_HOSTS:
+            raise SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur "
+                                "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.")
+        if local_network and not _on_local_network(host):
+            raise SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur "
+                                "ou ton réseau local ; pour un service d’Internet, utilise https://.")
     return text
 
 
@@ -163,6 +200,9 @@ def _merge(base, extra):
 
 class Settings:
     """Lecture, validation et écriture des réglages ; rien d'autre ne touche au fichier."""
+
+    # The server reaches its owner's network over plain HTTP (see normalize_base_url).
+    local_network = True
 
     def __init__(self, directory=None):
         self.directory = Path(directory) if directory else config_dir()
@@ -245,7 +285,7 @@ class Settings:
         if preset.get("editableUrl"):
             # Un autre fournisseur sans adresse donnée reprend la sienne, pas celle de l'ancien.
             kept = current["baseUrl"] if provider == current["provider"] else ""
-            base = normalize_base_url(patch.get("baseUrl", kept)) or preset.get("baseUrl", "")
+            base = normalize_base_url(patch.get("baseUrl", kept), self.local_network) or preset.get("baseUrl", "")
         else:
             base = preset.get("baseUrl", "")
         previous_base = current["baseUrl"] or PROVIDER_IDS.get(current["provider"], {}).get("baseUrl", "")

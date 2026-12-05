@@ -172,16 +172,53 @@ class SettingsTests(unittest.TestCase):
         self.settings.update({"ai": {"model": "autre"}})
         self.assertEqual(self.settings.ai()["baseUrl"], "https://passerelle.exemple.test/v1")
 
-    def test_plain_http_is_for_this_computer_only(self):
+    def test_plain_http_stays_on_this_computer_and_its_owners_network(self):
+        # The server calls the model itself: Ollama on another machine, a gateway of the local network or of the tailnet.
         for address in ("http://127.0.0.1:11434/v1", "http://localhost:1234/v1", "HTTP://LocalHost/v1/",
+                        "http://localhost./v1", "http://127.0.0.2/v1", "http://[::1]:11434/v1",
+                        "http://192.168.1.20:11434/v1", "http://10.0.0.7/v1", "http://172.31.255.254:8080/v1",
+                        "http://100.101.102.103:4000/v1", "http://[fd7a:115c:a1e0::1]:4000/v1", "http://ollama:11434/v1",
+                        "http://Ollama.LAN:11434/v1", "http://kenobi-pi.local:4000/v1", "http://nas.home.arpa/v1",
+                        "http://minix.tail1234.ts.net:4000/v1",
                         "https://api.exemple.test/v1", "https://[2001:db8::1]:8443/v1", "https://passerelle_1/v1"):
             with self.subTest(address=address):
                 self.assertEqual(settings_module.normalize_base_url(address), address.rstrip("/"))
-        for address in ("http://api.exemple.test/v1", "http://192.168.1.20:11434/v1", "http://127.0.0.2/v1",
-                        "http://localhost.exemple.test/v1", "http://[::1]:11434/v1", "http://169.254.169.254/latest"):
+        # The Internet, link-local addresses, and every spelling the system could read as another address.
+        for address in ("http://api.exemple.test/v1", "http://8.8.8.8/v1", "http://localhost.exemple.test/v1",
+                        "http://192.168.1.20.exemple.test/v1", "http://x.ts.net.exemple.test/v1",
+                        "http://169.254.169.254/latest", "http://0.0.0.0:1/v1", "http://172.32.0.1/v1",
+                        "http://100.63.255.255/v1", "http://100.128.0.1/v1", "http://192.169.1.1/v1",
+                        "http://[2001:db8::1]/v1", "http://[fe80::1]/v1", "http://[::ffff:192.168.1.20]/v1",
+                        "http://[127.0.0.1]/v1", "http://2130706433/v1", "http://0x7f000001/v1", "http://127.1/v1",
+                        "http://010.0.0.1/v1", "http://192.168.001.020/v1", "http://192.168.1.20./v1"):
             with self.subTest(address=address):
-                with self.assertRaisesRegex(SettingsError, "HTTP simple"):
+                with self.assertRaisesRegex(SettingsError, "HTTP simple.*réseau local"):
                     settings_module.normalize_base_url(address)
+
+    def test_the_rule_of_the_web_page_keeps_plain_http_on_this_computer(self):
+        for address in ("http://127.0.0.1:11434/v1", "http://localhost:1234/v1", "HTTP://LocalHost/v1/",
+                        "https://api.exemple.test/v1", "https://[2001:db8::1]:8443/v1", "https://passerelle_1/v1"):
+            with self.subTest(address=address):
+                self.assertEqual(settings_module.normalize_base_url(address, local_network=False), address.rstrip("/"))
+        for address in ("http://api.exemple.test/v1", "http://192.168.1.20:11434/v1", "http://127.0.0.2/v1",
+                        "http://localhost.exemple.test/v1", "http://[::1]:11434/v1", "http://169.254.169.254/latest",
+                        "http://ollama:11434/v1", "http://localhost./v1"):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(SettingsError, r"HTTP simple.*localhost ou 127\.0\.0\.1"):
+                    settings_module.normalize_base_url(address, local_network=False)
+
+    def test_a_gateway_of_the_local_network_is_saved_with_its_key(self):
+        gateway = "http://100.101.102.103:4000/v1"
+        self.settings.update({"ai": {"provider": "custom", "baseUrl": gateway, "apiKey": "clef", "model": "m"}})
+        ai = self.settings.ai()
+        self.assertEqual((ai["baseUrl"], ai["apiKey"], ai["configured"]), (gateway, "clef", True))
+        with self.assertRaisesRegex(SettingsError, "HTTP simple"):
+            self.settings.update({"ai": {"baseUrl": "http://api.exemple.test/v1"}})
+        ai = self.settings.ai()
+        self.assertEqual((ai["baseUrl"], ai["apiKey"]), (gateway, "clef"))
+        self.settings.local_network = False
+        with self.assertRaisesRegex(SettingsError, "HTTP simple"):
+            self.settings.update({"ai": {"provider": "custom", "baseUrl": gateway, "model": "m"}})
 
     def test_malformed_addresses_are_settings_errors(self):
         for address in ("http://[::1/v1", "http://127.0.0.1:abc/v1", "http://127.0.0.1:99999/v1",

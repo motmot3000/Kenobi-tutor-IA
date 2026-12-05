@@ -86,8 +86,11 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   it is not valid JSON), never sent back to the browser: the page only learns that a key exists. An ignored file is
   never overwritten: saving a setting is refused with a message until the file is fixed, so no key is lost. A key goes
   to the provider's host only: redirections are refused.
-- An API address uses `https://`, or plain `http://` for `localhost` and `127.0.0.1` only: a key never leaves in the
-  clear (the web version applies the same rule). Environment keys serve only where the server allows them.
+- An API address uses `https://`. Plain `http://` is accepted only where a key does not cross the Internet: this
+  computer and its owner's network, that is private addresses, the tailnet range (`100.64.0.0/10`), a name without a
+  dot and the names in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. On that network the key travels in the
+  clear between the two machines: use it only on a network you trust. The web version only accepts `localhost` and
+  `127.0.0.1`. Environment keys serve only where the server allows them.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
   `KENOBI_REMOTE_SETTINGS=1`.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and

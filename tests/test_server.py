@@ -528,6 +528,20 @@ class ServerTests(unittest.TestCase):
                                       ("/api/settings/models", {"ai": {"provider": "custom", "baseUrl": address, "apiKey": "k"}})):
                     self.assertEqual(self.post(path, payload)[0], 400)
 
+    def test_a_gateway_of_the_local_network_is_reached_over_plain_http(self):
+        gateway = "http://192.168.1.20:11434/v1"
+        seen = []
+
+        def list_models(config):
+            seen.append((config["baseUrl"], config["apiKey"]))
+            return []
+
+        with mock.patch.object(providers, "list_models", list_models):
+            status, _, _ = self.post("/api/settings/models", {"ai": {"provider": "custom", "baseUrl": gateway, "apiKey": "k"}})
+        self.assertEqual((status, seen), (200, [(gateway, "k")]))
+        status, _, raw = self.post("/api/settings", {"ai": {"provider": "custom", "baseUrl": gateway, "apiKey": "k", "model": "m"}})
+        self.assertEqual((status, json.loads(raw)["ai"]["baseUrl"], json.loads(raw)["ai"]["configured"]), (200, gateway, True))
+
     def test_the_environment_key_lists_models_only_where_the_server_allows_it(self):
         self.post("/api/settings", {"ai": {"provider": "mistral", "model": "m"}})
         seen = []

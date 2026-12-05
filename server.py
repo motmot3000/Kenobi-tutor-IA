@@ -582,7 +582,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if saved.get("keySource") == "env" and not self.allow_env_keys:
             saved = {**saved, "apiKey": ""}
         if preset.get("editableUrl"):
-            base = settings_module.normalize_base_url(wanted.get("baseUrl")) or preset["baseUrl"]
+            typed = settings_module.normalize_base_url(wanted.get("baseUrl"), self.space.settings.local_network)
+            base = typed or preset["baseUrl"]
         else:
             base = preset["baseUrl"]
         key = str(wanted.get("apiKey") or "").strip()

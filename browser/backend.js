@@ -196,7 +196,8 @@
   // An API address: ASCII host or bracketed IPv6, optional port, visible ASCII path.
   const URL_RE = /^(https?):\/\/(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::([0-9]{1,5}))?(\/[\x21-\x7e]*)?$/i;
   // Plain HTTP only reaches this computer: elsewhere the key would travel in the clear (and the CSP of index.html
-  // only lists these two hosts: it cannot name an IPv6 address, so `::1` is out).
+  // only lists these two hosts: it cannot name an IPv6 address, so `::1` is out). The server calls the model itself
+  // and also accepts its owner's network (settings.py): the one rule that differs between the two versions.
   const PLAIN_HTTP_HOSTS = ["localhost", "127.0.0.1"];
 
   function cleanKey(value) {
@@ -212,12 +213,12 @@
     const head = text.split(/[?#]/, 1)[0];
     const found = URL_RE.exec(head);
     if (!found || (found[3] && !(Number(found[3]) > 0 && Number(found[3]) < 65536))) {
-      throw new SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.");
+      throw new SettingsError("Adresse de l’API invalide : attendu http(s)://hôte[:port]/v1.");
     }
     if (head !== text || text.length > 200) throw new SettingsError("Adresse de l’API invalide : sans paramètres ni ancre.");
     if (found[1].toLowerCase() === "http" && !PLAIN_HTTP_HOSTS.includes(found[2].toLowerCase())) {
-      throw new SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur " +
-        "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.");
+      throw new SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur " +
+        "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.");
     }
     return text;
   }
