@@ -1,0 +1,426 @@
+// The page shell (app.js) run under Node against a fake server: see tests/support/.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { bootApp, createServer, addCourse, terminalStub, settingsStub, sleep, clone } = require("./support/app_harness.js");
+
+// Lets pending promises and zero-delay timers run.
+const settle = () => sleep(15);
+
+// Streams a whole reply for the message just sent and waits for the page to be done with it.
+async function answer(app, text, { index = 0 } = {}) {
+  await settle();
+  const stream = app.control.chatStreams[index];
+  stream.event("delta", { text });
+  stream.event("done", { elapsed: 0.2, firstToken: 0.1, mode: "test" });
+  stream.end();
+  await settle();
+}
+
+test("a failed health check is not shown as « no model plugged »", async () => {
+  const app = await bootApp();
+  app.run("newSession()");
+  app.control.healthFails = true;
+  const changed = await app.run("refreshHealth()");
+  assert.equal(changed, true, "the indicator changed, the page must redraw");
+  assert.equal(app.run("health.agent.configured"), true, "the last known answer is kept");
+  assert.notEqual(app.node("model-button-label").textContent, "Brancher un modèle");
+  assert.match(app.node("agent-status-text").textContent, /injoignable/i);
+
+  const sending = app.run("sendMessage('Peux-tu vérifier ma boucle ?')");
+  await settle();
+  assert.equal(app.control.chatStreams.length, 1, "the message is sent to the model");
+  app.control.chatStreams[0].event("delta", { text: "Oui." });
+  app.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  app.control.chatStreams[0].end();
+  await sending;
+
+  app.control.healthFails = false;
+  assert.equal(await app.run("refreshHealth()"), true);
+  assert.match(app.node("agent-status-text").textContent, /modele-test/);
+});
+
+test("a health answer without model still asks for one, and keeps the message", async () => {
+  const app = await bootApp();
+  app.run("newSession()");
+  app.control.healthAnswer = { mode: "server", agent: { configured: false, detail: "Aucun modèle." } };
+  await app.run("refreshHealth()");
+  assert.equal(app.node("model-button-label").textContent, "Brancher un modèle");
+  assert.equal(app.node("agent-status-text").textContent, "Aucun modèle branché");
+  await app.run("sendMessage('Bonjour')");
+  assert.equal(app.control.chatStreams.length, 0);
+  assert.match(app.toastText(), /Branche un modèle/);
+});
+
+test("a second click on « Envoyer » neither stops nor repeats the reply", async () => {
+  const app = await bootApp();
+  const sending = app.run("sendMessage('Explique-moi les boucles')");
+  const waiting = app.run("renderChat(activeSession())");
+  assert.doesNotMatch(waiting, /data-action="stop"/, "no « Arrêter » while nothing has come yet");
+  assert.match(waiting, /send-button[^>]*disabled/, "« Envoyer » stays, disabled");
+
+  app.run("handleAction({ dataset: { action: 'stop' } })");
+  await settle();
+  assert.equal(app.control.chatStreams.length, 1, "the message is not sent twice");
+
+  app.control.chatStreams[0].event("delta", { text: "Une boucle répète du code." });
+  await settle();
+  assert.match(app.run("renderChat(activeSession())"), /data-action="stop"/, "« Arrêter » once the reply has started");
+  app.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  app.control.chatStreams[0].end();
+  const reply = await sending;
+  assert.equal(reply.stopped, undefined);
+  assert.equal(reply.content, "Une boucle répète du code.");
+});
+
+test("a reply that takes long can still be stopped", async () => {
+  const app = await bootApp();
+  const sending = app.run("sendMessage('Explique-moi les boucles')");
+  await sleep(250);
+  assert.match(app.run("renderChat(activeSession())"), /data-action="stop"/);
+  app.run("handleAction({ dataset: { action: 'stop' } })");
+  const reply = await sending;
+  assert.equal(reply.stopped, true);
+  assert.equal(reply.content, "_Réponse interrompue._");
+});
+
+test("another session keeps « Envoyer » while a reply is written, and a refusal says why", async () => {
+  const app = await bootApp();
+  const sending = app.run("sendMessage('Première question')");
+  await settle();
+  app.run("newSession()");
+  const other = app.run("renderChat(activeSession())");
+  assert.doesNotMatch(other, /data-action="stop"/);
+  assert.doesNotMatch(other, /send-button[^>]*disabled/);
+
+  app.run("document.getElementById('message-input').value = 'Deuxième question'");
+  assert.equal(await app.run("sendMessage()"), null);
+  assert.equal(app.control.chatStreams.length, 1);
+  assert.equal(app.run("document.getElementById('message-input').value"), "Deuxième question", "the text stays");
+  assert.match(app.toastText(), /répond encore.*autre séance/);
+
+  app.run("handleAction({ dataset: { action: 'stop' } })");
+  app.control.chatStreams[0].event("delta", { text: "Réponse." });
+  app.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  app.control.chatStreams[0].end();
+  assert.equal((await sending).stopped, undefined, "the other session cannot stop this reply");
+
+  await app.run("deleteCourse('python')").catch(() => {});
+  assert.equal(app.json("state.courses.length"), 1);
+});
+
+test("deleting a course while Kenobi answers is refused with a message", async () => {
+  const app = await bootApp();
+  const sending = app.run("sendMessage('Une question')");
+  await settle();
+  await app.run("deleteCourse('python')");
+  assert.match(app.toastText(), /répond encore/);
+  assert.equal(app.json("state.courses.length"), 1);
+  app.control.chatStreams[0].event("delta", { text: "Voilà." });
+  app.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  app.control.chatStreams[0].end();
+  await sending;
+});
+
+test("the message does not go to the model when it could not be saved", async () => {
+  const app = await bootApp();
+  app.control.failPosts = true;
+  const reply = await app.run("sendMessage('Bonjour')");
+  assert.equal(app.control.chatStreams.length, 0, "the model is not called");
+  assert.equal(reply.error, true);
+  assert.match(reply.content, /pas parti vers Kenobi/);
+  assert.match(app.node("save-status").textContent, /Échec/);
+
+  app.control.failPosts = false;
+  app.run(`retryMessage(${JSON.stringify(reply.id)})`);
+  await answer(app, "Bonjour à toi.");
+  assert.equal(app.control.chatStreams.length, 1, "retrying sends it");
+});
+
+test("blocks of a reply go to the course that owns the session, not the one on screen", async () => {
+  const server = createServer();
+  addCourse(server, "cours-b", { tools: { terminal: false } });
+  const app = await bootApp({ server });
+  const sending = app.run("sendMessage('Salut')");
+  await settle();
+  app.control.chatStreams[0].event("delta", { text: "Bien noté.\n\n```kenobi-memoire\nretenir: Fait propre au cours A\n```" });
+  app.run("switchCourse('cours-b')");
+  app.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  app.control.chatStreams[0].end();
+  await sending;
+  assert.deepEqual(app.json("state.courses.map((item) => [item.id, item.memory.facts || []])"), [
+    ["python", ["Fait propre au cours A"]],
+    ["cours-b", []]
+  ]);
+});
+
+test("a memory that cannot be read shows the error with a retry, never the loading line", async () => {
+  const app = await bootApp();
+  app.control.memory = { status: 404, body: "MEMORY.md introuvable pour ce cours." };
+  app.run("setView('memory')");
+  await settle();
+  assert.match(app.html(), /pas encore disponible/);
+  assert.match(app.html(), /data-action="retry-memory"/);
+  assert.doesNotMatch(app.html(), /Lecture du document/);
+
+  app.control.memory = { status: 200, body: "# Mémoire\n\nTexte de la mémoire." };
+  app.run("handleAction({ dataset: { action: 'retry-memory' } })");
+  assert.match(app.html(), /Lecture du document/, "loading again while the retry runs");
+  await settle();
+  assert.match(app.html(), /Texte de la mémoire/);
+  assert.doesNotMatch(app.html(), /retry-memory|data-action="copy-memory" disabled/);
+
+  app.control.memory = { status: 500, body: "Disque illisible." };
+  app.run("setView('memory')");
+  await settle();
+  assert.match(app.html(), /Disque illisible/);
+  app.control.memoryFails = true;
+  app.run("handleAction({ dataset: { action: 'retry-memory' } })");
+  await settle();
+  assert.match(app.html(), /Le serveur ne répond pas/);
+});
+
+test("a memory answer that comes after a change of course is dropped", async () => {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const app = await bootApp({ server });
+  app.control.memoryHeld = [];
+  app.control.memory = { status: 200, body: "# Mémoire du cours python" };
+  app.run("setView('memory')");
+  app.run("switchCourse('cours-b')");
+  app.control.memory = { status: 200, body: "# Mémoire du cours B" };
+  app.run("setView('memory')");
+  await settle();
+  assert.equal(app.control.memoryHeld.length, 2);
+  app.control.memoryHeld[0].release();
+  await settle();
+  assert.equal(app.run("memoryText"), "", "the old course's memory is not shown for the new one");
+  assert.doesNotMatch(app.html(), /cours python/);
+  app.control.memoryHeld[1].release();
+  await settle();
+  assert.match(app.html(), /Mémoire du cours B/);
+});
+
+test("« Copier » of the memory gives feedback and keeps its resting label", async () => {
+  const copied = [];
+  const app = await bootApp({ globals: { navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } } } });
+  app.run("memoryText = '# Mémoire'");
+  assert.match(app.run("renderMemory()"), /data-action="copy-memory"[^>]*><svg[^>]*>.*?<\/svg><span>Copier<\/span>/);
+  app.run("globalThis.__label = { textContent: 'Copier', dataset: {} }; globalThis.__button = { querySelector: () => __label }");
+  await app.run("copyText('# Mémoire', __button)");
+  assert.deepEqual(copied, ["# Mémoire"]);
+  assert.equal(app.run("__label.textContent"), "Copié");
+  await sleep(40);
+  await app.run("copyText('# Mémoire', __button)");
+  await sleep(300);
+  assert.equal(app.run("__label.textContent"), "Copier", "two quick clicks do not freeze « Copié »");
+});
+
+test("storage texts name the place of the version in use", async () => {
+  const texts = {};
+  for (const backend of ["server", "browser", "cloud"]) {
+    const asked = [];
+    const server = createServer();
+    addCourse(server, "cours-b");
+    const app = await bootApp({ backend, server, globals: { KenobiSettings: settingsStub(asked) } });
+    await app.run("deleteCourse('cours-b')");
+    texts[backend] = { memory: app.run("memoryNote('python')"), confirm: asked[0].text, toast: app.toastText() };
+  }
+  assert.match(texts.server.memory, /data\/runtime\/python\/MEMORY\.md/);
+  assert.match(texts.server.confirm, /data\/runtime\/corbeille\//);
+  assert.doesNotMatch(texts.browser.memory + texts.browser.confirm + texts.browser.toast, /data\/runtime/);
+  assert.match(texts.browser.memory, /dans ce navigateur/);
+  assert.match(texts.browser.confirm, /dans ce navigateur.*20 derniers cours.*sauvegarde exportée/);
+  assert.match(texts.browser.toast, /ce navigateur/);
+  assert.doesNotMatch(texts.cloud.memory + texts.cloud.confirm, /data\/runtime/);
+});
+
+const moduleTag = (html, key) => html.match(new RegExp(`<details[^>]*data-module="${key}"[^>]*>`))[0];
+const unfold = (app, key, current, open) => app.node("main-content").dispatchEvent({
+  type: "toggle", target: { dataset: { module: key, current: current ? "1" : "0" }, open }
+});
+
+test("a module folded or unfolded by hand keeps its state when a lesson is ticked", async () => {
+  const app = await bootApp();
+  app.run("setView('overview')");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/data-structures"), /\sopen/);
+  assert.match(moduleTag(app.html(), "python\\/functions"), /\sopen/, "the module of the next lesson starts open");
+
+  unfold(app, "python/data-structures", false, true);
+  unfold(app, "python/functions", true, false);
+  app.run("toggleLesson('lists')");
+  assert.match(moduleTag(app.html(), "python\\/data-structures"), /\sopen/, "unfolded by hand: still open");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/functions"), /\sopen/, "folded by hand: still folded");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/foundations"), /\sopen/);
+  assert.equal(
+    app.realm.focused,
+    app.node("main-content").querySelector('[data-action="toggle-lesson"][data-lesson-id="lists"]'),
+    "the focus stays on the box that was ticked"
+  );
+
+  unfold(app, "python/data-structures", false, false);
+  app.run("render()");
+  assert.doesNotMatch(moduleTag(app.html(), "python\\/data-structures"), /\sopen/, "folded again by hand");
+});
+
+test("a module choice belongs to its course", async () => {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const app = await bootApp({ server });
+  app.run("setView('overview')");
+  unfold(app, "python/data-structures", false, true);
+  app.run("switchCourse('cours-b')");
+  assert.doesNotMatch(moduleTag(app.html(), "cours-b\\/data-structures"), /\sopen/);
+});
+
+async function twoTabs({ withSettings = true } = {}) {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const globals = withSettings ? { KenobiSettings: settingsStub() } : {};
+  return { server, tabA: await bootApp({ server, globals }), tabB: await bootApp({ server }) };
+}
+const courseIds = (app) => app.json("state.courses.map((item) => item.id)");
+
+test("a course deleted in one tab leaves the other tab and is not saved back", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("deleteCourse('cours-b')");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python"]);
+
+  await tabB.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabB), ["python"]);
+  assert.match(tabB.toastText(), /supprimé ailleurs/);
+  await tabB.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python"], "the course does not come back");
+  assert.deepEqual(server.trash, ["cours-b"], "and the server trashed it only once");
+});
+
+test("a save from a tab that still shows a deleted course does not bring it back", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("deleteCourse('cours-b')");
+  await tabB.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python"]);
+  assert.deepEqual(courseIds(tabB), ["python"]);
+});
+
+test("the course on screen deleted elsewhere gives way to the next one", async () => {
+  const { tabA, tabB } = await twoTabs();
+  await tabB.run("switchCourse('cours-b')");
+  await tabB.run("persist()");
+  await tabA.run("checkRemoteState()");
+  await tabA.run("deleteCourse('cours-b')");
+  await tabB.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabB), ["python"]);
+  assert.equal(tabB.run("state.activeCourseId"), "python");
+  assert.equal(tabB.run("currentView"), "overview");
+});
+
+test("a course added here and not saved yet survives the merge of a newer state", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("persist()");
+  tabB.run("state.courses.push({ ...JSON.parse(JSON.stringify(state.courses[0])), id: 'cours-c' })");
+  await tabB.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabB), ["python", "cours-b", "cours-c"]);
+  await tabB.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python", "cours-b", "cours-c"]);
+});
+
+test("a save that gets no answer fails after a delay and the next one goes through", async () => {
+  const app = await bootApp();
+  app.control.holdPosts = true;
+  assert.equal(await app.run("persist()"), false);
+  assert.match(app.node("save-status").textContent, /Échec/);
+  assert.match(app.toastText(), /le serveur ne répond pas/);
+
+  app.control.holdPosts = false;
+  assert.equal(await app.run("persist()"), true);
+  assert.equal(app.node("save-status").textContent, "Enregistré localement");
+  assert.equal(app.count("POST api/state"), 3, "the startup save, the one that hung, the one that went through");
+});
+
+test("the check for a newer state does not wait for ever behind a hung save", async () => {
+  const app = await bootApp();
+  app.control.holdPosts = true;
+  app.run("persist({ silent: true })");
+  const check = app.run("checkRemoteState()");
+  await sleep(400);
+  await check;
+  assert.equal(app.run("checkingRemote"), false);
+  assert.equal(app.count("GET api/state/tag"), 1, "the check went on once the save gave up");
+});
+
+// A message of Kenobi in the first session of a course, drawn the way the conversation does.
+function tutorMessage(app, content, courseId) {
+  if (courseId) app.run(`switchCourse(${JSON.stringify(courseId)}); newSession();`);
+  return app.run(`(() => {
+    const session = activeSession();
+    const message = { id: "message-test", role: "tutor", createdAt: new Date().toISOString(), content: ${JSON.stringify(content)} };
+    session.messages.push(message);
+    return renderMessage(message, session);
+  })()`);
+}
+const EXERCISE = "Essaie.\n\n```kenobi-exercice\nattendu: afficher bonjour\n```";
+const phone = (query) => query === "(max-width: 760px)";
+
+test("a command-line exercise offers the terminal buttons where a terminal exists", async () => {
+  const server = createServer();
+  addCourse(server, "ligne", { tools: { terminal: true, language: "shell" } });
+  const desktop = await bootApp({ server, globals: { KenobiTerminal: terminalStub() } });
+  const html = tutorMessage(desktop, EXERCISE, "ligne");
+  assert.match(html, /data-action="open-terminal"/);
+  assert.match(html, /data-action="check-task"/);
+});
+
+test("no terminal buttons on a phone, where the drawer is hidden: the card says where to do it", async () => {
+  const server = createServer();
+  addCourse(server, "ligne", { tools: { terminal: true, language: "shell" } });
+  const app = await bootApp({ server, matches: phone, globals: { KenobiTerminal: terminalStub() } });
+  const lineCard = tutorMessage(app, EXERCISE, "ligne");
+  assert.doesNotMatch(lineCard, /data-action="(open-terminal|check-task)"/);
+  assert.match(lineCard, /sur ordinateur/);
+  const runCard = tutorMessage(app, EXERCISE, "python");
+  assert.doesNotMatch(runCard, /data-action="open-editor"/);
+  assert.match(runCard, /sur ordinateur/);
+});
+
+test("no terminal buttons for a course without terminal", async () => {
+  const server = createServer();
+  addCourse(server, "theorie", { tools: { terminal: false } });
+  const app = await bootApp({ server, globals: { KenobiTerminal: terminalStub() } });
+  const html = tutorMessage(app, EXERCISE, "theorie");
+  assert.doesNotMatch(html, /data-action="(open-terminal|check-task|open-editor)"/);
+  assert.match(html, /dans la discussion/);
+});
+
+test("« Valider la leçon » stays on the bilan after another session is opened", async () => {
+  const app = await bootApp();
+  const bilan = "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\nacquis: Écrire une fonction\n```";
+  const first = tutorMessage(app, bilan);
+  const sessionId = app.run("activeSessionId");
+  assert.match(first, /data-action="validate-lesson"/);
+  assert.match(first, new RegExp(`data-session-id="${sessionId}"`));
+
+  app.run("newSession()");
+  const old = app.run(`renderMessage(course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).messages.at(-1), course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}))`);
+  assert.equal(app.json(`course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).status`), "completed");
+  assert.match(old, /data-action="validate-lesson"/, "the closed session keeps the button");
+
+  app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
+  assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  assert.ok(app.json(`course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).validatedAt`));
+  assert.match(app.toastText(), /Leçon validée/);
+});
+
+test("the head of « Ce que Kenobi voit » follows the mode and the state of the terminal", async () => {
+  let watch = "coach";
+  const app = await bootApp({ globals: { KenobiTerminal: terminalStub({ watchState: () => watch }) } });
+  const scope = () => app.node("terminal-mode-scope").textContent;
+  const open = () => app.node("terminal-mode-popover").dispatchEvent({ type: "beforetoggle", newState: "open" });
+  open();
+  assert.match(scope(), /Terminal ouvert/);
+  watch = "off";
+  open();
+  assert.match(scope(), /Rien ne part vers Kenobi/);
+  assert.doesNotMatch(scope(), /seules les commandes/);
+  watch = "closed";
+  open();
+  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
+});

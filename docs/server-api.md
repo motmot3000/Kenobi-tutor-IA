@@ -5,7 +5,15 @@ The interface talks to this API with relative paths (`api/…`). `server.py` ans
 marked **server** or **web**.
 
 Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed routes send an `error` event
-`{message, status}` instead once the stream has started.
+`{message, status}` instead once the stream has started. Both versions answer the same way to a request they cannot
+serve:
+
+- a body that is not a JSON object: **400** `Un objet JSON est attendu.` (invalid JSON or UTF-8: **400**
+  `Corps JSON invalide.`); a body past 16 MiB, counted in bytes: **413**;
+- an unexpected failure: **500** `Erreur interne du serveur.` (also the `message` of a stream's `error` event);
+- **server** only: a `Host` that does not name the server's computer: **403** (see
+  [self-hosting.md](self-hosting.md#use-it-from-other-devices)); a known path asked with another method: **405**
+  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**.
 
 ## Health and state
 
@@ -16,26 +24,41 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `GET api/state/tag` → `{tag}`: cheap check used by open pages every few seconds.
 - `POST api/state` (JSON, ≤ 16 MiB): saves the whole state. With `If-Match: "<tag>"`, refused with **409**
   `{error, conflict: true, tag}` if the state changed since that version; the page then merges the messages it does
-  not have and saves again. Answer: `{ok: true, tag}`. Validation errors: 400. A course removed from the state goes to
-  the trash with its sessions, memory and document.
+  not have, drops the courses that were deleted elsewhere, and saves again. Answer: `{ok: true, tag}`. Validation
+  errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste des cours est
+  illisible. »), never a field name. A course removed from the state goes to the trash with its sessions, memory and
+  document. The page gives up a request that gets no answer after 20 seconds and shows the save as failed.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation
 
-- `POST api/chat/stream` `{sessionId, message, terminal}` → server-sent events: `delta {text}`… then
+- `POST api/chat/stream` `{sessionId, message, terminal, today?}` → server-sent events: `delta {text}`… then
   `done {mode, elapsed, firstToken, truncated, model}` or `error`. The backend reads the **saved** state to build the
-  context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. Message ≤ 128 000
-  characters (attached files included). No model: `error` with status 409.
+  context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. `today` is the learner's
+  local date (`YYYY-MM-DD`): the context (date, reviews due) uses it, and the clock of the server only when it is
+  missing or unreadable. `truncated` is always present: `true` when the reply stops before its end, either because the
+  model reached its length limit or because the stream ended without a mark of its own end (`[DONE]`, a
+  `finish_reason`, `message_stop`); the page then says so under the reply. Message ≤ 128 000 characters (attached
+  files included). No model: `error` with status 409.
 - `POST api/chat` → the same without streaming: `{reply, …}`.
 
 ## Settings
 
 - `GET api/settings` → public settings: `learner`, `ai` (`provider, label, baseUrl, model, reasoning, hasKey,
   keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.**
-  **web**: also `vault {mode, locked}` and `voice.local {url, paired}`.
+  **web**: also `vault {mode, locked, available, persistent}`, `voice.locked` and `voice.local {url, paired}`
+  (`paired` only for a bridge paired by code, not for a speech server typed by hand). A key that is saved but locked
+  by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: a sorted list of the saved
+  keys that can no longer be read, as dotted paths among `"ai.apiKey"`, `"voice.mistral.apiKey"` and
+  `"voice.elevenlabs.apiKey"`; always present, `[]` when all is well. **server**: all three when `settings.json`
+  exists but is ignored (open permissions, link, broken JSON). **web**: the browser lost its device key. A vault that
+  is only locked is not a lost key: it says so in `vault.locked`.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
-  is forgotten when the provider or the address changes. **server**: only from the server's computer (loopback client
-  and `Host`, `Sec-Fetch-Site` same-origin or none), else 403. **web**: `voice.local.code` pairs the voice bridge
+  is forgotten when the provider or the address changes, and a provider changed without `baseUrl` takes its own
+  address. An address is `http(s)://host[:port]/path`; plain `http` only for `localhost` and `127.0.0.1`; a key is
+  visible ASCII, 512 characters at most; anything else is a 400 with a message. **server**: only from the server's
+  computer (loopback client and `Host`, `Sec-Fetch-Site` same-origin or none), else 403; a `settings.json` that
+  exists but is ignored is never overwritten (400, the message tells how to fix it). **web**: `voice.local.code` pairs the voice bridge
   (`<port>-<token>`), `voice.local.url` (+ `token`) sets any OpenAI-compatible speech server, `voice.local.clear`
   unpairs.
 - `POST api/settings/models` `{ai: {provider, baseUrl?, apiKey?}}` → `{models: [{id, label}]}` from the provider
@@ -43,6 +66,11 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/settings/test` → a tiny question to the saved model: `{ok, model, provider, sample, firstToken, elapsed}`.
 - **web** `POST api/settings/vault` `{action}`: `unlock {passphrase}`, `lock`, `mode {mode: device|passphrase|session,
   passphrase?}`, `forget` → public settings.
+  A refused change (passphrase under 8 characters, storage failure) changes nothing. `forget` keeps the chosen mode
+  (a locked passphrase vault goes back to `device`). A route that needs a saved key while the vault is locked
+  (`api/settings/models`, `api/settings/test`, `api/chat…`, `api/courses/import` and `write`, `api/voice/test` and
+  `voices`, `api/call/turn`) answers **423** `{error: "Clés verrouillées…"}` and sends nothing to the provider;
+  `api/voice/status` and `api/call/phrases` answer `ready: false` with that problem.
 
 ## Courses
 
@@ -51,8 +79,11 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
   page saves it.
 - `POST api/courses/write` `{wish}` (10 to 4 000 characters: what the learner wants to learn) → events `delta {text}`
   (the course document as the plugged model writes it), then `done {markdown, model, elapsed, truncated}` or `error`.
-  No model plugged: 409. The prompt is `courses.AUTHOR_SYSTEM`, also offered in the interface to copy into any AI.
-- `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown).
+  `truncated` is true when the model was cut before the end of the document; a stream that ends with neither `done`
+  nor `error` is a cut connection. In both cases the page keeps the text and marks it as incomplete. No model plugged: 409. The prompt is `courses.AUTHOR_SYSTEM`, also offered in the interface to copy into any AI.
+- `GET api/courses/source?courseId=<id>[&download=1]` → the course document (Markdown). Without `download`, it is
+  sent as `text/plain` so that a new tab shows it (a Markdown type is saved by some browsers); with `download=1`,
+  as `text/markdown` with a `Content-Disposition`.
 - `GET api/courses/template` → the template document.
 
 ## Voice and call
@@ -66,11 +97,13 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 - `POST api/call/phrases` → greetings and fillers already spoken in the chosen voice, `{greetings, fillers, delayMs,
   ready, problem, engine}`.
 - `POST api/call/greeting` `{place}` → `{text, audio?, mime?, problem?}`: what Kenobi says when he picks up, for
-  the place the learner is at (`place`: `{view: home | course | sessions | memory | lesson, courseId, lessonId}`,
-  checked against the state; unknown course → main menu, unknown lesson → course plan).
+  the place the learner is at (`place`: `{view: home | course | sessions | memory | lesson, courseId, lessonId,
+  sessionId}`, checked against the state; unknown course → main menu, unknown lesson → course plan; `sessionId` is the
+  session open on screen, kept only if it belongs to that lesson: the course the call knows is the one of that session).
 - `POST api/call/turn`: one turn of the call, apart from the conversation (nothing is written in a session). JSON
-  `{audio (WAV in base64, ≤ 60 s), carry?, place, history}` or `{text, place, history}`; `history` is the exchanges
-  of the call so far (`[{role: user | assistant, content}]`, the last 12 kept, 1 500 characters each).
+  `{audio (WAV in base64, ≤ 60 s), carry?, place, history, today?}` or `{text, place, history, today?}`; `history` is the
+  exchanges of the call so far (`[{role: user | assistant, content}]`, the last 12 kept, 1 500 characters each);
+  `today` is the learner's local date, as for the conversation.
   Events: `stage`, `transcript {text, heard, sttMs}`, `delta {text}`, `segment {index, text, audio, mime}` (one
   sentence, in order), then `done`, `empty` (nothing intelligible) or `error`. Closing the request stops the model and
   the voice.
@@ -84,8 +117,16 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 
 ## Backup (web)
 
-- `GET api/backup` → a JSON file with the state, the course documents and the settings (never the keys).
-- `POST api/backup` (that file) → replaces what this browser keeps: `{ok, tag, courses}`.
+- `GET api/backup` → a JSON file with the state, the course documents, the trash (`trash`: the removed courses, 20 at
+  most, each `{removedAt, course, document}`) and the settings (never the keys). Named with the local date.
+- `POST api/backup` (that file) → replaces what this browser keeps: `{ok, tag, courses}`. A file without `trash`
+  leaves the current trash. The settings follow the rules of `POST api/settings`: a saved key or token is forgotten
+  when the provider or the address of the file differs from the saved one, a part that does not pass is left out, and
+  a vault that is locked when a key has to be forgotten answers **423** before anything is written. Documents longer
+  than 300 000 characters are left out.
+
+Storage failures of the browser (web): **507** when the browser has no room left or refuses to store anything
+(private browsing), with the reason in French; a page that cannot store anything still reads, and every write fails.
 
 ## Voice gateway (server, optional)
 

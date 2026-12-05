@@ -81,12 +81,12 @@ Tip: create a **dedicated key with a spending limit** for Kenobi. You can revoke
 
 ### Talk to Kenobi (optional)
 
-Settings › Voix offers two ways to give Kenobi ears and a voice:
+Réglages › Voix offers two ways to give Kenobi ears and a voice:
 
 - **Whisper on your computer — free and private.** Download the small voice bridge `kenobi-voice.py` from the
-  settings, run `python3 kenobi-voice.py` (Python 3.8+). The first run installs Whisper (speech recognition) and
-  Piper (speech synthesis), about 1.1 GB, then prints a pairing code: paste it in Kenobi. Your voice never leaves
-  your computer. Details: [docs/voice.md](docs/voice.md).
+  settings, run `python3 kenobi-voice.py` (Python 3.10+ for the first installation, 3.8+ to start it again). The
+  first run installs Whisper (speech recognition) and Piper (speech synthesis), about 1.1 GB, then prints a pairing
+  code: paste it in Kenobi. Your voice never leaves your computer. Details: [docs/voice.md](docs/voice.md).
 - **A voice API key** — Mistral (Voxtral) or ElevenLabs: paste the key, pick a voice, done.
 
 ### Plug your terminal (optional)
@@ -140,7 +140,7 @@ python3 server.py                # http://127.0.0.1:8192 — Python 3.8+, standa
 ```
 
 Then optionally `python3 terminal_bridge.py --service` for the terminal, and `python3 scripts/installer_voix.py`
-for the local voice. Settings can only be changed from the computer that runs the server. Environment variables,
+for the local voice (Python 3.10+). Settings can only be changed from the computer that runs the server. Environment variables,
 services, HTTPS and the voice gateway for outside call apps: [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Add a course
@@ -171,7 +171,8 @@ courses: **share yours with a pull request**.
 - Your API keys are encrypted in the browser (AES-GCM, with a non-extractable key or a passphrase of your choice)
   or kept for the current visit only, and sent only to the provider they belong to.
 - What you write, your code and, with a voice API, your voice are sent to the providers you chose, and nowhere else.
-- The terminal and voice bridges listen on `127.0.0.1` only and require a pairing code.
+- The terminal and voice bridges listen on `127.0.0.1` only and require a pairing code (the terminal bridge's code is
+  proved, never sent).
 
 Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 

@@ -1,0 +1,411 @@
+"use strict";
+// Test bench for the call page: loads vad.js, call.js and sounds.js in a vm context with a fake DOM, a fake
+// AudioContext, a fake microphone, a fake fetch (scripted SSE streams) and a controlled clock.
+// No network, no browser.
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..");
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+async function flushAll(count = 6) {
+  for (let index = 0; index < count; index += 1) await flush();
+}
+
+function sse(type, data) {
+  return `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function jsonResponse(value) {
+  return { ok: true, status: 200, body: null, json: async () => JSON.parse(JSON.stringify(value)) };
+}
+
+// A request that never answers, until its signal aborts it.
+function hanging(options = {}) {
+  return new Promise((resolve, reject) => {
+    options.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  });
+}
+
+function makeStream(signal) {
+  const chunks = [];
+  let waiting = null;
+  let ended = false;
+  let failure = null;
+  const settle = () => {
+    if (!waiting) return;
+    const pending = waiting;
+    if (failure) {
+      waiting = null;
+      pending.reject(failure);
+    } else if (chunks.length) {
+      waiting = null;
+      pending.resolve({ done: false, value: chunks.shift() });
+    } else if (ended) {
+      waiting = null;
+      pending.resolve({ done: true, value: undefined });
+    }
+  };
+  signal?.addEventListener("abort", () => {
+    failure = new DOMException("Aborted", "AbortError");
+    settle();
+  });
+  return {
+    push(text) {
+      chunks.push(new TextEncoder().encode(text));
+      settle();
+    },
+    end() {
+      ended = true;
+      settle();
+    },
+    getReader() {
+      return { read: () => new Promise((resolve, reject) => { waiting = { resolve, reject }; settle(); }) };
+    }
+  };
+}
+
+function makeWorld() {
+  const world = {
+    now: 0,
+    nextId: 1,
+    timers: [],
+    elements: new Map(),
+    meters: [],
+    contexts: [],
+    started: [],
+    gainTargets: [],
+    decoded: [],
+    requests: [],
+    turns: [],
+    streams: [],
+    toasts: [],
+    mic: { error: null },
+    worklet: { error: null },
+    greeting: { text: "", audio: null },
+    phrases: { fillers: [], delayMs: 1100 },
+    voice: { ready: true, label: "Voix locale", problem: "" },
+    health: { agent: { configured: true } },
+    segmentSeconds: 0.5,
+    analyserLevel: 0,
+    reducedMotion: false,
+    requestsAtContext: [],
+    routes: {}
+  };
+  world.routes = {
+    "api/voice/status": () => jsonResponse(world.voice),
+    "api/health": () => jsonResponse(world.health),
+    "api/call/greeting": () => jsonResponse(world.greeting),
+    "api/call/phrases": () => jsonResponse(world.phrases),
+    "api/call/turn": (options) => {
+      const stream = makeStream(options.signal);
+      world.turns.push({ stream, body: JSON.parse(options.body), signal: options.signal });
+      return { ok: true, status: 200, body: stream, json: async () => ({}) };
+    }
+  };
+  return world;
+}
+
+function setTimer(world, fn, delay, every = 0) {
+  const id = world.nextId;
+  world.nextId += 1;
+  world.timers.push({ id, at: world.now + Math.max(0, Number(delay) || 0), fn, every });
+  return id;
+}
+
+function clearTimer(world, id) {
+  world.timers = world.timers.filter((timer) => timer.id !== id);
+}
+
+function advance(world, ms) {
+  const end = world.now + ms;
+  for (;;) {
+    world.timers.sort((a, b) => a.at - b.at || a.id - b.id);
+    const next = world.timers[0];
+    if (!next || next.at > end) break;
+    world.now = next.at;
+    if (next.every) next.at += next.every;
+    else world.timers.shift();
+    next.fn();
+  }
+  world.now = end;
+}
+
+function makeElement(world, id) {
+  const listeners = {};
+  const element = {
+    id,
+    textContent: "",
+    innerHTML: "",
+    hidden: false,
+    disabled: false,
+    title: "",
+    className: "",
+    type: "",
+    open: false,
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    dataset: {},
+    attributes: {},
+    style: { setProperty(key, value) { element.style[key] = value; } },
+    classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+    setAttribute(key, value) { element.attributes[key] = String(value); },
+    getAttribute(key) { return element.attributes[key] ?? null; },
+    querySelector() { return makeElement(world, "(child)"); },
+    addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    removeEventListener() {},
+    append() {},
+    remove() {},
+    focus() {},
+    show() { element.open = true; },
+    close() { element.open = false; },
+    click() { for (const fn of listeners.click || []) fn({ type: "click", target: element }); },
+    listeners
+  };
+  return element;
+}
+
+function makeDocument(world) {
+  return {
+    hidden: false,
+    getElementById(id) {
+      if (!world.elements.has(id)) world.elements.set(id, makeElement(world, id));
+      return world.elements.get(id);
+    },
+    createElement(tag) { return makeElement(world, tag); },
+    addEventListener() {}
+  };
+}
+
+function makeNavigator(world) {
+  return {
+    mediaDevices: {
+      getUserMedia: async () => {
+        world.requests.push({ url: "getUserMedia" });
+        if (world.mic.error) throw world.mic.error;
+        const track = {
+          kind: "audio",
+          enabled: true,
+          readyState: "live",
+          onended: null,
+          stopped: false,
+          stop() { this.readyState = "ended"; this.stopped = true; }
+        };
+        const stream = { track, getAudioTracks: () => [track], getTracks: () => [track] };
+        world.streams.push(stream);
+        return stream;
+      }
+    },
+    wakeLock: null
+  };
+}
+
+function makeAudioContextClass(world) {
+  return class FakeAudioContext {
+    constructor() {
+      this.state = "running";
+      this.sampleRate = 48000;
+      this.destination = {};
+      this.onstatechange = null;
+      this.audioWorklet = { addModule: async () => { if (world.worklet.error) throw world.worklet.error; } };
+      world.contexts.push(this);
+      world.requestsAtContext.push(world.requests.length);
+    }
+    get currentTime() { return world.now / 1000; }
+    resume() { this.state = "running"; return Promise.resolve(); }
+    close() { this.state = "closed"; return Promise.resolve(); }
+    createGain() {
+      return {
+        gain: {
+          value: 1,
+          setTargetAtTime(value) { this.value = value; world.gainTargets.push({ value, at: world.now }); },
+          setValueAtTime() {},
+          exponentialRampToValueAtTime() {}
+        },
+        connect() {},
+        disconnect() {}
+      };
+    }
+    createAnalyser() {
+      return { fftSize: 2048, connect() {}, disconnect() {}, getByteTimeDomainData(array) { array.fill(128 + world.analyserLevel); } };
+    }
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createBufferSource() {
+      return {
+        buffer: null,
+        onended: null,
+        stopped: false,
+        startedAt: null,
+        connect() {},
+        disconnect() {},
+        start(at) { this.startedAt = at; world.started.push(this); },
+        stop() { this.stopped = true; }
+      };
+    }
+    decodeAudioData(buffer) {
+      world.decoded.push(buffer.byteLength);
+      return Promise.resolve({ duration: world.segmentSeconds });
+    }
+  };
+}
+
+function makeWorkletNodeClass(world) {
+  return class FakeAudioWorkletNode {
+    constructor(context, name) {
+      this.context = context;
+      this.name = name;
+      this.disconnected = false;
+      this.port = { onmessage: null, postMessage() {} };
+      world.meters.push(this);
+    }
+    connect() {}
+    disconnect() { this.disconnected = true; }
+  };
+}
+
+function makeSandbox(world, windowListeners) {
+  const sandbox = {
+    console,
+    setTimeout: (fn, delay, ...args) => setTimer(world, () => fn(...args), delay),
+    clearTimeout: (id) => clearTimer(world, id),
+    setInterval: (fn, delay) => setTimer(world, fn, delay, delay),
+    clearInterval: (id) => clearTimer(world, id),
+    requestAnimationFrame: (fn) => setTimer(world, () => fn(world.now), 16),
+    cancelAnimationFrame: (id) => clearTimer(world, id),
+    performance: { now: () => world.now },
+    atob,
+    btoa,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+    DOMException,
+    Promise,
+    Uint8Array,
+    Float32Array,
+    Int16Array,
+    DataView,
+    ArrayBuffer,
+    queueMicrotask,
+    fetch: async (url, options = {}) => {
+      world.requests.push({ url, method: options.method || "GET" });
+      const route = world.routes[url];
+      if (!route) throw new TypeError(`no route for ${url}`);
+      return route(options);
+    },
+    document: makeDocument(world),
+    navigator: makeNavigator(world),
+    isSecureContext: true,
+    AudioContext: makeAudioContextClass(world),
+    AudioWorkletNode: makeWorkletNodeClass(world),
+    KenobiCore: {
+      extractKenobiBlocks: (value) => ({ text: String(value ?? "") }),
+      localDate: () => "2026-12-04",
+      renderMarkdown: (value) => String(value ?? ""),
+      highlightCode: (value) => String(value ?? "")
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    matchMedia: (query) => ({ media: query, matches: world.reducedMotion, addEventListener() {}, removeEventListener() {} }),
+    addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); }
+  };
+  sandbox.window = sandbox;
+  return sandbox;
+}
+
+function load(sandbox, file) {
+  vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), sandbox, { filename: file });
+}
+
+function createEnv() {
+  const world = makeWorld();
+  const windowListeners = {};
+  const sandbox = makeSandbox(world, windowListeners);
+  vm.createContext(sandbox);
+  load(sandbox, "vad.js");
+  load(sandbox, "call.js");
+  const fire = (type, event = { type }) => (windowListeners[type] || []).forEach((fn) => fn(event));
+  return { world, sandbox, api: sandbox.KenobiCall, windowListeners, fire };
+}
+
+// sounds.js alone, with its stored choice ("on", "off" or nothing) and a counter of audio contexts.
+function createSoundsEnv(stored = null) {
+  const world = makeWorld();
+  const windowListeners = {};
+  const sandbox = makeSandbox(world, windowListeners);
+  sandbox.localStorage = { getItem: () => stored, setItem(key, value) { stored = value; } };
+  vm.createContext(sandbox);
+  load(sandbox, "sounds.js");
+  const fire = (type, event = { type }) => (windowListeners[type] || []).forEach((fn) => fn(event));
+  return { world, sandbox, sounds: sandbox.KenobiSounds, fire };
+}
+
+function initCall(env, overrides = {}) {
+  env.api.init({
+    place: () => ({ view: "lesson", lessonId: "l1" }),
+    placeLabel: () => "Leçon 1 · Python",
+    beforeTurn: async () => {},
+    toast: (message) => env.world.toasts.push(message),
+    openSettings: () => {},
+    ...overrides
+  });
+}
+
+async function startCall(env, overrides) {
+  initCall(env, overrides);
+  env.api.open();
+  await flushAll(30);
+  return env.api.active();
+}
+
+function element(env, id) {
+  return env.sandbox.document.getElementById(id);
+}
+
+// Makes the microphone hear something: one 40 ms frame every 40 ms of simulated time (constant rms).
+async function feed(env, rms, ms) {
+  const pcm = new Float32Array(1920).fill(rms);
+  for (let elapsed = 0; elapsed < ms; elapsed += 40) {
+    advance(env.world, 40);
+    const meter = env.world.meters[env.world.meters.length - 1];
+    meter?.port.onmessage?.({ data: { rms, ms: env.world.now, pcm } });
+    await flush();
+  }
+}
+
+// A sentence from the learner (clear speech), then enough silence for it to be closed and sent.
+async function speak(env, ms = 1200) {
+  await feed(env, 0.2, ms);
+  await feed(env, 0.001, 800);
+  await flushAll();
+}
+
+function lastTurn(env) {
+  return env.world.turns[env.world.turns.length - 1];
+}
+
+const notice = (env) => element(env, "call-notice").textContent;
+const status = (env) => element(env, "voice-status").textContent;
+const lastGain = (env) => env.world.gainTargets.at(-1)?.value;
+
+// A call with one sentence from the learner already sent: returns the turn the page is waiting on.
+async function callWithTurn(overrides) {
+  const env = createEnv();
+  await startCall(env, overrides);
+  await speak(env);
+  const turn = lastTurn(env);
+  turn.stream.push(sse("transcript", { text: "Parle-moi des listes", heard: "Parle-moi des listes" }));
+  await flushAll();
+  return { env, turn };
+}
+
+const SEGMENT_A = { audio: "AAAA" };      // decodes to 3 bytes
+const SEGMENT_B = { audio: "AAAAAAAA" };  // decodes to 6 bytes
+
+function plain(html) {
+  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+module.exports = {
+  flush, flushAll, sse, createEnv, createSoundsEnv, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
+  hanging, notice, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
+};

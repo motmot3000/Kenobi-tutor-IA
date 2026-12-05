@@ -11,7 +11,9 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
    **« Ajouter ce cours »**. The dialog explains the format and offers the template (« Modèle de document »).
 2. **Write it with your AI** (tab « Écrire avec mon IA »): say what you want to learn — the topic, your level, your
    goal, the time you have. The AI you plugged in writes the course document in Kenobi's format, live; read it, edit
-   it if you want, download it, then **« Créer ce cours »** imports it like a file.
+   it if you want, download it, then **« Créer ce cours »** imports it like a file. If the writing is cut before the
+   end (the model hit its limit, or the connection dropped), Kenobi says so and marks the document as incomplete: finish
+   it by hand, or start again with a shorter request.
 3. **Have another AI write it** (ChatGPT, Claude, Le Chat…): in « Le format d'un cours », **« Copier la consigne
    pour une IA »** copies the exact instructions Kenobi gives its own AI; paste them in the conversation, add what you
    want to learn, save the answer as a `.md` file and import it.
@@ -19,9 +21,23 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
 - With an AI connected, the model analyses the document: title, level, goals, modules and lessons, what each lesson
   must teach (observable skills), durations, and whether the course needs the editor and terminal (Python,
   JavaScript, shell, other language) or not (theory). The document is sent to your AI provider for this.
-- Without AI, or if the analysis fails, the plan comes from the headings: `##` modules, `###` lessons.
+- Without AI, or if the analysis fails, the plan comes from the headings: `##` modules, `###` lessons (or the list
+  items of a module without lessons). The preview says so, and that the durations are indicative: 20 minutes per
+  lesson, 45 for a lesson whose title says « projet ». Also read without AI:
+  - the lines **Niveau :** and **Langage et outils :** of the header. The second one decides the terminal: anything
+    but « sans terminal » opens the editor and the terminal, and the first tool named gives the language (Python,
+    JavaScript, or shell for the command line and Git). Without this line, a code block (` ```python `…) opens it;
+  - the lines **Objectif :** of a lesson (« Notions : » and « Exercice type : » describe the lesson, they are not goals).
+
+  Only a section whose whole title is one of these names is set aside, never a module that merely contains such a
+  word: « Objectifs du cours » (also « Compétences visées », « But du cours »…), then « Prérequis », « Ressources »,
+  « Annexes », « Glossaire », « Introduction », « Évaluation »… A document with several `#` titles and `## Module N`
+  sections (« PARTIE A », « PARTIE B »…) gives the first title as the course title and the `## Module N` as the modules.
+- The document must be a UTF-8 text file: another encoding (Windows-1252 « ANSI », for instance) is refused with a
+  message asking to save it again as UTF-8.
 - Each course has its own sessions and its own memory. Deleting a course keeps a copy (the trash of the data
-  folder in the self-hosted version, the last 20 in the web version's storage).
+  folder in the self-hosted version; in the web version the last 20, kept in the browser's storage and included in the
+  backup).
 
 ## The format
 
@@ -68,7 +84,9 @@ Good practice:
 
 ## The built-in courses
 
-`data/default-state.json` holds the plans of the three built-in courses:
+`data/default-state.json` holds the plans of the three built-in courses. Their documents are the reference the tutor
+reads for each module (the titles of the modules are the same in the plan and in the document); they are not meant
+to be imported, nothing needs to be:
 
 - **Python** (14 modules, 86 lessons) — `data/plan-formation-python.md`;
 - **Linux** (9 modules, 52 lessons) — `data/plan-formation-linux.md`;

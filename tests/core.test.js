@@ -4,10 +4,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const C = require("../core.js");
 
+// A hand-written demonstration state: its own course (6 modules, 18 lessons) and sessions, not the plan that ships
+// with the app. The plan itself is read from data/default-state.json, further down.
 const state = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/demo-state.json"), "utf8"));
 const course = C.getCourse(state);
+const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, "../data/default-state.json"), "utf8"));
 
-test("default course exposes its linear progress and current lesson", () => {
+test("demo course exposes its linear progress and current lesson", () => {
   const progress = C.getProgress(course);
   assert.equal(progress.total, 18);
   assert.equal(progress.done, 6);
@@ -16,12 +19,42 @@ test("default course exposes its linear progress and current lesson", () => {
   assert.equal(progress.current.moduleTitle, "Construire avec des fonctions");
 });
 
-test("message parser separates prose and fenced code without losing content", () => {
-  const blocks = C.parseContent("Voici un exemple :\n\n```python\nprint('bonjour')\n```\n\nÀ toi de jouer.");
-  assert.deepEqual(blocks.map((block) => block.type), ["text", "code", "text"]);
-  assert.equal(blocks[1].language, "python");
-  assert.equal(blocks[1].content, "print('bonjour')");
-  assert.equal(blocks[2].content, "À toi de jouer.");
+test("each shipped course starts at its first lesson, with no progress", () => {
+  assert.ok(shipped.courses.length >= 3);
+  for (const shippedCourse of shipped.courses) {
+    const lessons = C.getLessons(shippedCourse);
+    const progress = C.getProgress(shippedCourse);
+    assert.ok(lessons.length > 0, shippedCourse.id);
+    assert.equal(progress.total, lessons.length, shippedCourse.id);
+    assert.equal(progress.done, 0, shippedCourse.id);
+    assert.equal(progress.percent, 0, shippedCourse.id);
+    assert.equal(progress.current.id, lessons[0].id, shippedCourse.id);
+    assert.equal(new Set(lessons.map((lesson) => lesson.id)).size, lessons.length, `${shippedCourse.id}: unique lesson ids`);
+  }
+});
+
+test("validating the lessons of the shipped plan walks through it in order", () => {
+  const plan = structuredClone(C.getCourse(shipped, "python"));
+  const lessons = C.getLessons(plan);
+  lessons.forEach((lesson, index) => {
+    assert.equal(C.getProgress(plan).current.id, lesson.id);
+    const result = C.completeLesson(plan, { lessonId: lesson.id });
+    assert.equal(result.validated, true);
+    assert.equal(C.getProgress(plan).done, index + 1);
+    assert.equal(result.next?.id ?? null, lessons[index + 1]?.id ?? null);
+  });
+  const end = C.getProgress(plan);
+  assert.equal(end.percent, 100);
+  assert.equal(end.current, null);
+});
+
+test("markdown separates prose and fenced code without losing content", () => {
+  const seen = [];
+  const html = C.renderMarkdown("Voici un exemple :\n\n```python\nprint('bonjour')\n```\n\nÀ toi de jouer.", {
+    code: (content, language) => { seen.push([content, language]); return "<pre>code</pre>"; }
+  });
+  assert.deepEqual(seen, [["print('bonjour')", "python"]]);
+  assert.equal(html, "<p>Voici un exemple :</p><pre>code</pre><p>À toi de jouer.</p>");
 });
 
 test("Python highlighting escapes markup and classifies useful tokens", () => {
@@ -34,7 +67,7 @@ test("Python highlighting escapes markup and classifies useful tokens", () => {
 });
 
 test("inline message text escapes HTML and keeps inline code", () => {
-  const html = C.textToHtml("Utilise `print` et pas <b>ceci</b>.");
+  const html = C.renderMarkdown("Utilise `print` et pas <b>ceci</b>.");
   assert.match(html, /<code>print<\/code>/);
   assert.match(html, /&lt;b&gt;/);
   assert.doesNotMatch(html, /<b>/);
@@ -49,6 +82,23 @@ test("markdown renders emphasis, lists and headings without trusting HTML", () =
   assert.match(html, /<ol><li>prédire<\/li><li>lancer<\/li><\/ol>/);
   assert.doesNotMatch(html, /<img/);
   assert.match(html, /&lt;img/);
+});
+
+test("a title keeps the hash glued to its last word, and drops a closing sequence", () => {
+  assert.equal(C.renderMarkdown("# Le langage C#"), "<h3>Le langage C#</h3>");
+  assert.equal(C.renderMarkdown("### F# et C# ###"), "<h4>F# et C#</h4>");
+  assert.equal(C.renderMarkdown("## Titre ##"), "<h3>Titre</h3>");
+  assert.equal(C.renderMarkdown("## Titre#"), "<h3>Titre#</h3>");
+  assert.equal(C.renderMarkdown("#Pas un titre"), "<p>#Pas un titre</p>");
+});
+
+test("emphasis never reaches the address of a link", () => {
+  const html = C.renderMarkdown("[lien](https://a.com/__init__.py) et __init__ puis [**gras**](https://a.com/_x_/y_z_) ou [`code`](https://a.com/*a*b*)");
+  assert.match(html, /<a href="https:\/\/a\.com\/__init__\.py" target="_blank" rel="noopener noreferrer">lien<\/a> et <strong>init<\/strong>/);
+  assert.match(html, /<a href="https:\/\/a\.com\/_x_\/y_z_" [^>]*><strong>gras<\/strong><\/a>/);
+  assert.match(html, /<a href="https:\/\/a\.com\/\*a\*b\*" [^>]*><code>code<\/code><\/a>/);
+  assert.doesNotMatch(html, /href="[^"]*<(?:strong|em)/);
+  assert.match(C.renderMarkdown("[a & b](https://a.com/?x=1&y=\"2\")"), /<a href="https:\/\/a\.com\/\?x=1&amp;y=&quot;2&quot;"/);
 });
 
 test("markdown keeps snake_case identifiers and sends fences to the code renderer", () => {
@@ -93,6 +143,21 @@ test("block fields accept accents, aliases and list continuation", () => {
   assert.equal(fields.resume, "séance courte");
   assert.ok(C.isValidatedStatus("acquise"));
   assert.ok(!C.isValidatedStatus("a-consolider"));
+});
+
+test("a bullet of an open list stays an item even when it holds a colon", () => {
+  const fields = C.parseBlockFields("objectif: Lire une liste\nacquis:\n- Boucle for : itérer sur une liste\n- Lecture d'une erreur\n* Écrire une fonction\nà revoir:\n- Portée : locale ou globale\nrésumé: séance courte");
+  assert.equal(fields.objectif, "Lire une liste");
+  assert.deepEqual(fields.acquis, ["Boucle for : itérer sur une liste", "Lecture d'une erreur", "Écrire une fonction"]);
+  assert.deepEqual(fields.a_revoir, ["Portée : locale ou globale"]);
+  assert.equal(fields.resume, "séance courte");
+  assert.equal(fields.boucle_for, undefined);
+  const quiz = C.parseBlockFields("choix:\n- A : une liste\n- B : un dictionnaire\nréponse: 2");
+  assert.deepEqual(quiz.choix, ["A : une liste", "B : un dictionnaire"]);
+  assert.equal(quiz.reponse, "2");
+  // A bullet that names another field of the block still starts that field.
+  const bulleted = C.parseBlockFields("- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien");
+  assert.deepEqual(bulleted, { statut: "acquise", acquis: ["écrit une boucle"], a_revoir: ["portée"], resume: "bien" });
 });
 
 test("a validated bilan closes the lesson, moves on and schedules reviews", () => {
@@ -208,6 +273,17 @@ test("tracebacks give the error type, message and the line in the learner's file
   assert.equal(C.runLabel(C.summarizeRun(failingRun), 1), "AttributeError · ligne 2");
 });
 
+test("a Windows traceback still gives the line in the learner's file, not the library's", () => {
+  const windows = "Traceback (most recent call last):\n  File \"C:\\Users\\Tom\\Kenobi\\python\\exercice.py\", line 7, in <module>\n    main()\n  File \"C:\\Python313\\Lib\\json\\decoder.py\", line 355, in raw_decode\n    raise JSONDecodeError(\"Expecting value\", s, err.value) from None\njson.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)";
+  for (const file of ["exercice.py", "C:\\Users\\Tom\\Kenobi\\python\\exercice.py"]) {
+    const parsed = C.parseTraceback(windows, file);
+    assert.deepEqual([parsed.type, parsed.line, parsed.file], ["JSONDecodeError", 7, "exercice.py"]);
+  }
+  assert.equal(C.runLabel(C.summarizeRun({ exit: 1, file: "exercice.py", output: windows }), 1), "JSONDecodeError · ligne 7");
+  // Without the learner's file among the frames, the deepest one is still reported.
+  assert.equal(C.parseTraceback(windows, "autre.py").line, 355);
+});
+
 test("secrets are masked but ordinary exercise values are kept", () => {
   const text = "OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234\ntoken = \"a8f9c7e6d5b4a3928171\"\npassword = input('Mot de passe : ')\nif password == \"1234\":\nAuthorization: Bearer abcdef123456789xyz";
   const masked = C.maskSecrets(text);
@@ -216,6 +292,171 @@ test("secrets are masked but ordinary exercise values are kept", () => {
   assert.doesNotMatch(masked, /abcdef123456789xyz/);
   assert.match(masked, /password = input\('Mot de passe : '\)/);
   assert.match(masked, /"1234"/);
+});
+
+test("a secret without a digit is masked, a function call or a short value is not", () => {
+  const masked = C.maskSecrets([
+    "password = \"correcthorsebatterystaple\"",
+    "token = \"abcdefghijklmnopqrstuvwx\"",
+    "API_KEY=abcdefghijklmnopqrstuvwx",
+    "passphrase_secret = \"correct.horse.battery.staple\"",
+    "secret_number = random.randrange(1, 100)",
+    "token = secrets.token_urlsafe(32)",
+    "mot_de_passe = \"abc\""
+  ].join("\n"));
+  assert.doesNotMatch(masked, /correcthorse|correct\.horse|abcdefghijklmnop/);
+  assert.equal(masked.match(/\[masqué\]/g).length, 4);
+  assert.match(masked, /secret_number = random\.randrange\(1, 100\)/);
+  assert.match(masked, /token = secrets\.token_urlsafe\(32\)/);
+  assert.match(masked, /mot_de_passe = "abc"/);
+  assert.equal(C.maskSecrets(masked), masked);
+});
+
+test("code that merely names a secret is left readable", () => {
+  const code = [
+    "self.token = self.bridge.token",
+    "Object.assign(reply, { firstToken: event.data.firstToken, mode: event.data.mode });",
+    "if stamp != self._token_stamp:",
+    "    self._token_stamp = stamp"
+  ].join("\n");
+  assert.equal(C.maskSecrets(code), code);
+});
+
+test("a password inside an address is masked, a user name is not", () => {
+  assert.equal(C.maskSecrets("postgres://tom:Motdepasse@localhost/db"), "postgres://tom:[masqué]@localhost/db");
+  assert.equal(C.maskSecrets("git clone https://ghp_abcdefghijklmnopqrstuvwx@github.com/tom/x.git"), "git clone https://[masqué]@github.com/tom/x.git");
+  for (const harmless of ["git clone git@github.com:tom/x.git", "git clone ssh://git@github.com/tom/x.git", "http://localhost:8080/page", "https://exemple.fr/a:b@c"]) {
+    assert.equal(C.maskSecrets(harmless), harmless);
+  }
+});
+
+test("a secret typed in the command, folder or error never reaches Kenobi nor the conversation", () => {
+  const typed = [
+    ["OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234 python3 exercice.py", "sk-proj-abcdefghijklmnop1234"],
+    ["API_KEY=correcthorsebatterystaple python3 exercice.py", "correcthorsebatterystaple"],
+    ["PGPASSWORD=hunter2 python3 exercice.py", "hunter2"],
+    ["python3 exercice.py --password hunter2 --verbose", "hunter2"],
+    ["python3 exercice.py --api-key=hunter2", "hunter2"],
+    ["curl -H \"Authorization: Bearer abcdef123456789xyz\" https://api.exemple.fr/v1 && python3 exercice.py", "abcdef123456789xyz"],
+    ["git clone https://tom:Motdepasse@github.com/tom/projet.git && python3 exercice.py", "Motdepasse"],
+    ["git clone https://ghp_abcdefghijklmnopqrstuvwx@github.com/tom/projet.git", "ghp_abcdefghijklmnopqrstuvwx"],
+    ["curl 'https://api.exemple.fr/v1?token=hunter2'", "hunter2"]
+  ];
+  for (const [cmd, secret] of typed) {
+    const run = { ...failingRun, cmd, cwd: "~/Kenobi/python/sk-proj-abcdefghijklmnop1234" };
+    const message = C.formatRunForKenobi(run, { reason: "error" });
+    assert.ok(!message.includes(secret), `message : ${cmd}`);
+    assert.ok(!message.includes("sk-proj-abcdefghijklmnop1234"), "dossier");
+    assert.ok(!JSON.stringify(C.runRecord(run)).includes(secret), `enregistrement : ${cmd}`);
+    assert.match(message, /Commande : `[^`]*(?:python3 exercice\.py|projet\.git|api\.exemple\.fr)/);
+    assert.match(message, /\[masqué\]/);
+  }
+  const normal = { ...failingRun, cmd: "echo token is here && python3 exercice.py --token-file clef.txt --password-stdin" };
+  assert.equal(C.runRecord(normal).cmd, normal.cmd);
+  assert.match(C.formatRunForKenobi(normal), /Commande : `echo token is here && python3 exercice\.py --token-file clef\.txt --password-stdin`/);
+
+  const leaking = { ...failingRun, output: "Traceback (most recent call last):\n  File \"exercice.py\", line 3, in <module>\nValueError: clé refusée token=abcdefghijklmnopqrstuvwx" };
+  const summary = C.summarizeRun(leaking);
+  assert.equal(summary.errorMessage, "clé refusée token=[masqué]");
+  assert.ok(!C.formatRunForKenobi(leaking).includes("abcdefghijklmnop"));
+  assert.ok(!JSON.stringify(C.runRecord(leaking)).includes("abcdefghijklmnop"));
+  // Masked before the cut: a secret straddling the limit must not survive as a short, unmasked start.
+  const straddling = { ...failingRun, output: `  File "exercice.py", line 3, in <module>\nValueError: ${"x".repeat(222)} token=abcdefghijklmnopqrstuvwxyz` };
+  assert.ok(!C.summarizeRun(straddling).errorMessage.includes("abcdefgh"));
+  const longCommand = { ...failingRun, cmd: `${"x".repeat(285)} API_KEY=abcdefghijklmnopqrstuvwxyz` };
+  assert.ok(!C.runRecord(longCommand).cmd.includes("abcdefgh"));
+});
+
+test("durations read in seconds, and an almost instant reply says so", () => {
+  assert.equal(C.formatSeconds(2.34), "2,3 s");
+  assert.equal(C.formatSeconds(12.5), "12,5 s");
+  assert.equal(C.formatSeconds(0.1), "0,1 s");
+  assert.equal(C.formatSeconds(0.05), "0,1 s");
+  assert.equal(C.formatSeconds(0.03), "moins d’une seconde");
+  assert.equal(C.formatSeconds(0.0001), "moins d’une seconde");
+  for (const none of [0, -1, NaN, undefined, null, "x"]) assert.equal(C.formatSeconds(none), "", String(none));
+});
+
+test("the code, output and screens sent to Kenobi are masked too", () => {
+  const key = "sk-proj-abcdefghijklmnop1234";
+  const run = { ...failingRun, exit: 0, code: `API_KEY = "${key}"\nprint("ok")\n`, output: `clé : ${key}\nok` };
+  const message = C.formatRunForKenobi(run, { reason: "manual" });
+  assert.ok(!message.includes(key));
+  assert.match(message, /API_KEY = "\[masqué\]"\nprint\("ok"\)/);
+  assert.match(message, /clé : \[masqué\]\nok/);
+  assert.ok(!C.formatFileForKenobi({ file: "exercice.py", code: `token = "${key}"` }).includes(key));
+  assert.ok(!C.formatTerminalSnapshot(`export OPENAI_API_KEY=${key}`).includes(key));
+  assert.ok(!C.formatCheckForKenobi(`$ echo ${key}\n${key}`).includes(key));
+  assert.ok(!C.formatAttachedFile({ name: "clef.txt", content: `secret: ${key}`, lines: 1 }).includes(key));
+});
+
+test("the shared terminal screen masks typed commands, not program output or exercise code", () => {
+  const typed = [
+    ['eleve@pc:~/projet$ API_SECRET="hunter2hunter2" node server.js', "hunter2hunter2", "node server.js"],
+    ["eleve@pc projet % export DB_PASSWORD=Short1pw", "Short1pw", "export DB_PASSWORD="],
+    ['PS C:\\Users\\eleve\\projet> $env:API_TOKEN="abc123def"; python app.py', "abc123def", "; python app.py"],
+    ['PS C:\\Users\\eleve\\projet> $env:API_TOKEN = "abc123def"', "abc123def", "$env:API_TOKEN = "],
+    ["eleve@pc:~/projet$ python3 app.py --password hunter2 --verbose", "hunter2", "--verbose"]
+  ];
+  const clean = "Serveur démarré sur http://localhost:3000\npassword = \"abc\"\nif password == \"abc\":\nsecret_number = 7";
+  for (const format of [C.formatTerminalSnapshot, C.formatCheckForKenobi]) {
+    for (const [line, secret, kept] of typed) {
+      const message = format(`${clean}\n${line}\nSuite`);
+      assert.ok(!message.includes(secret), line);
+      assert.ok(message.includes(kept) && message.includes("[masqué]"), line);
+      assert.ok(message.includes(`${clean}\n`), `sortie et code intacts : ${line}`);
+    }
+    const key = "-----BEGIN RSA PRIVATE KEY-----\nabcd\nefgh\n-----END RSA PRIVATE KEY-----";
+    assert.ok(!format(`$ cat clef.pem\n${key}`).includes("abcd"));
+    // A line is masked on its own: an opened quote never swallows the next line.
+    assert.ok(format("$ echo \"PASSWORD=\nmot de passe : oublié").includes("mot de passe : oublié"));
+  }
+  assert.ok(!C.formatTerminalSnapshot(typed[0][0], { selection: true }).includes("hunter2hunter2"));
+  // The same rule holds for the command of a run, whatever the shell.
+  for (const [line, secret] of typed.slice(2, 4)) {
+    const cmd = line.replace(/^PS [^>]*> /, "");
+    assert.ok(!C.runRecord({ ...failingRun, cmd }).cmd.includes(secret), cmd);
+    assert.ok(!C.formatRunForKenobi({ ...failingRun, cmd }).includes(secret), cmd);
+  }
+});
+
+test("a secret masked in the command is masked where the same run prints it back", () => {
+  const failing = (cmd, echoed, more = {}) => ({
+    ...failingRun,
+    cmd,
+    output: `Traceback (most recent call last):\n  File "exercice.py", line 1, in <module>\nValueError: ${echoed}\n`,
+    ...more
+  });
+  const seen = (run) => `${C.formatRunForKenobi(run, { reason: "manual" })}\n${JSON.stringify(C.runRecord(run))}`;
+
+  // The program copies its own command line into the error.
+  const echo = failing("API_SECRET=\"hunter2hunter2\" node server.js", "bad value in API_SECRET=\"hunter2hunter2\" node server.js");
+  assert.ok(!seen(echo).includes("hunter2hunter2"));
+  assert.equal(C.runRecord(echo).errorMessage, "bad value in API_SECRET=\"[masqué]\" node server.js");
+  assert.match(C.formatRunForKenobi(echo), /Erreur repérée : ValueError à la ligne 1 — bad value in API_SECRET="\[masqué\]" node server\.js/);
+  // A value masked by the generic rules is echoed alone, and every occurrence goes.
+  const bare = failing("API_KEY=correcthorsebatterystaple python3 exercice.py", "bad key correcthorsebatterystaple");
+  assert.ok(!seen({ ...bare, output: `${bare.output}correcthorsebatterystaple et correcthorsebatterystaple\n` }).includes("correcthorse"));
+  const repeated = failing("PGPASSWORD=Short1pw psql", "Short1pw Short1pw", { output: "Short1pw, Short1pw puis Short1pw\n" });
+  assert.match(C.formatRunForKenobi(repeated), /```text\n\[masqué\], \[masqué\] puis \[masqué\]\n/);
+  // Characters that mean something in a regular expression are taken literally, and the text around stays.
+  const special = failing("python3 app.py --token 'a.b(c)[d]*+?^$|e\\f'", "near a.b(c)[d]*+?^$|e\\f and a.b done");
+  assert.equal(C.runRecord(special).errorMessage, "near [masqué] and a.b done");
+  assert.ok(!seen(special).includes("a.b(c)[d]"));
+  // Under 6 characters a value would hide unrelated text: only the command itself is masked.
+  const short = failing("PASSWORD=abc python3 exercice.py", "abcdef écrit par abc", { output: "abcdef écrit par abc\n" });
+  assert.match(C.formatRunForKenobi(short), /Commande : `PASSWORD=\[masqué\] python3 exercice\.py`/);
+  assert.match(C.formatRunForKenobi(short), /```text\nabcdef écrit par abc\n/);
+  assert.equal(C.runRecord(short).errorMessage, "");
+  // The exercise code stays readable, and so does a run without secret in its command.
+  const code = failing("API_SECRET=\"hunter2hunter2\" node server.js", "hunter2hunter2", { code: "secret = \"hunter2hunter2\"\nprint(secret)\n" });
+  assert.match(C.formatRunForKenobi(code), /```python\nsecret = "hunter2hunter2"\nprint\(secret\)\n/);
+  assert.equal(C.runRecord(failing("python3 exercice.py", "hunter2hunter2")).errorMessage, "hunter2hunter2");
+  // A long output is read once per value: no quadratic work.
+  const huge = failing("PASSWORD=hunter2hunter2 python3 exercice.py", "x", { output: `${"hunte".repeat(300000)}\nhunter2hunter2\n` });
+  const started = Date.now();
+  assert.ok(!C.formatRunForKenobi(huge).includes("hunter2hunter2"));
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
 });
 
 test("a run sent to Kenobi carries the real command, code and output within budget", () => {
@@ -298,6 +539,11 @@ test("files from the learner's computer are checked, read and formatted for Keno
   assert.match(C.readAttachment("vide.py", "  \n").error, /vide/);
   assert.match(C.readAttachment("long.py", "x".repeat(60001)).error, /trop long/);
   assert.match(C.readAttachment("b.py", "x".repeat(50000), [{ name: "a.py", chars: 60000 }]).error, /Trop de texte/);
+  // A file saved as Windows-1252 (a French Excel CSV) reads as U+FFFD in UTF-8: refused in words, never sent damaged.
+  const damaged = C.readAttachment("notes.csv", "Caf\ufffd ; \ufffd l'\ufffdcole");
+  assert.match(damaged.error, /^notes\.csv n’est pas enregistré en UTF-8/);
+  assert.equal(damaged.file, undefined);
+  assert.equal(C.readAttachment("notes.csv", "Café ; à l’école, déjà").file.content, "Café ; à l’école, déjà");
   const { file } = C.readAttachment("jeu.py", "\ufeffimport random\r\nprint('```')\r\napi_key = 'sk4abcdefgh12345678'\r\n");
   assert.deepEqual([file.lines, file.content.includes("\r"), file.content.startsWith("import")], [3, false, true]);
   const text = C.formatAttachedFile(file);
@@ -320,6 +566,37 @@ test("a pairing code is read alone, from a copied line or from a Kenobi link", (
   assert.equal(C.parsePairing(`99999-${token}`), null);
   assert.equal(C.parsePairing("8194-abc"), null);
   assert.equal(C.parsePairing(""), null);
+});
+
+test("a bridge proof is the HMAC-SHA-256 that the Python bridge computes, without Web Crypto", () => {
+  const crypto = require("node:crypto");
+  // RFC 4231, test case 2, and the classic fox.
+  assert.equal(C.hmacSha256Hex("Jefe", "what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+  assert.equal(C.hmacSha256Hex("key", "The quick brown fox jumps over the lazy dog"), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+  for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 5000]) {
+    for (const keyLength of [1, 48, 64, 65, 131]) {
+      const key = "k".repeat(keyLength);
+      const message = Array.from({ length }, (_, index) => String.fromCharCode(32 + ((index * 7) % 3000))).join("");
+      assert.equal(C.hmacSha256Hex(key, message), crypto.createHmac("sha256", key).update(message, "utf8").digest("hex"), `${keyLength}/${length}`);
+    }
+  }
+  // The same vector is in tests/test_terminal_bridge.py (terminal_bridge.auth_proof).
+  const token = "a".repeat(48);
+  assert.equal(C.bridgeProof("bridge", token, 8194, "0123456789abcdef", "fedcba9876543210"), "c7ac7945b96b8717d2d242637e2e16a93e190a5d6122e536df0d138c2e78a234");
+  assert.equal(C.bridgeProof("page", token, 8194, "0123456789abcdef", "fedcba9876543210"), "27faf08d9e3ccbee58a91c4ab95d09d92c3ad41f6c4531380602ba110620aaee");
+  assert.notEqual(C.bridgeProof("bridge", token, 8195, "0123456789abcdef", "fedcba9876543210"), C.bridgeProof("bridge", token, 8194, "0123456789abcdef", "fedcba9876543210"));
+  assert.ok(C.sameText("abc", "abc") && !C.sameText("abc", "abd") && !C.sameText("abc", "ab") && !C.sameText("", "a"));
+  assert.match(C.randomHex(16), /^[0-9a-f]{32}$/);
+  assert.notEqual(C.randomHex(16), C.randomHex(16));
+});
+
+test("a bridge older than the page's protocol is recognised from its health answer", () => {
+  assert.equal(C.BRIDGE_PROTOCOL_MIN, 3);
+  assert.equal(C.bridgeTooOld({ ok: true, protocol: 2, version: "1.3.0" }), true);
+  assert.equal(C.bridgeTooOld({ ok: true }), true);
+  assert.equal(C.bridgeTooOld(null), true);
+  assert.equal(C.bridgeTooOld({ ok: true, protocol: 3 }), false);
+  assert.equal(C.bridgeTooOld({ ok: true, protocol: 4 }), false);
 });
 
 test("the bridge launch command runs the newest copy in the real downloads folder", () => {
@@ -352,7 +629,7 @@ const verdictMessage = (id, verdict, more = "") => ({ id, role: "tutor", content
 test("an instruction stays open until Kenobi says it is passed, whatever the runs", () => {
   const session = { messages: [exerciseMessage, { id: "m2", role: "user", content: "…", run: { status: "error" } }] };
   assert.deepEqual(C.openTask(session), { messageId: "m1", file: "prenom.py", expected: "TOM", attempts: 1, verdict: null, done: false, open: true });
-  assert.equal(C.exerciseSubmitted(session, "m1"), false);
+  assert.equal(C.taskState(session, "m1").done, false);
   // A run that ends without error is not a pass: only the verdict closes the instruction.
   session.messages.push(verdictMessage("m3", "pas-encore"), { id: "m4", role: "user", content: "…", run: { status: "ok" } });
   assert.equal(C.openTask(session).attempts, 2);
@@ -361,9 +638,7 @@ test("an instruction stays open until Kenobi says it is passed, whatever the run
   assert.equal(C.openTask(session).attempts, 3);
   session.messages.push(verdictMessage("m7", "réussi"));
   assert.equal(C.openTask(session), null);
-  assert.equal(C.pendingExercise(session), null);
   assert.deepEqual(C.taskState(session, "m1"), { messageId: "m1", file: "prenom.py", expected: "TOM", attempts: 3, verdict: "reussi", done: true, open: false });
-  assert.equal(C.exerciseSubmitted(session, "m1"), true);
   // Later runs belong to no instruction.
   session.messages.push({ id: "m8", role: "user", content: "…", run: { status: "ok" } });
   assert.equal(C.taskState(session, "m1").attempts, 3);
@@ -498,6 +773,32 @@ test("the lesson theory, its neighbours in the plan and what a session brought",
   assert.deepEqual(C.lessonNeighbours(copy, "absente"), [null, null]);
   assert.deepEqual(C.sessionBilan(copy.sessions[2]).acquis, ["affecter une variable", "lire un type"]);
   assert.equal(C.sessionBilan(copy.sessions[0]), null);
+});
+
+const loneSurrogate = (text) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+
+test("text is cut by code points, never inside an emoji the server could not save", () => {
+  const memory = { facts: [] };
+  const [kept] = C.rememberFacts(memory, { retenir: [`${"a".repeat(239)}😀😀`] });
+  assert.equal(Array.from(kept).length, 240);
+  assert.ok(kept.endsWith("😀") && !loneSurrogate(memory.facts[0]));
+  // What a run leaves in the conversation or sends to Kenobi: command, error, output, code, expected result.
+  const run = {
+    ...failingRun,
+    cmd: `${"x".repeat(299)}😀😀`,
+    code: "😀".repeat(5000),
+    output: `${"😀".repeat(5000)}\n  File "exercice.py", line 3, in <module>\nValueError: ${"x".repeat(239)}😀😀`
+  };
+  const record = C.runRecord(run);
+  assert.equal(Array.from(record.cmd).length, 300);
+  assert.equal(Array.from(record.errorMessage).length, 240);
+  assert.ok(!loneSurrogate(record.cmd) && !loneSurrogate(record.errorMessage));
+  assert.ok(!loneSurrogate(C.formatRunForKenobi(run, { reason: "exercise", attempt: 2, expected: `a${"😀".repeat(400)}` })));
+  const cut = C.truncateLines("😀".repeat(5000), { max: 1000 });
+  assert.match(cut, /sortie coupée/);
+  assert.ok(!loneSurrogate(cut));
+  assert.equal(C.truncateLines("😀".repeat(400), { max: 1000 }), "😀".repeat(400));
+  assert.ok(!loneSurrogate(C.cleanFileName(`${"a".repeat(119)}😀😀.py`)));
 });
 
 test("facts Kenobi asks to remember join the course memory once", () => {
@@ -643,4 +944,41 @@ test("what Kenobi follows in the terminal depends on the course", () => {
   assert.match(check, /^\[Exécution — tentative n° 2 pour la consigne en cours\. Attendu : « un commit »\.\]/);
   assert.match(check, /On branch main/);
   assert.doesNotMatch(check, /ghp_abcdefghij/);
+});
+
+test("a closed block of an unknown kind keeps the text around it, only a block never closed hides what follows", () => {
+  const unknown = "Salut.\n\n```kenobi-inconnu\nx: 1\n```\n\nLa suite de la réponse.";
+  assert.deepEqual(C.extractKenobiBlocks(unknown), { text: unknown, blocks: [], pending: false });
+  const known = C.extractKenobiBlocks("Salut.\n\n```kenobi-pret\nbouton: Go\n```\n\nLa suite de la réponse.");
+  assert.deepEqual([known.text, known.blocks.map((block) => block.type), known.pending], ["Salut.\n\nLa suite de la réponse.", ["pret"], false]);
+  const mixed = C.extractKenobiBlocks("A\n```kenobi-foo\nx\n```\nB\n```kenobi-qcm\nchoix: a");
+  assert.deepEqual([mixed.text, mixed.blocks, mixed.pending], ["A\n```kenobi-foo\nx\n```\nB", [], true]);
+  assert.equal(C.extractKenobiBlocks("Voilà.\n```kenobi-exercice\nfichier: a").pending, true);
+  assert.deepEqual(C.extractKenobiBlocks("```kenobi-constructor\nx\n```").blocks, []);
+  const start = Date.now();
+  C.extractKenobiBlocks("```kenobi-" + "a".repeat(200000));
+  assert.ok(Date.now() - start < 1000, "a long line of letters must not make the match quadratic");
+});
+
+test("the vocabulary of the blocks is the one of the tutor (shared.js, generated from tutor.py)", () => {
+  const tutor = require("../browser/shared.js").tutor;
+  assert.deepEqual(C.BLOCK_KINDS, tutor.BLOCK_KINDS);
+  assert.deepEqual(C.FIELD_ALIASES, tutor.FIELD_ALIASES);
+  assert.deepEqual([...C.MULTI_FIELDS].sort(), [...tutor.MULTI_FIELDS].sort());
+  const reading = (word) => {
+    const value = C.stripAccents(word).toLowerCase().trim();
+    const found = tutor.VERDICT_PATTERNS.find(([, pattern]) => new RegExp(pattern).test(value));
+    return value && found ? found[0] : null;
+  };
+  for (const word of ["reussi", "Réussie", "ok", "juste", "correct", "valide", "presque", "Presque !", "pas encore", "non", "raté", "échec",
+    "incorrect", "faux", "sortie-juste", "Sortie juste", "consigne non respectée", "consigne-incomplète", "incomplet", "peut-être", ""]) {
+    assert.equal(C.verdictOf({ resultat: word }), reading(word), word);
+  }
+});
+
+test("the progress percentage rounds halves up, like the memory of the course", () => {
+  const withDone = (done, total) => ({ modules: [{ id: "m", lessons: Array.from({ length: total }, (_, index) => ({ id: `l${index}`, status: index < done ? "done" : "todo" })) }] });
+  for (const [done, total, expected] of [[1, 8, 13], [5, 8, 63], [23, 40, 58], [0, 8, 0], [8, 8, 100], [1, 3, 33], [2, 3, 67], [0, 0, 0]]) {
+    assert.equal(C.getProgress(withDone(done, total)).percent, expected, `${done} / ${total}`);
+  }
 });

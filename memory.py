@@ -34,31 +34,97 @@ PLAN_LESSON_FIELDS = ("id", "title", "duration", "objectives")
 
 
 class StateValidationError(ValueError):
-    """État JSON non conforme au contrat Kenobi."""
+    """État JSON non conforme au contrat Kenobi. `str(error)` est une phrase pour la personne qui importe ou enregistre
+    la sauvegarde ; `detail` garde le chemin technique (« state.courses doit être un tableau. »), pour les journaux."""
+
+    def __init__(self, message, detail=""):
+        super().__init__(message)
+        self.detail = detail or message
+
+
+# Ce que dit une phrase de validation, sans nom de champ : le nom courant de chaque clé de l'état. Les clés qui existent à
+# plusieurs niveaux (id, title…) portent aussi celui de leur conteneur. Même texte dans browser/memory.js.
+_KEY_NAMES = {
+    "activeCourseId": "le cours ouvert", "courses": "la liste des cours", "id": "l'identifiant", "title": "le titre",
+    "description": "la description", "updatedAt": "la date de mise à jour", "goals": "les objectifs du cours",
+    "tools": "les outils du cours", "language": "le langage des outils", "file": "le fichier des outils",
+    "modules": "la liste des modules", "brief": "la présentation du module", "source": "le titre d'origine du module",
+    "lessons": "la liste des leçons", "objectives": "les objectifs de la leçon", "duration": "la durée",
+    "status": "l'état", "sessions": "la liste des séances", "startedAt": "la date de début",
+    "lessonId": "la leçon d'une séance", "summary": "le résumé", "messages": "la liste des messages",
+    "role": "l'auteur d'un message", "createdAt": "la date d'un message", "content": "le texte d'un message",
+    "memory": "la mémoire du cours", "lastSessionId": "la dernière séance de la mémoire", "acquired": "les points acquis",
+    "toReview": "les points à revoir", "nextFocus": "la prochaine étape", "notes": "les notes",
+    "facts": "ce que Kenobi a retenu", "reviews": "les révisions prévues", "item": "la notion d'une révision",
+    "due": "la date d'une révision",
+}
+_CONTAINER_NAMES = {
+    "state": "de la sauvegarde", "courses": "d'un cours", "modules": "d'un module", "lessons": "d'une leçon",
+    "sessions": "d'une séance", "messages": "d'un message", "reviews": "d'une révision",
+}
+_AT_SEVERAL_LEVELS = {"id", "title", "description", "updatedAt", "status", "duration", "summary"}
+_PATH_PART = re.compile(r"([A-Za-z]+)(?:\[[0-9]+\])?")
+
+
+def _what(path):
+    """Le nom courant de ce que désigne un chemin de l'état (« le titre d'une leçon »)."""
+    parts = path.split(".")
+    last = _PATH_PART.fullmatch(parts[-1])
+    key = last.group(1) if last else parts[-1]
+    name = _KEY_NAMES.get(key, "une valeur")
+    if key in _AT_SEVERAL_LEVELS and len(parts) > 1:
+        container = _PATH_PART.fullmatch(parts[-2])
+        name += " " + _CONTAINER_NAMES.get(container.group(1) if container else parts[-2], "")
+    return name.rstrip()
+
+
+def _invalid(rule, path, detail):
+    """L'erreur de validation : une phrase sans nom de champ, et le détail technique à part."""
+    what = _what(path)
+    many = what.startswith("les ")  # le sujet est au pluriel : « les points acquis contiennent… »
+    if path == "state":
+        message = "Ce fichier n'est pas une sauvegarde de Kenobi."
+    elif rule == "version":
+        message = "Cette sauvegarde vient d'une autre version de Kenobi : elle ne peut pas être lue ici."
+    elif rule == "unique":
+        message = "Cette sauvegarde est incohérente : deux cours ont le même identifiant."
+    elif rule == "active":
+        message = "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours."
+    elif rule == "missing":
+        message = f"Cette sauvegarde est incomplète : {what} {'manquent' if many else 'manque'}."
+    elif rule == "characters":
+        message = f"Cette sauvegarde est abîmée : {what} {'contiennent' if many else 'contient'} des caractères interdits."
+    elif rule == "value":
+        message = f"Cette sauvegarde est abîmée : {what} {'ont' if many else 'a'} une valeur inconnue."
+    elif path.endswith("]"):
+        message = f"Cette sauvegarde est incomplète : {what} {'contiennent' if many else 'contient'} une valeur illisible."
+    else:
+        message = f"Cette sauvegarde est incomplète : {what} {'sont illisibles' if many else 'est illisible'}."
+    return StateValidationError(message, detail)
 
 
 def _mapping(value, path):
     if not isinstance(value, dict):
-        raise StateValidationError(f"{path} doit être un objet.")
+        raise _invalid("type", path, f"{path} doit être un objet.")
     return value
 
 
 def _string(value, path, *, nonempty=False):
     if not isinstance(value, str) or (nonempty and not value.strip()):
         suffix = " non vide" if nonempty else ""
-        raise StateValidationError(f"{path} doit être une chaîne{suffix}.")
+        raise _invalid("type", path, f"{path} doit être une chaîne{suffix}.")
     return value
 
 
 def _duration(value, path):
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        raise StateValidationError(f"{path} doit être une chaîne ou un nombre.")
+        raise _invalid("type", path, f"{path} doit être une chaîne ou un nombre.")
     return value
 
 
 def _string_list(value, path):
     if not isinstance(value, list):
-        raise StateValidationError(f"{path} doit être un tableau.")
+        raise _invalid("type", path, f"{path} doit être un tableau.")
     for index, item in enumerate(value):
         _string(item, f"{path}[{index}]")
     return value
@@ -66,19 +132,21 @@ def _string_list(value, path):
 
 def _required_string(mapping, key, path, *, nonempty=False):
     if key not in mapping:
-        raise StateValidationError(f"{path}.{key} est requis.")
+        raise _invalid("missing", f"{path}.{key}", f"{path}.{key} est requis.")
     return _string(mapping[key], f"{path}.{key}", nonempty=nonempty)
 
 
 def validate_state(state):
     """Valide l'état complet et le renvoie sans le modifier."""
     _mapping(state, "state")
-    if type(state.get("version")) is not int or state["version"] != 1:
-        raise StateValidationError("state.version doit être égal à 1.")
+    # 1.0 est accepté : JavaScript lit « 1.0 » comme 1 et ne peut pas le distinguer (voir browser/memory.js).
+    version = state.get("version")
+    if isinstance(version, bool) or not isinstance(version, (int, float)) or version != 1:
+        raise _invalid("version", "state.version", "state.version doit être égal à 1.")
     active_course_id = _required_string(state, "activeCourseId", "state")
     courses = state.get("courses")
     if not isinstance(courses, list):
-        raise StateValidationError("state.courses doit être un tableau.")
+        raise _invalid("type", "state.courses", "state.courses doit être un tableau.")
     if "updatedAt" in state:
         _string(state["updatedAt"], "state.updatedAt")
 
@@ -88,9 +156,7 @@ def validate_state(state):
         _mapping(course, path)
         course_id = _required_string(course, "id", path, nonempty=True)
         if not COURSE_ID_RE.fullmatch(course_id):
-            raise StateValidationError(
-                f"{path}.id ne peut contenir que les caractères a-z, 0-9 et -."
-            )
+            raise _invalid("characters", f"{path}.id", f"{path}.id ne peut contenir que les caractères a-z, 0-9 et -.")
         course_ids.append(course_id)
         for key in ("title", "description"):
             _required_string(course, key, path)
@@ -106,7 +172,7 @@ def validate_state(state):
 
         modules = course.get("modules")
         if not isinstance(modules, list):
-            raise StateValidationError(f"{path}.modules doit être un tableau.")
+            raise _invalid("type", f"{path}.modules", f"{path}.modules doit être un tableau.")
         for module_index, module in enumerate(modules):
             module_path = f"{path}.modules[{module_index}]"
             _mapping(module, module_path)
@@ -118,7 +184,7 @@ def validate_state(state):
                     _string(module[key], f"{module_path}.{key}")
             lessons = module.get("lessons")
             if not isinstance(lessons, list):
-                raise StateValidationError(f"{module_path}.lessons doit être un tableau.")
+                raise _invalid("type", f"{module_path}.lessons", f"{module_path}.lessons doit être un tableau.")
             for lesson_index, lesson in enumerate(lessons):
                 lesson_path = f"{module_path}.lessons[{lesson_index}]"
                 _mapping(lesson, lesson_path)
@@ -127,18 +193,16 @@ def validate_state(state):
                 if "objectives" in lesson:
                     _string_list(lesson["objectives"], f"{lesson_path}.objectives")
                 if "duration" not in lesson:
-                    raise StateValidationError(f"{lesson_path}.duration est requis.")
+                    raise _invalid("missing", f"{lesson_path}.duration", f"{lesson_path}.duration est requis.")
                 _duration(lesson["duration"], f"{lesson_path}.duration")
                 status = _required_string(lesson, "status", lesson_path)
                 if status not in LESSON_STATUSES:
                     allowed = ", ".join(sorted(LESSON_STATUSES))
-                    raise StateValidationError(
-                        f"{lesson_path}.status doit valoir : {allowed}."
-                    )
+                    raise _invalid("value", f"{lesson_path}.status", f"{lesson_path}.status doit valoir : {allowed}.")
 
         sessions = course.get("sessions")
         if not isinstance(sessions, list):
-            raise StateValidationError(f"{path}.sessions doit être un tableau.")
+            raise _invalid("type", f"{path}.sessions", f"{path}.sessions doit être un tableau.")
         for session_index, session in enumerate(sessions):
             session_path = f"{path}.sessions[{session_index}]"
             _mapping(session, session_path)
@@ -153,11 +217,11 @@ def validate_state(state):
             ):
                 _required_string(session, key, session_path)
             if "duration" not in session:
-                raise StateValidationError(f"{session_path}.duration est requis.")
+                raise _invalid("missing", f"{session_path}.duration", f"{session_path}.duration est requis.")
             _duration(session["duration"], f"{session_path}.duration")
             messages = session.get("messages")
             if not isinstance(messages, list):
-                raise StateValidationError(f"{session_path}.messages doit être un tableau.")
+                raise _invalid("type", f"{session_path}.messages", f"{session_path}.messages doit être un tableau.")
             for message_index, message in enumerate(messages):
                 message_path = f"{session_path}.messages[{message_index}]"
                 _mapping(message, message_path)
@@ -167,13 +231,13 @@ def validate_state(state):
 
         memory = _mapping(course.get("memory"), f"{path}.memory")
         if "lastSessionId" not in memory:
-            raise StateValidationError(f"{path}.memory.lastSessionId est requis.")
+            raise _invalid("missing", f"{path}.memory.lastSessionId", f"{path}.memory.lastSessionId est requis.")
         last_session_id = memory["lastSessionId"]
         if last_session_id is not None:
             _string(last_session_id, f"{path}.memory.lastSessionId")
         for key in ("acquired", "toReview"):
             if key not in memory:
-                raise StateValidationError(f"{path}.memory.{key} est requis.")
+                raise _invalid("missing", f"{path}.memory.{key}", f"{path}.memory.{key} est requis.")
             _string_list(memory[key], f"{path}.memory.{key}")
         for key in ("nextFocus", "notes"):
             _required_string(memory, key, f"{path}.memory")
@@ -182,7 +246,7 @@ def validate_state(state):
         if "reviews" in memory:
             reviews = memory["reviews"]
             if not isinstance(reviews, list):
-                raise StateValidationError(f"{path}.memory.reviews doit être un tableau.")
+                raise _invalid("type", f"{path}.memory.reviews", f"{path}.memory.reviews doit être un tableau.")
             for review_index, review in enumerate(reviews):
                 review_path = f"{path}.memory.reviews[{review_index}]"
                 _mapping(review, review_path)
@@ -190,9 +254,9 @@ def validate_state(state):
                 _required_string(review, "due", review_path, nonempty=True)
 
     if len(course_ids) != len(set(course_ids)):
-        raise StateValidationError("Les identifiants de cours doivent être uniques.")
+        raise _invalid("unique", "state.courses", "Les identifiants de cours doivent être uniques.")
     if active_course_id not in course_ids and (courses or active_course_id):
-        raise StateValidationError("state.activeCourseId doit désigner un cours existant.")
+        raise _invalid("active", "state.activeCourseId", "state.activeCourseId doit désigner un cours existant.")
     return state
 
 
@@ -256,11 +320,22 @@ def _list_section(lines, values, empty_label):
         lines.append(f"- {empty_label}")
 
 
+_UTC_STAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2})(?::[0-9]{2}(?:\.[0-9]+)?)?Z")
+
+
+def _utc_label(stamp):
+    """« 2026-12-04T18:42:13.123Z » devient « 2026-12-04 18:42 UTC » ; un autre texte reste tel quel. Le serveur ne connaît
+    pas le fuseau de l'apprenant : l'heure est dite en UTC, et le dit (la version navigateur écrit la même chose)."""
+    match = _UTC_STAMP.fullmatch(stamp)
+    return f"{match.group(1)} {match.group(2)} UTC" if match else stamp
+
+
 def render_course_memory(state, course):
     """Produit un MEMORY.md français à partir des seules données du cours."""
     lessons = list(_lessons(course))
     done_count = sum(lesson["status"] == "done" for _, lesson in lessons)
-    percent = round(done_count * 100 / len(lessons)) if lessons else 0
+    # Les moitiés montent, comme dans l'interface (core.js, getProgress) : 1 leçon sur 8 fait 13 %, pas 12 %.
+    percent = (done_count * 200 + len(lessons)) // (len(lessons) * 2) if lessons else 0
     next_lesson = next(
         (lesson for _, lesson in lessons if lesson["status"] == "current"),
         None,
@@ -338,7 +413,7 @@ def render_course_memory(state, course):
             [
                 f"### {session['title']}",
                 "",
-                f"Mis à jour : {session['updatedAt']}",
+                f"Mis à jour : {_utc_label(str(session['updatedAt']))}",
                 "",
                 session["summary"] or "Aucun résumé enregistré.",
                 "",

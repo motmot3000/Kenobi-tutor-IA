@@ -31,6 +31,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     ["xhigh", "Très poussé (xhigh) — le plus lent"]
   ];
 
+  const CUT_WRITING = "L’écriture a été coupée avant la fin. Relis la fin du document, ou recommence avec une demande plus courte.";
+
   let hooks = { onSaved: () => {}, onCourse: () => {}, toast: () => {} };
   let info = null;        // réglages publics du serveur
   let voiceStatus = null;
@@ -40,6 +42,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   let pollTimer = 0;
   let importState = null; // {name, text, lines, course, notice, running, controller, stage, received, error}
   let confirmResolve = null;
+  let drafts = {};        // what was typed in each tab and not saved yet, by tab
+  let shownTab = "";      // the tab whose HTML is in the panel
+  const pending = new Map(); // requests in flight: key → { selector of its button, ticket }
 
   async function requestJson(path, body) {
     const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
@@ -63,6 +68,71 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return (info?.providers || []).find((item) => item.id === id) || null;
   }
 
+  // A request in flight disables its button, so that a second click cannot send it twice (a model test is billed).
+  async function once(key, selector, task) {
+    if (pending.has(key)) return undefined;
+    const ticket = {};
+    const active = document.activeElement;
+    const hadFocus = Boolean(active) && active === document.querySelector(selector);
+    pending.set(key, { selector, ticket });
+    setDisabled(selector, true);
+    try {
+      return await task();
+    } finally {
+      if (pending.get(key)?.ticket === ticket) {
+        release(key);
+        // A disabled button loses the focus: give it back, unless the learner has gone elsewhere.
+        const now = document.activeElement;
+        if (hadFocus && (!now || now === document.body)) document.querySelector(selector)?.focus();
+      }
+    }
+  }
+
+  function release(key) {
+    const entry = pending.get(key);
+    if (!entry) return;
+    pending.delete(key);
+    setDisabled(entry.selector, false);
+  }
+
+  function setDisabled(selector, disabled) {
+    const button = document.querySelector(selector);
+    if (button) button.disabled = disabled;
+  }
+
+  // What was typed in a tab survives a new rendering of the panel (another tab, a local action): the panel is built
+  // again from the saved settings, then the typed values are put back.
+  function fieldKey(control) {
+    return control.type === "radio" ? `${control.name}=${control.value}` : control.id;
+  }
+
+  function typedValues() {
+    const values = {};
+    $("settings-body")?.querySelectorAll("input, select, textarea").forEach((control) => {
+      const key = fieldKey(control);
+      // The vault box applies its choices at once or not at all: its fields, passphrases included, are not carried over.
+      if (!key || control.type === "file" || key.startsWith("vault-")) return;
+      values[key] = control.type === "radio" || control.type === "checkbox" ? control.checked : control.value;
+    });
+    return values;
+  }
+
+  function putValues(values) {
+    $("settings-body")?.querySelectorAll("input, select, textarea").forEach((control) => {
+      const key = fieldKey(control);
+      if (!(key in values)) return;
+      if (control.type === "radio" || control.type === "checkbox") control.checked = values[key];
+      else control.value = values[key];
+    });
+  }
+
+  function focusedKey() {
+    const active = document.activeElement;
+    if (!active?.closest("#settings-body")) return "";
+    if (active.id) return `#${active.id}`;
+    return active.dataset.settings ? `[data-settings="${active.dataset.settings}"]` : "";
+  }
+
   // ── Dialogue des réglages ─────────────────────────────────────────────────
 
   function field(label, control, hint = "") {
@@ -71,9 +141,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   function renderAi() {
     const ai = info.ai;
-    const current = provider(ai.provider) || provider("mistral");
+    // Nothing is plugged at first: no provider is shown as chosen until the learner picks one.
+    const current = provider(ai.provider);
     const locked = !info.editable;
-    const options = info.providers.map((item) => `<option value="${e(item.id)}" ${item.id === current.id ? "selected" : ""}>${e(item.label)}</option>`).join("");
+    const options = (current ? "" : `<option value="" selected disabled>Choisis un fournisseur</option>`)
+      + info.providers.map((item) => `<option value="${e(item.id)}" ${item.id === current?.id ? "selected" : ""}>${e(item.label)}</option>`).join("");
     const reasoning = REASONING.map(([value, label]) => `<option value="${value}" ${value === ai.reasoning ? "selected" : ""}>${e(label)}</option>`).join("");
     return `
       <p class="sheet-intro">${web()
@@ -81,13 +153,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         : cloud()
           ? "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. Ta clé est chiffrée sur le serveur de Kenobi, ne revient jamais dans ton navigateur et ne part que chez le fournisseur choisi."
           : "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. La clé reste sur cet ordinateur et ne part que chez le fournisseur choisi."}</p>
-      ${cloud() && info.keyLost?.length ? `<p class="sheet-warning">${icon("key")}<span>Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
+      ${info.keyLost?.length ? `<p class="sheet-warning">${icon("key")}<span>Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
       ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
         ${field(`<label for="ai-provider">Fournisseur</label>`, `<select id="ai-provider">${options}</select>`)}
         <div id="ai-provider-fields"></div>
-        ${field(`<label for="ai-model">Modèle</label>`, `<div class="field-row"><input id="ai-model" type="text" autocomplete="off" spellcheck="false" value="${e(ai.provider === current.id ? ai.model : "")}" placeholder="nom du modèle, ou choisis-le dans la liste"><button class="button secondary" type="button" data-settings="load-models">${icon("repeat")}Charger la liste</button></div><div class="model-list" id="ai-model-list" role="listbox" aria-label="Modèles proposés" hidden></div>`,
+        ${field(`<label for="ai-model">Modèle</label>`, `<div class="field-row"><input id="ai-model" type="text" autocomplete="off" spellcheck="false" value="${e(current ? ai.model : "")}" placeholder="nom du modèle, ou choisis-le dans la liste"><button class="button secondary" type="button" data-settings="load-models">${icon("repeat")}Charger la liste</button></div><div class="model-list" id="ai-model-list" role="listbox" aria-label="Modèles proposés" hidden></div>`,
           `<span id="ai-models-note">La liste vient du fournisseur, une fois la clé donnée.</span>`)}
         ${field(`<label for="ai-reasoning">Raisonnement étendu</label>`, `<select id="ai-reasoning">${reasoning}</select>`, "Un tuteur doit répondre vite : laisse-le désactivé, sauf modèle qui l’impose.")}
         <div class="sheet-actions"><span class="sheet-status" id="ai-status" role="status"></span><button class="button primary" type="button" data-settings="save-ai">${icon("check")}Enregistrer et tester</button></div>
@@ -104,6 +176,12 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     </div>`;
   }
 
+  // Web version: a browser that refuses to store anything keeps nothing, keys and courses included.
+  function storageWarning() {
+    if (!web() || info.vault?.persistent !== false) return "";
+    return `<p class="sheet-warning">${icon("info")}<span>Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre, ni tes clés ni tes cours. Ouvre Kenobi dans une fenêtre normale.</span></p>`;
+  }
+
   function renderVault() {
     const mode = info.vault?.mode || "device";
     const option = (id, title, text) => `
@@ -114,12 +192,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `
       <section class="vault-box" aria-labelledby="vault-title">
         <h3 id="vault-title">${icon("lock")}Où garder tes clés</h3>
+        ${storageWarning()}
         <div class="engine-list" role="radiogroup" aria-label="Où garder tes clés">
           ${option("device", "Sur cet appareil, chiffrées", "Le navigateur les chiffre avec une clé qu’il ne laisse jamais sortir. Pour ton ordinateur personnel.")}
           ${option("passphrase", "Verrouillées par une phrase secrète", "Demandée à chaque visite. Pour un ordinateur que tu partages.")}
           ${option("session", "Pour cette visite seulement", "Rien n’est enregistré : tu recolles la clé à chaque visite.")}
         </div>
-        <div class="field vault-pass" hidden><label class="field-label" for="vault-new-pass">Nouvelle phrase secrète</label><input id="vault-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="8 caractères au moins"></div>
+        <div class="field vault-pass" ${mode === "passphrase" ? "" : "hidden"}><label class="field-label" for="vault-new-pass">Nouvelle phrase secrète</label><input id="vault-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="8 caractères au moins"></div>
         <div class="sheet-actions"><span class="sheet-status" id="vault-status" role="status"></span><button class="button ghost" type="button" data-settings="vault-forget">${icon("trash")}Oublier toutes les clés</button><button class="button secondary" type="button" data-settings="vault-save">${icon("check")}Appliquer</button></div>
         <p class="field-hint">Conseil : crée une clé réservée à Kenobi, avec une limite de dépense chez le fournisseur. Tu peux la révoquer à tout moment.</p>
       </section>`;
@@ -135,6 +214,12 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const box = $("ai-provider-fields");
     if (!box) return;
     const current = provider($("ai-provider").value);
+    if (!current) {
+      box.innerHTML = "";
+      models = [];
+      renderModels();
+      return;
+    }
     const same = info.ai.provider === current.id;
     const hasKey = same && info.ai.hasKey;
     const parts = [];
@@ -186,13 +271,19 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   async function loadModels() {
+    const { provider: id, baseUrl, apiKey } = aiPatch();
+    if (!id) return setStatus("ai-models-note", "Choisis d’abord un fournisseur.", "error");
+    // The answer only counts while the provider and the address on screen are the ones it was asked for.
+    const current = () => $("ai-provider")?.value === id && ($("ai-base")?.value.trim() || "") === (baseUrl || "");
     setStatus("ai-models-note", "Lecture de la liste…");
     try {
-      const data = await requestJson("api/settings/models", { ai: aiPatch() });
+      const data = await requestJson("api/settings/models", { ai: { provider: id, baseUrl, apiKey } });
+      if (!current()) return;
       models = data.models || [];
       setStatus("ai-models-note", models.length ? `${models.length} modèles : clique pour choisir, ou tape pour filtrer.` : "Le fournisseur n’a renvoyé aucun modèle : saisis son nom.");
       renderModels();
     } catch (error) {
+      if (!current()) return;
       models = [];
       renderModels();
       setStatus("ai-models-note", error.message, "error");
@@ -201,13 +292,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function saveAi() {
     const patch = aiPatch();
+    if (!patch.provider) return setStatus("ai-status", "Choisis un fournisseur.", "error");
     if (!patch.model) return setStatus("ai-status", "Choisis un modèle.", "error");
     setStatus("ai-status", "Enregistrement…");
     try {
       info = await requestJson("api/settings", { ai: patch });
       if ($("ai-key")) $("ai-key").value = "";
       hooks.onSaved(info);
-      if (!info.ai.configured) return setStatus("ai-status", "Enregistré, mais il manque la clé d’API.", "error");
+      if (!info.ai.configured) return setStatus("ai-status", `Enregistré, mais il manque ${info.ai.baseUrl ? "la clé d’API" : "l’adresse de l’API"}.`, "error");
       setStatus("ai-status", "Essai du modèle…");
       const result = await requestJson("api/settings/test", {});
       setStatus("ai-status", `Connecté : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
@@ -227,10 +319,25 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // Voix
 
+  // Another speech server names its models and its voice as it likes: empty, the bridge's names are used.
+  function serverNameFields(local) {
+    const name = (id, label, placeholder, hint) => field(`<label for="voice-local-${id}">${label}</label>`,
+      `<input id="voice-local-${id}" type="text" autocomplete="off" spellcheck="false" placeholder="${placeholder}" value="${e(local[id] || "")}">`, hint);
+    return name("sttModel", "Modèle de transcription", "whisper", "Le nom du modèle que ce serveur connaît, par exemple Systran/faster-whisper-small pour Speaches.")
+      + name("ttsModel", "Modèle de synthèse", "piper", "Le nom du modèle de voix de ce serveur.")
+      + name("ttsVoice", "Voix", "pierre", "L’identifiant de la voix de ce modèle.");
+  }
+
   // Web version: the local voice is the voice bridge (kenobi-voice.py) the learner runs on their computer.
   function bridgeVoiceBlock() {
     const local = info.voice.local || {};
     const voices = info.localVoices.map((item) => `<option value="${e(item.id)}" ${item.id === local.voice ? "selected" : ""}>${e(item.label)}</option>`).join("");
+    if (local.paired && local.bridge === false) {
+      return `<div class="engine-fields">
+        ${serverNameFields(local)}
+        <p class="field-hint">Serveur vocal branché : <code>${e(local.url)}</code>. Il doit rester lancé pendant les appels. <button class="link-button" type="button" data-settings="voice-unpair">Le débrancher</button></p>
+      </div>`;
+    }
     if (local.paired) {
       return `<div class="engine-fields">
         ${field(`<label for="voice-local">Voix</label>`, `<select id="voice-local">${voices}</select>`)}
@@ -240,13 +347,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `<div class="engine-fields">
       <ol class="setup-steps">
         <li><strong>Télécharge le pont vocal</strong> : un seul fichier Python, qui fait tourner Whisper (il t’entend) et Piper (il te parle) sur ton ordinateur. <a class="text-button" href="api/voice/pont" download>${icon("download")}kenobi-voice.py</a></li>
-        <li><strong>Lance-le</strong> dans un terminal, depuis ton dossier de téléchargements : <code>python3 kenobi-voice.py</code> (Python 3.8 ou plus ; <code>py kenobi-voice.py</code> sous Windows). La première fois, il installe Whisper et Piper : environ 1,1 Go, quelques minutes.</li>
+        <li><strong>Lance-le</strong> dans un terminal, depuis ton dossier de téléchargements : <code>python3 kenobi-voice.py</code> (Python 3.10 ou plus pour la première installation, 3.8 ensuite ; <code>py kenobi-voice.py</code> sous Windows). La première fois, il installe Whisper et Piper : environ 1,1 Go, quelques minutes.</li>
         <li><strong>Colle le code</strong> qu’il affiche sous « Code à coller dans Kenobi ». Il peut aussi ouvrir Kenobi déjà branché.</li>
       </ol>
       ${field(`<label for="voice-local-code">Code du pont vocal</label>`, `<input id="voice-local-code" type="password" autocomplete="off" spellcheck="false" placeholder="8196-…">`)}
       <details class="voice-custom"><summary>Un autre serveur vocal compatible OpenAI</summary>
         ${field(`<label for="voice-local-url">Adresse</label>`, `<input id="voice-local-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8000">`, "Un serveur qui répond à /v1/audio/transcriptions et /v1/audio/speech (Speaches, LocalAI…).")}
         ${field(`<label for="voice-local-token">Clé (facultative)</label>`, `<input id="voice-local-token" type="password" autocomplete="off" spellcheck="false">`)}
+        ${serverNameFields(local)}
       </details>
     </div>`;
   }
@@ -269,6 +377,30 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     </div>`;
   }
 
+  const NO_ELEVEN_VOICES = `<option value="">Charge d’abord les voix du compte</option>`;
+
+  // The voices of the ElevenLabs account, and the saved one even when the list does not hold it (yet).
+  function elevenVoiceOptions(selected) {
+    const saved = info.voice.elevenlabs;
+    return [
+      ...(saved.voice && !elevenVoices.some((item) => item.id === saved.voice) ? [{ id: saved.voice, name: saved.voiceName || saved.voice }] : []),
+      ...elevenVoices
+    ].map((item) => `<option value="${e(item.id)}" data-name="${e(item.name)}" ${item.id === selected ? "selected" : ""}>${e(item.name)}${item.language ? ` · ${e(item.language)}` : ""}${item.gender ? ` · ${e(item.gender)}` : ""}</option>`).join("");
+  }
+
+  // Only the block of the local voice is drawn again (install, pairing): the rest of the tab keeps what was typed.
+  function refreshLocalVoice() {
+    const body = document.querySelector('.engine-body[data-engine="local"]');
+    if (body) body.innerHTML = localVoiceBlock();
+  }
+
+  // The card and the body of the engine that is chosen; the other bodies are hidden.
+  function syncEngines() {
+    const chosen = document.querySelector('input[name="voice-engine"]:checked')?.value;
+    document.querySelectorAll(".engine-card").forEach((card) => card.classList.toggle("is-selected", card.querySelector("input").checked));
+    document.querySelectorAll(".engine-body").forEach((body) => { body.hidden = body.dataset.engine !== chosen; });
+  }
+
   function renderVoice() {
     const voice = info.voice;
     const locked = !info.editable;
@@ -279,20 +411,20 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       </label>
       <div class="engine-body" data-engine="${id}" ${voice.engine === id ? "" : "hidden"}>${body}</div>`;
     const mistralVoices = info.mistralVoices.map((item) => `<option value="${e(item.id)}" ${item.id === voice.mistral.voice ? "selected" : ""}>${e(item.label)}</option>`).join("");
-    const shared = voice.mistral.hasKey && !voice.mistral.ownKey;
+    // No key of its own: it is the model's key if the model is Mistral's, else the server's environment (server only).
+    const borrowed = voice.mistral.hasKey && !voice.mistral.ownKey;
+    const shared = borrowed && info.ai.provider === "mistral";
+    const fromEnvironment = borrowed && !shared;
     const mistral = `<div class="engine-fields">
-      ${field(`<label for="voice-mistral-key">Clé d’API Mistral</label>`, `<input id="voice-mistral-key" type="password" autocomplete="off" spellcheck="false" placeholder="${voice.mistral.hasKey ? (shared ? "Celle du modèle Mistral est utilisée" : "Clé enregistrée — laisse vide pour la garder") : "Colle ta clé ici"}">`,
-        shared ? "La clé Mistral du modèle sert aussi à la voix." : `<a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener noreferrer">Obtenir une clé chez Mistral</a>`)}
+      ${field(`<label for="voice-mistral-key">Clé d’API Mistral</label>`, `<input id="voice-mistral-key" type="password" autocomplete="off" spellcheck="false" placeholder="${voice.mistral.hasKey ? (shared ? "Celle du modèle Mistral est utilisée" : fromEnvironment ? "Celle de l’environnement du serveur est utilisée" : "Clé enregistrée — laisse vide pour la garder") : "Colle ta clé ici"}">`,
+        shared ? "La clé Mistral du modèle sert aussi à la voix." : fromEnvironment ? "Clé trouvée dans l’environnement du serveur." : `<a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener noreferrer">Obtenir une clé chez Mistral</a>`)}
       ${field(`<label for="voice-mistral-voice">Voix</label>`, `<select id="voice-mistral-voice">${mistralVoices}</select>`, "Voix françaises préréglées de Voxtral.")}
     </div>`;
-    const elevenOptions = [
-      ...(voice.elevenlabs.voice && !elevenVoices.some((item) => item.id === voice.elevenlabs.voice) ? [{ id: voice.elevenlabs.voice, name: voice.elevenlabs.voiceName || voice.elevenlabs.voice }] : []),
-      ...elevenVoices
-    ].map((item) => `<option value="${e(item.id)}" data-name="${e(item.name)}" ${item.id === voice.elevenlabs.voice ? "selected" : ""}>${e(item.name)}${item.language ? ` · ${e(item.language)}` : ""}${item.gender ? ` · ${e(item.gender)}` : ""}</option>`).join("");
+    const elevenOptions = elevenVoiceOptions(voice.elevenlabs.voice);
     const eleven = `<div class="engine-fields">
       ${field(`<label for="voice-eleven-key">Clé d’API ElevenLabs</label>`, `<input id="voice-eleven-key" type="password" autocomplete="off" spellcheck="false" placeholder="${voice.elevenlabs.hasKey ? "Clé enregistrée — laisse vide pour la garder" : "Colle ta clé ici"}">`,
         `<a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">Obtenir une clé chez ElevenLabs</a>`)}
-      ${field(`<label for="voice-eleven-voice">Voix</label>`, `<div class="field-row"><select id="voice-eleven-voice">${elevenOptions || `<option value="">Charge d’abord les voix du compte</option>`}</select><button class="button secondary" type="button" data-settings="load-voices">${icon("repeat")}Charger les voix</button></div>`, `<span id="voice-eleven-note">Les voix viennent de ton compte ElevenLabs ; les françaises sont listées d’abord.</span>`)}
+      ${field(`<label for="voice-eleven-voice">Voix</label>`, `<div class="field-row"><select id="voice-eleven-voice">${elevenOptions || NO_ELEVEN_VOICES}</select><button class="button secondary" type="button" data-settings="load-voices">${icon("repeat")}Charger les voix</button></div>`, `<span id="voice-eleven-note">Les voix viennent de ton compte ElevenLabs ; les françaises sont listées d’abord.</span>`)}
     </div>`;
     return `
       <p class="sheet-intro">Pour l’appel avec Kenobi : il t’entend (transcription) et te répond à voix haute (synthèse). ${web()
@@ -300,6 +432,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         : cloud()
           ? "Avec ton compte, la voix passe par une clé d’API : Mistral (Voxtral) ou ElevenLabs. Comme celle du modèle, ta clé est chiffrée sur le serveur."
           : "La voix locale tourne sur cet ordinateur ; les deux autres passent par une clé d’API."}</p>
+      ${info.keyLost?.some((path) => path.startsWith("voice.")) ? `<p class="sheet-warning">${icon("key")}<span>Une clé de la voix enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
+      ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
         <div class="engine-list" role="radiogroup" aria-label="Moteur de voix">
@@ -322,6 +456,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const engine = document.querySelector('input[name="voice-engine"]:checked')?.value || info.voice.engine;
     const patch = { engine, swissNumbers: $("voice-swiss").checked, fillers: $("voice-fillers").checked, mistral: {}, elevenlabs: {}, local: {} };
     if ($("voice-local")) patch.local.voice = $("voice-local").value;
+    for (const name of ["sttModel", "ttsModel", "ttsVoice"]) if ($(`voice-local-${name}`)) patch.local[name] = $(`voice-local-${name}`).value.trim();
     if ($("voice-local-code")?.value.trim()) patch.local.code = $("voice-local-code").value.trim();
     else if ($("voice-local-url")?.value.trim()) {
       patch.local.url = $("voice-local-url").value.trim();
@@ -344,7 +479,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       voiceStatus = await requestJson("api/voice/status");
       hooks.onSaved(info);
       if (!quiet) {
-        renderPanel();
+        renderPanel({ discard: "voice" });
         setStatus("voice-status-line", voiceStatus.ready ? "Enregistré : la voix est prête." : voiceStatus.problem, voiceStatus.ready ? "ok" : "error");
       }
       return true;
@@ -372,11 +507,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     try {
       const data = await requestJson("api/voice/voices", { apiKey: $("voice-eleven-key")?.value.trim() || "" });
       elevenVoices = data.voices || [];
-      const typed = $("voice-eleven-key")?.value || "";
-      const previous = $("voice-eleven-voice")?.value;
-      if (!info.voice.elevenlabs.voice && elevenVoices.length) info.voice.elevenlabs.voice = previous || elevenVoices[0].id;
-      renderPanel();
-      if ($("voice-eleven-key")) $("voice-eleven-key").value = typed;
+      // Only the list of voices is drawn again: the engine, the keys and the boxes ticked stay as they are.
+      const select = $("voice-eleven-voice");
+      if (select) {
+        const known = (id) => id && (id === info.voice.elevenlabs.voice || elevenVoices.some((item) => item.id === id));
+        const chosen = [select.value, info.voice.elevenlabs.voice].find(known) || elevenVoices[0]?.id || "";
+        select.innerHTML = elevenVoiceOptions(chosen) || NO_ELEVEN_VOICES;
+        select.value = chosen;
+      }
       setStatus("voice-eleven-note", `${elevenVoices.length} voix dans ce compte.`);
     } catch (error) {
       setStatus("voice-eleven-note", error.message, "error");
@@ -386,7 +524,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   async function installVoice() {
     try {
       voiceStatus = await requestJson("api/voice/install", {});
-      renderPanel();
+      refreshLocalVoice();
       pollInstall();
     } catch (error) {
       setStatus("voice-status-line", error.message, "error");
@@ -402,10 +540,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       } catch {
         return pollInstall();
       }
-      if (tab === "voice") {
-        const body = document.querySelector('.engine-body[data-engine="local"]');
-        if (body) body.innerHTML = localVoiceBlock();
-      }
+      if (tab === "voice") refreshLocalVoice();
       if (voiceStatus.local?.installing) pollInstall();
       else hooks.onSaved(info);
     }, 1500);
@@ -442,11 +577,25 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // Web version: everything lives in this browser; a backup file moves it or keeps it safe (never the keys).
   function renderData() {
     return `
+      ${storageWarning()}
       <p class="sheet-intro">Dans la version web, tes cours, tes séances et la mémoire de Kenobi restent <strong>dans ce navigateur</strong>, sur cet ordinateur. Fais une sauvegarde de temps en temps : elle sert aussi à continuer sur un autre ordinateur ou un autre navigateur.</p>
-      <div class="sheet-actions data-actions"><a class="button secondary" href="api/backup" download>${icon("download")}Exporter mes données</a><label class="button secondary">${icon("upload")}Importer une sauvegarde<input id="backup-file" type="file" accept=".json,application/json" hidden></label></div>
+      <div class="sheet-actions data-actions"><a class="button secondary" href="api/backup" download>${icon("download")}Exporter mes données</a><button class="button secondary" type="button" data-settings="pick-backup">${icon("upload")}Importer une sauvegarde</button><input id="backup-file" class="sr-only" type="file" accept=".json,application/json" tabindex="-1" aria-hidden="true"></div>
       <span class="sheet-status" id="data-status" role="status"></span>
-      <p class="field-hint">La sauvegarde contient tes cours, tes séances, la mémoire et tes réglages, jamais tes clés. Importer une sauvegarde remplace ce que ce navigateur contient.</p>
+      <p class="field-hint">La sauvegarde contient tes cours, tes séances, la mémoire, les cours retirés (la corbeille gardée dans ce navigateur) et tes réglages, jamais tes clés. Importer une sauvegarde remplace ce que ce navigateur contient.</p>
       <p class="sheet-note">${icon("info")}<span>Effacer les données du site dans le navigateur efface aussi Kenobi : pense à exporter avant.</span></p>`;
+  }
+
+  // A backup replaces everything this browser holds and cannot be undone: it is confirmed first.
+  async function askBackup(input) {
+    const file = input.files[0];
+    input.value = ""; // the same file can be chosen again
+    if (!file) return;
+    const yes = await confirm({
+      title: "Remplacer les données de ce navigateur ?",
+      text: `« ${file.name} » remplace tes cours, tes séances, la mémoire de Kenobi et tes réglages dans ce navigateur. Ce que tu as maintenant sera perdu : exporte-le d’abord si tu veux pouvoir y revenir.`,
+      confirmLabel: "Remplacer mes données", danger: true
+    });
+    if (yes) importBackup(file);
   }
 
   async function importBackup(file) {
@@ -464,31 +613,70 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
-  function renderPanel() {
+  // `discard` names a panel whose typed values have just been saved: they are not carried over.
+  function renderPanel({ discard = "" } = {}) {
     const body = $("settings-body");
     if (!body || !info) return;
-    body.innerHTML = tab === "voice" ? renderVoice() : tab === "profile" ? renderProfile() : tab === "data" && web() ? renderData() : renderAi();
+    const panel = tab === "voice" ? "voice" : tab === "profile" ? "profile" : tab === "data" && web() ? "data" : "ai";
+    const focused = focusedKey();
+    if (shownTab && shownTab !== discard) drafts[shownTab] = typedValues();
+    delete drafts[discard];
+    body.innerHTML = panel === "voice" ? renderVoice() : panel === "profile" ? renderProfile() : panel === "data" ? renderData() : renderAi();
+    shownTab = panel;
     document.querySelectorAll("#settings-dialog [role=tab]").forEach((button) => {
       const selected = button.dataset.tab === tab;
       button.setAttribute("aria-selected", String(selected));
       button.tabIndex = selected ? 0 : -1;
     });
-    if (tab === "ai") renderProviderFields();
-    if (tab === "voice" && voiceStatus?.local?.installing) pollInstall();
+    body.setAttribute("aria-labelledby", `settings-tab-${tab}`);
+    const typed = drafts[panel];
+    if (typed) putValues(typed); // the provider comes back first: the fields below depend on it
+    if (panel === "ai") renderProviderFields();
+    if (typed) {
+      putValues(typed);
+      syncEngines();
+    }
+    pending.forEach(({ selector }) => setDisabled(selector, true));
+    if (panel === "voice" && voiceStatus?.local?.installing) pollInstall();
+    if (focused) (document.querySelector(focused) || body).focus();
+  }
+
+  function selectTab(name, { focus = false } = {}) {
+    tab = name;
+    renderPanel();
+    if (focus) document.querySelector(`#settings-dialog [role=tab][data-tab="${name}"]`)?.focus();
+  }
+
+  // The selected tab is the only stop of the Tab key; the arrow keys, Home and End move from one tab to another.
+  function handleTabKeys(event) {
+    const current = event.target.closest?.("[role=tab]");
+    if (!current || event.altKey || event.ctrlKey || event.metaKey) return;
+    const tabs = [...document.querySelectorAll("#settings-dialog [role=tab]")].filter((button) => !button.hidden);
+    const at = tabs.indexOf(current);
+    let to;
+    if (event.key === "ArrowRight") to = (at + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") to = (at - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") to = 0;
+    else if (event.key === "End") to = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    selectTab(tabs[to].dataset.tab, { focus: true });
   }
 
   async function openSettings(wanted) {
     const dialog = $("settings-dialog");
     tab = ["ai", "voice", "profile", "data"].includes(wanted) ? wanted : "ai";
+    drafts = {};
+    shownTab = "";
     dialog.innerHTML = `
       <div class="sheet-head"><h2 id="settings-title">Réglages</h2><button class="icon-button" type="button" data-settings="close" aria-label="Fermer les réglages">${icon("close")}</button></div>
       <div class="sheet-tabs" role="tablist" aria-label="Réglages">
-        <button type="button" role="tab" data-tab="ai">${icon("bot")}Modèle d’IA</button>
-        <button type="button" role="tab" data-tab="voice">${icon("volume")}Voix</button>
-        <button type="button" role="tab" data-tab="profile">${icon("memory")}Profil</button>
-        <button type="button" role="tab" data-tab="data" ${window.KENOBI_BACKEND === "browser" ? "" : "hidden"}>${icon("download")}Données</button>
+        <button type="button" role="tab" id="settings-tab-ai" aria-controls="settings-body" data-tab="ai">${icon("bot")}Modèle d’IA</button>
+        <button type="button" role="tab" id="settings-tab-voice" aria-controls="settings-body" data-tab="voice">${icon("volume")}Voix</button>
+        <button type="button" role="tab" id="settings-tab-profile" aria-controls="settings-body" data-tab="profile">${icon("memory")}Profil</button>
+        <button type="button" role="tab" id="settings-tab-data" aria-controls="settings-body" data-tab="data" ${window.KENOBI_BACKEND === "browser" ? "" : "hidden"}>${icon("download")}Données</button>
       </div>
-      <div class="sheet-body" id="settings-body" tabindex="-1" autofocus><div class="loading-state"><span class="loading-line"></span><span class="loading-line short"></span></div></div>`;
+      <div class="sheet-body" id="settings-body" role="tabpanel" tabindex="-1" autofocus><div class="loading-state"><span class="loading-line"></span><span class="loading-line short"></span></div></div>`;
     if (!dialog.open) dialog.showModal();
     try {
       [info, voiceStatus] = await Promise.all([requestJson("api/settings"), requestJson("api/voice/status")]);
@@ -501,8 +689,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   function handleSettingsClick(event) {
     const tabButton = event.target.closest("[role=tab]");
     if (tabButton) {
-      tab = tabButton.dataset.tab;
-      renderPanel();
+      selectTab(tabButton.dataset.tab);
       return;
     }
     const choice = event.target.closest("[data-model]");
@@ -513,17 +700,18 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
     const action = event.target.closest("[data-settings]")?.dataset.settings;
     if (action === "close") $("settings-dialog").close();
-    else if (action === "load-models") loadModels();
-    else if (action === "save-ai") saveAi();
+    else if (action === "load-models") once("models", '[data-settings="load-models"]', loadModels);
+    else if (action === "save-ai") once("save-ai", '[data-settings="save-ai"]', saveAi);
     else if (action === "forget-ai-key") {
       requestJson("api/settings", { ai: { clearKey: true } }).then((value) => { info = value; hooks.onSaved(info); renderProviderHint(); }).catch((error) => setStatus("ai-status", error.message, "error"));
-    } else if (action === "save-voice") saveVoice();
-    else if (action === "test-voice") testVoice();
-    else if (action === "load-voices") loadVoices();
-    else if (action === "install-voice") installVoice();
-    else if (action === "save-profile") saveProfile();
+    } else if (action === "save-voice") once("save-voice", '[data-settings="save-voice"]', saveVoice);
+    else if (action === "test-voice") once("test-voice", '[data-settings="test-voice"]', testVoice);
+    else if (action === "load-voices") once("load-voices", '[data-settings="load-voices"]', loadVoices);
+    else if (action === "install-voice") once("install-voice", '[data-settings="install-voice"]', installVoice);
+    else if (action === "save-profile") once("save-profile", '[data-settings="save-profile"]', saveProfile);
+    else if (action === "pick-backup") $("backup-file")?.click();
     else if (action === "voice-unpair") {
-      requestJson("api/settings", { voice: { local: { clear: true } } }).then((value) => { info = value; hooks.onSaved(info); renderPanel(); }).catch((error) => setStatus("voice-status-line", error.message, "error"));
+      requestJson("api/settings", { voice: { local: { clear: true } } }).then((value) => { info = value; hooks.onSaved(info); refreshLocalVoice(); }).catch((error) => setStatus("voice-status-line", error.message, "error"));
     } else if (action === "vault-unlock") {
       vault("unlock", { passphrase: $("vault-unlock-pass")?.value || "" }).then(() => renderPanel()).catch((error) => setStatus("vault-unlock-status", error.message, "error"));
     } else if (action === "vault-save") {
@@ -532,14 +720,21 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         .then(() => { renderPanel(); setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok"); })
         .catch((error) => setStatus("vault-status", error.message, "error"));
     } else if (action === "vault-forget") {
-      confirm({ title: "Oublier toutes les clés ?", text: "Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.", confirmLabel: "Oublier les clés", danger: true })
-        .then((yes) => (yes ? vault("forget").then(() => { renderPanel(); setStatus("vault-status", "Clés oubliées.", "ok"); }) : null))
+      const before = info.vault?.mode;
+      const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
+      confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true })
+        .then((yes) => (yes ? vault("forget").then(() => {
+          renderPanel();
+          const kept = info.vault?.mode === before;
+          setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
+        }) : null))
         .catch((error) => setStatus("vault-status", error.message, "error"));
     }
   }
 
   function handleSettingsChange(event) {
     if (event.target.id === "ai-provider") {
+      release("models"); // a list asked for the old provider is of no use: the new one can be asked at once
       $("ai-model").value = info.ai.provider === event.target.value ? info.ai.model : "";
       setStatus("ai-status", "");
       setStatus("ai-models-note", "La liste vient du fournisseur, une fois la clé donnée.");
@@ -549,10 +744,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       const pass = document.querySelector(".vault-pass");
       if (pass) pass.hidden = event.target.value !== "passphrase";
     } else if (event.target.id === "backup-file") {
-      importBackup(event.target.files[0]);
+      askBackup(event.target);
     } else if (event.target.name === "voice-engine") {
-      document.querySelectorAll(".engine-card").forEach((card) => card.classList.toggle("is-selected", card.querySelector("input").checked));
-      document.querySelectorAll(".engine-body").forEach((body) => { body.hidden = body.dataset.engine !== event.target.value; });
+      syncEngines();
     } else if (event.target.id === "sounds-enabled") {
       window.KenobiSounds?.setEnabled(event.target.checked);
       if (event.target.checked) window.KenobiSounds?.play("success");
@@ -591,11 +785,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       const progress = state.running ? `<div class="install-progress" role="status"><div class="progress-track is-indeterminate"><span></span></div><span class="progress-label">${state.stage === "analysis" ? `Analyse par ${e(ai?.model || "le modèle")}…${state.received ? ` ${state.received.toLocaleString("fr-FR")} caractères reçus` : ""}` : "Lecture des titres du document…"}</span></div>` : "";
       body = `
         <p class="sheet-intro">Donne à Kenobi le document Markdown d’un cours d’informatique ou de code : ses objectifs, ses modules, ses leçons. Il en tire le plan, ce que chaque leçon doit t’apprendre, et ouvre une mémoire propre à ce cours.</p>
-        <label class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop">
-          <input id="import-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden>
+        <button class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop" type="button" data-import="pick-file">
           ${icon(state.text ? "file" : "upload")}
           ${state.text ? `<strong>${e(state.name)}</strong><span>${state.lines.toLocaleString("fr-FR")} lignes · clique pour changer de fichier</span>` : `<strong>Dépose le fichier .md du cours</strong><span>ou clique pour le choisir</span>`}
-        </label>
+        </button>
+        <input id="import-file" class="sr-only" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" tabindex="-1" aria-hidden="true">
         ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
         <p class="sheet-note">${icon(analysed ? "spark" : "info")}<span>${analysed ? `Analyse par <strong>${e(ai.model)}</strong> (${e(ai.label)}). Le document part chez ce fournisseur.` : `Aucun modèle d’IA branché : le plan sera tiré des titres du document (## module, ### leçon). <button class="link-button" type="button" data-import="settings">Brancher un modèle</button>`}</span></p>
         ${progress}
@@ -636,7 +830,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <textarea id="course-wish" rows="4" maxlength="4000" ${writing ? "readonly" : ""} placeholder="Exemple : je débute, je veux apprendre à automatiser mes fichiers Excel avec Python, 20 minutes par jour pendant un mois. Je connais un peu les formules.">${e(state.wish)}</textarea></div>
       ${state.draft || writing ? `<div class="field"><label class="field-label" for="course-draft">Le cours écrit par ${e(state.draftModel || ai?.model || "ton IA")}</label>
         <textarea id="course-draft" class="course-draft" rows="14" spellcheck="false" ${writing ? "readonly" : ""}>${e(state.draft)}</textarea>
-        <span class="field-hint">${writing ? "Il s’écrit sous tes yeux." : "Relis-le : tu peux le modifier ici avant de créer le cours, ou le télécharger pour le garder."}</span></div>` : ""}
+        <span class="field-hint">${writing ? "Il s’écrit sous tes yeux." : state.incomplete ? "Ce document est incomplet : termine-le ici avant de créer le cours, ou clique sur « Recommencer »." : "Relis-le : tu peux le modifier ici avant de créer le cours, ou le télécharger pour le garder."}</span></div>` : ""}
       ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
       ${progress}
       ${analysed ? `<p class="sheet-note">${icon("spark")}<span>Écrit par <strong>${e(ai.model)}</strong> (${e(ai.label)}) : ta demande part chez ce fournisseur.</span></p>` : ""}
@@ -647,7 +841,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const state = importState;
     const wish = $("course-wish")?.value.trim() || "";
     if (state.writing) return;
-    Object.assign(state, { wish, draft: "", draftModel: "", error: "", writing: true, writeController: new AbortController() });
+    Object.assign(state, { wish, draft: "", draftModel: "", error: "", incomplete: false, writing: true, writeController: new AbortController() });
     renderImport();
     try {
       const response = await fetch("api/courses/write", {
@@ -682,14 +876,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
             if (line) line.textContent = `${info?.ai?.model || "Le modèle"} écrit le cours… ${state.draft.length.toLocaleString("fr-FR")} caractères`;
           } else if (event.type === "done") {
             Object.assign(state, { draft: event.data.markdown || state.draft, draftModel: event.data.model || "" });
-            if (event.data.truncated) state.error = "Le modèle s’est arrêté avant la fin : relis la fin du document, ou recommence avec une demande plus courte.";
+            // `truncated`: the model hit its limit, or the stream ended without any end (see providers.stream_chat).
+            if (event.data.truncated) Object.assign(state, { error: CUT_WRITING, incomplete: true });
             finished = true;
           } else if (event.type === "error") throw new Error(event.data.message || "Écriture du cours impossible.");
         }
       }
-      if (!finished && !state.draft) throw new Error("L’écriture a été coupée avant la fin.");
+      // No `done` and no `error`: the connection was cut. What was received is kept, but never passes for a whole course.
+      if (!finished) throw new Error(state.draft ? CUT_WRITING : "L’écriture a été coupée avant la fin.");
     } catch (error) {
       if (error.name !== "AbortError") state.error = error.message;
+      if (state.draft) state.incomplete = true;
     }
     state.writing = false;
     state.writeController = null;
@@ -702,16 +899,31 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `${slug}.md`;
   }
 
+  // The text of the field is what counts: a field emptied by hand is not given back the draft it started from.
+  function draftText() {
+    const area = $("course-draft");
+    return (area ? area.value : importState.draft || "").replace(/\r\n?/g, "\n");
+  }
+
+  function refuseEmptyDraft() {
+    Object.assign(importState, {
+      wish: $("course-wish")?.value ?? importState.wish, draft: "", draftModel: "", incomplete: false,
+      error: "Le document est vide : écris-le, ou demande-en un nouveau avec « Écrire le cours »."
+    });
+    renderImport();
+  }
+
   function useDraft() {
     const state = importState;
-    const text = ($("course-draft")?.value || state.draft || "").replace(/\r\n?/g, "\n");
-    if (!text.trim()) return;
+    const text = draftText();
+    if (!text.trim()) return refuseEmptyDraft();
     Object.assign(state, { draft: text, text, name: draftName(text), lines: text.split("\n").length, error: "" });
     runImport();
   }
 
   function downloadDraft() {
-    const text = $("course-draft")?.value || importState.draft || "";
+    const text = draftText();
+    if (!text.trim()) return refuseEmptyDraft();
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
     link.download = draftName(text);
@@ -756,7 +968,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function openImport() {
     importState = { mode: "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
-      wish: "", draft: "", draftModel: "", writing: false, writeController: null };
+      wish: "", draft: "", draftModel: "", incomplete: false, writing: false, writeController: null };
     const dialog = $("import-dialog");
     if (!info) {
       try { await load(); } catch { /* le dialogue le dira au moment d'analyser */ }
@@ -772,14 +984,18 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (file.size > 600 * 1024) importState.error = "Fichier trop gros : 300 000 caractères au plus.";
     else {
       try {
-        const text = (await file.text()).replace(/\r\n?/g, "\n");
+        // Strict decoding: a Windows-1252 file would otherwise give « � » for every accented letter.
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
         if (text.includes("\u0000")) importState.error = "Ce fichier n’est pas un document texte.";
         else Object.assign(importState, { name: file.name, text, lines: text.split("\n").length });
-      } catch {
-        importState.error = "Lecture du fichier impossible.";
+      } catch (error) {
+        importState.error = error instanceof TypeError
+          ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+          : "Lecture du fichier impossible.";
       }
     }
     renderImport();
+    $("import-drop")?.focus(); // the page was drawn again: the focus goes back to the button that opened the picker
   }
 
   function parseSse(raw) {
@@ -855,10 +1071,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (!action) return;
     if (action === "close") $("import-dialog").close();
     else if (action === "run") runImport();
-    else if (action === "reset") { Object.assign(importState, { course: null, notice: "" }); renderImport(); }
+    else if (action === "pick-file") $("import-file")?.click();
+    else if (action === "reset") {
+      // Back to the file view, with the picker open: the document stays until another one is chosen.
+      Object.assign(importState, { course: null, notice: "" });
+      renderImport();
+      $("import-drop")?.focus();
+      $("import-file")?.click();
+    }
     else if (action === "write") writeDraft();
     else if (action === "stop-write") importState.writeController?.abort();
-    else if (action === "restart-write") { Object.assign(importState, { wish: $("course-wish")?.value || importState.wish, draft: "", draftModel: "", error: "" }); renderImport(); }
+    else if (action === "restart-write") { Object.assign(importState, { wish: $("course-wish")?.value || importState.wish, draft: "", draftModel: "", error: "", incomplete: false }); renderImport(); }
     else if (action === "use-draft") useDraft();
     else if (action === "download-draft") downloadDraft();
     else if (action === "copy-prompt") copyPrompt();
@@ -892,8 +1115,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (!settingsDialog || !importDialog || !confirmDialog) return;
     settingsDialog.addEventListener("click", handleSettingsClick);
     settingsDialog.addEventListener("change", handleSettingsChange);
+    settingsDialog.addEventListener("keydown", handleTabKeys);
     settingsDialog.addEventListener("input", (event) => { if (event.target.id === "ai-model") renderModels(); });
-    settingsDialog.addEventListener("close", () => clearTimeout(pollTimer));
+    settingsDialog.addEventListener("close", () => {
+      clearTimeout(pollTimer);
+      drafts = {};
+      shownTab = "";
+    });
     importDialog.addEventListener("click", handleImportClick);
     importDialog.addEventListener("change", (event) => { if (event.target.id === "import-file") takeFile(event.target.files[0]); });
     importDialog.addEventListener("dragover", (event) => { event.preventDefault(); $("import-drop")?.classList.add("is-drop"); });

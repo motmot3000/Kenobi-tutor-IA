@@ -19,7 +19,8 @@ The visual language: midnight blue, cream, orange and blue; Sora and Inter typef
 | Secondary text | `#333a4c` | Body content |
 | Muted text | `#545b6c` | Metadata, help (6.4:1 on the cream background) |
 
-Green `#78ba87` is kept for success. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
+Green `#3f8a52` is kept for success (a white check on it reaches 4.2:1); its light tint `#78ba87` marks success on the
+dark terminal. Surfaces use thin outlines, with no glass, glow or decorative texture. Three
 tints give the verdict of a run: pale green (« Bravo, c'est réussi ! »), pale orange (« La sortie est juste, mais ce
 n'est pas encore la consigne »), pale red (« Pas encore réussi »).
 
@@ -141,13 +142,14 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   sur mon terminal » (light outline, orange icon) appear only when the drawer is open. Switching to one's own
   terminal leaves a dotted line in the middle of the conversation, then Kenobi's answer.
 - Attached files: a « Fichier » tool (paper clip) in the input; while dragging, the input turns dashed blue with
-  « Dépose tes fichiers… »; chips « name · N lines »; in the conversation, a white card listing the files (blue icon,
-  monospaced name, number of lines) with « Ce que Kenobi a reçu ».
+  « Dépose tes fichiers : ils partent avec ton prochain message »; chips « name · N lines »; in the conversation, a
+  white card listing the files (blue icon, monospaced name, number of lines) with « Ce que Kenobi a reçu ».
 - Mascot: a small tutor robot, dark screen and amber smile, a mentor's cream cape, a book on its chest, a `>>>`
   laptop. The head is the rail's logo (36 px), the favicon and Kenobi's avatar (32 px); while it thinks, it sways
   next to a white bubble with three orange dots. The full body opens an empty session. In the call, the animated head
   replaces the microphone: blinks, head tilted while listening, eyes up while thinking, mouth driven by the voice
-  level (`--voice`). Vector SVG drawn from an illustration made for the project.
+  level (`--voice`; reduced motion: `call.js` keeps it at 0, the head stays still and the state still shows). Vector SVG
+  drawn from an illustration made for the project.
 - Attachments above the input: cream chips with « Envoyer seule » and a cross to remove them.
 
 ## Interaction and accessibility
@@ -155,7 +157,18 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 Going from the plan to the conversation uses View Transitions when available. Reduced motion is respected. Controls
 have labels, a visible focus and suitable touch targets. Content stays visible without animation.
 
+- A sliding panel (the context under 960 px, the rail under 760 px) is hidden for good once closed, so Tab and screen
+  readers skip it; opening it moves the focus in, closing it gives the focus back to its button, and growing the
+  window past its breakpoint closes it.
+- The top bar never overflows: its buttons keep their size and the breadcrumb gives way (ellipsis). « Théorie » shrinks
+  to its icon under 960 px and « Appeler le tuteur » under 760 px; their labels stay their names for screen readers.
+- Toasts sit under the top bar, at the right, and never take a click. A failed save shows as a red mark in the bar
+  under 1180 px.
+- Focus outlines are 2 px blue (accent on the dark surfaces) and reach 3:1; text reaches 4.5:1, placeholders included.
+- The tabs of a dialog lose their icons and may wrap under 480 px, and scroll sideways if they still do not fit.
+- « Mon compte » tabs follow the tabs pattern: arrow keys, Home and End move between them.
+
 ## Visual evidence
 
-Review captures (`.impeccable/review/`) stay on the development computer and are not published. Public screenshots:
-`docs/images/`.
+The design tool's working folder (`.impeccable/`: review captures, mockups, decision records) stays on the development
+computer: it is neither versioned nor published. Public screenshots: `docs/images/`.

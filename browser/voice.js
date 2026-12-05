@@ -15,17 +15,23 @@
   const Py = Providers._py;
   const Net = Providers._net;
   const V = Shared.voice;
-  const { MAX_AUDIO, MAX_SECONDS, MAX_SPOKEN, FILLER_DELAY_MS, MISTRAL_API, MISTRAL_STT_MODEL, MISTRAL_TTS_MODEL,
+  const { MAX_AUDIO, MAX_SECONDS, MIN_SECONDS, MAX_SPOKEN, FILLER_DELAY_MS, MISTRAL_API, MISTRAL_STT_MODEL, MISTRAL_TTS_MODEL,
     ELEVEN_API, ELEVEN_STT_MODEL, FILLERS, GREETINGS_NAMED, GREETINGS, TEST_SENTENCE } = V;
   const MiB = 1024 * 1024;
   const LOCAL_TIMEOUT = 150000;
   const PCM_SUBFORMAT = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
 
   // What speech recognitions write on noise or silence: never sent to the tutor (Python's re.I, \w and `$`).
+  // Only whole typical phrases count: a real question that starts with one of these words goes to the tutor.
   const W = Py.WORD;
   const ci = Py.ignoreCase;
-  const NOISE_TRANSCRIPTS = new RegExp(`^[^${W}]*(${ci("sous-titr")}[${W}]*[^\\n]*|${ci("merci d'avoir regardé")}[^\\n]*`
-    + `|${ci("abonnez-vous")}[^\\n]*|${ci("amara.org")}[^\\n]*|\\.{2,}|…|\\[[^\\n]*\\]|\\([^\\n]*\\))[^${W}]*(?=\\n?$)`, "u");
+  const NOT_W = `[^${W}]`;
+  const NOISE_TRANSCRIPTS = new RegExp(`^${NOT_W}*(${ci("sous-titr")}[${W}]*(?:${NOT_W}+${ci("réalis")}[${W}]*)?`
+    + `(?:${NOT_W}+${ci("par")}${NOT_W}[^?\\n]{1,60}|${NOT_W}+${ci("st")}${NOT_W}*\\p{Nd}+|${NOT_W}+${ci("société")}${NOT_W}[^?\\n]{1,40})?`
+    + `|${ci("merci d'avoir regardé")}(?:${NOT_W}+${ci("cette")}${NOT_W}+${ci("vidéo")})?`
+    + `|${ci("abonnez-vous")}(?:${NOT_W}+${ci("à")}${NOT_W}+(?:${ci("la")}|${ci("ma")}|${ci("notre")})${NOT_W}+${ci("chaîne")})?`
+    + `|${ci("amara.org")}|\\.{2,}|…|\\[[^\\n]*\\]|\\([^\\n]*\\))[^${W}?]*(?=\\n?$)`, "u");
+  const SPEECH = new RegExp(`[${W.replace("_", "")}]`, "u");
   const CONTEXT_TERM = new RegExp(`^[${W}'’.-]{2,40}$`, "u");
   const NAME_UNSAFE = new RegExp(`[^${W}' -]`, "gu");
 
@@ -36,6 +42,31 @@
       this.status = status;
       this.message = message;
     }
+  }
+
+  // The text holds no sound (a lone "…"): the piece is skipped, the rest of the reply is still said.
+  const NOTHING_TO_SAY = "Rien à dire dans ce texte.";
+
+  class NothingToSay extends VoiceError {
+    constructor() {
+      super(NOTHING_TO_SAY, 400);
+    }
+  }
+
+  // Pause before the one new try of a piece (503, 504); a field, so that the tests do not wait for it.
+  const timing = { retryMs: 500 };
+
+  function pause(ms, signal) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      }
+      signal.addEventListener("abort", done, { once: true });
+      if (signal.aborted) done();
+    });
   }
 
   const clock = root.performance && typeof root.performance.now === "function"
@@ -201,8 +232,25 @@
 
   // ── HTTP ────────────────────────────────────────────────────────────────
 
+  // What Kenobi's own voice bridge says in an error: {"error": {"message"}}, a fixed French text that never repeats the
+  // request. "" if the body says nothing usable.
+  async function bridgeText(response, timeout, signal) {
+    try {
+      const raw = await Net.readAtMost(response, 4097, Math.min(timeout, 5000), signal);
+      if (raw.length > 4096) return "";
+      const data = loadsBytes(raw);
+      const error = Py.isDict(data) ? Py.get(data, "error") : null;
+      const message = Py.isDict(error) ? Py.get(error, "message") : "";
+      return typeof message === "string" ? Py.slice(Py.strip(message.replace(/[\u0000-\u001f\u007f]+/g, " ")), 300) : "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
   // Python's _send: the status code only (the body and headers may repeat the request), size limit, short timeouts.
-  async function send(url, init, { timeout, limit, service, messages = {}, signal = null, fetchImpl = null }) {
+  // Only `bridge` (Kenobi's own voice bridge) has its error message read from the body and shown as it is; a bridge
+  // that is busy or restarting (503, 504) keeps that status, so that the call can ask again.
+  async function send(url, init, { timeout, limit, service, messages = {}, bridge = false, signal = null, fetchImpl = null }) {
     const controller = new AbortController();
     let cancelled = false;
     const onAbort = () => {
@@ -226,13 +274,18 @@
       }
       clearTimeout(timer);
       if (!response.ok) {
-        if (response.body) response.body.cancel().catch(() => {});
         const code = response.status;
+        const told = bridge && code !== 401 ? await bridgeText(response, timeout, controller.signal) : "";
+        if (cancelled) throw interrupted();
+        if (!told && response.body) response.body.cancel().catch(() => {});
+        if (code === 400 && told === NOTHING_TO_SAY) throw new NothingToSay();
+        if (told) throw new VoiceError(told, code === 503 || code === 504 ? code : 502);
         if (code === 401 || code === 403) {
           throw new VoiceError(messages.auth || `Clé refusée par ${service} : vérifie-la dans les réglages de la voix.`);
         }
         if (code === 429) throw new VoiceError(messages.rate || `Limite ou crédit atteint chez ${service}.`, 503);
-        throw new VoiceError(messages.status ? messages.status(code) : `${service} a répondu par une erreur ${code}.`);
+        const status = bridge && (code === 503 || code === 504) ? code : 502;
+        throw new VoiceError(messages.status ? messages.status(code) : `${service} a répondu par une erreur ${code}.`, status);
       }
       let raw;
       try {
@@ -281,12 +334,24 @@
 
   // ── Local voice: the speech server of this computer (OpenAI audio API) ───
 
-  const LOCAL_MESSAGES = {
+  // fetch does not tell an unreachable bridge from one that refuses this page's address (no CORS header): both are said.
+  const BRIDGE_MESSAGES = {
     auth: "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre.",
-    unreachable: "Le pont vocal de cet ordinateur ne répond pas : est-il lancé ?",
+    unreachable: "Le pont vocal de cet ordinateur est injoignable, ou il refuse cette adresse de Kenobi : "
+      + "vérifie qu’il est lancé, ou relance-le avec --kenobi suivi de l’adresse de cette page.",
     rate: "Le pont vocal est occupé : réessaie dans un instant.",
     status: (code) => `Le pont vocal a répondu par une erreur ${code}.`,
     tooLarge: "Réponse du pont vocal trop volumineuse.",
+  };
+
+  // Another server that speaks the OpenAI audio API (Speaches, LocalAI…): its messages name the server.
+  const SERVER_MESSAGES = {
+    auth: "Clé refusée par le serveur vocal : vérifie-la dans les réglages de la voix.",
+    unreachable: "Le serveur vocal est injoignable, ou il refuse cette adresse de Kenobi (CORS) : "
+      + "vérifie qu’il est lancé et qu’il autorise cette page.",
+    rate: "Le serveur vocal est occupé ou limité : réessaie dans un instant.",
+    status: (code) => `Le serveur vocal a répondu par une erreur ${code}.`,
+    tooLarge: "Réponse du serveur vocal trop volumineuse.",
   };
 
   function bridgeUrl(url) {
@@ -295,14 +360,23 @@
     return text;
   }
 
+  // `bridge` is false for another server: its models are named in the settings (the bridge's are "whisper" and "piper").
   class LocalVoice {
-    constructor({ url = "", token = "", voice = "", fetchImpl = null } = {}) {
+    constructor({ url = "", token = "", voice = "", fetchImpl = null, bridge = true, sttModel = "", ttsModel = "" } = {}) {
       this.name = "local";
       this.label = "Voix locale";
       this.url = bridgeUrl(url);
       this.token = String(token || "").trim();
       this.voice = voice || "";
       this.fetchImpl = fetchImpl;
+      this.bridge = bridge !== false;
+      this.sttModel = String(sttModel || "").trim() || "whisper";
+      this.ttsModel = String(ttsModel || "").trim() || "piper";
+    }
+
+    request(limit, signal) {
+      return { timeout: LOCAL_TIMEOUT, limit, service: this.bridge ? "Le pont vocal" : "Le serveur vocal",
+        messages: this.bridge ? BRIDGE_MESSAGES : SERVER_MESSAGES, bridge: this.bridge, signal, fetchImpl: this.fetchImpl };
     }
 
     problem() {
@@ -321,24 +395,28 @@
       const words = Array.from(terms || []);
       // Whisper follows a piece of sentence better than a dry list: the course words are given in context.
       const prompt = words.length ? Py.slice("Séance de tutorat en informatique. Vocabulaire : " + words.join(", ") + ".", 380) : "";
-      const fields = [["model", "whisper"], ["language", "fr"]];
+      const fields = [["model", this.sttModel], ["language", "fr"]];
       if (prompt) fields.push(["prompt", prompt]);
       const raw = await send(this.url + "/v1/audio/transcriptions",
-        { method: "POST", headers: this.headers(false), body: form(fields, audio) },
-        { timeout: LOCAL_TIMEOUT, limit: 65536, service: "Le pont vocal", messages: LOCAL_MESSAGES, signal, fetchImpl: this.fetchImpl });
+        { method: "POST", headers: this.headers(false), body: form(fields, audio) }, this.request(65536, signal));
       const data = loadsBytes(raw);
-      if (!Py.isDict(data)) throw new VoiceError("Transcription locale impossible.");
+      if (!Py.isDict(data)) {
+        throw new VoiceError(this.bridge ? "Transcription locale impossible."
+          : "Le serveur vocal n’a pas rendu de texte : vérifie le nom du modèle de transcription.");
+      }
       const text = Py.get(data, "text");
       return Py.strip(Py.str(Py.truthy(text) ? text : ""));
     }
 
     async speak(text, voice = null, { signal = null } = {}) {
-      const payload = { model: "piper", input: Py.slice(String(text), MAX_SPOKEN), voice: voice || this.voice || "pierre",
+      const payload = { model: this.ttsModel, input: Py.slice(String(text), MAX_SPOKEN), voice: voice || this.voice || "pierre",
         response_format: "wav" };
       const audio = await send(this.url + "/v1/audio/speech",
-        { method: "POST", headers: this.headers(true), body: JSON.stringify(payload) },
-        { timeout: LOCAL_TIMEOUT, limit: 64 * MiB, service: "Le pont vocal", messages: LOCAL_MESSAGES, signal, fetchImpl: this.fetchImpl });
-      if (audio.length < 44 || !isRiff(audio)) throw new VoiceError("Synthèse locale impossible.");
+        { method: "POST", headers: this.headers(true), body: JSON.stringify(payload) }, this.request(64 * MiB, signal));
+      if (audio.length < 44 || !isRiff(audio)) {
+        throw new VoiceError(this.bridge ? "Synthèse locale impossible."
+          : "Le serveur vocal n’a pas rendu un son WAV : vérifie le nom du modèle et de la voix de synthèse.");
+      }
       return { audio, mime: "audio/wav" };
     }
   }
@@ -472,7 +550,11 @@
       return [new ElevenLabsVoice(eleven.apiKey, eleven.voice, eleven.model, { fetchImpl }), eleven.voice];
     }
     const local = config.local || {};
-    return [new LocalVoice({ url: local.url, token: local.token, voice: local.voice, fetchImpl }), local.voice];
+    // Another server (not the paired bridge): the voice and the models may be named in the settings.
+    const bridge = local.bridge !== false;
+    const voice = bridge ? local.voice : local.ttsVoice || local.voice;
+    return [new LocalVoice({ url: local.url, token: local.token, voice, fetchImpl, bridge,
+      sttModel: bridge ? "" : local.sttModel, ttsModel: bridge ? "" : local.ttsModel }), voice];
   }
 
   // `engine` (tests, or a caller with its own engine): an engine object, or [engine, voiceId].
@@ -562,7 +644,8 @@
     const [voiceEngine, voice] = chooseEngine(config, engine, fetchImpl);
     if (voiceEngine.problem()) return { greetings: [], fillers: [] };
     const clean = Py.slice(Py.strip(String(name || "").replace(NAME_UNSAFE, "")), 30);
-    const key = JSON.stringify([config.engine, voice, clean, config.swissNumbers, config.fillers]);
+    const server = voiceEngine instanceof LocalVoice ? [voiceEngine.url, voiceEngine.sttModel, voiceEngine.ttsModel] : [];
+    const key = JSON.stringify([config.engine, voice, clean, config.swissNumbers, config.fillers, ...server]);
     const cached = phraseCache.get(key);
     if (cached && (cached.greetings.length || clock() - cached.at < 60)) {
       return { greetings: cached.greetings, fillers: cached.fillers };
@@ -600,6 +683,8 @@
 
   // Says the pieces in order, one at a time, and publishes each as soon as it is ready.
   // After a synthesis failure or a stop, nothing more is said: no gap, no piece out of order.
+  // Two things are no failure: a piece without any letter or digit, or that the engine finds empty, is skipped; a
+  // service that is busy or restarting (503, 504) is asked once more before the voice is given up.
   class Speaker {
     constructor(synth, publish, signal) {
       this.synth = synth;
@@ -617,12 +702,24 @@
       this.tail = this.tail.then(() => this.say(text));
     }
 
+    async attempt(text) {
+      try {
+        return await this.synth(text);
+      } catch (error) {
+        if (!error || (error.status !== 503 && error.status !== 504) || this.signal.aborted) throw error;
+      }
+      await pause(timing.retryMs, this.signal);
+      if (this.signal.aborted) throw new VoiceError("Réponse interrompue.", 499);
+      return this.synth(text);
+    }
+
     async say(text) {
-      if (this.failed || this.signal.aborted || !Py.strip(text)) return;
+      if (this.failed || this.signal.aborted || !SPEECH.test(text)) return;
       let result;
       try {
-        result = await this.synth(text);
+        result = await this.attempt(text);
       } catch (error) {
+        if (error instanceof NothingToSay) return;
         this.failed = true;
         this.error = messageOf(error, "") || "Voix indisponible.";
         return;
@@ -700,7 +797,10 @@
         let heard = text, sttMs = null;
         if (audio !== null && audio !== undefined) {
           if (problem) throw new VoiceError(problem, 503);
-          checkWav(audio);
+          if (checkWav(audio) < MIN_SECONDS) {
+            publish("empty");  // too short to hold a word: nothing is sent to the engine
+            return;
+          }
           publish("stage", { name: "transcription" });
           const begin = clock();
           heard = await voiceEngine.transcribe(audio, terms, { signal: cancel.signal });
@@ -771,6 +871,7 @@
 
   return {
     VoiceError,
+    NothingToSay,
     NOISE_TRANSCRIPTS,
     checkWav,
     LocalVoice,
@@ -787,5 +888,6 @@
     base64,
     fromBase64,
     _resetPhrases: () => phraseCache.clear(),
+    _timing: timing,
   };
 });

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import memory
-from parity_helper import NODE, JsError, js_many
+from parity_helper import NODE, JsError, cpython_message, js_many
 from test_memory import former_python_state, sample_state
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,7 +78,7 @@ def targeted_states():
             course["id"] = course_id
             state["activeCourseId"] = course_id if isinstance(course_id, str) else "python"
         states.append(with_course(change))
-    for version in (1, 2, "1", True, 2.5, None, 0, DELETE):
+    for version in (1, 2, "1", True, 2.5, None, 0, DELETE, 1.0, 1e0, False, 1.5):
         states.append(mutated(sample_state(), ("version",), version))
     duplicate = sample_state()
     duplicate["courses"].append(copy.deepcopy(duplicate["courses"][0]))
@@ -150,7 +150,7 @@ def py_sync(state, default):
     try:
         return {"changed": memory.sync_builtin_plan(state, copy.deepcopy(default)), "state": state}
     except Exception as error:  # the JS port throws the same Python error names
-        return {"error": [type(error).__name__, str(error)], "state": state}
+        return {"error": [type(error).__name__, cpython_message(str(error))], "state": state}
 
 
 def py_pipeline(state, default):
@@ -162,7 +162,7 @@ def py_pipeline(state, default):
         return {"changed": changed, "state": state,
                 "memories": [memory.render_course_memory(state, course) for course in state["courses"]]}
     except Exception as error:
-        return {"error": [type(error).__name__, str(error)]}
+        return {"error": [type(error).__name__, cpython_message(str(error))]}
 
 
 def known_course(**extra):
@@ -353,7 +353,10 @@ def render_states():
         dict(base_session, id=f"s{index}", title=f"Séance {index}", updatedAt=updated, summary=summary)
         for index, (updated, summary) in enumerate([
             ("2026-11-02T09:00:00Z", "A"), ("2026-11-03T09:00:00Z", ""), ("2026-11-02T09:00:00Z", "C"),
-            ("\U0001F600", "D"), ("\uff01", "E"), ("2026-11-03T09:00:00Z", "F\u3000"), ("", "G")])]
+            ("\U0001F600", "D"), ("\uff01", "E"), ("2026-11-03T09:00:00Z", "F\u3000"), ("", "G"),
+            ("2026-12-04T23:30:13.123Z", "H"), ("2026-12-04T23:30Z", "I"), ("2026-11-02T09:00:00+01:00", "J"),
+            ("2026-11-02T09:00:00Z\n", "K"), ("2026-11-02 09:00:00Z", "L"), ("2026-11-02T09:00:00.Z", "M"),
+            ("٢٠٢٦-11-02T09:00:00Z", "N"), ("2026-11-02T09:00:00z", "O")])]
     cases.append((sessions, 0))
     no_sessions = state()
     no_sessions["courses"][0]["sessions"] = []
@@ -387,7 +390,15 @@ class ValidationParityTests(unittest.TestCase):
     def test_the_error_is_a_state_validation_error(self):
         [answer] = js_many([("memory", "validateState", [{"version": 2}])])
         self.assertIsInstance(answer, JsError)
-        self.assertEqual((answer.name, answer.message), ("StateValidationError", "state.version doit être égal à 1."))
+        self.assertEqual((answer.name, answer.message), ("StateValidationError", str(self.version_error())))
+        self.assertNotIn("state.", answer.message)
+
+    @staticmethod
+    def version_error():
+        try:
+            memory.validate_state({"version": 2})
+        except memory.StateValidationError as error:
+            return error
 
 
 @unittest.skipUnless(NODE, "node absent")

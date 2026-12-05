@@ -9,8 +9,21 @@ Two ways to run your own Kenobi:
   python3 -m http.server 8000            # http://localhost:8000
   ```
 
-  To publish it, copy the repository's files (or the GitHub Pages artifact, see `.github/workflows/pages.yml`) to
-  your web server. Serve it over **HTTPS**: browsers only open the microphone on secure pages (`localhost` excepted).
+  To publish it, build the site and copy the result (or take the GitHub Pages artifact, see
+  `.github/workflows/pages.yml`) to your web server:
+
+  ```bash
+  python3 scripts/build_site.py --out /path/to/site
+  ```
+
+  The script copies only what the site needs: no server code, no tests, nothing from `data/runtime/`. It replaces
+  `--out` only if the folder is empty or was built by the script (`--force` replaces any other folder), and it never
+  erases the repository or the data folder. Serve the result over **HTTPS**: browsers only open the microphone on
+  secure pages (`localhost` excepted).
+
+  > **Do not publish a copy of the working folder.** Where `server.py` has run, `data/runtime/` holds your progress
+  > (sessions, messages, the memory of each course). `.gitignore` keeps it out of Git, not out of a copied folder, and
+  > `python3 -m http.server` started in that folder would serve it. Use the output of `build_site.py`.
 
 - **The self-hosted server** — `server.py` serves the interface **and** answers the API. Keys and progress live on
   that computer; several devices of your network can use the same courses.
@@ -24,7 +37,7 @@ The rest of this page is about `server.py`.
 ## Requirements
 
 Python 3.8 or later, standard library only. The local voice installs its own packages in a separate environment
-(`python3 scripts/installer_voix.py`, about 1.1 GB).
+(`python3 scripts/installer_voix.py`, about 1.1 GB) and needs Python 3.10 or later for that installation.
 
 ## Environment variables
 
@@ -35,6 +48,7 @@ Python 3.8 or later, standard library only. The local voice installs its own pac
 | `KENOBI_DATA_DIR` | `data` | data folder: `default-state.json`, and `runtime/` (progress, course documents, trash) |
 | `KENOBI_CONFIG_DIR` | `~/.config/kenobi` (Linux), `~/Library/Application Support/kenobi` (macOS), `%APPDATA%\kenobi` (Windows) | settings and keys (`settings.json`, 0600) |
 | `KENOBI_VOICE_DIR` | `~/.local/share/kenobi/voice` (Linux) | local voice (venv, Piper voice, Whisper model) |
+| `KENOBI_ALLOWED_HOSTS` | unset | comma-separated names (no port) that may appear in the `Host` header besides the usual ones, e.g. `kenobi.home.example` behind a reverse proxy. See [Use it from other devices](#use-it-from-other-devices). |
 | `KENOBI_REMOTE_SETTINGS` | unset | `1` lets pages opened from other computers change the settings (keys!). Only on a trusted network. |
 | `KENOBI_GATEWAY_TOKEN_FILE` | `<config>/gateway.token` | token of the voice gateway |
 | `MISTRAL_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY` | unset | used when no key is saved for that provider |
@@ -44,6 +58,14 @@ Python 3.8 or later, standard library only. The local voice installs its own pac
 Open `http://127.0.0.1:8192` **on the computer that runs the server** (settings are read-only elsewhere), then
 Réglages › Modèle d'IA: provider, key, « Charger la liste », model, « Enregistrer et tester ». A key stays tied to
 the address it was given for: changing the provider or the address forgets it. The page never receives a key back.
+
+An address is `http(s)://host[:port]/path`, without parameters. Plain `http://` only reaches this computer
+(`localhost`, `127.0.0.1`): a key never travels in the clear. For a model on another machine, use `https://` (a
+reverse proxy) or an SSH tunnel to `127.0.0.1`. The web version applies the same rule.
+
+If `settings.json` exists but Kenobi does not read it (other accounts can read it, it belongs to another account, it
+is a link, or the JSON is broken), Kenobi ignores it, says that the saved keys cannot be read, and refuses to save
+anything over it: fix the file (`chmod 600`, repair or rename it) and reload the page.
 
 ## Run it as a service (Linux, systemd user units)
 
@@ -71,6 +93,18 @@ connection to a terminal bridge from a plain-HTTP page. Solutions:
 
 Other computers plug their own terminal with the downloaded bridge ([terminal.md](terminal.md)).
 
+**Which addresses are accepted.** Every route answers **403** when the `Host` header of the request does not name the
+server, so that a web page cannot reach your progress and your key through a domain name that it points to your
+computer (DNS rebinding). Accepted: an IP address, `localhost`, the name of the machine, any `*.local` (mDNS) or
+`*.ts.net` (tailnet) name, a name without a dot, the name in `KENOBI_HOST` when it is one, and the names listed in
+`KENOBI_ALLOWED_HOSTS`. A real domain name (for example behind a reverse proxy) must be listed there:
+
+```bash
+KENOBI_ALLOWED_HOSTS=kenobi.home.example,kenobi.example.org python3 server.py
+```
+
+A connection that stays silent, or a body that stops coming, is closed after 30 seconds.
+
 ## Voice gateway
 
 `gateway.py` lets an outside voice-call application running on the same computer (a phone line, for example) talk
@@ -87,7 +121,8 @@ The call application then uses:
 
 - `GET http://127.0.0.1:8192/health` → `{"status": "ok", "app": "kenobi", "gateway": true}`;
 - `POST http://127.0.0.1:8192/v1/chat/completions` with `Authorization: Bearer <token>`, `"model": "kenobi"`,
-  `"stream": true` and the caller's sentence as the last user message. Only loopback requests are served. Leading
+  `"stream": true` and the caller's sentence as the last user message (body ≤ 512 KiB, else 413). Only loopback
+  requests are served. Leading
   bracketed instruction lines that a call application may add (`[Mode appel vocal …]`) are dropped: Kenobi has its
   own phone rules.
 
@@ -106,10 +141,13 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 node --test tests/*.test.js
 ```
 
-To try changes without touching your progress, run a second instance with its own folders:
+To try changes without touching your progress, run a second instance with its own folders. The data folder must
+hold the shipped plans first:
 
 ```bash
+mkdir -p /tmp/kenobi/data
+cp data/default-state.json data/plan-formation-*.md /tmp/kenobi/data/
 KENOBI_PORT=8293 KENOBI_DATA_DIR=/tmp/kenobi/data KENOBI_CONFIG_DIR=/tmp/kenobi/config python3 server.py
 ```
 
-(copy `data/default-state.json` and `data/plan-formation-*.md` into `/tmp/kenobi/data` first).
+Without `default-state.json` in `KENOBI_DATA_DIR`, the server answers `500` to `api/state`.

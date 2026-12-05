@@ -35,6 +35,20 @@ FRAGMENTS = [
     "Zero\u200dwidth\ufe0fjoiner.", "snake_case_name et _privé_ et *gras* et 2*3*4.", "Le ` seul.", "```", "````", "**", "*a*b*",
     " ", "", "\n\n\n", "…", "Fin.»\n", "Ah!» Bon.", "Liste:\n- a\n- b", "Code inline `a\nb` coupé.", "x" * 330 + ".",
     "Mot " * 90 + "fin.", "Un, deux; trois: quatre, " * 20, "Et\u3000puis\u2003encore.", "Point.\u00a0Suite.",
+    # A sentence end inside a code block is no place to cut the stream.
+    "Voici :\n```python\nprint(\"Bonjour, je suis Kenobi.\")\n```\nFin de l'exemple.", "Regarde ce code.\n```python\nx = 1. \n",
+    "```python\n# fin. \nprint(1)\n```", "Ok.\n```kenobi-qcm\nchoix: a. b\n```\nEt ensuite. Fin.",
+    # Bold and italic opened before a sentence end and closed after it.
+    "**Attention. Il faut** lire la suite. Voilà la fin. ", "*Attention. Il faut* lire. Fin. ", "__Fort. Suite__ ok. Fin. ",
+    "~~Barré. Suite~~ ok. Fin. ", "Bonjour. **Attention. Il faut", "**Un. **Deux. Trois.** Quatre. ", "**Gras\nsur deux lignes. Suite** fin. Voilà. ",
+    "Un point. * Puce. Suite. ", "Prix 2*3. Puis 4 * 5. Fin. ", "snake_case_name. Et _privé. Suite_ fin. Ok. ",
+    # Numbers: groups, separators, decimals, chains, hundreds, feminine hours and minutes.
+    "2 500 euros, 1'000, 1’000 et 1\u00a0000, 12\u202f345, 999\u2009999 grains.", "1 000 000, 12 345 678 et 1000000.",
+    "0,5 seconde, 3.14, 0,05, 2,500, 1,10 et 3.14159265.", "Le 12.05.2026, l'adresse 192.168.1.1, la version 3.11.2 et 1,2,3,4.",
+    "2 500,50 € et 1 000.5 et 7 000,5x et 1 2500 3.", "200 élèves, 1200 lignes, 200 000 lignes, 201 000, 2000 et 100.",
+    "À 21 h, 31 h 01, 14h21, 1h01, 11 h 11, 81h et 91 h 71.", "Les nombres ٣ ٠٠٠ et ٢ ٥٠٠ et ٠,٥ et 𝟏 𝟎𝟎𝟎.",
+    # An hour is never cut in two when a long sentence is split.
+    "x" * 47 + " 10 h30 suite.", "x" * 46 + " 10 h 30 suite de la phrase.", "y" * 45 + " à 9 h puis 12 h 05 et 14h30 ok.",
 ]
 
 

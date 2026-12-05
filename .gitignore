@@ -8,7 +8,7 @@ data/runtime/
 # Static site built by scripts/build_site.py
 _site/
 
-# Design review tool (local only)
+# Design tool folder (review captures, mockups, decisions): local only, never versioned
 .impeccable/
 
 # Editors and systems

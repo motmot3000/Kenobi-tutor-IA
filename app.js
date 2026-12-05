@@ -7,7 +7,11 @@ const saveStatus = document.getElementById("save-status");
 const toast = document.getElementById("toast");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const narrowScreen = window.matchMedia("(max-width: 960px)");
+const sidebarDrawer = window.matchMedia("(max-width: 760px)");
 const phoneScreen = window.matchMedia("(max-width: 560px)");
+// Under this width the terminal drawer is hidden (styles.css): no terminal on phones.
+const noTerminalScreen = window.matchMedia("(max-width: 760px)");
+noTerminalScreen.addEventListener?.("change", () => render());
 const settingsUi = window.KenobiSettings || null;
 const callUi = window.KenobiCall || null;
 const sounds = window.KenobiSounds || null;
@@ -30,18 +34,28 @@ let stateTag = null;
 let checkingRemote = false;
 const removedCourses = new Set();
 let health = null;
+// The last health check got no answer. The page keeps the previous answer then: a request that fails says nothing
+// about whether a model is plugged.
+let serverDown = false;
 let settingsInfo = null;
 let currentView = "overview";
 let activeSessionId = null;
 let renderedChatSessionId = null;
 let memoryText = "";
+let memoryError = "";
 let memoryRequest = 0;
 let saveQueue = Promise.resolve();
 let toastTimer = null;
+let flashTimer = null;
+// Button that opened the sliding panel now open: the focus returns to it on close.
+let panelOpener = null;
+// A background save that failed was already announced: the next ones stay quiet until a save succeeds.
+let saveFailureShown = false;
 let scrollChatAfterRender = false;
 // The conversation is read from its bottom: it stays there through every redraw and resize, unless the learner
 // scrolls up to read; sending a message brings it back down.
 let chatPinned = true;
+// The reply being written: { controller, messageId, sessionId, stoppable }. One at a time, whatever the session.
 let streaming = null;
 let pendingFrame = 0;
 // Terminal: last run not yet seen by Kenobi, the run waiting for him to finish, and the editor code he last received.
@@ -87,9 +101,29 @@ function applyLayout({ store = false } = {}) {
 }
 const capitalize = (text) => String(text || "").replace(/^\s*\p{Ll}/u, (letter) => letter.toUpperCase());
 
+// A request that never gets an answer must not freeze the save queue or the check for a newer state: it fails
+// after a delay. Whatever it carries is only used once the whole answer has arrived in time.
+const REQUEST_TIMEOUT_MS = 20000;
+
+const readJson = (response) => response.json().catch(() => ({}));
+
+// Resolves to { response, data }, `data` being what `read` made of the body.
+function fetchWithin(path, options, read = readJson) {
+  const controller = new AbortController();
+  let timer;
+  const expired = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("le serveur ne répond pas"));
+    }, REQUEST_TIMEOUT_MS);
+  });
+  const answered = fetch(path, { ...options, signal: controller.signal })
+    .then(async (response) => ({ response, data: await read(response) }));
+  return Promise.race([answered, expired]).finally(() => clearTimeout(timer));
+}
+
 async function requestJson(path, options) {
-  const response = await fetch(path, options);
-  const data = await response.json().catch(() => ({}));
+  const { response, data } = await fetchWithin(path, options);
   if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
   return data;
 }
@@ -102,6 +136,10 @@ function activeSession() {
   return course()?.sessions.find((item) => item.id === activeSessionId) || null;
 }
 
+function courseOf(session) {
+  return state.courses.find((item) => item.sessions.includes(session)) || null;
+}
+
 function showToast(message) {
   clearTimeout(toastTimer);
   toast.querySelector("span").textContent = message;
@@ -109,15 +147,41 @@ function showToast(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5200);
 }
 
-function closePanels() {
-  document.body.classList.remove("sidebar-open", "context-open");
-  document.getElementById("page-backdrop").hidden = true;
-}
+const panelsOpen = () => document.body.classList.contains("sidebar-open") || document.body.classList.contains("context-open");
 
 function syncBackdrop() {
-  const open = document.body.classList.contains("sidebar-open") || document.body.classList.contains("context-open");
-  document.getElementById("page-backdrop").hidden = !open;
+  document.getElementById("page-backdrop").hidden = !panelsOpen();
 }
+
+// A sliding panel hides for good once closed, so the focus it held goes back to the button that opened it.
+function closePanels() {
+  const wasOpen = panelsOpen();
+  document.body.classList.remove("sidebar-open", "context-open");
+  syncBackdrop();
+  if (!wasOpen) return;
+  const active = document.activeElement;
+  const lost = !active || active === document.body || active.closest(".sidebar, .context-panel, #page-backdrop");
+  if (lost && panelOpener?.isConnected) panelOpener.focus({ preventScroll: true });
+  panelOpener = null;
+}
+
+function openPanel(name, opener) {
+  closePanels();
+  panelOpener = opener;
+  document.body.classList.add(`${name}-open`);
+  syncBackdrop();
+  const first = name === "sidebar" ? document.querySelector(".sidebar-close") : contextPanel.querySelector(".context-close");
+  first?.focus({ preventScroll: true });
+}
+
+// A panel left open when the window grows past its breakpoint is a plain column again, but its veil would stay.
+function dropPanelsOutOfRange() {
+  if (!sidebarDrawer.matches) document.body.classList.remove("sidebar-open");
+  if (!narrowScreen.matches) document.body.classList.remove("context-open");
+  syncBackdrop();
+}
+narrowScreen.addEventListener("change", dropPanelsOutOfRange);
+sidebarDrawer.addEventListener("change", dropPanelsOutOfRange);
 
 function transitionRender(update) {
   if (document.startViewTransition && !reducedMotion.matches) document.startViewTransition(update);
@@ -143,17 +207,36 @@ function snapshotState() {
 // The saved state carries a version tag. It can change elsewhere: a call through the voice gateway adds its turns
 // to the session, another tab saves. This page then merges what it does not have yet instead of overwriting it.
 async function fetchState() {
-  const response = await fetch("api/state", { cache: "no-store" });
-  const data = await response.json().catch(() => ({}));
+  const { response, data } = await fetchWithin("api/state", { cache: "no-store" });
   if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
   stateTag = (response.headers.get("ETag") || "").replace(/"/g, "") || null;
   return data;
 }
 
+// The courses the saved state had when this page last read or wrote it. One that the saved state no longer has was
+// deleted elsewhere; a course this page has just added is not in the set yet, and is kept.
+let syncedCourses = new Set();
+
 // Messages and sessions that only the saved state has join this page's state, in time order; this page stays the
-// authority for everything else (lessons, memory, contracts). Returns the number of messages added.
+// authority for everything else (lessons, memory, contracts). A course deleted elsewhere leaves this page too:
+// saving it again would bring it back. Returns the number of messages added and of courses dropped.
 function mergeRemoteState(remote) {
   let added = 0;
+  let removed = 0;
+  if (Array.isArray(remote?.courses)) {
+    const remoteIds = new Set(remote.courses.map((item) => item.id));
+    for (const local of state.courses.filter((item) => !remoteIds.has(item.id) && syncedCourses.has(item.id))) {
+      const onScreen = course()?.id === local.id;
+      state.courses = state.courses.filter((item) => item !== local);
+      removed += 1;
+      if (onScreen) {
+        leaveCourse();
+        currentView = "overview";
+        state.activeCourseId = state.courses[0]?.id || "";
+      }
+    }
+    syncedCourses = remoteIds;
+  }
   for (const remoteCourse of remote?.courses || []) {
     const local = state.courses.find((item) => item.id === remoteCourse.id);
     if (!local) {
@@ -181,26 +264,37 @@ function mergeRemoteState(remote) {
       added += fresh.length;
     }
   }
-  return added;
+  return { added, removed };
 }
 
-function announceRemote(added) {
-  if (!added) return;
+function announceRemote({ added, removed }) {
+  if (!added && !removed) return;
   render();
-  showToast(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
+  const notes = [];
+  if (added) notes.push(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
+  if (removed) notes.push(removed > 1 ? `${removed} cours ont été supprimés ailleurs (autre onglet ou appareil).` : "Un cours a été supprimé ailleurs (autre onglet ou appareil).");
+  showToast(notes.join(" "));
 }
 
 async function postState(snapshot) {
   const headers = { "Content-Type": "application/json" };
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
-  const response = await fetch("api/state", { method: "POST", headers, body: snapshot });
-  const data = await response.json().catch(() => ({}));
+  const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
   if (response.status === 409 && data.conflict) return { conflict: true };
   if (!response.ok) throw new Error(data.error || `Erreur HTTP ${response.status}`);
   if (data.tag) stateTag = data.tag;
   return { conflict: false };
 }
 
+// One attempt to save the state as it is now; the courses sent become the ones the saved state is known to have.
+async function saveSnapshot() {
+  const courseIds = state.courses.map((item) => item.id);
+  const outcome = await postState(snapshotState());
+  if (!outcome.conflict) syncedCourses = new Set(courseIds);
+  return outcome;
+}
+
+// Resolves to true once the state is saved, false when the save failed (the queue goes on either way).
 function persist({ silent = false } = {}) {
   if (!state) return saveQueue;
   const timestamp = new Date().toISOString();
@@ -211,18 +305,25 @@ function persist({ silent = false } = {}) {
     saveStatus.className = "save-status is-saving";
     try {
       // Taken now, not when persist() was called: a merge may have happened in between.
-      let outcome = await postState(snapshotState());
+      let outcome = await saveSnapshot();
       if (outcome.conflict) {
         announceRemote(mergeRemoteState(await fetchState()));
-        outcome = await postState(snapshotState());
+        outcome = await saveSnapshot();
         if (outcome.conflict) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant");
       }
       saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
+      saveStatus.removeAttribute("title");
+      saveFailureShown = false;
+      return true;
     } catch (error) {
       saveStatus.textContent = "Échec de l’enregistrement";
       saveStatus.className = "save-status is-error";
-      if (!silent) showToast(`Modification conservée à l’écran, mais non enregistrée : ${error.message}`);
+      // Under 1180 px the bar only shows a mark: the reason stays in its tooltip once the toast is gone.
+      saveStatus.title = error.message;
+      if (!silent || !saveFailureShown) showToast(`Modification conservée à l’écran, mais non enregistrée : ${error.message}`);
+      saveFailureShown = true;
+      return false;
     }
   });
   return saveQueue;
@@ -236,9 +337,9 @@ async function checkRemoteState() {
     await saveQueue;
     const { tag } = await requestJson("api/state/tag");
     if (tag && stateTag && tag !== stateTag) {
-      const added = mergeRemoteState(await fetchState());
-      announceRemote(added);
-      if (added) persist({ silent: true });
+      const merged = mergeRemoteState(await fetchState());
+      announceRemote(merged);
+      if (merged.added) persist({ silent: true });
     }
   } catch {
     /* Server unreachable for a moment: the next check will tell. */
@@ -531,12 +632,27 @@ function renderOverview() {
     </section>`;
 }
 
+// Modules the learner folded or unfolded by hand, by course and module: a redraw keeps them as they were left.
+// Without a choice, only the module that holds the next lesson is open.
+const moduleChoices = new Map();
+
+// « toggle » does not bubble: caught on its way down.
+mainContent.addEventListener("toggle", (event) => {
+  const details = event.target;
+  const key = details?.dataset?.module;
+  if (!key) return;
+  if (details.open === (details.dataset.current === "1")) moduleChoices.delete(key);
+  else moduleChoices.set(key, details.open);
+}, true);
+
 function renderModule(module, next) {
   const done = module.lessons.filter((lesson) => lesson.status === "done").length;
   const complete = done === module.lessons.length;
   const current = module.lessons.some((lesson) => lesson.id === next?.id);
+  const key = `${course().id}/${module.id}`;
+  const open = moduleChoices.has(key) ? moduleChoices.get(key) : current;
   return `
-    <details class="module ${complete ? "is-complete" : ""} ${current ? "is-current" : ""}" ${current ? "open" : ""}>
+    <details class="module ${complete ? "is-complete" : ""} ${current ? "is-current" : ""}" data-module="${e(key)}" data-current="${current ? 1 : 0}" ${open ? "open" : ""}>
       <summary class="module-summary">
         <span class="module-state">${icon(complete ? "check" : current ? "play" : "book")}</span>
         <span class="module-heading"><span class="module-title">${e(module.title)}</span><span class="module-description">${e(module.description)}</span></span>
@@ -667,7 +783,36 @@ function codeFence() {
   return language === "javascript" ? "javascript" : language === "shell" ? "bash" : language === "python" ? "python" : "text";
 }
 
-function renderComposer(session, tools, busy) {
+// « Envoyer » turns into « Arrêter » only once the reply has started (or takes long): a double click on « Envoyer »
+// must not land on « Arrêter ». Only the session that is answering shows it; the others keep « Envoyer ».
+const STOP_AFTER_MS = 3000;
+
+function renderSendButton(session) {
+  const answering = streaming?.sessionId === session.id;
+  if (answering && streaming.stoppable) return `<button class="button secondary stop-button" type="button" data-action="stop" aria-label="Arrêter la réponse">${icon("stop")}<span>Arrêter</span></button>`;
+  return `<button class="button primary send-button" type="submit" aria-label="Envoyer" ${answering ? "disabled" : ""}><span>Envoyer</span>${icon("send")}</button>`;
+}
+
+function syncSendButton() {
+  const session = currentView === "chat" ? activeSession() : null;
+  const button = mainContent.querySelector(".send-button, .stop-button");
+  if (session && button) button.outerHTML = renderSendButton(session);
+}
+
+function armStop(current) {
+  if (streaming !== current || current.stoppable) return;
+  current.stoppable = true;
+  syncSendButton();
+}
+
+// One reply at a time: an action refused meanwhile says why instead of doing nothing.
+function refuseWhileBusy() {
+  if (!streaming) return false;
+  showToast(streaming.sessionId === activeSessionId ? "Kenobi répond encore : réessaie dans un instant." : "Kenobi répond encore, dans une autre séance : réessaie dans un instant.");
+  return true;
+}
+
+function renderComposer(session, tools) {
   if (health && !health.agent?.configured) {
     return `
       <div class="composer-setup">
@@ -688,7 +833,7 @@ function renderComposer(session, tools, busy) {
             </div>
             <label class="sr-only" for="message-input">Ta réponse ou ta question</label>
             <textarea id="message-input" rows="1" maxlength="12000" placeholder="${phoneScreen.matches ? "Écris à Kenobi…" : "Réponds à Kenobi ou pose ta question…"}" title="Entrée : envoyer · Maj + Entrée : nouvelle ligne${terminal ? " · Ctrl + J : terminal" : ""}"></textarea>
-            ${streaming ? `<button class="button secondary stop-button" type="button" data-action="stop" aria-label="Arrêter la réponse">${icon("stop")}<span>Arrêter</span></button>` : `<button class="button primary send-button" type="submit" aria-label="Envoyer" ${busy ? "disabled" : ""}><span>Envoyer</span>${icon("send")}</button>`}
+            ${renderSendButton(session)}
           </div>
         </form>`;
 }
@@ -711,7 +856,7 @@ function renderChat(session) {
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
         ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
-        ${renderComposer(session, tools, busy)}
+        ${renderComposer(session, tools)}
       </div>
     </section>`;
 }
@@ -905,6 +1050,7 @@ function renderTutorContent(message, session) {
   if (message.pending && message.status) html += `<div class="tool-status">${e(message.status)}</div>`;
   html += blocks.filter((block) => block.type !== "verdict").map((block) => renderBlock(block, message, session)).join("");
   if (message.pending && pending) html += `<div class="tool-status">Kenobi prépare une fiche…</div>`;
+  if (message.truncated && !message.pending) html += `<div class="tool-status" role="note">La réponse de Kenobi a été coupée avant la fin${pending ? " : une fiche n’a pas pu s’afficher" : ""}. Demande-lui de continuer.</div>`;
   // A yes/no question or a reply that asks nothing, without Kenobi's buttons: the interface offers them.
   if (!message.pending) html += renderReplyButtons(C.fallbackReplies(session, message));
   return html;
@@ -997,19 +1143,22 @@ function renderBlock(block, message, session) {
     const attempts = task?.attempts || 0;
     const tools = C.courseTools(course());
     const tone = done || (task && !task.open) ? "secondary" : "primary";
+    // The buttons below open the terminal drawer: a course without terminal has none, and phones hide it.
+    const drawer = Boolean(terminal) && tools.terminal && !noTerminalScreen.matches;
+    const elsewhere = !tools.terminal ? "Réponds ici, dans la discussion." : noTerminalScreen.matches ? "Cette consigne se fait sur ordinateur : il n’y a pas de terminal sur téléphone." : "";
     let action = "";
     let note;
     if (tools.runs) {
       // A language launched with Run: every run is an attempt.
-      if (terminal && !message.pending) action = `<button class="button ${tone}" type="button" data-action="open-editor" data-file="${e(file)}">${icon("terminal")}Ouvrir dans l’éditeur</button>`;
+      if (drawer && !message.pending) action = `<button class="button ${tone}" type="button" data-action="open-editor" data-file="${e(file)}">${icon("terminal")}Ouvrir dans l’éditeur</button>`;
       note = done ? `Réussie en ${plural(attempts, "lancement")}.`
-        : !task || task.open ? (attempts ? `${plural(attempts, "lancement")} · Kenobi répond à chaque Run.` : "Écris ton code, puis Run : Kenobi répond à chaque lancement.")
+        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "lancement")} · Kenobi répond à chaque Run.` : "Écris ton code, puis Run : Kenobi répond à chaque lancement."))
         : "Remplacée par la consigne suivante.";
     } else {
       // The command line: the learner works in the terminal and asks for the check.
-      if (terminal && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
+      if (drawer && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
       note = done ? `Réussie en ${plural(attempts, "vérification")}.`
-        : !task || task.open ? (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran.")
+        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran."))
         : "Remplacée par la consigne suivante.";
     }
     return `
@@ -1042,8 +1191,9 @@ function renderBlock(block, message, session) {
   }).filter(Boolean);
   let actions = "";
   if (message.pending) actions = "";
-  else if (acquired && lesson && lesson.status !== "done" && session.status === "active") {
-    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}">${icon("check")}Valider la leçon</button><span class="card-note">Kenobi juge la compétence acquise : à toi de confirmer.</span></div>`;
+  else if (acquired && lesson && lesson.status !== "done") {
+    // Still there once another session has been opened: it validates the lesson of the session that holds this bilan.
+    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">Kenobi juge la compétence acquise : à toi de confirmer.</span></div>`;
   } else if (acquired && lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
   } else if (!acquired) {
@@ -1071,32 +1221,51 @@ function renderSessions() {
     </section>`;
 }
 
+// Where the data lives depends on the version: a file of the server's data folder, or this browser's storage.
+function memoryNote(courseId) {
+  const backend = window.KENOBI_BACKEND;
+  if (backend === "browser") return "La mémoire est gardée dans ce navigateur, régénérée à chaque enregistrement. « Exporter » en fait un fichier Markdown. Les bilans de Kenobi la mettent à jour.";
+  if (backend === "cloud") return "Document de mémoire du cours, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.";
+  return `Fichier <code>data/runtime/${e(courseId)}/MEMORY.md</code>, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.`;
+}
+
 function renderMemory() {
   const body = memoryText.replace(/^---\n[\s\S]*?\n---\n/, "");
+  const preview = memoryText ? `<div class="memory-rendered">${C.renderMarkdown(body)}</div>`
+    : memoryError ? `<div class="error-state" role="alert"><p>${e(memoryError)}</p><button class="button secondary" type="button" data-action="retry-memory">${icon("repeat")}Réessayer</button></div>`
+    : `<div class="loading-state"><span class="loading-line"></span><p>Lecture du document Markdown…</p></div>`;
   return `
     <section class="memory-view" aria-labelledby="memory-title">
-      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : acquis, points fragiles, révisions, ce qu’il a retenu de toi et le fil des séances.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}Copier</button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
-      <div class="markdown-preview">${memoryText ? `<div class="memory-rendered">${C.renderMarkdown(body)}</div>` : `<div class="loading-state"><span class="loading-line"></span><p>Lecture du document Markdown…</p></div>`}</div>
-      <p class="memory-explanation">${icon("info")}<span>Fichier <code>data/runtime/${e(course().id)}/MEMORY.md</code>, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.</span></p>
+      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : acquis, points fragiles, révisions, ce qu’il a retenu de toi et le fil des séances.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}<span>Copier</span></button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
+      <div class="markdown-preview">${preview}</div>
+      <p class="memory-explanation">${icon("info")}<span>${memoryNote(course().id)}</span></p>
     </section>`;
 }
 
 async function loadMemory() {
   const requestId = ++memoryRequest;
   const courseId = course().id;
+  // An answer that arrives after the learner changed course must not fill another course's memory.
+  const stale = () => requestId !== memoryRequest || course()?.id !== courseId;
   try {
     await saveQueue;
-    const response = await fetch(`api/memory?courseId=${encodeURIComponent(courseId)}`);
-    if (!response.ok) throw new Error("Le fichier de mémoire n’est pas encore disponible.");
-    const text = await response.text();
-    if (requestId !== memoryRequest) return;
-    memoryText = text;
-    if (currentView === "memory") render();
+    let answer;
+    try {
+      answer = await fetchWithin(`api/memory?courseId=${encodeURIComponent(courseId)}`, undefined, (response) => (response.ok ? response.text() : readJson(response)));
+    } catch {
+      throw new Error("Le serveur ne répond pas.");
+    }
+    const { response, data } = answer;
+    if (!response.ok) throw new Error(response.status === 404 ? "Le fichier de mémoire n’est pas encore disponible." : data.error || `Erreur HTTP ${response.status}`);
+    if (stale()) return;
+    memoryText = data;
+    memoryError = "";
   } catch (error) {
-    if (requestId !== memoryRequest) return;
+    if (stale()) return;
     memoryText = "";
-    showToast(error.message);
+    memoryError = error.message;
   }
+  if (currentView === "memory") render();
 }
 
 function openChat(session) {
@@ -1165,6 +1334,8 @@ function toggleLesson(lessonId) {
   }
   C.normalizeCourseProgress(currentCourse);
   render();
+  // The plan is drawn again: the keyboard focus goes back to the box that was just ticked.
+  mainContent.querySelector(`[data-action="toggle-lesson"][data-lesson-id="${CSS.escape(lessonId)}"]`)?.focus({ preventScroll: true });
   persist();
   showToast("Plan du cours mis à jour.");
 }
@@ -1176,6 +1347,8 @@ function leaveCourse() {
   pendingRun = null;
   queuedRun = null;
   memoryText = "";
+  memoryError = "";
+  memoryRequest += 1;
 }
 
 function switchCourse(courseId) {
@@ -1200,13 +1373,24 @@ function addCourse(imported) {
   showToast(`Cours ajouté : ${plural(imported.modules.length, "module")}, ${plural(lessons, "leçon")}.`);
 }
 
+// Where a deleted course goes, by version. The web version keeps TRASH_MAX (browser/backend.js) copies in the
+// browser, and its backup file carries them.
+const WEB_TRASH_SIZE = 20;
+
+function trashNote() {
+  const backend = window.KENOBI_BACKEND;
+  if (backend === "browser") return `Une copie est gardée dans ce navigateur (la corbeille retient les ${WEB_TRASH_SIZE} derniers cours supprimés) et incluse dans la sauvegarde exportée`;
+  if (backend === "cloud") return "Une copie est gardée dans la corbeille de Kenobi";
+  return "Une copie part dans la corbeille du dossier de données (data/runtime/corbeille/)";
+}
+
 async function deleteCourse(courseId) {
   const target = state.courses.find((item) => item.id === courseId);
-  if (!target || isBusy()) return;
+  if (!target || refuseWhileBusy()) return;
   const sessions = target.sessions.length;
   const confirmed = await settingsUi?.confirm({
     title: `Supprimer « ${C.courseShort(target)} » ?`,
-    text: `Le plan, ${sessions ? `${plural(sessions, "séance")} et ` : ""}la mémoire de ce cours quittent Kenobi. Une copie part dans la corbeille du dossier de données (data/runtime/corbeille) ; tes fichiers de code restent sur ton ordinateur.`,
+    text: `Le plan, ${sessions ? `${plural(sessions, "séance")} et ` : ""}la mémoire de ce cours quittent Kenobi. ${trashNote()} ; tes fichiers de code restent sur ton ordinateur.`,
     confirmLabel: "Supprimer le cours",
     danger: true
   });
@@ -1217,7 +1401,7 @@ async function deleteCourse(courseId) {
   state.activeCourseId = state.courses[0]?.id || "";
   await persist();
   setView("overview");
-  showToast("Cours supprimé. Une copie est dans la corbeille des données.");
+  showToast(window.KENOBI_BACKEND === "browser" ? "Cours supprimé. Une copie est gardée dans ce navigateur." : "Cours supprimé. Une copie est dans la corbeille des données.");
 }
 
 // ── Conversation ────────────────────────────────────────────────────────────
@@ -1284,7 +1468,8 @@ async function streamReply(session, reply, text, controller) {
   const response = await fetch("api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch() }),
+    // `today`: the learner's date, not the server's: the due reviews of the context depend on it.
+    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch(), today: C.localDate() }),
     signal: controller.signal
   });
   if (!response.ok || !response.body) {
@@ -1308,9 +1493,12 @@ async function streamReply(session, reply, text, controller) {
         reply.content += event.data.text || "";
         reply.status = "";
         signalVerdict(session, reply);
+        if (streaming) armStop(streaming);
       }
       else if (event.type === "done") {
         Object.assign(reply, { elapsed: event.data.elapsed, firstToken: event.data.firstToken, mode: event.data.mode });
+        // The reply stops before its end (token limit, cut stream): the message says so, a block cut in two is not one.
+        if (event.data.truncated) reply.truncated = true;
         finished = true;
       } else if (event.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
       scheduleMessageUpdate(reply);
@@ -1334,7 +1522,9 @@ function signalVerdict(session, reply) {
 // Interface blocks from Kenobi: lesson contract, bilan (memory), reviews done and facts to remember.
 function applyReplyBlocks(message, session) {
   if (message.blocksApplied) return [];
-  const currentCourse = course();
+  // The course that owns the session, not the one on screen: the learner may have moved on during the reply.
+  const currentCourse = courseOf(session);
+  if (!currentCourse) return [];
   const notes = [];
   for (const block of C.extractKenobiBlocks(message.content).blocks) {
     if (block.type === "lecon" && block.fields.objectif) {
@@ -1356,6 +1546,17 @@ function applyReplyBlocks(message, session) {
 // What Kenobi sees of the terminal: coach or silent while it is open, nothing when it is closed.
 function terminalWatch() {
   return terminal?.watchState?.() || "closed";
+}
+
+// The head of « Ce que Kenobi voit » says what applies now: it follows the mode and whether the terminal is open.
+function updateModeScope() {
+  const scope = document.getElementById("terminal-mode-scope");
+  const watch = terminalWatch();
+  if (!scope || !terminal) return;
+  const never = "Il ne tape jamais dans ton terminal.";
+  scope.textContent = watch === "closed" ? `Terminal fermé : Kenobi ne voit rien, quel que soit le mode. ${never}`
+    : watch === "off" ? `Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible. ${never}`
+    : `Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. ${never}`;
 }
 
 // What would leave with the next message: the last run not yet seen and the editor file if it changed.
@@ -1503,7 +1704,7 @@ async function sendRun(run, reason, task) {
 async function checkTask() {
   const session = currentView === "chat" ? activeSession() : null;
   const task = session ? C.openTask(session) : null;
-  if (!session || !task || isBusy()) return;
+  if (!session || !task || refuseWhileBusy()) return;
   if (!terminal?.ready()) return showToast("Ouvre d’abord le terminal : Kenobi vérifie ce qui s’y affiche.");
   const snapshot = terminal.screen();
   if (!snapshot.text.trim()) return showToast("L’écran du terminal est vide : fais d’abord la consigne.");
@@ -1529,7 +1730,7 @@ function flushQueuedRun() {
 function handleShow(snapshot) {
   const session = currentView === "chat" ? activeSession() : null;
   if (!session) return showToast("Ouvre une séance pour montrer ton terminal à Kenobi.");
-  if (isBusy()) return showToast("Kenobi répond encore : réessaie dans un instant.");
+  if (refuseWhileBusy()) return;
   sendMessage(C.formatTerminalSnapshot(snapshot.text, { selection: snapshot.selection }), { attach: false, background: true });
 }
 
@@ -1543,12 +1744,19 @@ function showLatestReply() {
     node.classList.remove("is-flash");
     void node.offsetWidth;
     node.classList.add("is-flash");
+    // The animation fades the highlight in 1.8 s; with reduced motion there is none and the highlight is static,
+    // so the class has to go in both cases.
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => node.classList.remove("is-flash"), 1800);
   });
 }
 
 // Sends a message to Kenobi and resolves with his reply (null when nothing left).
 async function sendMessage(override, extra = {}) {
-  if (isBusy()) return null;
+  if (isBusy()) {
+    if (override === undefined) refuseWhileBusy();
+    return null;
+  }
   const input = document.getElementById("message-input");
   const fromComposer = override === undefined;
   const typed = String(fromComposer ? input?.value || "" : override).trim();
@@ -1607,10 +1815,13 @@ async function sendMessage(override, extra = {}) {
   const reply = { id: newId("message"), role: "tutor", createdAt: new Date().toISOString(), content: "", pending: true };
   session.messages.push(reply);
   const controller = new AbortController();
-  streaming = { controller, messageId: reply.id };
+  const current = { controller, messageId: reply.id, sessionId: session.id, stoppable: false };
+  streaming = current;
+  const stopTimer = setTimeout(() => armStop(current), STOP_AFTER_MS);
   render();
   try {
-    await persist();
+    // The backend builds its context from the saved state: no save, no call.
+    if (!(await persist())) throw Object.assign(new Error("Ton message n’a pas pu être enregistré, il n’est donc pas parti vers Kenobi."), { notSaved: true });
     await streamReply(session, reply, text, controller);
   } catch (error) {
     if (controller.signal.aborted) {
@@ -1618,10 +1829,11 @@ async function sendMessage(override, extra = {}) {
       reply.stopped = true;
     } else {
       reply.error = true;
-      reply.content = `Kenobi n’a pas pu répondre : ${error.message}`;
-      showToast(error.message);
+      reply.content = error.notSaved ? error.message : `Kenobi n’a pas pu répondre : ${error.message}`;
+      if (!error.notSaved) showToast(error.message);
     }
   } finally {
+    clearTimeout(stopTimer);
     reply.pending = false;
     delete reply.status;
     streaming = null;
@@ -1645,7 +1857,7 @@ function callPlace() {
   const currentCourse = course();
   if (!currentCourse) return { view: "home" };
   const session = currentView === "chat" ? activeSession() : null;
-  if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId };
+  if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
   return { view: ["sessions", "memory"].includes(currentView) ? currentView : "course", courseId: currentCourse.id };
 }
 
@@ -1666,7 +1878,7 @@ function openCall() {
 
 function retryMessage(messageId) {
   const session = activeSession();
-  if (!session || isBusy()) return;
+  if (!session || refuseWhileBusy()) return;
   const index = session.messages.findIndex((item) => item.id === messageId);
   const previous = session.messages[index - 1];
   if (index < 1 || C.normalizeRole(previous.role) !== "user") return;
@@ -1680,7 +1892,7 @@ function retryMessage(messageId) {
 
 // A one-click answer under Kenobi's last message (« C'est parti ! », kenobi-boutons), sent as if typed.
 function sendQuickReply(label) {
-  if (!label || !activeSession() || isBusy()) return;
+  if (!label || !activeSession() || refuseWhileBusy()) return;
   sendMessage(label, { attach: false });
 }
 
@@ -1688,7 +1900,7 @@ function sendQuickReply(label) {
 // carries on.
 function answerQuiz(messageId, index) {
   const session = activeSession();
-  if (!session || isBusy() || C.quizAnswer(session, messageId) || C.latestQuiz(session) !== messageId) return;
+  if (!session || C.quizAnswer(session, messageId) || C.latestQuiz(session) !== messageId || refuseWhileBusy()) return;
   const quiz = C.messageQuiz(session.messages.find((item) => item.id === messageId));
   const option = quiz?.options[index];
   if (!option) return;
@@ -1697,9 +1909,9 @@ function answerQuiz(messageId, index) {
   sendMessage(text, { attach: false, qcm: { messageId, choice: option.text, correct: quiz.judged ? option.correct : null } });
 }
 
-function validateLesson() {
+function validateLesson(sessionId) {
   const currentCourse = course();
-  const session = activeSession();
+  const session = currentCourse?.sessions.find((item) => item.id === sessionId) || activeSession();
   if (!session) return;
   const result = C.completeLesson(currentCourse, session);
   currentCourse.memory.lastSessionId = session.id;
@@ -1730,6 +1942,8 @@ function autoGrow(input) {
   input.style.height = `${Math.min(input.scrollHeight, 260)}px`;
 }
 
+const copyTimers = new WeakMap();
+
 async function copyText(text, button) {
   try {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
@@ -1746,9 +1960,11 @@ async function copyText(text, button) {
     }
     const label = button?.querySelector("span");
     if (label) {
-      const previous = label.textContent;
+      // The resting label is read once: a second click before the end of the delay must not take « Copié » for it.
+      if (!label.dataset.label) label.dataset.label = label.textContent;
       label.textContent = "Copié";
-      setTimeout(() => { label.textContent = previous; }, 1600);
+      clearTimeout(copyTimers.get(label));
+      copyTimers.set(label, setTimeout(() => { label.textContent = label.dataset.label; }, 1600));
     }
   } catch (error) {
     showToast(`Impossible de copier automatiquement : ${error.message}`);
@@ -1768,11 +1984,8 @@ async function handleAction(button) {
     layout.sidebar = layout.sidebar === "rail" ? "open" : "rail";
     applyLayout({ store: true });
   } else if (action === "toggle-context") {
-    if (narrowScreen.matches) {
-      closePanels();
-      document.body.classList.add("context-open");
-      syncBackdrop();
-    } else {
+    if (narrowScreen.matches) openPanel("context", button);
+    else {
       layout.context = !layout.context;
       applyLayout({ store: true });
     }
@@ -1789,9 +2002,9 @@ async function handleAction(button) {
     if (quick) sendMessage(quick.prompt);
   } else if (action === "quick-reply") sendQuickReply(button.dataset.label);
   else if (action === "quiz-answer") answerQuiz(button.dataset.messageId, Number(button.dataset.choice));
-  else if (action === "validate-lesson") validateLesson();
+  else if (action === "validate-lesson") validateLesson(button.dataset.sessionId);
   else if (action === "retry-message") retryMessage(button.dataset.messageId);
-  else if (action === "stop") streaming?.controller.abort();
+  else if (action === "stop") { if (streaming?.stoppable) streaming.controller.abort(); }
   else if (action === "insert-code") insertBlock(codeFence(), "ton code");
   else if (action === "insert-output") insertBlock("text", "ce que ton programme affiche");
   else if (action === "copy-code") {
@@ -1804,7 +2017,7 @@ async function handleAction(button) {
   else if (action === "check-task") checkTask();
   else if (action === "goto-line") terminal?.goToLine(button.dataset.file, Number(button.dataset.line), button.dataset.lesson);
   else if (action === "send-run") {
-    if (pendingRun && !isBusy()) sendRun(pendingRun, "manual", null);
+    if (pendingRun && !refuseWhileBusy()) sendRun(pendingRun, "manual", null);
   } else if (action === "drop-run") {
     pendingRun = null;
     updateAttachments();
@@ -1814,6 +2027,11 @@ async function handleAction(button) {
   } else if (action === "attach-file") document.getElementById("attach-input")?.click();
   else if (action === "drop-attachment") dropDraft(button.dataset.fileId);
   else if (action === "copy-memory") await copyText(memoryText, button);
+  else if (action === "retry-memory") {
+    memoryError = "";
+    render();
+    loadMemory();
+  }
   else if (action === "suggestion") {
     const input = document.getElementById("message-input");
     if (input) {
@@ -1822,11 +2040,8 @@ async function handleAction(button) {
       input.setSelectionRange(input.value.length, input.value.length);
       autoGrow(input);
     }
-  } else if (action === "open-sidebar") {
-    closePanels();
-    document.body.classList.add("sidebar-open");
-    syncBackdrop();
-  } else if (["close-sidebar", "close-panels"].includes(action)) closePanels();
+  } else if (action === "open-sidebar") openPanel("sidebar", button);
+  else if (["close-sidebar", "close-panels"].includes(action)) closePanels();
   else if (action === "start-tour") {
     closePanels();
     window.KenobiTour?.start();
@@ -1937,30 +2152,33 @@ function updateAgentIndicator() {
   const statusBox = document.getElementById("agent-status");
   if (!label || !button) return;
   const configured = Boolean(info?.configured);
-  const trouble = configured && Boolean(info.problem);
+  const trouble = configured && (Boolean(info.problem) || serverDown);
+  const unreachable = window.KENOBI_BACKEND === "browser" ? "Kenobi ne répond pas dans ce navigateur : le dernier état connu est affiché." : "Le serveur ne répond pas : le dernier état connu est affiché.";
   label.textContent = configured ? shortModel(info.model) : "Brancher un modèle";
   button.classList.toggle("is-online", configured && !trouble);
   button.classList.toggle("is-degraded", trouble);
   button.classList.toggle("is-offline", !configured);
-  button.title = configured ? `${info.model} · ${info.provider}${trouble ? ` — ${info.problem}` : ""}` : "Aucun modèle d’IA branché : ouvrir les réglages";
-  if (statusText) statusText.textContent = configured ? `${shortModel(info.model)} · ${info.provider}` : "Aucun modèle branché";
+  button.title = configured ? `${info.model} · ${info.provider}${trouble ? ` — ${serverDown ? unreachable : info.problem}` : ""}` : serverDown ? unreachable : "Aucun modèle d’IA branché : ouvrir les réglages";
+  if (statusText) statusText.textContent = serverDown ? "Serveur injoignable" : configured ? `${shortModel(info.model)} · ${info.provider}` : "Aucun modèle branché";
   if (statusBox) statusBox.title = button.title;
-  if (statusBadge) statusBadge.textContent = configured ? (trouble ? "Erreur" : "Prêt") : "À régler";
+  if (statusBadge) statusBadge.textContent = serverDown ? "Hors ligne" : configured ? (trouble ? "Erreur" : "Prêt") : "À régler";
   if (statusBox) {
     statusBox.classList.toggle("is-online", configured && !trouble);
     statusBox.classList.toggle("is-trouble", trouble || !configured);
   }
 }
 
+// True when what the indicator shows changed (the page then redraws).
 async function refreshHealth() {
-  const before = Boolean(health?.agent?.configured);
+  const before = `${Boolean(health?.agent?.configured)}|${serverDown}`;
   try {
     health = await requestJson("api/health");
+    serverDown = false;
   } catch {
-    health = { agent: { configured: false, detail: "Le serveur local ne répond pas." } };
+    serverDown = true;
   }
   updateAgentIndicator();
-  return before !== Boolean(health.agent?.configured);
+  return before !== `${Boolean(health?.agent?.configured)}|${serverDown}`;
 }
 
 // Settings saved: the name, the model and the voice may have changed.
@@ -1980,6 +2198,7 @@ async function init() {
       requestJson("api/settings").catch(() => null)
     ]);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
+    syncedCourses = new Set(state.courses.map((item) => item.id));
     saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
     updateAgentIndicator();
@@ -1997,10 +2216,16 @@ async function init() {
       onShow: handleShow,
       toast: showToast,
       onEditorChange: updateAttachments,
-      onModeChange: updateAttachments,
+      onModeChange: () => {
+        updateAttachments();
+        updateModeScope();
+      },
       onShowReply: showLatestReply,
       onActiveChange: handleTerminalActive,
       onOwnTerminal: handleOwnTerminal
+    });
+    document.getElementById("terminal-mode-popover")?.addEventListener("beforetoggle", (event) => {
+      if (event.newState === "open") updateModeScope();
     });
     resumeLastPlace();
     render();

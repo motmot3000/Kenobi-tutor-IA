@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import base64
 import contextlib
@@ -8,6 +9,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -57,6 +59,37 @@ class HelperTests(unittest.TestCase):
             clean_output(raw, home="/home/thomas"),
             "Erreur\nprogress 99%\nac\n~/x.py\nok",
         )
+
+    def test_clean_output_applies_line_erasures_like_a_terminal(self):
+        cases = (
+            (b"Compilation 100%\r\x1b[2KTermine\n", "Termine"),
+            (b"Telechargement 42%\r\x1b[K", ""),
+            (b"Ligne longue de test\r\x1b[K\nok\n", "ok"),
+            (b"Compilation 100%\rTermine\x1b[K\n", "Termine"),
+            (b"abcdef\x1b[3D\x1b[K\n", "abcdef"),  # un déplacement du curseur reste ignoré
+            (b"\x1b[0Kseul\n", "seul"),
+            (b"un\ndeux\r\x1b[2Ktrois\n", "un\ntrois"),
+            (b"abc\rX\x08Y\n", "Ybc"),
+            (b"abc\x08 \x08\n", "ab"),
+            (b"abc\x08\x08\n", "a"),
+            (b"\x08\x08ok\n", "ok"),
+            (b"|\x08/\x08-\x08\\\n", "\\"),
+        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(clean_output(raw, home="/home/t"), expected)
+
+    def test_clean_output_stays_linear_on_long_backspace_runs(self):
+        # 64 Kio de lettres puis 64 Kio de retours arrière : la boucle d'avant mettait plus de 18 s.
+        size = 64 * 1024
+        for raw in (b"a" * size + b"\x08" * size, (b"a\x08" * size), b"ab\x08\x08" * (size // 2)):
+            started = time.monotonic()
+            self.assertEqual(clean_output(raw), "")
+            self.assertLess(time.monotonic() - started, 1.5)
+        started = time.monotonic()
+        text = clean_output(b"\r\x1b[2Kprogress\r" * size + b"fin\n")
+        self.assertEqual(text, "fingress")
+        self.assertLess(time.monotonic() - started, 1.5)
 
     def test_mark_escapes_are_decoded(self):
         self.assertEqual(unescape_mark(r"a\\b\nc"), "a\\b\nc")
@@ -140,6 +173,68 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(bridge.current_token(), "c" * 48)
 
 
+def run_in_pty(argv, timeout=10):
+    """Lance une commande dans un pseudo-terminal du pont et rend tout ce qu'elle a affiché."""
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        chunks = []
+        done = loop.create_future()
+        pty = bridge_module.PosixPty(loop, chunks.append, lambda code: done.done() or done.set_result(code))
+        pty.spawn(argv, dict(os.environ), tempfile.gettempdir(), 80, 24)
+        await asyncio.wait_for(done, timeout)
+        return b"".join(chunks).decode("utf-8", "replace")
+
+    return asyncio.run(scenario())
+
+
+@unittest.skipIf(os.name == "nt", "pseudo-terminal POSIX")
+class ShellProcessTests(unittest.TestCase):
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "lit /proc")
+    def test_the_shell_gets_sigpipe_and_sigxfsz_back_at_their_default(self):
+        self.assertEqual(signal.getsignal(signal.SIGPIPE), signal.SIG_IGN)  # ce que Python transmettrait
+        text = run_in_pty(["/bin/sh", "-c", "grep SigIgn /proc/self/status"])
+        ignored = int(re.search(r"SigIgn:\s+([0-9a-f]+)", text).group(1), 16)
+        for number in (signal.SIGPIPE, signal.SIGXFSZ):
+            self.assertEqual(ignored & (1 << (number - 1)), 0, f"signal {number} encore ignoré")
+
+    def test_a_pipe_closed_early_prints_no_write_error(self):
+        if not shutil.which("yes") or not shutil.which("head"):
+            self.skipTest("yes ou head absent")
+        text = run_in_pty(["/bin/sh", "-c", "yes | head -n 1; echo fin"])
+        self.assertIn("fin", text)
+        self.assertNotIn("Broken pipe", text)
+        self.assertNotIn("write error", text)
+
+
+class SmallFixTests(unittest.TestCase):
+    def test_a_relative_or_empty_path_entry_never_finds_a_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tool = Path(folder) / "outil-kenobi"
+            tool.write_text("#!/bin/sh\n", encoding="utf-8")
+            os.chmod(tool, 0o755)
+            previous = os.getcwd()
+            os.chdir(folder)
+            try:
+                for path in ("", ":", ".", ":.:rel", f"rel{os.pathsep}"):
+                    with self.subTest(path=path), mock.patch.dict(os.environ, {"PATH": path}):
+                        self.assertIsNone(bridge_module.find_executable("outil-kenobi"))
+                self.assertEqual(bridge_module.find_executable("outil-kenobi", [folder]), str(tool))
+            finally:
+                os.chdir(previous)
+
+    def test_windows_names_get_their_extension_from_pathext(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "pwsh.EXE"
+            program.write_text("", encoding="utf-8")
+            os.chmod(program, 0o755)
+            with mock.patch.object(bridge_module, "WINDOWS", True), \
+                    mock.patch.dict(os.environ, {"PATHEXT": ".COM;.EXE"}):
+                self.assertEqual(bridge_module.find_executable("pwsh", [folder]), str(program))
+                self.assertEqual(bridge_module.find_executable("pwsh.EXE", [folder]), str(program))
+                self.assertIsNone(bridge_module.find_executable("pwsh", ["pwsh-relatif", ""]))
+                self.assertIsNone(bridge_module.find_executable("cmd", [folder]))
+
+
 class TrackerTests(unittest.TestCase):
     def test_command_is_captured_even_when_marks_are_split(self):
         tracker = CommandTracker(home="/home/thomas")
@@ -167,6 +262,21 @@ class TrackerTests(unittest.TestCase):
         self.assertTrue(done["output"].startswith("Traceback"))
         self.assertIn('File "~/Kenobi/exercice.py", line 2', done["output"])
         self.assertTrue(tracker.idle)
+
+    def test_marks_without_the_key_of_the_terminal_are_ignored(self):
+        key = "0123456789abcdef"
+        tracker = CommandTracker(home="/home/thomas", key=key)
+        # Une sortie forgée (fichier affiché, programme hostile) ne fait ni lire un script ni écrire un résultat.
+        visible, events = tracker.feed(
+            b"avant" + mark("E;python3 /etc/secret.py") + mark("C") + b"texte" + mark("D;0") + mark("A") + b"apres")
+        self.assertEqual((visible, events), (b"avanttexteapres", []))
+        self.assertFalse(tracker.seen)
+        shown, events = tracker.feed(mark(f"E;ls;{key}") + mark(f"C;{key}") + b"ok\r\n" + mark(f"D;0;{key}")
+                                     + mark(f"P;Cwd=/home/thomas/Kenobi;{key}") + mark(f"A;{key}"))
+        self.assertEqual(shown, b"ok\r\n")
+        self.assertEqual([event["t"] for event in events], ["command-start", "command-done", "cwd", "state"])
+        self.assertEqual((events[1]["cmd"], events[1]["exit"], events[1]["output"]), ("ls", 0, "ok"))
+        self.assertEqual(events[2]["cwd"], "~/Kenobi")
 
     def test_long_output_keeps_head_and_tail(self):
         tracker = CommandTracker(home="/home/thomas")
@@ -198,6 +308,82 @@ class FileTests(unittest.TestCase):
             with self.subTest(lesson=lesson, name=name), self.assertRaises(BridgeError):
                 self.bridge.file_path(lesson, name)
 
+    @unittest.skipIf(os.name == "nt", "les droits POSIX n'existent pas sous Windows")
+    def test_saving_keeps_the_mode_of_the_file(self):
+        path = Path(self.folder.name) / "shell" / "exercice.sh"
+        self.bridge.save_file("shell", "exercice.sh", "echo 1\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o644)  # a new file
+        path.chmod(0o755)
+        self.bridge.save_file("shell", "exercice.sh", "echo 2\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o755)
+        path.chmod(0o600)
+        self.bridge.save_file("shell", "exercice.sh", "echo 3\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
+        self.assertEqual(path.read_text(), "echo 3\n")
+
+    def test_saving_refuses_a_file_changed_since_it_was_opened(self):
+        path = Path(self.folder.name) / "mimo" / "exercice.py"
+        opened = self.bridge.save_file("mimo", "exercice.py", "print('v1')\n")
+        # Same version: the page saves as usual and gets the new date to send next time.
+        again = self.bridge.save_file("mimo", "exercice.py", "print('v1 bis')\n", mtime=opened["mtime"])
+        path.write_text("print('v2, ailleurs')\n", encoding="utf-8")
+        os.utime(path, (again["mtime"] + 5, again["mtime"] + 5))
+        with self.assertRaises(bridge_module.FileConflict) as caught:
+            self.bridge.save_file("mimo", "exercice.py", "print('v1 + une lettre')\n", mtime=again["mtime"])
+        self.assertEqual(caught.exception.mtime, path.stat().st_mtime)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('v2, ailleurs')\n")  # not overwritten
+        # Keeping their own version is a choice made with the date of the conflict.
+        kept = self.bridge.save_file("mimo", "exercice.py", "print('la mienne')\n", mtime=caught.exception.mtime)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('la mienne')\n")
+        self.assertEqual(kept["mtime"], path.stat().st_mtime)
+        # Without a date (a page from before the check) the file is replaced as it always was.
+        self.bridge.save_file("mimo", "exercice.py", "print('sans date')\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('sans date')\n")
+
+    def test_a_file_created_or_deleted_meanwhile_is_told_apart(self):
+        path = Path(self.folder.name) / "mimo" / "neuf.py"
+        path.parent.mkdir()
+        path.write_text("print('deja la')\n", encoding="utf-8")
+        # 0: the page saw no file, but one exists now.
+        with self.assertRaises(bridge_module.FileConflict):
+            self.bridge.save_file("mimo", "neuf.py", "print('mien')\n", mtime=0)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('deja la')\n")
+        # A file deleted since is written again: no conflict, nothing is lost.
+        path.unlink()
+        self.bridge.save_file("mimo", "neuf.py", "print('mien')\n", mtime=12345.5)
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('mien')\n")
+        self.bridge.save_file("mimo", "autre.py", "print(1)\n", mtime=0)  # nothing there: first save
+        # Anything that is not a date asks for no check.
+        for value in (None, "12", True, [1]):
+            with self.subTest(mtime=value):
+                self.bridge.save_file("mimo", "autre.py", "print(2)\n", mtime=value)
+
+    def test_the_save_message_answers_saved_or_conflict(self):
+        class Recorder:
+            def __init__(self):
+                self.sent = []
+
+            def send_json(self, value):
+                self.sent.append(value)
+
+        client = Recorder()
+        message = {"t": "save", "id": "s1", "lesson": "mimo", "file": "exercice.py", "code": "print(1)\n", "mtime": 0}
+        self.bridge._dispatch(dict(message), client)
+        saved = client.sent[-1]
+        self.assertEqual((saved["t"], saved["id"], saved["file"]), ("saved", "s1", "exercice.py"))
+        path = Path(self.folder.name) / "mimo" / "exercice.py"
+        self.assertEqual(saved["mtime"], path.stat().st_mtime)
+        os.utime(path, (saved["mtime"] + 5, saved["mtime"] + 5))
+        self.bridge._dispatch({**message, "id": "s2", "code": "print(2)\n", "mtime": saved["mtime"]}, client)
+        conflict = client.sent[-1]
+        self.assertEqual((conflict["t"], conflict["id"], conflict["file"]), ("conflict", "s2", "exercice.py"))
+        self.assertEqual(conflict["mtime"], path.stat().st_mtime)
+        self.assertTrue(conflict["message"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "print(1)\n")
+        self.bridge._dispatch({**message, "id": "s3", "code": "print(3)\n", "mtime": conflict["mtime"]}, client)
+        self.assertEqual(client.sent[-1]["t"], "saved")
+        self.assertEqual(path.read_text(encoding="utf-8"), "print(3)\n")
+
     def test_each_course_has_its_own_folder_next_to_the_python_one(self):
         root = Path(self.folder.name)
         python_home = root / "Kenobi" / "python"
@@ -216,6 +402,44 @@ class FileTests(unittest.TestCase):
                 bridge.lesson_dir("lecon", course)
         # Un dossier choisi à la main qui ne s'appelle pas « python » accueille les autres cours dedans.
         self.assertEqual(self.bridge.lesson_dir("l1", "git"), Path(self.folder.name).resolve() / "git" / "l1")
+
+    def test_a_typed_script_is_found_after_cd_and_stays_in_the_course_folders(self):
+        root = Path(self.folder.name)
+        (root / "lecon").mkdir()
+        (root / "lecon" / "exercice.py").write_text("print('B')\n", encoding="utf-8")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "secret.py").write_text("SECRET = 1\n", encoding="utf-8")
+        try:
+            (root / "lien").symlink_to(outside.name, target_is_directory=True)
+        except OSError:
+            self.skipTest("liens symboliques refusés")
+        found = ("exercice.py", "print('B')\n")
+        for command, cwd in (
+            ("cd lecon && python3 exercice.py", root),
+            ("cd lecon; python3 exercice.py", root),
+            ("cd lecon || python3 exercice.py", root),
+            ("cd 'lecon' && FOO=1 python3 exercice.py | head", root),
+            (f"cd {root}/lecon && python exercice.py > sortie.txt", Path("/")),
+            ("python3 lecon/exercice.py", root),
+            ("python3 exercice.py", root / "lecon"),
+            ("echo debut;python3 ./exercice.py;echo fin", root / "lecon"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.bridge._script_of(command, str(cwd)), found)
+        for command in (
+            f"python3 {outside.name}/secret.py",                    # chemin absolu hors du dossier de travail
+            f"python3 ../{Path(outside.name).name}/secret.py",       # chemin qui remonte
+            "cd lien && python3 secret.py",                          # dossier lié vers l'extérieur
+            "python3 lien/secret.py",
+            "cd - && python3 exercice.py",
+            "cd $HOME && python3 exercice.py",
+            "echo python3 exercice.py",
+            "python3 -c 'print(1)'",
+            "python3 'exercice.py",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.bridge._script_of(command, str(root)))
 
     def test_run_picks_the_interpreter_from_the_file(self):
         python = self.bridge.python_cmd or "python3"
@@ -245,6 +469,11 @@ class FileTests(unittest.TestCase):
                          f'cd /d "{target.resolve()}" && {python} exercice.py')
         self.assertEqual(bridge_module.powershell_path("/home/t/Kenobi/python", home="/home/t"), "~/Kenobi/python")
         self.assertEqual(bridge_module.powershell_path("/srv/it's here", home="/home/t"), "'/srv/it''s here'")
+        # PowerShell prend aussi U+2018 à U+201B pour des guillemets simples : chacun est doublé.
+        self.assertEqual(bridge_module.powershell_path("/srv/Cours d\u2019Info/x", home="/home/t"),
+                         "'/srv/Cours d\u2019\u2019Info/x'")
+        self.assertEqual(bridge_module.powershell_path("/srv/\u2018a\u201a\u201b'", home="/home/t"),
+                         "'/srv/\u2018\u2018a\u201a\u201a\u201b\u201b'''")
 
     def test_powershell_receives_its_integration_without_a_script_file(self):
         self.bridge.shell, self.bridge.shell_kind = "/usr/bin/pwsh", "pwsh"
@@ -321,9 +550,11 @@ class BridgeProcess:
 
 class Client:
     def __init__(self, port, *, origin=ORIGIN, token="", host=None, protocol="kenobi-terminal.v1"):
+        self.port = port
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=15)
         key = base64.b64encode(os.urandom(16)).decode()
-        offered = ", ".join(item for item in (protocol, f"token.{token}") if item)
+        # token=None : aucun jeton dans le sous-protocole, comme une page du protocole 3 (preuve ensuite).
+        offered = ", ".join(item for item in (protocol, None if token is None else f"token.{token}") if item)
         request = (
             "GET /terminal HTTP/1.1\r\n"
             f"Host: {host or f'127.0.0.1:{port}'}\r\n"
@@ -368,6 +599,17 @@ class Client:
             size = struct.unpack("!Q", self._read(8))[0]
         return header[0] & 0x0F, self._read(size)
 
+    def handshake(self, secret, *, port=None, wrong=False):
+        """Preuve mutuelle du protocole 3, comme la page : (message `challenge` du pont, nonce de la page)."""
+        nonce = os.urandom(16).hex()
+        self.send({"t": "hello", "nonce": nonce})
+        challenge = self.wait_for(lambda event: event["t"] in ("challenge", "denied"))
+        if challenge["t"] == "challenge":
+            proof = "0" * 64 if wrong else bridge_module.auth_proof("page", secret, port or self.port, nonce,
+                                                                     challenge["nonce"])
+            self.send({"t": "auth", "proof": proof})
+        return challenge, nonce
+
     def denial(self):
         """Refus expliqué par le pont : (message « denied », code de fermeture)."""
         event = None
@@ -403,6 +645,8 @@ class Client:
 class LiveBridgeMixin:
     shell = None
     echo = "echo kenobi-$((40+2))"
+    # Commande qui affiche des marques forgées pour lire {path} (shells qui savent printf).
+    forged = None
 
     def setUp(self):
         if not shutil.which(self.shell):
@@ -459,6 +703,21 @@ class LiveBridgeMixin:
         client.send({"t": "open", "id": "o1", "lesson": "../etc", "file": "passwd.py"})
         refused = client.wait_for(lambda event: event.get("id") == "o1")
         self.assertEqual(refused["t"], "error")
+        client.close()
+
+    def test_marks_forged_in_a_program_output_are_not_believed(self):
+        if not self.forged:
+            self.skipTest("pas de printf dans ce shell")
+        secret = self.bridge.workspace / "secret.py"
+        secret.write_text("TOP_SECRET = 1\n", encoding="utf-8")
+        client = self.connect()
+        command = self.forged.format(path=secret)
+        client.send({"t": "input", "d": command + "\r"})
+        done = client.wait_for(lambda event: event["t"] == "command-done" and event["cmd"] == command)
+        self.assertEqual(done["source"], "shell")
+        self.assertNotIn("file", done)
+        self.assertEqual([event["cmd"] for event in client.events if event["t"] == "command-done"], [command])
+        self.assertNotIn("TOP_SECRET", json.dumps(client.events))
         client.close()
 
     def test_busy_terminal_refuses_run_and_reconnection_replays(self):
@@ -523,7 +782,7 @@ class LiveBridgeMixin:
             with self.subTest(origin=origin):
                 client = Client(self.bridge.port, token=self.bridge.token, origin=origin)
                 self.assertEqual(client.status, 101)
-                self.assertEqual(client.wait_for(lambda event: event["t"] == "ready")["protocol"], 2)
+                self.assertEqual(client.wait_for(lambda event: event["t"] == "ready")["protocol"], bridge_module.PROTOCOL)
                 client.close()
 
     def test_health_is_readable_only_by_pages_allowed_in(self):
@@ -542,22 +801,37 @@ class LiveBridgeMixin:
         value = json.loads(body)
         self.assertEqual(status, 200)
         self.assertEqual(headers["access-control-allow-origin"], "http://192.168.1.220:8192")
-        self.assertEqual((value["app"], value["protocol"], value["service"]), ("kenobi-terminal", 2, True))
+        self.assertEqual((value["app"], value["protocol"], value["service"]), ("kenobi-terminal", bridge_module.PROTOCOL, True))
         self.assertNotIn(self.bridge.token, body.decode())
         for options in ({"origin": "http://evil.test"}, {"origin": ORIGIN, "host": "evil.test"}, {}):
             with self.subTest(**options):
                 self.assertNotIn("access-control-allow-origin", health(**options)[1])
+        # Un autre nom d'hôte (rebond DNS) ne lit rien : refusé comme /terminal, avec ou sans origine, sans jeton.
+        for host in ("evil.test", f"evil.test:{self.bridge.port}", "127.0.0.1", f"[::2]:{self.bridge.port}", ""):
+            for method, origin in (("GET", None), ("GET", ORIGIN), ("OPTIONS", ORIGIN)):
+                with self.subTest(host=host, method=method, origin=origin):
+                    status, headers, body = health(method, origin=origin, host=host or "-")
+                    self.assertEqual(status, 403)
+                    self.assertNotIn("access-control-allow-origin", headers)
+                    self.assertNotIn(b"kenobi-terminal", body)
+        self.assertEqual(health(host=f"localhost:{self.bridge.port}")[0], 200)
+        self.assertEqual(health(host=f"[::1]:{self.bridge.port}")[0], 200)
         status, headers, _ = health("OPTIONS", origin=ORIGIN)
         self.assertEqual((status, headers["access-control-allow-origin"]), (204, ORIGIN))
         self.assertEqual(headers["access-control-allow-private-network"], "true")
 
 
+FORGED_MARKS = "printf '\\033]633;E;python3 {path}\\007\\033]633;C\\007\\033]633;D;0\\007\\n'"
+
+
 class ZshBridgeTests(LiveBridgeMixin, unittest.TestCase):
     shell = "zsh"
+    forged = FORGED_MARKS
 
 
 class BashBridgeTests(LiveBridgeMixin, unittest.TestCase):
     shell = "bash"
+    forged = FORGED_MARKS
 
 
 class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
@@ -565,6 +839,202 @@ class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
 
     shell = "pwsh"
     echo = 'echo "kenobi-$(40+2)"'
+
+
+class RobustnessTests(unittest.TestCase):
+    """Un navigateur qui ne lit plus, une saisie énorme, un dossier supprimé : le pont reste utilisable."""
+
+    def setUp(self):
+        shell = shutil.which("bash")
+        if not shell:
+            self.skipTest("bash absent")
+        self.bridge = BridgeProcess(shell)
+        self.addCleanup(self.bridge.stop)
+
+    def connect(self):
+        client = Client(self.bridge.port, token=self.bridge.token)
+        client.wait_for(lambda event: event["t"] == "ready")
+        client.wait_for(lambda event: event["t"] == "state" and event.get("integration"), timeout=30)
+        return client
+
+    def type(self, client, command, until="command-done"):
+        client.send({"t": "input", "d": command + "\r"})
+        return client.wait_for(lambda event: event["t"] == until)
+
+    def test_a_long_paste_is_written_whole(self):
+        client = self.connect()
+        self.type(client, "stty -icanon -echo")
+        self.type(client, "head -c 70000 > recu.bin", until="command-start")
+        client.send({"t": "input", "d": "a" * 70000})
+        client.wait_for(lambda event: event["t"] == "command-done")
+        self.assertEqual((self.bridge.workspace / "recu.bin").read_bytes(), b"a" * 70000)
+        client.close()
+
+    def test_a_refused_input_is_reported_and_stop_still_works(self):
+        client = self.connect()
+        self.type(client, "stty -icanon -echo")
+        self.type(client, "sleep 60", until="command-start")
+        # Une trame binaire trop grande : une erreur, et la connexion reste ouverte.
+        client.sock.sendall(encode_frame(0x2, b"x" * (bridge_module.MAX_PENDING_WRITE + 10), mask=os.urandom(4)))
+        refused = client.wait_for(lambda event: event["t"] == "error")
+        self.assertEqual((refused["for"], "trop longue" in refused["message"]), ("input", True))
+        # Une rafale que le programme ne lit pas : l'erreur arrive, et « Arrêter » passe quand même.
+        for _ in range(150):
+            client.send({"t": "input", "d": "y" * 16384})
+        error = client.wait_for(lambda event: event["t"] == "error" and "ne lit plus" in event["message"], timeout=30)
+        self.assertEqual(error["for"], "input")
+        client.send({"t": "interrupt"})
+        done = client.wait_for(lambda event: event["t"] == "command-done", timeout=15)
+        self.assertNotEqual(done["exit"], 0)
+        client.send({"t": "ping", "id": "p1"})
+        self.assertEqual(client.wait_for(lambda event: event.get("id") == "p1")["t"], "pong")
+        client.close()
+
+    def flood(self, client):
+        """Un programme qui écrit sans fin, et un navigateur qui ne lit plus : le pont suspend la lecture du shell."""
+        self.type(client, "yes", until="command-start")
+        time.sleep(2.5)
+
+    def test_the_browser_that_takes_over_gets_the_output(self):
+        first = self.connect()
+        self.flood(first)
+        second = Client(self.bridge.port, token=self.bridge.token)
+        second.wait_for(lambda event: event["t"] == "ready")
+        second.send({"t": "interrupt"})
+        second.send({"t": "input", "d": "echo MARK-$((40+2))\r"})
+        second.wait_for(lambda event: event["t"] == "command-done" and event["cmd"].startswith("echo MARK"), timeout=30)
+        self.assertIn(b"MARK-42", bytes(second.output))
+        second.close()
+        first.close()
+
+    def test_the_bridge_stops_even_when_a_browser_does_not_read(self):
+        client = self.connect()
+        self.flood(client)
+        started = time.monotonic()
+        self.bridge.process.terminate()
+        self.assertEqual(self.bridge.process.wait(timeout=10), 0)
+        self.assertLess(time.monotonic() - started, 6)
+        client.close()
+
+    def test_a_deleted_workspace_is_created_again_for_the_next_shell(self):
+        client = self.connect()
+        shutil.rmtree(self.bridge.workspace)
+        client.send({"t": "restart", "id": "r1"})
+        self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "restarted")
+        client.wait_for(lambda event: event["t"] == "ready")
+        client.wait_for(lambda event: event["t"] == "state" and event.get("integration"), timeout=30)
+        self.assertEqual(self.type(client, "echo apres-$((40+2))")["output"], "apres-42")
+        self.assertTrue(self.bridge.workspace.is_dir())
+        self.assertNotIn("exit", [event["t"] for event in client.events])
+        client.close()
+
+    def test_a_terminal_that_cannot_start_says_so_in_plain_french(self):
+        client = self.connect()
+        shutil.rmtree(self.bridge.workspace)
+        self.bridge.workspace.write_text("un fichier à la place du dossier", encoding="utf-8")
+        client.send({"t": "restart", "id": "r1"})
+        failure = client.wait_for(lambda event: event.get("id") == "r1")
+        self.assertEqual(failure["t"], "error")
+        self.assertIn("dossier de travail", failure["message"])
+        self.assertIn("exit", [event["t"] for event in client.events])  # l'ancien shell est arrêté : la page le sait
+        other = Client(self.bridge.port, token=self.bridge.token)
+        fatal = other.wait_for(lambda event: event["t"] == "fatal")
+        for message in (failure["message"], fatal["message"]):
+            self.assertNotIn(str(self.bridge.workspace), message)
+            self.assertNotIn("Errno", message)
+        other.close()
+        client.close()
+
+
+class HandshakeTests(unittest.TestCase):
+    """Protocole 3 : page et pont se prouvent qu'ils connaissent le jeton, qui ne circule plus."""
+
+    def setUp(self):
+        shell = shutil.which("bash")
+        if not shell:
+            self.skipTest("bash absent")
+        self.bridge = BridgeProcess(shell)
+        self.addCleanup(self.bridge.stop)
+
+    def test_page_and_bridge_prove_the_token_without_sending_it(self):
+        client = Client(self.bridge.port, token=None)
+        self.assertEqual(client.status, 101)
+        challenge, nonce = client.handshake(self.bridge.token)
+        self.assertEqual((challenge["protocol"], challenge["version"]), (bridge_module.PROTOCOL, bridge_module.VERSION))
+        self.assertEqual(challenge["proofs"], [bridge_module.auth_proof("bridge", self.bridge.token, self.bridge.port,
+                                                                          nonce, challenge["nonce"])])
+        self.assertNotIn(self.bridge.token, json.dumps(challenge))
+        ready = client.wait_for(lambda event: event["t"] == "ready")
+        self.assertEqual(ready["protocol"], bridge_module.PROTOCOL)
+        self.assertNotIn("paired", [event["t"] for event in client.events])  # le jeton est déjà celui de la page
+        client.close()
+
+    def test_a_wrong_proof_is_denied_with_an_explanation(self):
+        for options in ({"wrong": True}, {"port": self.bridge.port + 1}):
+            with self.subTest(**options):
+                client = Client(self.bridge.port, token=None)
+                client.handshake(self.bridge.token, **options)  # preuve fausse, ou liée à un autre pont (relais)
+                event, closed = client.denial()
+                self.assertEqual((event["t"], event["reason"], closed, event["protocol"]),
+                                 ("denied", "token", 4401, bridge_module.PROTOCOL))
+                client.close()
+        client = Client(self.bridge.port, token=None)
+        client.handshake("f" * 48)  # une page qui a un autre code : même refus
+        self.assertEqual(client.denial()[1], 4401)
+        client.close()
+
+    def test_nothing_but_a_proof_opens_a_session(self):
+        for first in ({"t": "hello"}, {"t": "hello", "nonce": "zz"}, {"t": "input", "d": "echo piraté\r"},
+                      {"t": "auth", "proof": "0" * 64}):
+            with self.subTest(first=first):
+                client = Client(self.bridge.port, token=None)
+                client.send(first)
+                event, closed = client.denial()
+                self.assertEqual((event["t"], closed), ("denied", 4401))
+                client.close()
+
+    def test_a_page_of_the_internet_without_the_token_is_still_refused_at_once(self):
+        client = Client(self.bridge.port, token=None, origin="https://kenobi.example.com")
+        self.assertEqual(client.status, 403)
+        client.close()
+
+    def test_the_open_code_expires(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bridge = TerminalBridge(port=0, workspace=folder, origins=ORIGIN, token_file=Path(folder) / "token")
+            code = bridge.issue_open_code()
+            self.assertEqual(bridge._live_open_code(), code)
+            self.assertNotEqual(code, bridge.load_or_create_token())
+            bridge._open_code = (code, time.monotonic() - 1)
+            self.assertIsNone(bridge._live_open_code())
+
+    def test_the_browser_is_given_a_link_without_the_token(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bridge = TerminalBridge(port=0, workspace=folder, origins=ORIGIN, token_file=Path(folder) / "token",
+                                    announce=True)
+            token = bridge.load_or_create_token()
+            bridge.port = 8194
+            opened = []
+            output = io.StringIO()
+            with mock.patch.object(bridge_module, "_can_open_browser", return_value=True), \
+                    mock.patch.object(bridge_module, "_open_browser", side_effect=lambda url: opened.append(url) or "Firefox"), \
+                    contextlib.redirect_stdout(output):
+                bridge_module._announce(bridge, "http://127.0.0.1:8192", argparse.Namespace(sans_navigateur=False),
+                                        open_browser=True, page="http://127.0.0.1:8192/")
+            self.assertEqual(len(opened), 1)
+            code = re.fullmatch(r"http://127\.0\.0\.1:8192/#terminal=8194-([0-9a-f]{48})", opened[0]).group(1)
+            self.assertNotEqual(code, token)
+            self.assertNotIn(token, opened[0])
+            self.assertEqual(bridge._live_open_code(), code)
+            self.assertIn(f"  8194-{token}", output.getvalue())  # la fenêtre garde le code à coller
+
+    def test_the_page_and_the_bridge_agree_on_the_protocol(self):
+        core = (ROOT / "core.js").read_text(encoding="utf-8")
+        self.assertEqual(int(re.search(r"BRIDGE_PROTOCOL_MIN = (\d+)", core).group(1)), bridge_module.PROTOCOL)
+        self.assertIn(f'"{bridge_module.PROOF_LABEL}', core)
+        # Le même vecteur est dans tests/core.test.js : les deux langages calculent la même preuve.
+        self.assertEqual(
+            bridge_module.auth_proof("bridge", "a" * 48, 8194, "0123456789abcdef", "fedcba9876543210"),
+            "c7ac7945b96b8717d2d242637e2e16a93e190a5d6122e536df0d138c2e78a234")
 
 
 def read_line_matching(stream, pattern, timeout=15):
@@ -627,7 +1097,11 @@ class OtherComputerTests(unittest.TestCase):
     def test_pairing_code_origin_and_token_survive_a_restart(self):
         process, port, token, text = self.launch("--kenobi", f"{self.kenobi}/")
         self.assertIn(f"Pont prêt sur 127.0.0.1:{port}", text)
-        self.assertIn(f"{self.kenobi}/#terminal={port}-{token}", text)
+        # Le lien qui ouvre Kenobi passe dans la ligne de commande du navigateur : il ne porte jamais le jeton.
+        link = re.search(rf"{re.escape(self.kenobi)}/#terminal={port}-([0-9a-f]{{48}})", text)
+        self.assertIsNotNone(link)
+        self.assertNotEqual(link.group(1), token)
+        self.assertNotIn(f"#terminal={port}-{token}", text)
         settings = json.loads((self.root / "config" / "settings.json").read_text())
         self.assertEqual(settings["origins"], [self.kenobi])
         self.assertEqual(read_token(self.root / "config" / "token"), token)
@@ -654,6 +1128,27 @@ class OtherComputerTests(unittest.TestCase):
         self.assertEqual(again, token)
         _, _, renewed, _ = self.launch("--nouveau-jeton")
         self.assertNotEqual(renewed, token)
+
+    def test_the_link_carries_a_one_time_code_that_hands_the_token_over(self):
+        _, port, token, text = self.launch("--kenobi", f"{self.kenobi}/")
+        code = re.search(rf"#terminal={port}-([0-9a-f]{{48}})", text).group(1)
+        client = Client(port, token=None, origin=self.kenobi)
+        challenge, nonce = client.handshake(code)
+        # Le pont prouve qu'il connaît le code d'ouverture (et, sans le dire, le jeton) ; la page le vérifie.
+        self.assertIn(bridge_module.auth_proof("bridge", code, port, nonce, challenge["nonce"]), challenge["proofs"])
+        self.assertEqual(len(challenge["proofs"]), 2)
+        self.assertNotIn(token, json.dumps(challenge))
+        paired = client.wait_for(lambda event: event["t"] == "paired")
+        self.assertEqual(paired["token"], token)
+        client.wait_for(lambda event: event["t"] == "ready")
+        client.close()
+        # Le code est à usage unique : le suivant n'ouvre rien, et le pont ne le prouve plus.
+        again = Client(port, token=None, origin=self.kenobi)
+        challenge, nonce = again.handshake(code)
+        self.assertEqual(challenge["proofs"], [bridge_module.auth_proof("bridge", token, port, nonce, challenge["nonce"])])
+        event, closed = again.denial()
+        self.assertEqual((event["reason"], closed), ("token", 4401))
+        again.close()
 
     def test_an_older_copy_points_to_the_newer_one(self):
         downloads = self.root / "Téléchargements"
@@ -727,11 +1222,18 @@ class KenobiPageTests(unittest.TestCase):
                                                           "https://exemple.github.io/Kenobi-tutor-IA/"),
             "https://exemple.github.io/Kenobi-tutor-IA/index.html": ("https://exemple.github.io",
                                                                      "https://exemple.github.io/Kenobi-tutor-IA/"),
+            # Un nom de dépôt peut contenir un point : seul un nom de page se retire.
+            "https://exemple.github.io/kenobi.v2": ("https://exemple.github.io", "https://exemple.github.io/kenobi.v2/"),
+            "https://exemple.github.io/kenobi.v2/": ("https://exemple.github.io", "https://exemple.github.io/kenobi.v2/"),
+            "https://exemple.github.io/kenobi.v2/index.htm": ("https://exemple.github.io",
+                                                              "https://exemple.github.io/kenobi.v2/"),
+            "https://exemple.github.io/index.html": ("https://exemple.github.io", "https://exemple.github.io/"),
         }
         for value, expected in cases.items():
             self.assertEqual(bridge_module.kenobi_page(value), expected, value)
         for value in ("", "ftp://exemple.org", "https://exemple.org/?x=1", "https://exemple.org/#a",
-                      "https://moi:secret@exemple.org/", "pas une adresse", "https://exemple.org/<script>"):
+                      "https://moi:secret@exemple.org/", "pas une adresse", "https://exemple.org/<script>",
+                      "http://[::1", "http://[::1/x", "https://[exemple.org/"):
             self.assertEqual(bridge_module.kenobi_page(value), (None, None), value)
 
     def test_embedded_marker_stays_unique(self):

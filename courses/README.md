@@ -9,10 +9,20 @@ courses: **add yours with a pull request** (see [CONTRIBUTING.md](../CONTRIBUTIN
 
 | Course | Level | Tools | Language |
 |---|---|---|---|
-| Parcours Python : apprendre à programmer pour créer — **built into Kenobi** ([document](../data/plan-formation-python.md)) | beginner → intermediate, 14 modules, 86 lessons | Python, editor and terminal | French |
-| Parcours Linux : maîtriser le système, les serveurs et la sécurité — **built into Kenobi** ([document](../data/plan-formation-linux.md)) | beginner → autonomous, 9 modules, 52 lessons | Linux shell, terminal | French |
-| Parcours Git : versionner, collaborer et garder la main — **built into Kenobi** ([document](../data/plan-formation-git.md)) | beginner → autonomous, 8 modules, 43 lessons | Git, terminal | French |
 | [La ligne de commande et Git : premiers pas](ligne-de-commande-et-git.md) | beginner, 3 modules, 11 lessons | shell and Git, terminal | French |
+
+## Built into Kenobi
+
+These courses are already in the app: there is nothing to import. Their plan (modules, lessons, goals, durations) lives
+in `data/default-state.json`; the document linked below is the **reference document** the tutor reads for each module,
+not a course to drop into « Ajouter un cours » (its structure is not the import format, so it would not give the
+same plan).
+
+| Course | Level | Tools | Language |
+|---|---|---|---|
+| Parcours Python : apprendre à programmer pour créer ([reference document](../data/plan-formation-python.md)) | beginner → intermediate, 14 modules, 86 lessons | Python, editor and terminal | French |
+| Parcours Linux : maîtriser le système, les serveurs et la sécurité ([reference document](../data/plan-formation-linux.md)) | beginner → autonomous, 9 modules, 52 lessons | Linux shell, terminal | French |
+| Parcours Git : versionner, collaborer et garder la main ([reference document](../data/plan-formation-git.md)) | beginner → autonomous, 8 modules, 43 lessons | Git, terminal | French |
 
 ## Rules for a library course
 

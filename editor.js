@@ -107,8 +107,10 @@
       onChange(input.value);
     }
 
-    // insertText keeps Ctrl+Z working; setRangeText is the fallback.
-    function replaceRange(start, end, text) {
+    // insertText keeps Ctrl+Z working; setRangeText is the fallback. A read-only editor is only written by the
+    // caller that says so (replaceAll): setRangeText ignores readOnly, so a key must never get here.
+    function replaceRange(start, end, text, { force = false } = {}) {
+      if (input.readOnly && !force) return;
       input.focus();
       input.setSelectionRange(start, end);
       const done = text ? document.execCommand("insertText", false, text) : document.execCommand("delete");
@@ -118,9 +120,28 @@
       }
     }
 
+    // lastIndexOf("\n", -1) reads the index as 0 and may find a newline at 0: position 0 starts the first line.
+    function lineStart(value, position) {
+      return position <= 0 ? 0 : value.lastIndexOf("\n", position - 1) + 1;
+    }
+
+    // The code of a line without its comment: a # inside a string does not start one.
+    function withoutComment(line) {
+      let quote = "";
+      for (let index = 0; index < line.length; index += 1) {
+        const char = line[index];
+        if (quote) {
+          if (char === "\\") index += 1;
+          else if (char === quote) quote = "";
+        } else if (char === "'" || char === '"') quote = char;
+        else if (char === "#") return line.slice(0, index);
+      }
+      return line;
+    }
+
     function lineBounds(start, end) {
       const value = input.value;
-      const from = value.lastIndexOf("\n", start - 1) + 1;
+      const from = lineStart(value, start);
       const last = end > start && value[end - 1] === "\n" ? end - 1 : end;
       const stop = value.indexOf("\n", last);
       return [from, stop === -1 ? value.length : stop];
@@ -129,7 +150,7 @@
     function indent() {
       const { selectionStart: start, selectionEnd: end, value } = input;
       if (start === end || !value.slice(start, end).includes("\n")) {
-        const column = start - (value.lastIndexOf("\n", start - 1) + 1);
+        const column = start - lineStart(value, start);
         replaceRange(start, end, " ".repeat(INDENT - (column % INDENT)));
         return;
       }
@@ -159,16 +180,16 @@
 
     function newline() {
       const { selectionStart: start, selectionEnd: end, value } = input;
-      const before = value.slice(value.lastIndexOf("\n", start - 1) + 1, start);
+      const before = value.slice(lineStart(value, start), start);
       let spaces = before.match(/^ */)[0];
-      if (/:\s*(#.*)?$/.test(before)) spaces += " ".repeat(INDENT);
+      if (/:\s*$/.test(withoutComment(before))) spaces += " ".repeat(INDENT);
       replaceRange(start, end, `\n${spaces}`);
     }
 
     function softBackspace(event) {
       const { selectionStart: start, selectionEnd: end, value } = input;
       if (start !== end) return;
-      const before = value.slice(value.lastIndexOf("\n", start - 1) + 1, start);
+      const before = value.slice(lineStart(value, start), start);
       if (!before || /[^ ]/.test(before)) return;
       event.preventDefault();
       replaceRange(start - (before.length % INDENT || INDENT), start, "");
@@ -196,6 +217,12 @@
     input.addEventListener("keydown", (event) => {
       if (event.isComposing) return;
       const mod = event.ctrlKey || event.metaKey;
+      if (input.readOnly) {
+        // Nothing is typed, indented or commented; Tab keeps moving the focus. Only Run and Save keep answering.
+        if (mod && event.key === "Enter") { event.preventDefault(); if (!event.repeat) onRun(); }
+        else if (mod && event.key.toLowerCase() === "s") { event.preventDefault(); onSave(); }
+        return;
+      }
       if (event.key === "Escape") { escaped = true; return; }
       if (event.key === "Tab" && !mod && !event.altKey) {
         if (escaped) { escaped = false; return; }
@@ -205,7 +232,7 @@
         return;
       }
       escaped = false;
-      if (mod && event.key === "Enter") { event.preventDefault(); onRun(); return; }
+      if (mod && event.key === "Enter") { event.preventDefault(); if (!event.repeat) onRun(); return; }
       if (mod && event.key.toLowerCase() === "s") { event.preventDefault(); onSave(); return; }
       if (mod && event.key === "/") { event.preventDefault(); toggleComment(); return; }
       if (event.key === "Enter" && !mod && !event.shiftKey && !event.altKey) { event.preventDefault(); newline(); return; }
@@ -239,7 +266,7 @@
       replaceAll(text) {
         input.focus();
         input.select();
-        replaceRange(0, input.value.length, String(text ?? ""));
+        replaceRange(0, input.value.length, String(text ?? ""), { force: true });
         input.setSelectionRange(0, 0);
         input.scrollTop = 0;
         sync();

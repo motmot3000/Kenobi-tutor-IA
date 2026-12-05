@@ -87,7 +87,8 @@
 
   // Le navigateur n'autorise le son qu'après un geste : le premier clic ou la première touche ouvre l'audio, et un
   // verdict qui arrive plus tard (après un Run) peut alors se faire entendre.
-  const unlock = () => context();
+  // Sounds off: no context is created (play() creates it if they are turned on later, from the settings click).
+  const unlock = () => { if (enabled()) context(); };
   window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
   window.addEventListener("keydown", unlock, { capture: true });
 

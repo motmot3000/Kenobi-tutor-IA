@@ -1,11 +1,19 @@
-// The web version's backend (browser/backend.js), vault and storage, in Node: no IndexedDB (the store falls back to
-// memory), Web Crypto from Node, static files read from the repository, providers answered by a fake fetch.
+// The web version's backend (browser/backend.js), vault and storage, in Node: a fake IndexedDB (a store without
+// IndexedDB refuses to write), Web Crypto from Node, static files read from the repository, providers answered by a
+// fake fetch.
+//
+// The backend is shared by all tests (one store, one vault), but no test relies on another one: each prepares what it
+// needs with plugModel, openSession and saveNotes, so any of them can run alone (node --test --test-name-pattern).
 "use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+
+const { createFakeIDB } = require("./idb_fake.js");
+
+globalThis.indexedDB = createFakeIDB({ latency: 0 });
 
 const ROOT = path.join(__dirname, "..");
 const PAGE = "https://example.github.io/Kenobi-tutor-IA/";
@@ -64,6 +72,41 @@ async function events(response) {
   });
 }
 
+const KEY = "sk-test-123456";
+
+// A model at the fake provider, with its key in the vault.
+async function plugModel() {
+  const info = await (await post("settings", {
+    ai: { provider: "custom", baseUrl: "https://llm.test/v1", model: "stub-fast", apiKey: KEY, reasoning: "none" }
+  })).json();
+  assert.equal(info.ai.configured, true);
+  assert.equal(await Vault.get("ai"), KEY);
+}
+
+async function saveState(change) {
+  const response = await api("state");
+  const tag = response.headers.get("ETag").replace(/"/g, "");
+  const state = await response.json();
+  change(state);
+  assert.equal((await post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  return state;
+}
+
+// The session "session-web-1" on the first lesson of the first course, created once.
+async function openSession() {
+  const state = await saveState((current) => {
+    const course = current.courses[0];
+    if (course.sessions.some((session) => session.id === "session-web-1")) return;
+    const lesson = course.modules[0].lessons[0];
+    const now = new Date().toISOString();
+    course.sessions.push({
+      id: "session-web-1", title: lesson.title, startedAt: now, updatedAt: now, duration: "", status: "active",
+      lessonId: lesson.id, summary: "", messages: [{ id: "message-1", role: "user", createdAt: now, content: "Bonjour" }]
+    });
+  });
+  return state.courses[0].modules[0].lessons[0];
+}
+
 test("health says no model is plugged at first", async () => {
   const value = await (await api("health")).json();
   assert.equal(value.mode, "browser");
@@ -97,14 +140,14 @@ test("a stale page is refused, a fresh one saves", async () => {
 });
 
 test("settings never give a key back, and a key follows its provider", async () => {
-  let info = await (await post("settings", { ai: { provider: "custom", baseUrl: "https://llm.test/v1", model: "stub-fast", apiKey: "sk-test-123456" } })).json();
+  let info = await (await post("settings", { ai: { provider: "custom", baseUrl: "https://llm.test/v1", model: "stub-fast", apiKey: KEY } })).json();
   assert.equal(info.ai.configured, true);
   assert.equal(info.ai.hasKey, true);
-  assert.doesNotMatch(JSON.stringify(info), /sk-test-123456/);
-  assert.equal(await Vault.get("ai"), "sk-test-123456");
+  assert.doesNotMatch(JSON.stringify(info), new RegExp(KEY));
+  assert.equal(await Vault.get("ai"), KEY);
   info = await (await post("settings", { ai: { baseUrl: "https://other.test/v1" } })).json();
   assert.equal(info.ai.hasKey, false, "another address forgets the key");
-  info = await (await post("settings", { ai: { baseUrl: "https://llm.test/v1", apiKey: "sk-test-123456" } })).json();
+  info = await (await post("settings", { ai: { baseUrl: "https://llm.test/v1", apiKey: KEY } })).json();
   assert.equal(info.ai.hasKey, true);
   const refused = await post("settings", { ai: { apiKey: "sk with spaces" } });
   assert.equal(refused.status, 400);
@@ -112,6 +155,7 @@ test("settings never give a key back, and a key follows its provider", async () 
 });
 
 test("extra-high reasoning is a valid setting and an unknown one is refused", async () => {
+  await plugModel();
   let info = await (await post("settings", { ai: { reasoning: "xhigh" } })).json();
   assert.equal(info.ai.reasoning, "xhigh");
   const refused = await post("settings", { ai: { reasoning: "énorme" } });
@@ -121,9 +165,10 @@ test("extra-high reasoning is a valid setting and an unknown one is refused", as
 });
 
 test("model list and test go to the provider with the saved key", async () => {
+  await plugModel();
   const models = await (await post("settings/models", { ai: { provider: "custom", baseUrl: "https://llm.test/v1" } })).json();
   assert.deepEqual(models.models.map((item) => item.id), ["stub-fast"]);
-  assert.equal(providerCalls.at(-1).headers.authorization, "Bearer sk-test-123456");
+  assert.equal(providerCalls.at(-1).headers.authorization, `Bearer ${KEY}`);
   providerReply = ["ok"];
   const result = await (await post("settings/test", {})).json();
   assert.equal(result.ok, true);
@@ -131,15 +176,8 @@ test("model list and test go to the provider with the saved key", async () => {
 });
 
 test("a chat turn streams the tutor's answer built from the saved state", async () => {
-  const state = await (await api("state")).json();
-  const lesson = state.courses[0].modules[0].lessons[0];
-  const now = new Date().toISOString();
-  state.courses[0].sessions.push({
-    id: "session-web-1", title: lesson.title, startedAt: now, updatedAt: now, duration: "", status: "active",
-    lessonId: lesson.id, summary: "", messages: [{ id: "message-1", role: "user", createdAt: now, content: "Bonjour" }]
-  });
-  const tag = (await (await api("state/tag")).json()).tag;
-  assert.equal((await post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  await plugModel();
+  const lesson = await openSession();
   providerReply = ["Bonjour, ", "c'est Kenobi."];
   const response = await post("chat/stream", { sessionId: "session-web-1", message: "Bonjour", terminal: "closed" });
   assert.equal(response.headers.get("Content-Type"), "text/event-stream; charset=utf-8");
@@ -153,6 +191,7 @@ test("a chat turn streams the tutor's answer built from the saved state", async 
 });
 
 test("the call greets for the place the learner is at and answers apart from the session", async () => {
+  await plugModel();
   const state = await (await api("state")).json();
   const lesson = state.courses[0].modules[0].lessons[0];
   const before = JSON.stringify(state.courses[0].sessions);
@@ -179,6 +218,7 @@ test("the call greets for the place the learner is at and answers apart from the
 });
 
 test("documents, memory and template are served as Markdown", async () => {
+  await saveState((state) => { state.courses[0].memory.notes = "Page A"; });
   const source = await api("courses/source?courseId=python");
   assert.equal(source.status, 200);
   assert.match(await source.text(), /^# Parcours de formation Python/);
@@ -203,9 +243,10 @@ test("bridges are downloaded with this page's address written in them", async ()
 });
 
 test("a backup holds everything but the keys, and restores", async () => {
+  await plugModel();
   const backup = await (await api("backup")).json();
   assert.equal(backup.app, "kenobi");
-  assert.doesNotMatch(JSON.stringify(backup), /sk-test-123456/);
+  assert.doesNotMatch(JSON.stringify(backup), new RegExp(KEY));
   backup.state.courses[0].memory.notes = "Restaurée";
   const restored = await post("backup", backup);
   assert.equal(restored.status, 200);
@@ -214,6 +255,8 @@ test("a backup holds everything but the keys, and restores", async () => {
 });
 
 test("the vault locks with a passphrase and forgets on demand", async () => {
+  await plugModel();
+  await openSession();
   assert.equal((await Vault.status()).mode, "device");
   let info = await (await post("settings/vault", { action: "mode", mode: "passphrase", passphrase: "court" })).json();
   assert.match(info.error, /trop courte/);
@@ -227,10 +270,10 @@ test("the vault locks with a passphrase and forgets on demand", async () => {
   assert.equal((await post("settings/vault", { action: "unlock", passphrase: "mauvaise phrase" })).status, 403);
   info = await (await post("settings/vault", { action: "unlock", passphrase: "une phrase assez longue" })).json();
   assert.equal(info.vault.locked, false);
-  assert.equal(await Vault.get("ai"), "sk-test-123456");
+  assert.equal(await Vault.get("ai"), KEY);
   info = await (await post("settings/vault", { action: "mode", mode: "session" })).json();
   assert.equal(info.vault.mode, "session");
-  assert.equal(await Vault.get("ai"), "sk-test-123456", "the visit keeps its keys in memory");
+  assert.equal(await Vault.get("ai"), KEY, "the visit keeps its keys in memory");
   info = await (await post("settings/vault", { action: "forget" })).json();
   assert.equal(info.ai.hasKey, false);
   assert.equal(info.vault.mode, "session", "forgetting the keys keeps the chosen mode");
@@ -238,6 +281,7 @@ test("the vault locks with a passphrase and forgets on demand", async () => {
 
 test("the visit-only mode survives a reload of the page", async () => {
   const Store = require("../browser/store.js");
+  await post("settings/vault", { action: "mode", mode: "session" });
   assert.equal(await Store.get("vault-mode"), "session");
   assert.equal(await Store.get("vault"), undefined, "nothing written");
   await post("settings/vault", { action: "mode", mode: "device" });
@@ -253,7 +297,78 @@ test("voice bridge pairing codes are checked", async () => {
   assert.doesNotMatch(JSON.stringify(info), /aaaaaaaaaaaa/);
 });
 
+test("another speech server keeps the names of its models and voice, the paired bridge does not", async () => {
+  const names = { sttModel: "Systran/faster-whisper-small", ttsModel: "speaches-ai/piper-fr_FR-siwis-medium", ttsVoice: "siwis" };
+  const other = await (await post("settings", { voice: { engine: "local", local: { url: "http://127.0.0.1:8000", token: "jeton-secret", ...names } } })).json();
+  assert.equal(other.voice.local.bridge, false);
+  assert.deepEqual({ sttModel: other.voice.local.sttModel, ttsModel: other.voice.local.ttsModel, ttsVoice: other.voice.local.ttsVoice }, names);
+  assert.doesNotMatch(JSON.stringify(other), /jeton-secret/);
+  assert.equal((await post("settings", { voice: { local: { sttModel: "pas un nom !" } } })).status, 400);
+  assert.equal((await post("settings", { voice: { local: { ttsVoice: "voix/avec/barres" } } })).status, 400);
+  const paired = await (await post("settings", { voice: { local: { code: `8196-${"a".repeat(43)}` } } })).json();
+  assert.equal(paired.voice.local.bridge, true);
+  assert.deepEqual([paired.voice.local.sttModel, paired.voice.local.ttsModel, paired.voice.local.ttsVoice], ["", "", ""]);
+  const again = await (await post("settings", { voice: { local: { url: "http://127.0.0.1:8000", ...names } } })).json();
+  assert.equal(again.voice.local.ttsVoice, "siwis");
+  const unpaired = await (await post("settings", { voice: { local: { clear: true } } })).json();
+  assert.deepEqual([unpaired.voice.local.paired, unpaired.voice.local.sttModel, unpaired.voice.local.ttsVoice], [false, "", ""]);
+});
+
 test("unknown routes and methods", async () => {
   assert.equal((await api("nope")).status, 404);
   assert.equal((await api("state", { method: "DELETE" })).status, 405);
+});
+
+// The same refusals as server.py `_read_json_body` (tests/test_server.py): same status, same words.
+test("a body must be a JSON object, in valid UTF-8, and is limited in bytes", async () => {
+  const send = (route, body) => api(route, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+  for (const route of ["state", "chat", "chat/stream", "settings", "settings/models", "courses/import", "courses/write",
+    "voice/voices", "call/greeting", "call/turn"]) {
+    for (const body of ["[]", "null", '"texte"', "3"]) {
+      const response = await send(route, body);
+      assert.equal(response.status, 400, `${route} ${body}`);
+      assert.equal((await response.json()).error, "Un objet JSON est attendu.");
+    }
+  }
+  for (const body of ["\ufeff{}", '{"a": NaN}', new Uint8Array([0x7b, 0xff, 0x7d])]) {
+    const response = await send("state", body);
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, "Corps JSON invalide.");
+  }
+  assert.equal((await post("backup", [])).status, 400, "a wrong backup file keeps its own message");
+  assert.match((await (await post("backup", [])).json()).error, /pas une sauvegarde/);
+  // 9 million accents are 9 million UTF-16 units but 18 MB in UTF-8: past 16 MiB, as for the server.
+  const big = await send("state", JSON.stringify({ text: "é".repeat(9000000) }));
+  assert.equal(big.status, 413);
+  assert.equal((await big.json()).error, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+});
+
+test("a call text is stripped as Python's strip() does", async () => {
+  for (const [text, status] of [["\ufeff", 200], ["\u001c", 400], ["\u0085", 400], ["  \n", 400]]) {
+    const response = await post("call/turn", { text, place: { view: "home" } });
+    assert.equal(response.status, status, JSON.stringify(text));
+    if (status === 400) assert.equal((await response.json()).error, "Message vide.");
+    else await response.text();
+  }
+});
+
+test("only the voice failing is told in the greeting; a bug is an internal error, as in server.py", async () => {
+  const Voice = require("../browser/voice.js");
+  const original = { status: Voice.status, speak: Voice.speak };
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    Voice.status = async () => ({ ready: true });
+    Voice.speak = async () => { throw new Voice.VoiceError("La voix ne répond pas.", 502); };
+    const told = await post("call/greeting", { place: { view: "home" } });
+    assert.equal(told.status, 200);
+    assert.equal((await told.json()).problem, "La voix ne répond pas.");
+    Voice.speak = async () => { throw new TypeError("bug"); };
+    const bug = await post("call/greeting", { place: { view: "home" } });
+    assert.equal(bug.status, 500);
+    assert.equal((await bug.json()).error, "Erreur interne du serveur.");
+  } finally {
+    Object.assign(Voice, original);
+    console.error = consoleError;
+  }
 });

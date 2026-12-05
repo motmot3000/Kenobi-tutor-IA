@@ -2,7 +2,11 @@
 .account-nav { position: relative; }
 .account-nav .nav-count.account-badge { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .account-nav .nav-count.account-badge[hidden] { display: none; }
-body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; right: 6px; min-width: 18px; margin: 0; padding: 0 4px; }
+/* Folded rail (only from 761 px, like the rail itself): styles.css hides every `.nav-count` and every direct `span`
+   of a `.nav-item`, so the badge has to set its own `display`. */
+@media (min-width: 761px) {
+  body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; right: 6px; display: inline-grid; place-items: center; min-width: 18px; margin: 0; padding: 0 4px; }
+}
 
 .account-dialog .sheet-tabs [role="tab"] { position: relative; }
 .account-tab-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: var(--text-2xs); font-weight: 700; }
@@ -20,6 +24,11 @@ body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; ri
 .account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .account-danger h3 { color: var(--danger); }
 
+/* Backup file picker: the native button looks like `.button.secondary` (as in the settings), and the input stays reachable by keyboard. */
+.account-dialog input[type="file"] { min-width: 0; color: var(--ink-soft); font-size: var(--text-sm); }
+.account-dialog input[type="file"]::file-selector-button { min-height: 40px; margin-right: 12px; padding: 0 15px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink-soft); font: 650 var(--text-xs)/1.3 var(--heading); cursor: pointer; transition: background 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease); }
+.account-dialog input[type="file"]:hover::file-selector-button { border-color: var(--line-strong); background: var(--surface-soft); color: var(--ink); }
+
 .account-devices { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .account-devices li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .account-device-name { color: var(--ink); font-size: var(--text-sm); font-weight: 600; }
@@ -32,7 +41,7 @@ body.sidebar-rail .account-nav .account-badge { position: absolute; top: 4px; ri
 .account-message-head { display: flex; align-items: baseline; gap: 10px; }
 .account-message-head strong { color: var(--ink); font-size: var(--text-sm); }
 .account-message-head time { color: var(--muted); font-size: var(--text-2xs); }
-.account-message-subject { margin-top: 4px; color: var(--ink); font-size: var(--text-sm); font-weight: 650; }
+.account-message-subject { margin-top: 4px; color: var(--ink); font-size: var(--text-sm); font-weight: 650; overflow-wrap: anywhere; }
 .account-message-body { margin-top: 4px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 560px) {

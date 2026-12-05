@@ -61,7 +61,7 @@ test("as a classic script, the tutor uses the KenobiShared and KenobiProviders g
   };
   vm.runInNewContext(fs.readFileSync(SOURCE, "utf8"), sandbox, { filename: SOURCE });
   const events = await drain(sandbox.KenobiTutor.streamReply(state(), { sessionId: "session-1", message: "Bonjour" }, { ai: AI }));
-  assert.deepEqual(JSON.parse(JSON.stringify(events)), [["delta", { text: "Salut" }], ["done", { mode: "api", model: "stub" }]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), [["delta", { text: "Salut" }], ["done", { mode: "api", model: "stub", truncated: false }]]);
   assert.equal(seen[0].maxTokens, 4000);
 });
 
@@ -135,4 +135,41 @@ test("the providers are required only when a reply is asked", async () => {
   const events = Tutor.streamReply(state(), { sessionId: "session-1", message: "  " }, { ai: AI });
   await assert.rejects(drain(events), (error) => error.name === "ChatError" && error.status === 400);
   await assert.rejects(Tutor.testConnection({ ...AI, configured: false }), (error) => error.status === 409);
+});
+
+test("the date of the page is used when it is a real date, the local date otherwise", async () => {
+  const system = async (today) => {
+    const sent = [];
+    const providers = { async *streamChat(config, prompt) { sent.push(prompt); yield ["done", {}]; } };
+    await drain(Tutor.streamReply(state(), { sessionId: "session-1", message: "Bonjour", today }, { ai: AI, providers }));
+    return sent[0];
+  };
+  assert.match(await system("2026-11-20"), /Date : vendredi 20 novembre 2026\./);
+  assert.match(await system("2024-02-29"), /Date : jeudi 29 février 2024\./);
+  const local = new RegExp(`Date : ${Tutor.internals.frenchDate(new Date())}\\.`);
+  for (const unreadable of ["2026-02-30", "demain", 5, null, "0000-01-01", "2026-11-2", "2026-11-20\n", undefined]) {
+    assert.match(await system(unreadable), local, String(unreadable));
+  }
+});
+
+test("the end of a reply says whether it was cut", async () => {
+  const done = async (value) => {
+    const providers = { async *streamChat() { yield ["delta", "Début"]; yield ["done", value]; } };
+    const events = await drain(Tutor.streamReply(state(), { sessionId: "session-1", message: "Bonjour" }, { ai: AI, providers }));
+    return events[events.length - 1][1];
+  };
+  assert.equal((await done({ model: "stub", truncated: true })).truncated, true);
+  assert.equal((await done({ model: "stub", truncated: false })).truncated, false);
+  assert.equal((await done({ model: "stub" })).truncated, false);
+});
+
+test("a very long line of spaces is not a heading that costs more than its length", () => {
+  for (const line of ["## " + " ".repeat(200000) + "x", "##" + " ".repeat(200000), "## " + "#".repeat(200000) + " ".repeat(200000) + "#"]) {
+    const start = Date.now();
+    Tutor.internals.headingLine(line, 4);
+    assert.ok(Date.now() - start < 1000);
+  }
+  assert.deepEqual(Tutor.internals.headingLine("## Module 2 — Branches ##  ", 4), [2, "Module 2 — Branches"]);
+  assert.deepEqual(Tutor.internals.headingLine("##Module", 4), null);
+  assert.deepEqual(Tutor.internals.headingLine("##### x", 4), null);
 });

@@ -45,3 +45,21 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y zsh
       - run: python -m py_compile terminal_bridge.py voice_bridge.py
       - run: python -m unittest tests.test_terminal_bridge tests.test_voice_bridge
+
+  server-old-python:
+    # README, CONTRIBUTING and docs/self-hosting.md announce Python 3.8 or later for server.py: the whole Python suite
+    # (server, bridges, parity with the browser version) runs on the oldest versions too.
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        python-version: ["3.8", "3.9"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: sudo apt-get update && sudo apt-get install -y zsh
+      - run: PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'

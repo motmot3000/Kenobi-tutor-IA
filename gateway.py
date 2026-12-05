@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import stat
 import sys
 import time
@@ -44,6 +45,18 @@ class GatewayError(Exception):
         self.status = status
         self.message = message
         self.kind = kind
+
+
+def log_error(what, error):
+    """One line on stderr for a failure nobody expected: what failed and the exception type, never its message.
+
+    The message of an exception may hold what the learner said or a key, and Kenobi writes no content in any log.
+    """
+    trace = error.__traceback__
+    while trace is not None and trace.tb_next is not None:
+        trace = trace.tb_next
+    where = f" ({os.path.basename(trace.tb_frame.f_code.co_filename)}:{trace.tb_lineno})" if trace else ""
+    print(f"Kenobi : {what} : {type(error).__name__}{where}", file=sys.stderr, flush=True)
 
 
 def token_path():
@@ -178,7 +191,7 @@ def answer(server, payload, cancel=None):
     events = tutor.stream_reply(state, {"sessionId": holder["session"], "message": message, "terminal": "closed"},
                                 settings=server.settings, data_dir=server.data_dir, runtime_dir=server.runtime_dir,
                                 phone=True, cancel=cancel)
-    finished = False
+    finished = recorded = False
     try:
         for kind, data in events:
             if kind == "delta":
@@ -194,23 +207,31 @@ def answer(server, payload, cancel=None):
         raise GatewayError(error.status if error.status >= 400 else 502, error.message, "kenobi_error") from None
     finally:
         events.close()
-        _record_reply(server, holder["session"], user_id, "".join(parts).strip(), result, finished)
-    yield "done", {"reply": "".join(parts).strip(), "recorded": True}
+        recorded = _record_reply(server, holder["session"], user_id, "".join(parts).strip(), result, finished)
+    yield "done", {"reply": "".join(parts).strip(), "recorded": recorded}
 
 
 def _record_reply(server, session_id, user_id, reply, result, finished):
-    def change(state):
+    """Writes the reply (or removes the question when there is none) in the session; True if the reply is there.
+
+    The reply has been said whatever happens here: a write that fails is traced (exception type only) and never
+    turns the call into an error, but the question is not left alone in the discussion.
+    """
+    def drop_question(state):
         _course, session = tutor.find_session(state, session_id)
         if not session:
             return False
         messages = session.get("messages") or []
-        if not reply:
-            # Rien n'a été répondu : la question ne reste pas seule dans la discussion.
-            kept = [item for item in messages if item.get("id") != user_id]
-            if len(kept) == len(messages):
-                return False
-            session["messages"] = kept
-            return True
+        kept = [item for item in messages if item.get("id") != user_id]
+        if len(kept) == len(messages):
+            return False
+        session["messages"] = kept
+        return True
+
+    def add_reply(state):
+        _course, session = tutor.find_session(state, session_id)
+        if not session:
+            return False
         now = _now()
         entry = {"id": _message_id(), "role": "tutor", "createdAt": now, "content": reply, "voice": True,
                  "via": "gateway"}
@@ -219,15 +240,23 @@ def _record_reply(server, session_id, user_id, reply, result, finished):
         for key in ("elapsed", "firstToken"):
             if isinstance(result.get(key), (int, float)):
                 entry[key] = result[key]
+        messages = session.get("messages") or []
         messages.append(entry)
         session["messages"] = messages
         session["updatedAt"] = now
         return True
 
     try:
-        server.update_state(change)
-    except Exception:
-        pass  # la réponse a été dite ; ne pas transformer un souci d'enregistrement en erreur d'appel
+        # Nothing was answered: the question does not stay alone in the discussion.
+        return server.update_state(add_reply if reply else drop_question) is not None and bool(reply)
+    except (OSError, ValueError) as error:
+        log_error("réponse de l'appel non enregistrée", error)
+    if reply:
+        try:
+            server.update_state(drop_question)
+        except (OSError, ValueError) as error:
+            log_error("question de l'appel sans réponse non retirée", error)
+    return False
 
 
 def stream(server, payload, write, cancel=None):
@@ -251,9 +280,10 @@ def stream(server, payload, write, cancel=None):
         send("[DONE]")
     except GatewayError as error:
         send({"error": {"message": error.message, "type": error.kind}})
-    except (BrokenPipeError, ConnectionResetError):
+    except (ConnectionError, socket.timeout):
         raise
-    except Exception:
+    except Exception as error:
+        log_error("erreur interne de la passerelle", error)
         send({"error": {"message": "Erreur interne de Kenobi.", "type": "kenobi_error"}})
     finally:
         if cancel is not None:

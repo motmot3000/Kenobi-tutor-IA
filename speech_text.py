@@ -15,6 +15,10 @@ _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"»)\]]*\s+")
 _URL = re.compile(r"https?://\S+|www\.\S+")
 _KENOBI_BLOCK = re.compile(r"```[ \t]*kenobi[-_][^\n]*\n[\s\S]*?(?:```|$)")
 _CODE_BLOCK = re.compile(r"```.*?(?:```|$)", re.S)
+_STRONG = re.compile(r"(\*\*|__|~~)(.+?)\1")
+_EMPHASIS = re.compile(r"(?<![\w*])[*_](?!\s)(.+?)(?<!\s)[*_](?![\w*])")
+_EMPHASIS_OPEN = re.compile(r"\*\*|__|~~|(?<![\w*])[*_](?!\s)")
+_LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 _SYMBOLS = [
     (re.compile(r"\s*%"), " pour cent"), (re.compile(r"\s*€"), " euros"),
     (re.compile(r"\s+&\s+"), " et "), (re.compile(r"\s*(?:->|→|=>)\s*"), ", "),
@@ -48,8 +52,8 @@ def normalize(text):
         line = re.sub(r"^\s{0,3}#{1,6}\s*", "", line)
         line = re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+", "", line)
         line = re.sub(r"^\s*>\s?", "", line)
-        line = re.sub(r"(\*\*|__|~~)(.+?)\1", r"\2", line)
-        line = re.sub(r"(?<![\w*])[*_](?!\s)(.+?)(?<!\s)[*_](?![\w*])", r"\1", line)
+        line = _STRONG.sub(r"\2", line)
+        line = _EMPHASIS.sub(r"\1", line)
         line = re.sub(r"^\s*\|.*\|\s*$", "", line)
         line = re.sub(r"^\s*[-=_*|:\s]{3,}$", "", line)
         line = line.strip()
@@ -71,10 +75,17 @@ _UNITS = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit
 _TENS = {20: "vingt", 30: "trente", 40: "quarante", 50: "cinquante", 60: "soixante",
          70: "septante", 80: "huitante", 90: "nonante"}
 _HOUR = re.compile(r"\b(\d{1,2})\s*h(?:\s*(\d{2}))?\b")
-_NUMBER = re.compile(r"\b\d{1,6}\b")
+# A number of up to 6 digits, read as one: "2 500" and "1'000" (groups of three after a space or an apostrophe),
+# "0,5" (a decimal), "12.05.2026" and "192.168.1.1" (two separators or more: said part by part).
+# A dot is no thousands separator: it also writes versions and addresses.
+_NUMBER = re.compile(
+    r"\b(?:(?P<chain>\d{1,6}(?:[.,]\d{1,6}){2,})"
+    r"|(?P<group>\d{1,3}(?:[ \u00a0\u202f\u2009'’]\d{3})+)(?:[.,](?P<group_fraction>\d+))?"
+    r"|(?P<whole>\d{1,6})(?:[.,](?P<fraction>\d+))?)\b")
 
 
-def _number_fr(n):
+def _number_fr(n, final=True):
+    """`final` is False when "mille" follows: "deux cent mille", but "deux cents"."""
     if n < 17:
         return _UNITS[n]
     if n < 20:
@@ -87,34 +98,80 @@ def _number_fr(n):
         return base + (" et un" if u == 1 else "-" + _UNITS[u])
     if n < 1000:
         h, r = divmod(n, 100)
-        head = "cent" if h == 1 else _UNITS[h] + " cent"
+        head = "cent" if h == 1 else _UNITS[h] + (" cents" if r == 0 and final else " cent")
         return head if r == 0 else head + " " + _number_fr(r)
     th, r = divmod(n, 1000)
-    head = "mille" if th == 1 else _number_fr(th) + " mille"
+    head = "mille" if th == 1 else _number_fr(th, False) + " mille"
     return head if r == 0 else head + " " + _number_fr(r)
+
+
+def _feminine(n):
+    """"vingt et une": hours and minutes are feminine (11 stays "onze")."""
+    words = _number_fr(n)
+    return words[:-2] + "une" if n % 10 == 1 and n % 100 != 11 and n < 100 else words
 
 
 def _hour(match):
     h, mn = int(match.group(1)), match.group(2)
-    spoken = ("une" if h == 1 else _number_fr(h)) + (" heure" if h <= 1 else " heures")
+    spoken = _feminine(h) + (" heure" if h <= 1 else " heures")
     if mn and int(mn):
-        spoken += " " + _number_fr(int(mn))
+        spoken += " " + _feminine(int(mn))
     return spoken
+
+
+def _fraction_fr(digits):
+    """Leading zeros one by one, then the rest as a number (3 digits at most) or digit by digit."""
+    values = [int(char) for char in digits]
+    words = []
+    while values and values[0] == 0:
+        words.append(_UNITS[0])
+        values.pop(0)
+    if len(values) > 3:
+        words.extend(_UNITS[value] for value in values)
+    elif values:
+        words.append(_number_fr(int("".join(str(value) for value in values))))
+    return " ".join(words)
+
+
+def _spoken_number(match):
+    if match["chain"]:
+        return " ".join(("point" if part == "." else "virgule") if part in ".," else _number_fr(int(part))
+                        for part in re.split(r"([.,])", match["chain"]))
+    if match["group"]:
+        whole, fraction = int(re.sub(r"\D", "", match["group"])), match["group_fraction"]
+        if whole > 999999:
+            return match[0]  # the same limit as for a number written without separators
+    else:
+        whole, fraction = int(match["whole"]), match["fraction"]
+    return _number_fr(whole) + (" virgule " + _fraction_fr(fraction) if fraction else "")
 
 
 def spoken_fr(text):
     """Heures et nombres sous la forme à prononcer, à la suisse (septante, huitante, nonante)."""
     text = _HOUR.sub(_hour, text)
-    return _NUMBER.sub(lambda m: _number_fr(int(m.group(0))), text)
+    return _NUMBER.sub(_spoken_number, text)
 
 
 def sentences(text):
     return [s.strip() for s in _SENTENCE_END.split(text) if s.strip()]
 
 
+def _pieces(sentence):
+    """The words of a sentence; an hour ("10 h 30") stays in one piece: cut, it would no longer read as an hour."""
+    spans = [match.span() for match in _HOUR.finditer(sentence)]
+    pieces, start = [], 0
+    for space in re.finditer(r"\s+", sentence):
+        if any(begin < space.start() and space.end() < end for begin, end in spans):
+            continue
+        pieces.append(sentence[start:space.start()])
+        start = space.end()
+    pieces.append(sentence[start:])
+    return pieces
+
+
 def _cut_long(sentence, limit):
     parts, current = [], ""
-    for piece in re.split(r"(?<=[,;:])\s+|\s+", sentence):
+    for piece in _pieces(sentence):
         candidate = (current + " " + piece).strip()
         if current and len(candidate) > limit:
             parts.append(current)
@@ -145,6 +202,12 @@ def split_segments(text, first_max=FIRST_MAX, segment_max=SEGMENT_MAX):
     return segments
 
 
+def _inside_emphasis(text):
+    """True if the last line of `text` opens a bold or an italic and does not close it (it closes on its line)."""
+    line = _LINE_BREAK.split(text)[-1]
+    return bool(_EMPHASIS_OPEN.search(_EMPHASIS.sub(r"\1", _STRONG.sub(r"\2", line))))
+
+
 class StreamSegmenter:
     """Libère des morceaux à dire depuis le flux du modèle, phrase par phrase."""
 
@@ -152,14 +215,14 @@ class StreamSegmenter:
         self.buffer, self.released = "", 0
 
     def _ready(self):
-        if self.buffer.count("```") % 2:
-            return []  # dans un bloc de code ou d'interface : attendre sa fin
-        cuts = [match.end() for match in _SENTENCE_END.finditer(self.buffer)]
-        if not cuts:
-            return []
-        cut = cuts[-1]
-        ready, self.buffer = self.buffer[:cut], self.buffer[cut:]
-        return self._emit(ready)
+        # The last sentence end outside a code or interface block (an even number of ``` before it) and outside an
+        # open bold or italic: normalize() strips the Markdown piece by piece, a cut asterisk would leak.
+        for match in reversed(list(_SENTENCE_END.finditer(self.buffer))):
+            before = self.buffer[:match.end()]
+            if before.count("```") % 2 == 0 and not _inside_emphasis(before):
+                ready, self.buffer = before, self.buffer[match.end():]
+                return self._emit(ready)
+        return []
 
     def _emit(self, raw):
         text = normalize(raw)

@@ -9,83 +9,156 @@
   "use strict";
 
   const DB_NAME = "kenobi";
+  const DB_VERSION = 1; // a new schema is a new step in onupgradeneeded, never an edit of a published one
   const STORE = "kv";
-  let opening = null;
-  let memory = null; // fallback when IndexedDB is unavailable (some private modes): nothing persists
 
-  function open() {
-    if (memory) return Promise.resolve(null);
-    if (opening) return opening;
-    opening = new Promise((resolve) => {
+  const MESSAGES = {
+    quota: "Le navigateur n’a plus de place pour Kenobi : exporte une sauvegarde, puis libère de l’espace (données d’autres sites, anciens cours).",
+    unavailable: "Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre.",
+    version: "Kenobi a été mis à jour dans un autre onglet : recharge la page.",
+    failed: "Le navigateur n’a pas pu écrire dans son stockage : réessaie, ou recharge la page."
+  };
+
+  // A failure of the browser's storage, with a message the learner can act on (never an "internal error").
+  class StorageError extends Error {
+    constructor(message, status = 500) {
+      super(message);
+      this.name = "StorageError";
+      this.status = status;
+    }
+  }
+
+  let db = null;       // the open connection
+  let opening = null;  // the open in progress
+  let failure = null;  // why the database could not be opened, until an open works again
+
+  function connect() {
+    return new Promise((resolve) => {
+      const settle = (connection, error = null) => {
+        db = connection;
+        failure = connection ? null : (error || new Error("IndexedDB"));
+        resolve(connection);
+      };
       let request;
       try {
-        request = root.indexedDB.open(DB_NAME, 1);
-      } catch {
-        memory = new Map();
-        resolve(null);
+        request = root.indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (error) {
+        settle(null, error);
         return;
       }
       request.onupgradeneeded = () => {
         if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
       };
       request.onsuccess = () => {
-        const db = request.result;
-        db.onversionchange = () => db.close();
-        resolve(db);
+        const connection = request.result;
+        const forget = () => { if (db === connection) db = null; };
+        // A closed connection is dropped, so the next operation opens a new one.
+        connection.onversionchange = () => { connection.close(); forget(); };
+        connection.onclose = forget;
+        settle(connection);
       };
-      request.onerror = () => {
-        memory = new Map();
-        resolve(null);
-      };
-      request.onblocked = () => {
-        memory = new Map();
-        resolve(null);
-      };
+      request.onerror = () => settle(null, request.error);
+      // `blocked` is not a failure: the open goes on when the other connections let go.
     });
+  }
+
+  function open() {
+    if (db) return Promise.resolve(db);
+    if (!opening) opening = connect().finally(() => { opening = null; });
     return opening;
   }
 
-  async function run(mode, action) {
-    const db = await open();
-    if (!db) return action(null);
+  function unavailable() {
+    return new StorageError(failure?.name === "VersionError" ? MESSAGES.version : MESSAGES.unavailable, 507);
+  }
+
+  function translate(error) {
+    if (error instanceof StorageError) return error;
+    const name = error?.name;
+    if (name === "QuotaExceededError") return new StorageError(MESSAGES.quota, 507);
+    if (["UnknownError", "AbortError", "InvalidStateError", "TransactionInactiveError"].includes(name)) return new StorageError(MESSAGES.failed);
+    return error;
+  }
+
+  function transact(connection, mode, action) {
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction(STORE, mode);
+      const transaction = connection.transaction(STORE, mode);
       const store = transaction.objectStore(STORE);
       let result;
       const request = action(store);
       if (request) request.onsuccess = () => { result = request.result; };
       transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(transaction.error || new Error("IndexedDB"));
+      transaction.onerror = (event) => reject(event?.target?.error || transaction.error || new Error("IndexedDB"));
       transaction.onabort = () => reject(transaction.error || new Error("IndexedDB"));
     });
   }
 
-  async function get(key) {
-    if (memory) return memory.get(key);
-    const value = await run("readonly", (store) => store && store.get(key));
-    return memory ? memory.get(key) : value;
+  // Without a database, reads find nothing and writes fail: nothing is ever "saved" in a place that is lost on reload.
+  async function run(mode, action) {
+    for (let attempt = 0; ; attempt += 1) {
+      const connection = await open();
+      if (!connection) {
+        if (mode === "readwrite") throw unavailable();
+        return undefined;
+      }
+      try {
+        return await transact(connection, mode, action);
+      } catch (error) {
+        // The connection was closed under us (site data cleared, version change): open it again, once.
+        if (error?.name === "InvalidStateError" && attempt === 0) {
+          if (db === connection) db = null;
+          continue;
+        }
+        throw translate(error);
+      }
+    }
   }
 
+  const get = (key) => run("readonly", (store) => store.get(key));
+
   async function set(key, value) {
-    await run("readwrite", (store) => (store ? store.put(value, key) : (memory.set(key, value), null)));
+    await run("readwrite", (store) => store.put(value, key));
   }
 
   async function remove(key) {
-    await run("readwrite", (store) => (store ? store.delete(key) : (memory.delete(key), null)));
+    if (!(await open())) return;
+    await run("readwrite", (store) => store.delete(key));
+  }
+
+  // Writes `value` only if `expected(stored value)` is true, in one transaction: the way two tabs avoid overwriting
+  // each other. Answers whether it wrote.
+  async function replace(key, expected, value) {
+    let done = false;
+    await run("readwrite", (store) => {
+      const read = store.get(key);
+      read.onsuccess = () => {
+        if (!expected(read.result)) return;
+        done = true;
+        store.put(value, key);
+      };
+      return null;
+    });
+    return done;
   }
 
   async function keys(prefix = "") {
-    const all = memory ? [...memory.keys()] : await run("readonly", (store) => store && store.getAllKeys());
+    const all = await run("readonly", (store) => store.getAllKeys());
     return (all || []).map(String).filter((key) => key.startsWith(prefix));
+  }
+
+  async function ready() {
+    return Boolean(await open());
   }
 
   async function persistent() {
     // Ask the browser to keep this site's data under storage pressure (granted silently or not at all).
+    if (!(await open())) return false;
     try {
       if (root.navigator?.storage?.persist && !(await root.navigator.storage.persisted())) await root.navigator.storage.persist();
     } catch { /* optional */ }
-    return !memory;
+    return true;
   }
 
-  return { get, set, remove, keys, persistent, available: () => !memory };
+  // Exact once an operation (or `ready()`) has tried to open the database.
+  return { get, set, remove, replace, keys, ready, persistent, available: () => !failure, StorageError };
 });

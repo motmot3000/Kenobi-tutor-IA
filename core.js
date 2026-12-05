@@ -52,6 +52,7 @@
     explication: "explication", explanation: "explication", pourquoi: "explication",
     bouton: "bouton", boutons: "bouton", button: "bouton", question: "question"
   };
+  const KNOWN_FIELDS = new Set(Object.values(FIELD_ALIASES));
 
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -63,29 +64,26 @@
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
 
-  function inlineText(value) {
-    return escapeHtml(value).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  // Cuts by code points: a UTF-16 cut inside an emoji leaves a lone surrogate, which the server cannot write as UTF-8.
+  function clip(value, max) {
+    const text = String(value ?? "");
+    return text.length > max ? Array.from(text).slice(0, max).join("") : text;
   }
 
-  function textToHtml(value) {
-    return String(value ?? "").trim().split(/\n{2,}/).filter(Boolean).map((paragraph) =>
-      `<p>${inlineText(paragraph).replace(/\n/g, "<br>")}</p>`
-    ).join("");
-  }
-
-  // Inline Markdown on escaped text: code spans first, then emphasis and safe links.
+  // Inline Markdown on escaped text: code spans and safe links are set aside first (emphasis must never edit an
+  // address, so only the text of a link gets emphasis), then emphasis, then everything is put back.
   function inlineMarkdown(value) {
     const spans = [];
-    let html = escapeHtml(value).replace(/`([^`\n]+)`/g, (_, code) => {
-      spans.push(`<code>${code}</code>`);
-      return `\u0000${spans.length - 1}\u0000`;
-    });
+    const keep = (html) => `\u0000${spans.push(html) - 1}\u0000`;
+    let html = escapeHtml(value)
+      .replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${code}</code>`))
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+        `${keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">`)}${label}${keep("</a>")}`);
     html = html
       .replace(/\*\*([^*\n](?:[^*\n]|\*(?!\*))*?)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^\w])__([^_\n]+?)__(?=[^\w]|$)/g, "$1<strong>$2</strong>")
       .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?=[^*\w]|$)/g, "$1<em>$2</em>")
-      .replace(/(^|[^\w])_([^_\s][^_\n]*?)_(?=[^\w]|$)/g, "$1<em>$2</em>")
-      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      .replace(/(^|[^\w])_([^_\s][^_\n]*?)_(?=[^\w]|$)/g, "$1<em>$2</em>");
     return html.replace(/\u0000(\d+)\u0000/g, (_, index) => spans[Number(index)]);
   }
 
@@ -140,7 +138,7 @@
         continue;
       }
       if (!line.trim()) { flush(); index += 1; continue; }
-      const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*\s*$/);
+      const heading = line.match(/^\s*(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
       if (heading) {
         flush();
         const level = heading[1].length <= 2 ? 3 : 4;
@@ -199,24 +197,6 @@
     return out.join("");
   }
 
-  function parseContent(value) {
-    const source = String(value ?? "");
-    const blocks = [];
-    const fence = /```([a-zA-Z0-9_+-]*)[^\S\r\n]*\r?\n?([\s\S]*?)```/g;
-    let cursor = 0;
-    let match;
-    while ((match = fence.exec(source)) !== null) {
-      const before = source.slice(cursor, match.index).trim();
-      if (before) blocks.push({ type: "text", content: before });
-      blocks.push({ type: "code", language: match[1] || "", content: match[2].replace(/^\n|\n$/g, "") });
-      cursor = match.index + match[0].length;
-    }
-    const rest = source.slice(cursor).trim();
-    if (rest) blocks.push({ type: "text", content: rest });
-    if (!blocks.length && source.trim()) blocks.push({ type: "text", content: source.trim() });
-    return blocks;
-  }
-
   function highlightCode(value, language) {
     const source = String(value ?? "");
     if (!["python", "py", "python3"].includes(String(language).toLowerCase())) return escapeHtml(source);
@@ -242,9 +222,13 @@
     return TUTOR_ROLES.has(String(role || "").toLowerCase()) ? "tutor" : "user";
   }
 
+  function hasOwn(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
+
   function normalizeFieldName(name) {
     const key = stripAccents(name).toLowerCase().trim().replace(/[\s-]+/g, "_");
-    return FIELD_ALIASES[key] || key;
+    return hasOwn(FIELD_ALIASES, key) ? FIELD_ALIASES[key] : key;
   }
 
   function parseBlockFields(body) {
@@ -253,9 +237,14 @@
     for (const raw of String(body ?? "").split("\n")) {
       const line = raw.trim();
       if (!line) continue;
-      const pair = line.replace(/^[-*•]\s+/, "").match(/^([A-Za-zÀ-ÿ_ -]{2,30}?)\s*:\s*(.*)$/);
-      if (pair) {
-        const key = normalizeFieldName(pair[1]);
+      const bullet = /^[-*•]\s+/.test(line);
+      const text = line.replace(/^[-*•]\s+/, "");
+      const pair = text.match(/^([A-Za-zÀ-ÿ_ -]{2,30}?)\s*:\s*(.*)$/);
+      const key = pair ? normalizeFieldName(pair[1]) : "";
+      // In an open list a bullet is an item, « : » or not, unless it names another field of the block.
+      if (lastMulti && bullet && !KNOWN_FIELDS.has(key)) {
+        fields[lastMulti].push(text);
+      } else if (pair) {
         const value = pair[2].trim();
         if (MULTI_FIELDS.has(key)) {
           fields[key] = fields[key] || [];
@@ -265,26 +254,29 @@
           fields[key] = value;
           lastMulti = null;
         }
-      } else if (lastMulti && /^[-*•]\s+/.test(line)) {
-        fields[lastMulti].push(line.replace(/^[-*•]\s+/, ""));
       }
     }
     return fields;
   }
 
   // Interface blocks emitted by Kenobi at the end of a reply (```kenobi-lecon, -pret, -qcm, -boutons, -exercice,
-  // -verdict, -bilan, -revision, -memoire).
+  // -verdict, -bilan, -revision, -memoire). Only a closed block is a block. A closed block of an unknown kind stays in
+  // the text, and the text after it with it; only a block that is never closed is « pending » (still being written, or
+  // cut), and hides what follows it. tutor.py and browser/tutor.js read the blocks the same way (read_blocks).
+  // The kind is matched as a whole word, so a long line of letters cannot make the match quadratic.
   function extractKenobiBlocks(value) {
     const source = String(value ?? "");
     const blocks = [];
-    const pattern = /```[ \t]*kenobi[-_]([A-Za-zÀ-ÿ]+)[^\n]*\n([\s\S]*?)```/g;
+    const pattern = /```[ \t]*kenobi[-_]([A-Za-zÀ-ÿ]+)(?![A-Za-zÀ-ÿ])[^\n]*\n([\s\S]*?)```/g;
     let clean = source.replace(pattern, (whole, kind, body) => {
-      const type = BLOCK_KINDS[stripAccents(kind).toLowerCase()] || BLOCK_KINDS[kind.toLowerCase()];
+      const plain = stripAccents(kind).toLowerCase();
+      const lower = kind.toLowerCase();
+      const type = hasOwn(BLOCK_KINDS, plain) ? BLOCK_KINDS[plain] : hasOwn(BLOCK_KINDS, lower) ? BLOCK_KINDS[lower] : null;
       if (!type) return whole;
       blocks.push({ type, fields: parseBlockFields(body) });
       return "";
     });
-    const open = clean.search(/```[ \t]*kenobi[-_]/);
+    const open = clean.search(/```[ \t]*kenobi[-_](?![\s\S]*?```)/);
     const pending = open !== -1;
     if (pending) clean = clean.slice(0, open);
     return { text: clean.replace(/\n{3,}/g, "\n\n").trim(), blocks, pending };
@@ -412,7 +404,8 @@
     const done = lessons.filter((lesson) => lesson.status === "done").length;
     const total = lessons.length;
     const current = lessons.find((lesson) => lesson.status === "current") || lessons.find((lesson) => lesson.status !== "done") || null;
-    return { done, total, percent: total ? Math.round((done / total) * 100) : 0, current };
+    // The same percentage as MEMORY.md (memory.py, browser/memory.js): one multiplication first, then halves go up.
+    return { done, total, percent: total ? Math.round((done * 100) / total) : 0, current };
   }
 
   function normalizeCourseProgress(course) {
@@ -482,6 +475,7 @@
   function formatSeconds(value) {
     const number = Number(value);
     if (!Number.isFinite(number) || number <= 0) return "";
+    if (number < 0.05) return "moins d’une seconde";
     return `${number.toLocaleString("fr-FR", { maximumFractionDigits: 1, minimumFractionDigits: number < 10 ? 1 : 0 })} s`;
   }
 
@@ -654,7 +648,7 @@
 
   // Durable facts Kenobi asked the interface to keep (kenobi-memoire): newest first, no duplicate, bounded.
   function rememberFacts(memory, fields, limit = 30) {
-    const kept = (fields?.retenir || []).map((item) => String(item).trim().slice(0, 240)).filter(Boolean);
+    const kept = (fields?.retenir || []).map((item) => clip(String(item).trim(), 240)).filter(Boolean);
     const dropped = (fields?.oublier || []).map((item) => String(item).trim()).filter(Boolean);
     let facts = (Array.isArray(memory.facts) ? memory.facts : []).filter((fact) => !dropped.some((item) => sameItem(item, fact)));
     facts = prependUnique(facts, kept).slice(0, limit);
@@ -845,8 +839,17 @@
     /\bAIza[0-9A-Za-z_-]{35}\b/g,
     /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
   ];
-  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?\s*[:=]\s*["']?)([A-Za-z0-9_\-./+=]{16,})/gi;
+  // A long value under a secret name is masked even without a digit, on the same line. Code is not a secret: a call
+  // (`secrets.token_hex(16)`) or an unquoted attribute path (`self.bridge.token`) stays readable.
+  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=]{16,})(?![A-Za-z0-9_\-./+=(])/gi;
+  const ATTRIBUTE_PATH = /^[A-Za-z_]+(?:\.[A-Za-z_]+)+$/;
   const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
+  const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
+  // On a command line nothing is an exercise value: what a secret-looking variable or flag receives is a secret.
+  const COMMAND_VARIABLE = /(\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*=)(?!=|\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
+  // PowerShell allows spaces around the sign: `$env:API_TOKEN = "…"`.
+  const COMMAND_POWERSHELL = /(\$env:[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*[ \t]*=[ \t]*)(?!=|\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
+  const COMMAND_FLAG = /(--[A-Za-z-]*?(?:api[-_]?key|secret|token|passw(?:or)?d|pwd)(?:=|\s+))(?![-$]|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s;&|]+)/gi;
   const RUN_HEADERS = {
     error: "exécution libre, envoyée seule : le programme s'est arrêté sur une erreur.",
     fixed: "exécution libre, envoyée seule : nouvelle version après ton indice, terminée sans erreur.",
@@ -907,9 +910,9 @@
   // The terminal screen sent as an attempt (« Vérifier ») in a course done on the command line.
   function formatCheckForKenobi(text, { attempt = 1, expected = "" } = {}) {
     return [
-      `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${String(expected).slice(0, 300)} ».` : ""}]`,
+      `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}]`,
       "Écran de son terminal, envoyé par lui pour vérification :",
-      fence("text", truncateLines(maskSecrets(text), { max: 7000 }) || "(écran vide)")
+      fence("text", truncateLines(maskScreen(text), { max: 7000 }) || "(écran vide)")
     ].join("\n");
   }
 
@@ -933,9 +936,9 @@
     for (let position = index; position >= 0; position -= 1) {
       const frame = lines[position].match(/^\s*File "([^"]+)", line (\d+)/);
       if (!frame) continue;
-      const name = frame[1].split("/").pop();
+      const name = programName(frame[1]);
       if (!where) { where = name; line = Number(frame[2]); }
-      if (file && name === file) { where = name; line = Number(frame[2]); break; }
+      if (file && name === programName(file)) { where = name; line = Number(frame[2]); break; }
     }
     return { type, message, line, file: where || null };
   }
@@ -949,11 +952,12 @@
   function summarizeRun(run) {
     const status = runStatus(run);
     const error = status === "error" ? parseTraceback(run.output, run.file) : null;
+    const message = error?.message ? maskKnownValues(maskSecrets(error.message), commandSecretValues(run.cmd)) : "";
     return {
       status,
       errorType: error?.type || "",
       errorLine: error?.line || null,
-      errorMessage: (error?.message || "").slice(0, 240)
+      errorMessage: clip(message, 240)
     };
   }
 
@@ -965,10 +969,10 @@
     return `Erreur · code ${exit ?? "?"}`;
   }
 
-  // What the conversation keeps of a run: enough for the card, never the whole output.
+  // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut.
   function runRecord(run) {
     return {
-      cmd: String(run.cmd || "").slice(0, 300),
+      cmd: clip(maskCommand(run.cmd), 300),
       exit: Number.isInteger(run.exit) ? run.exit : null,
       file: run.file || "",
       lesson: run.lesson || "",
@@ -978,27 +982,77 @@
     };
   }
 
-  function maskSecrets(text) {
+  // The generic masking pass. When `found` is an array, it also receives each secret taken out, as written.
+  function redactSecrets(text, found) {
+    const hide = (secret) => {
+      if (found) found.push(secret);
+      return "[masqué]";
+    };
     let value = String(text ?? "");
-    for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, "[masqué]");
-    value = value.replace(BEARER, "$1[masqué]");
-    return value.replace(SECRET_ASSIGNMENT, (whole, prefix, secret) => (/[A-Za-z]/.test(secret) && /\d/.test(secret) ? `${prefix}[masqué]` : whole));
+    for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, hide);
+    return value
+      .replace(BEARER, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
+      .replace(URL_PASSWORD, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
+      .replace(SECRET_ASSIGNMENT, (whole, prefix, secret) => (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : prefix + hide(secret)));
+  }
+
+  function maskSecrets(text) {
+    return redactSecrets(text);
+  }
+
+  // The strict command rules alone, so that they can also run line by line on a screen. Same `found` as above, quotes off.
+  function maskTyped(line, found) {
+    const hide = (whole, prefix, secret) => {
+      if (found) found.push(secret.replace(/^(["'])(.*)\1$/, "$2"));
+      return `${prefix}[masqué]`;
+    };
+    return line.replace(COMMAND_VARIABLE, hide).replace(COMMAND_POWERSHELL, hide).replace(COMMAND_FLAG, hide);
+  }
+
+  function maskCommand(command) {
+    return maskTyped(maskSecrets(command));
+  }
+
+  // The values that `maskCommand` takes out of a command line, without their quotes.
+  function commandSecretValues(command) {
+    const found = [];
+    maskTyped(redactSecrets(command, found), found);
+    return found;
+  }
+
+  // A program may print back the secret it was given (an error that copies its command line): the same values, word
+  // for word, are masked in its output. Short values would hide unrelated text, and the work stays linear: a plain
+  // string split per value, a handful of values at most.
+  function maskKnownValues(text, values) {
+    const wanted = [...new Set(values)].filter((secret) => secret.length >= 6 && !"[masqué]".includes(secret));
+    wanted.sort((a, b) => b.length - a.length);
+    let value = String(text ?? "");
+    for (const secret of wanted.slice(0, 20)) value = value.split(secret).join("[masqué]");
+    return value;
+  }
+
+  // The terminal screen shows each command the learner typed after the prompt, so it gets the strict rules too: generic
+  // masking on the whole text first (a key block spans lines), then the command rules on each line, never across two.
+  function maskScreen(text) {
+    return maskSecrets(text).split("\n").map((line) => maskTyped(line)).join("\n");
   }
 
   function truncateLines(text, { head = 60, tail = 40, max = 4000 } = {}) {
     let value = String(text ?? "");
     const lines = value.split("\n");
     if (lines.length > head + tail) value = [...lines.slice(0, head), `[… ${lines.length - head - tail} lignes coupées …]`, ...lines.slice(-tail)].join("\n");
-    if (value.length > max) {
+    const chars = Array.from(value);
+    if (chars.length > max) {
       const half = Math.max(50, Math.floor((max - 30) / 2));
-      value = `${value.slice(0, half)}\n[… sortie coupée …]\n${value.slice(-half)}`;
+      value = `${chars.slice(0, half).join("")}\n[… sortie coupée …]\n${chars.slice(-half).join("")}`;
     }
     return value;
   }
 
   function truncateCode(code, max = 5000) {
     const value = String(code ?? "");
-    return value.length > max ? `${value.slice(0, max)}\n# [… fichier coupé …]` : value;
+    const cut = clip(value, max);
+    return cut.length < value.length ? `${cut}\n# [… fichier coupé …]` : value;
   }
 
   function fence(language, content) {
@@ -1020,10 +1074,11 @@
     const summary = summarizeRun(run);
     const seconds = Number.isFinite(run.durationMs) ? formatSeconds(Math.max(run.durationMs, 100) / 1000) : "";
     const header = reason === "exercise"
-      ? `tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${String(expected).slice(0, 300)} ».` : ""}`
+      ? `tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}`
       : RUN_HEADERS[reason] || RUN_HEADERS.manual;
     const lines = [`[Exécution — ${header}]`];
-    lines.push(`Commande : \`${run.cmd}\`${run.cwd ? ` · dossier \`${run.cwd}\`` : ""} · code de retour ${run.exit ?? "inconnu"}${seconds ? ` · ${seconds}` : ""}`);
+    const folder = run.cwd ? maskSecrets(run.cwd) : "";
+    lines.push(`Commande : \`${maskCommand(run.cmd)}\`${folder ? ` · dossier \`${folder}\`` : ""} · code de retour ${run.exit ?? "inconnu"}${seconds ? ` · ${seconds}` : ""}`);
     if (summary.status === "error" && summary.errorType) {
       lines.push(`Erreur repérée : ${summary.errorType}${summary.errorLine ? ` à la ligne ${summary.errorLine}` : ""}${summary.errorMessage ? ` — ${summary.errorMessage}` : ""}`);
     }
@@ -1032,7 +1087,8 @@
     if (room > 600) {
       const codeMax = run.code ? Math.min(5000, Math.floor(room * 0.55)) : 0;
       if (run.code) lines.push("", `Fichier \`${run.file || "exercice.py"}\` :`, fence(fileLanguage(run.file), truncateCode(maskSecrets(run.code), codeMax)));
-      const output = truncateLines(maskSecrets(run.output || ""), { max: Math.max(300, room - codeMax) });
+      const printed = maskKnownValues(maskSecrets(run.output || ""), commandSecretValues(run.cmd));
+      const output = truncateLines(printed, { max: Math.max(300, room - codeMax) });
       lines.push("", run.truncated ? "Sortie du terminal (début et fin) :" : "Sortie du terminal :", fence("text", output || "(aucune sortie)"));
     }
     return lines.join("\n");
@@ -1048,17 +1104,8 @@
   function formatTerminalSnapshot(text, { selection = false } = {}) {
     return [
       `[Terminal — ${selection ? "sélection" : "écran"} envoyé par lui depuis l'interface]`,
-      fence("text", truncateLines(maskSecrets(text), { max: 6000 }) || "(écran vide)")
+      fence("text", truncateLines(maskScreen(text), { max: 6000 }) || "(écran vide)")
     ].join("\n");
-  }
-
-  // Kept for the cards: the open instruction, and whether an exercise has been passed.
-  function pendingExercise(session) {
-    return openTask(session);
-  }
-
-  function exerciseSubmitted(session, messageId) {
-    return Boolean(taskState(session, messageId)?.done);
   }
 
   // ── Fichiers joints à un message (code écrit ailleurs : VS Code, son propre terminal) ──
@@ -1074,7 +1121,7 @@
 
   // The name as Kenobi and the conversation show it: no path, no backtick or line break.
   function cleanFileName(name) {
-    return String(name ?? "").split(/[\\/]/).pop().replace(/[`\u0000-\u001f]/g, "").trim().slice(0, 120) || "fichier.txt";
+    return clip(String(name ?? "").split(/[\\/]/).pop().replace(/[`\u0000-\u001f]/g, "").trim(), 120) || "fichier.txt";
   }
 
   function attachedFileLanguage(name) {
@@ -1094,6 +1141,8 @@
   function readAttachment(name, text, joined = []) {
     const content = String(text ?? "").replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
     if (content.includes("\u0000")) return { error: `${name} n’est pas un fichier texte.` };
+    // The browser reads UTF-8: a file saved as Windows-1252 (French Excel CSV) arrives with « � » for each accent.
+    if (content.includes("\ufffd")) return { error: `${name} n’est pas enregistré en UTF-8 : les accents seraient illisibles. Réenregistre-le en UTF-8 (dans Excel : « CSV UTF-8 »), puis joins-le de nouveau.` };
     if (!content.trim()) return { error: `${name} est vide.` };
     if (content.length > ATTACH_LIMITS.fileChars) return { error: `${name} est trop long (60 000 caractères au plus, environ 1 500 lignes) : joins la partie utile.` };
     const total = joined.reduce((sum, item) => sum + item.chars, 0) + content.length;
@@ -1121,6 +1170,103 @@
     if (!match) return null;
     const port = Number(match[1]);
     return port >= 1024 && port <= 65535 ? { port, token: match[2].toLowerCase() } : null;
+  }
+
+  // The bridge never receives the pairing token: page and bridge prove to each other that they know it (HMAC-SHA-256
+  // over both nonces, the bridge's port and the role). The page may be served over plain HTTP, where Web Crypto
+  // (crypto.subtle) does not exist, so SHA-256 is computed here. terminal_bridge.py (PROTOCOL, PROOF_LABEL) is the
+  // other side: tests/test_terminal_bridge.py and tests/core.test.js check the same vector.
+  const BRIDGE_PROTOCOL_MIN = 3;
+  const BRIDGE_PROOF_LABEL = "kenobi-terminal.v3";
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ]);
+
+  function sha256(bytes) {
+    const length = bytes.length;
+    const padded = new Uint8Array(((length + 9 + 63) >> 6) << 6);
+    padded.set(bytes);
+    padded[length] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(padded.length - 8, Math.floor(length / 0x20000000));
+    view.setUint32(padded.length - 4, (length << 3) >>> 0);
+    const state = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const w = new Uint32Array(64);
+    for (let offset = 0; offset < padded.length; offset += 64) {
+      for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4);
+      for (let i = 16; i < 64; i += 1) {
+        const x = w[i - 15];
+        const y = w[i - 2];
+        w[i] = w[i - 16] + (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + w[i - 7] + (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10));
+      }
+      let [a, b, c, d, e, f, g, h] = state;
+      for (let i = 0; i < 64; i += 1) {
+        const one = h + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i];
+        const two = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g;
+        g = f;
+        f = e;
+        e = (d + one) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (one + two) >>> 0;
+      }
+      [a, b, c, d, e, f, g, h].forEach((value, index) => { state[index] += value; });
+    }
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    state.forEach((value, index) => outView.setUint32(index * 4, value));
+    return out;
+  }
+
+  const toHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+  function hmacSha256Hex(key, message) {
+    const encoder = new TextEncoder();
+    let keyBytes = encoder.encode(String(key));
+    if (keyBytes.length > 64) keyBytes = sha256(keyBytes);
+    const body = encoder.encode(String(message));
+    const inner = new Uint8Array(64 + body.length);
+    const outer = new Uint8Array(96);
+    for (let i = 0; i < 64; i += 1) {
+      inner[i] = (keyBytes[i] || 0) ^ 0x36;
+      outer[i] = (keyBytes[i] || 0) ^ 0x5c;
+    }
+    inner.set(body, 64);
+    outer.set(sha256(inner), 64);
+    return toHex(sha256(outer));
+  }
+
+  // role: "bridge" (the bridge's proof, checked by the page) or "page" (answered once the bridge has proved itself).
+  function bridgeProof(role, secret, port, pageNonce, bridgeNonce) {
+    return hmacSha256Hex(secret, `${BRIDGE_PROOF_LABEL}|${role}|${port}|${pageNonce}|${bridgeNonce}`);
+  }
+
+  // The bridge speaks an older protocol than this page: it cannot prove itself, the learner has to download the new one.
+  function bridgeTooOld(info) {
+    return Number(info?.protocol || 1) < BRIDGE_PROTOCOL_MIN;
+  }
+
+  function sameText(left, right) {
+    const a = String(left);
+    const b = String(right);
+    let difference = a.length ^ b.length;
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+    return difference === 0;
+  }
+
+  function randomHex(size = 16) {
+    const bytes = new Uint8Array(size);
+    globalThis.crypto.getRandomValues(bytes);
+    return toHex(bytes);
   }
 
   function clientOs(nav = {}) {
@@ -1188,17 +1334,17 @@
 
   return {
     escapeHtml,
-    inlineText,
     inlineMarkdown,
-    textToHtml,
     renderMarkdown,
-    parseContent,
     highlightCode,
     languageLabel,
     isOutputLanguage,
     normalizeRole,
     parseBlockFields,
     extractKenobiBlocks,
+    BLOCK_KINDS,
+    FIELD_ALIASES,
+    MULTI_FIELDS,
     localDate,
     addDays,
     parseRevision,
@@ -1232,8 +1378,6 @@
     formatRunForKenobi,
     formatFileForKenobi,
     formatTerminalSnapshot,
-    pendingExercise,
-    exerciseSubmitted,
     awaitingFix,
     runDelivery,
     VERDICTS,
@@ -1275,6 +1419,12 @@
     readAttachment,
     formatAttachedFile,
     parsePairing,
+    bridgeProof,
+    bridgeTooOld,
+    sameText,
+    randomHex,
+    hmacSha256Hex,
+    BRIDGE_PROTOCOL_MIN,
     clientOs,
     bridgeLaunch
   };

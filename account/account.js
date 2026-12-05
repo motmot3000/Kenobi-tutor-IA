@@ -8,11 +8,18 @@
   // Session expirée ou fermée ailleurs : retour à l'accueil, qui le dit.
   const nativeFetch = window.fetch.bind(window);
   let leaving = false;
+  // The API sits next to the page, in whatever folder the app is served from (« /Kenobi-tutor-IA/api/… » online).
+  function endsSession(url) {
+    const base = new URL("api/", document.baseURI);
+    if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return false;
+    const route = url.pathname.slice(base.pathname.length);
+    return !route.startsWith("auth/");
+  }
   window.fetch = async (input, init) => {
     const response = await nativeFetch(input, init);
     if (response.status === 401 && !leaving) {
       const url = new URL(input instanceof Request ? input.url : String(input), document.baseURI);
-      if (url.origin === window.location.origin && url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/auth/")) {
+      if (endsSession(url)) {
         leaving = true;
         window.location.replace("./?session=expiree");
       }
@@ -33,13 +40,17 @@
   let unread = 0;
   let tab = "account";
   let messages = [];
+  // Actions in flight: a second click on the same one must not send it twice.
+  const busy = new Set();
+  const TAB_SELECTOR = "#account-dialog [role=tab]";
+  const tabButtons = () => [...document.querySelectorAll(TAB_SELECTOR)];
 
   async function request(path, body) {
     const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(data.error || `Erreur ${response.status}`), { status: response.status });
     return data;
   }
 
@@ -55,7 +66,15 @@
     else delete node.dataset.tone;
   }
 
+  function updateTabBadge() {
+    const badge = $("account-tab-badge");
+    if (!badge) return;
+    badge.textContent = String(unread);
+    badge.hidden = !unread;
+  }
+
   function updateButton() {
+    updateTabBadge();
     const button = $("account-button");
     if (!button || !account) return;
     button.hidden = false;
@@ -141,14 +160,34 @@
       </section>`;
   }
 
-  async function renderPanel() {
-    const body = $("account-body-panel");
-    if (!body) return;
-    document.querySelectorAll("#account-dialog [role=tab]").forEach((button) => {
+  // Only the selected tab stays in the Tab order; the arrow keys move between the three (see the keydown below).
+  function syncTabs() {
+    tabButtons().forEach((button) => {
       const selected = button.dataset.tab === tab;
       button.setAttribute("aria-selected", String(selected));
       button.tabIndex = selected ? 0 : -1;
     });
+    $("account-body-panel")?.setAttribute("aria-labelledby", `account-tab-${tab}`);
+  }
+
+  function showPanelError(error) {
+    const body = $("account-body-panel");
+    if (body) body.innerHTML = `<p class="sheet-warning is-error">${icon("info")}<span>${e(error.message)}</span></p>`;
+  }
+
+  function selectTab(name, { focus = false } = {}) {
+    tab = name;
+    syncTabs();
+    if (focus) tabButtons().find((button) => button.dataset.tab === name)?.focus();
+    if (name === "messages") {
+      request("api/account/messages").then((data) => { messages = data.messages; renderPanel(); }).catch(showPanelError);
+    } else renderPanel();
+  }
+
+  async function renderPanel() {
+    const body = $("account-body-panel");
+    if (!body) return;
+    syncTabs();
     if (tab === "messages") {
       body.innerHTML = renderMessages();
       const list = $("account-thread");
@@ -188,18 +227,19 @@
     dialog.innerHTML = `
       <div class="sheet-head"><h2 id="account-title">Mon compte</h2><button class="icon-button" type="button" data-account="close" aria-label="Fermer">${icon("close")}</button></div>
       <div class="sheet-tabs" role="tablist" aria-label="Mon compte">
-        <button type="button" role="tab" data-tab="account">${icon("user")}Compte</button>
-        <button type="button" role="tab" data-tab="messages">${icon("mail")}Messages${unread ? ` <span class="account-tab-badge">${unread}</span>` : ""}</button>
-        <button type="button" role="tab" data-tab="data">${icon("download")}Mes données</button>
+        <button type="button" role="tab" id="account-tab-account" data-tab="account" aria-controls="account-body-panel">${icon("user")}Compte</button>
+        <button type="button" role="tab" id="account-tab-messages" data-tab="messages" aria-controls="account-body-panel">${icon("mail")}Messages<span class="account-tab-badge" id="account-tab-badge"${unread ? "" : " hidden"}>${unread}</span></button>
+        <button type="button" role="tab" id="account-tab-data" data-tab="data" aria-controls="account-body-panel">${icon("download")}Mes données</button>
       </div>
-      <div class="sheet-body" id="account-body-panel" tabindex="-1"></div>`;
+      <div class="sheet-body" id="account-body-panel" role="tabpanel" tabindex="-1"></div>`;
+    syncTabs();
     if (!dialog.open) dialog.showModal();
     try {
       await refresh();
       if (tab === "messages") messages = (await request("api/account/messages")).messages;
       renderPanel();
     } catch (error) {
-      $("account-body-panel").innerHTML = `<p class="sheet-warning is-error">${icon("info")}<span>${e(error.message)}</span></p>`;
+      showPanelError(error);
     }
   }
 
@@ -213,9 +253,24 @@
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
-  async function act(action) {
+  async function act(action, trigger) {
     if (action === "close") return $("account-dialog")?.close();
     if (action === "open") return open(unread ? "messages" : "account");
+    if (busy.has(action)) return;
+    busy.add(action);
+    const hadFocus = Boolean(trigger) && document.activeElement === trigger;
+    if (trigger) trigger.disabled = true;
+    try {
+      await perform(action);
+    } finally {
+      busy.delete(action);
+      if (trigger) trigger.disabled = false;
+      // Disabling a focused button can drop the focus: give it back, unless a handler moved it on purpose.
+      if (hadFocus && trigger.isConnected && (!document.activeElement || document.activeElement === document.body)) trigger.focus();
+    }
+  }
+
+  async function perform(action) {
     if (action === "save-name") {
       try {
         const data = await request("api/account/profile", { name: $("account-name").value });
@@ -232,6 +287,8 @@
         account = data.account;
         renderPanel();
         setStatus("account-password-status", "Mot de passe enregistré. Tes autres appareils ont été déconnectés.", "ok");
+        // The panel was redrawn: the focus goes back to the field that was just emptied.
+        $("account-new")?.focus();
       } catch (error) { setStatus("account-password-status", error.message, "error"); }
     } else if (action === "logout-others") {
       try {
@@ -240,7 +297,13 @@
         loadDevices();
       } catch (error) { setStatus("account-devices-status", error.message, "error"); }
     } else if (action === "logout") {
-      try { await request("api/auth/logout", {}); } catch { /* la page d'accueil le dira de toute façon */ }
+      try {
+        await request("api/auth/logout", {});
+      } catch (error) {
+        // Not confirmed by the server: the session may still be valid here, so the page does not say goodbye.
+        // A 401 is the one exception: the session was already over.
+        if (error.status !== 401) return setStatus("account-devices-status", error.message, "error");
+      }
       leaving = true;
       window.location.replace("./?au-revoir=1");
     } else if (action === "send-message") {
@@ -251,6 +314,7 @@
         messages.push(data.message);
         renderPanel();
         setStatus("account-message-status", "Message envoyé. L’équipe te répond ici ou par e-mail.", "ok");
+        $("account-body")?.focus();
       } catch (error) { setStatus("account-message-status", error.message, "error"); }
     } else if (action === "import") {
       const file = $("account-import-file").files?.[0];
@@ -281,16 +345,23 @@
     const button = event.target.closest("[data-account]");
     if (button) {
       event.preventDefault();
-      act(button.dataset.account);
+      act(button.dataset.account, button);
       return;
     }
-    const tabButton = event.target.closest("#account-dialog [role=tab]");
-    if (tabButton) {
-      tab = tabButton.dataset.tab;
-      if (tab === "messages") {
-        request("api/account/messages").then((data) => { messages = data.messages; renderPanel(); }).catch((error) => toast(error.message));
-      } else renderPanel();
-    }
+    const tabButton = event.target.closest(TAB_SELECTOR);
+    if (tabButton) selectTab(tabButton.dataset.tab);
+  });
+
+  // Arrow keys, Home and End move between the tabs and select the one reached.
+  document.addEventListener("keydown", (event) => {
+    const current = event.target.closest?.(TAB_SELECTOR);
+    if (!current) return;
+    const names = tabButtons().map((button) => button.dataset.tab);
+    const index = names.indexOf(current.dataset.tab);
+    const next = { ArrowRight: names[(index + 1) % names.length], ArrowLeft: names[(index + names.length - 1) % names.length], Home: names[0], End: names[names.length - 1] }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    selectTab(next, { focus: true });
   });
 
   function start() {

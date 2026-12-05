@@ -48,7 +48,8 @@ def shared():
                   "PHONE_RULES", "TERMINAL_STATES", "WATCH_LABELS", "DEFAULT_FILES", "DELIVERY", "QUIZ_EVERY",
                   "CLICK_RULE", "CALL_PERSONA", "CALL_NOTE", "CALL_PICKUP", "CALL_VIEWS", "CALL_PLACES",
                   "CALL_GREETINGS", "CALL_MESSAGE_LIMIT", "CALL_HISTORY_TURNS", "CALL_TURN_LIMIT",
-                  "CALL_HISTORY_CHARS", "CALL_THEORY_LIMIT"),
+                  "CALL_HISTORY_CHARS", "CALL_THEORY_LIMIT", "TASK_TEXT_LIMIT", "BLOCK_KINDS", "MULTI_FIELDS",
+                  "FIELD_ALIASES", "VERDICT_PATTERNS"),
         "settings": ("PROVIDERS", "REASONING", "VOICE_ENGINES", "LOCAL_VOICES", "MISTRAL_VOICES", "ELEVENLABS_MODEL"),
         "voice": ("MAX_AUDIO", "MAX_SECONDS", "MIN_SECONDS", "MAX_SPOKEN", "FILLER_DELAY_MS", "MISTRAL_API",
                   "MISTRAL_STT_MODEL", "MISTRAL_TTS_MODEL", "ELEVEN_API", "ELEVEN_STT_MODEL", "FILLERS",
@@ -59,7 +60,8 @@ def shared():
                     "_EDITOR_SUFFIXES"),
         "memory": ("LESSON_STATUSES", "FORMER_LESSON_IDS", "PLAN_COURSE_FIELDS", "PLAN_MODULE_FIELDS",
                    "PLAN_LESSON_FIELDS"),
-        "providers": ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_REPLY", "ANTHROPIC_VERSION"),
+        "providers": ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_EVENT", "MAX_STREAM", "MAX_REPLY",
+                      "ANTHROPIC_VERSION"),
         "speech": ("FIRST_MIN", "FIRST_MAX", "SEGMENT_MAX"),
     }
     modules = {"tutor": tutor, "settings": settings, "voice": voice, "courses": courses, "memory": memory,
@@ -67,7 +69,8 @@ def shared():
     data = {}
     for group, keys in names.items():
         module = modules[group]
-        data[group] = {key: _plain(getattr(module, key)) for key in keys if hasattr(module, key)}
+        # No hasattr(): a renamed constant must stop the build, not silently vanish from the browser.
+        data[group] = {key: _plain(getattr(module, key)) for key in keys}
     # Course vocabulary given to the speech recognition during a call (server.py), kept here to avoid importing the
     # HTTP server.
     data["voiceTerms"] = _plain(_voice_terms())
