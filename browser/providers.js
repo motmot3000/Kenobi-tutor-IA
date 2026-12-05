@@ -335,7 +335,7 @@
 
   const label = (config) => str(truthy(get(config, "label")) ? config.label : "Le fournisseur");
   const cancelled = () => new ProviderError(499, "Réponse interrompue.", "cancelled");
-  const late = () => new ProviderError(504, "Le modèle n'a pas terminé à temps.", "timeout");
+  const late = () => new ProviderError(504, "Le modèle n’a pas terminé à temps.", "timeout");
   const silent = () => new ProviderError(504, "Le modèle ne répond plus.", "timeout");
 
   function unreachable(config, reason) {
@@ -382,8 +382,8 @@
     if (!local) return null;
     const origin = root.location && /^https?:/u.test(root.location.origin) ? root.location.origin : "";
     const fix = origin ? `lance-le avec OLLAMA_ORIGINS=${origin} ollama serve` : "règle OLLAMA_ORIGINS sur l’adresse de cette page";
-    return new ProviderError(503, `${label(config)} est injoignable : il est arrêté, ou le navigateur refuse que cette page `
-      + `l’appelle (CORS). Pour Ollama, ${fix}.`, "unreachable");
+    return new ProviderError(503, `${label(config)} est injoignable : il est arrêté, ou le navigateur refuse que cette page `
+      + `l’appelle. Pour Ollama, ${fix}.`, "unreachable");
   }
 
   // The provider's own sentence, if it gives one: short, with nothing of what was sent to it.
@@ -403,33 +403,33 @@
   function httpError(config, status, body = EMPTY) {
     const name = label(config);
     const detail = errorDetail(body);
-    const auth = () => new ProviderError(502, `Clé refusée par ${name} : vérifie-la dans les réglages.`, "auth");
+    const auth = () => new ProviderError(502, `Clé refusée par ${name} : vérifie-la dans les réglages.`, "auth");
     if (status === 401) return auth();
     if (status === 403) {
       // The detail says the cause: the key, but also a referrer restriction, an API not enabled, a model not allowed.
       if (KEY_PROBLEM.test(detail)) return auth();
-      if (detail) return new ProviderError(502, `Accès refusé par ${name} : ${detail}`, "forbidden");
-      return new ProviderError(502, `Accès refusé par ${name} (erreur 403) : vérifie ta clé, ses droits et le modèle choisi.`,
+      if (detail) return new ProviderError(502, `Accès refusé par ${name} : ${detail}`, "forbidden");
+      return new ProviderError(502, `Accès refusé par ${name} (erreur 403) : vérifie ta clé, ses droits et le modèle choisi.`,
         "forbidden");
     }
     if (status === 404) {
       if (!truthy(get(config, "model"))) {  // the list of models: no model is at stake
         return new ProviderError(502, `Adresse de l’API introuvable chez ${name}.`, "not_found");
       }
-      return new ProviderError(502, `Modèle « ${str(get(config, "model"))} » ou adresse introuvable chez ${name}.`, "not_found");
+      return new ProviderError(502, `Modèle « ${str(get(config, "model"))} » ou adresse introuvable chez ${name}.`, "not_found");
     }
-    if (status === 429) return new ProviderError(503, `Limite ou crédit atteint chez ${name} : réessaie dans un instant.`, "rate");
+    if (status === 429) return new ProviderError(503, `Limite ou crédit atteint chez ${name} : réessaie dans un instant.`, "rate");
     if (status === 400 || status === 422) {
       // Some providers answer 400, not 401, to a missing or wrong key (Google).
       if (KEY_PROBLEM.test(detail)) return auth();
-      return new ProviderError(502, `${name} a refusé la demande${detail ? " : " + detail : "."}`, "bad_request");
+      return new ProviderError(502, `${name} a refusé la demande${detail ? " : " + detail : "."}`, "bad_request");
     }
     // A redirection is never followed (it would take the key to another host); a browser hides its status (0).
     if (status === 0 || (status >= 300 && status < 400)) {
-      return new ProviderError(502, `${name} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé : `
+      return new ProviderError(502, `${name} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé : `
         + "vérifie l’adresse de l’API dans les réglages.", "redirect");
     }
-    return new ProviderError(502, `${name} a répondu par une erreur ${status}${detail ? " : " + detail : "."}`, "upstream");
+    return new ProviderError(502, `${name} a répondu par une erreur ${status}${detail ? " : " + detail : "."}`, "upstream");
   }
 
   // ── One call: its abort controller, the caller's signal and the total deadline ──
@@ -478,7 +478,7 @@
   function headers(config, stream) {
     if (/[^\x21-\x7e]/u.test(str(truthy(get(config, "apiKey")) ? config.apiKey : ""))) {
       // A header cannot carry that character: the request would never leave, and the error would pass for a network one.
-      throw new ProviderError(502, `Clé illisible pour ${label(config)} : elle contient un caractère non permis (espace, `
+      throw new ProviderError(502, `Clé illisible pour ${label(config)} : elle contient un caractère non permis (espace, `
         + "guillemet typographique, caractère invisible). Retape-la dans les réglages.", "auth");
     }
     const out = { "Content-Type": "application/json" };
@@ -642,7 +642,7 @@
     const data = loads(decode(body));
     if (!isDict(data) || !truthy(get(data, "error"))) return;
     const detail = errorDetail(body);
-    throw new ProviderError(502, "Le modèle a signalé une erreur" + (detail ? " : " + detail : "."), "upstream");
+    throw new ProviderError(502, "Le modèle a signalé une erreur" + (detail ? " : " + detail : "."), "upstream");
   }
 
   // SSE events (name, data) of a streamed response, read line by line as Python's readline does.
@@ -741,7 +741,7 @@
       if (truthy(get(chunk, "error"))) {
         const error = chunk.error;
         const detail = isDict(error) ? get(error, "message") : str(error);
-        throw new ProviderError(502, `Le modèle a signalé une erreur : ${slice(str(detail), 200)}`, "upstream");
+        throw new ProviderError(502, `Le modèle a signalé une erreur : ${slice(str(detail), 200)}`, "upstream");
       }
       const choices = get(chunk, "choices");
       for (const choice of iterate(truthy(choices) ? choices : [])) {
@@ -765,7 +765,7 @@
       if (kind === "error") {
         const error = isDict(get(chunk, "error")) ? chunk.error : {};
         const message = has(error, "message") ? error.message : "";
-        throw new ProviderError(502, `Le modèle a signalé une erreur : ${slice(str(message), 200)}`, "upstream");
+        throw new ProviderError(502, `Le modèle a signalé une erreur : ${slice(str(message), 200)}`, "upstream");
       }
       if (kind === "content_block_delta") {
         const delta = isDict(get(chunk, "delta")) ? chunk.delta : {};
@@ -793,7 +793,7 @@
     const { maxTokens = 4000, temperature = 0.4, timeout = 180000, signal = null, fetchImpl = null,
       connectTimeout = CONNECT_TIMEOUT, readTimeout = READ_TIMEOUT } = options || {};
     if (!truthy(get(config, "configured"))) {
-      throw new ProviderError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour en choisir un.", "unconfigured");
+      throw new ProviderError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour en choisir un.", "unconfigured");
     }
     const history = normalizeMessages(messages);
     if (!history.length) throw new ProviderError(400, "Message vide.", "empty");
@@ -859,7 +859,7 @@
 
   /** Chat models offered by the provider: [{id, label}]. */
   async function listModels(config, { fetchImpl = null, signal = null } = {}) {
-    if (!truthy(get(config, "baseUrl"))) throw new ProviderError(400, "Adresse de l'API manquante.", "unconfigured");
+    if (!truthy(get(config, "baseUrl"))) throw new ProviderError(400, "Adresse de l’API manquante.", "unconfigured");
     const path = get(config, "kind") === "anthropic" ? "/models?limit=200" : "/models";
     const call = new Call(signal, null);
     let raw;

@@ -449,7 +449,7 @@
 
   const DEFAULT_DURATION = 20;
   const PROJECT_DURATION = 45;
-  const DURATIONS_NOTICE = `Les durées sont indicatives : ${DEFAULT_DURATION} min par leçon, ${PROJECT_DURATION} min pour un projet.`;
+  const DURATIONS_NOTICE = `Les durées sont indicatives : ${DEFAULT_DURATION} min par leçon, ${PROJECT_DURATION} min pour un projet.`;
   const MINUTES = new RegExp(`^${S}*([0-9]+(?:[.,][0-9]+)?)${S}*(min|mins|minute|minutes|mn|m|h|heure|heures)\\.?${S}*$`, "u");
 
   // courses._written_minutes: "45 min", "1 h": the minutes of a duration written with its unit, or null.
@@ -482,12 +482,12 @@
   function checkDocument(markdown) {
     if (typeof markdown !== "string") throw new CourseError("Document illisible.");
     const content = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/^\ufeff+/, "");
-    if (content.includes("\x00")) throw new CourseError("Ce fichier n'est pas un document texte.");
+    if (content.includes("\x00")) throw new CourseError("Ce fichier n’est pas un document texte.");
     // A file read as UTF-8 while it is Windows-1252 gives "�" for every accented letter (courses.NOT_UTF8).
-    if (content.includes("\ufffd")) throw new CourseError("Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.");
+    if (content.includes("\ufffd")) throw new CourseError("Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.");
     if (length(strip(content)) < MIN_DOCUMENT) throw new CourseError("Document trop court pour en tirer un cours.");
     if (length(content) > MAX_DOCUMENT) {
-      throw new CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.");
+      throw new CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.");
     }
     return content;
   }
@@ -766,7 +766,7 @@
       }
       if (isDict(value)) return value;
     }
-    throw new CourseError("La réponse du modèle n'est pas une structure de cours lisible.");
+    throw new CourseError("La réponse du modèle n’est pas une structure de cours lisible.");
   }
 
   function defaultProviders() {
@@ -939,7 +939,7 @@
       modules.push(module);
     }
     if (!modules.length) {
-      throw new CourseError("Aucun module ni leçon reconnu dans ce document : ajoute des titres (##, ###).");
+      throw new CourseError("Aucun module ni leçon reconnu dans ce document : ajoute des titres (##, ###).");
     }
     modules[0].lessons[0].status = "current";
     const first = modules[0].lessons[0].title;
@@ -964,7 +964,7 @@
         toReview: [],
         reviews: [],
         facts: [],
-        nextFocus: `Commencer par « ${first} ».`,
+        nextFocus: `Commencer par « ${first} ».`,
         notes: text(get(raw, "notes"), 900)
       }
     };
@@ -991,7 +991,7 @@
       } catch (error) {
         if (isProviderError(error, providers)) {
           if (error.code === "cancelled") throw error;
-          notice = `Analyse par le modèle impossible (${error.message}) : structure tirée des titres du document.`;
+          notice = `Analyse par le modèle impossible (${error.message}) : structure tirée des titres du document.`;
         } else if (error instanceof CourseError) {
           notice = `${error.message} Structure tirée des titres du document.`;
         } else {
@@ -999,15 +999,15 @@
         }
       }
     } else {
-      notice = "Aucun modèle d'IA branché : structure tirée des titres du document.";
+      notice = "Aucun modèle d’IA branché : structure tirée des titres du document.";
     }
     const options = { existingIds, filename, chars: length(content), headings, now };
     if (raw !== null) {
       try {
         const course = buildCourse(raw, { ...options, analysis: "ia" });
         if (get(raw, "informatique") === false) {
-          notice = "Ce document ne semble pas porter sur l'informatique : Kenobi est un tuteur de code et " +
-            "d'informatique, le cours est importé tel quel.";
+          notice = "Ce document ne semble pas porter sur l’informatique : Kenobi est un tuteur de code et " +
+            "d’informatique, le cours est importé tel quel.";
         }
         return [course, notice];
       } catch (error) {
@@ -1030,8 +1030,8 @@
 
   function checkWish(wish) {
     const value = strip(str(wish == null ? "" : wish).split("\r\n").join("\n"));
-    if (length(value) < 10) throw new CourseError("Décris en quelques phrases le cours que tu veux : le sujet, ton niveau, ton but.");
-    if (length(value) > AUTHOR_MAX_WISH) throw new CourseError(`Description trop longue : ${AUTHOR_MAX_WISH} caractères au plus.`);
+    if (length(value) < 10) throw new CourseError("Décris en quelques phrases le cours que tu veux : le sujet, ton niveau, ton but.");
+    if (length(value) > AUTHOR_MAX_WISH) throw new CourseError(`Description trop longue : ${AUTHOR_MAX_WISH} caractères au plus.`);
     return value;
   }
 
@@ -1063,7 +1063,7 @@
 
   async function* writeCourse(wish, ai, { signal = null, providers = null } = {}) {
     const content = checkWish(wish);
-    if (!(ai && ai.configured)) throw new CourseError("Branche d'abord un modèle d'IA dans les réglages : c'est lui qui écrit le cours.");
+    if (!(ai && ai.configured)) throw new CourseError("Branche d’abord un modèle d’IA dans les réglages : c’est lui qui écrit le cours.");
     const api = providers || defaultProviders();
     const parts = [];
     let result = {};

@@ -24,7 +24,7 @@ test("a draft typed offline is kept when the lesson becomes none, and saved in i
   bench.terminal.setLesson(null);
   assert.equal(bench.value(), "");
   assert.equal(bench.input().readOnly, true);
-  assert.match(bench.toasts.join("\n"), /exercice\.py n’est pas enregistré : ton brouillon est gardé/);
+  assert.match(bench.toasts.join("\n"), /exercice\.py n’est pas enregistré : ton brouillon est gardé/);
   bench.clearSent();
   await bench.reconnect();
   const saves = bench.of("save");

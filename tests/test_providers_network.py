@@ -171,11 +171,11 @@ class EndOfStreamTests(NetworkCase):
                                                                  "Content-Length": len(body)}, body))
         error = self.failure(server.config())
         self.assertEqual((error.status, error.code, error.message),
-                         (502, "upstream", "Le modèle a signalé une erreur : Rate limit reached for this model."))
+                         (502, "upstream", "Le modèle a signalé une erreur : Rate limit reached for this model."))
         # A pretty-printed error is read in full, and an Anthropic one too.
         pretty = json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}, indent=2).encode()
         server = self.raw(lambda conn, request: send(conn, 200, {"Content-Length": len(pretty)}, pretty))
-        self.assertEqual(self.failure(server.config("anthropic")).message, "Le modèle a signalé une erreur : Overloaded")
+        self.assertEqual(self.failure(server.config("anthropic")).message, "Le modèle a signalé une erreur : Overloaded")
 
     def test_a_body_without_any_event_and_without_error_is_still_an_empty_reply(self):
         server = self.raw(lambda conn, request: send(conn, 200, {"Content-Length": 2}, b"{}"))
@@ -308,7 +308,7 @@ class StopAndDeadlineTests(NetworkCase):
                 time.sleep(0.1)
         started = time.monotonic()
         error = self.failure(self.raw(script).config(), timeout=1)
-        self.assertEqual((error.status, error.code, error.message), (504, "timeout", "Le modèle n'a pas terminé à temps."))
+        self.assertEqual((error.status, error.code, error.message), (504, "timeout", "Le modèle n’a pas terminé à temps."))
         self.assertLess(time.monotonic() - started, 2.5)
 
     def test_the_total_deadline_cuts_a_stream_that_falls_silent(self):
@@ -319,7 +319,7 @@ class StopAndDeadlineTests(NetworkCase):
         started = time.monotonic()
         with mock.patch.object(providers, "READ_TIMEOUT", 4):
             error = self.failure(self.raw(script).config(), timeout=0.6)
-        self.assertEqual((error.status, error.code, error.message), (504, "timeout", "Le modèle n'a pas terminé à temps."))
+        self.assertEqual((error.status, error.code, error.message), (504, "timeout", "Le modèle n’a pas terminé à temps."))
         self.assertLess(time.monotonic() - started, 2.5)
 
     def test_the_total_deadline_applies_while_waiting_for_the_headers_of_a_local_model(self):
@@ -439,9 +439,9 @@ class AdaptiveSettingsTests(unittest.TestCase):
 
     def test_a_403_that_is_not_about_the_key_tells_its_reason(self):
         cases = (("Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden",
-                  "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."),
-                 ("The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."),
-                 ("", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."))
+                  "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."),
+                 ("The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."),
+                 ("", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."))
         for detail, code, message in cases:
             with self.subTest(detail=detail):
                 self.stub.fail(403, detail)

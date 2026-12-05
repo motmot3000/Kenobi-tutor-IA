@@ -43,7 +43,8 @@
   const ELEVENLABS_MODEL = Shared.settings.ELEVENLABS_MODEL;
   const KNOWN_ERRORS = ["ApiError", "SettingsError", "StateValidationError", "CourseError", "ChatError", "ProviderError",
     "VoiceError", "VaultLocked", "StorageError"];
-  const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
+  const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
+  const DOWNLOAD_FAILED = "Le téléchargement a échoué : réessaie dans un instant.";
 
   let nativeFetch = null;
   let basePath = "/";
@@ -77,7 +78,7 @@
   }
 
   function errorMessage(error) {
-    return error && KNOWN_ERRORS.includes(error.name) ? error.message : "Erreur interne du serveur.";
+    return error && KNOWN_ERRORS.includes(error.name) ? error.message : "Erreur interne de Kenobi.";
   }
 
   // ── Responses ─────────────────────────────────────────────────────────────
@@ -170,7 +171,7 @@
     const response = await nativeFetch(appUrl(path), { cache: "no-cache" });
     if (!response.ok) {
       if (optional) return null;
-      throw new ApiError(500, `Fichier de l'application introuvable : ${path}.`);
+      throw new ApiError(500, `Fichier de l’application introuvable : ${path}.`);
     }
     const value = await response.text();
     staticCache.set(path, value);
@@ -201,7 +202,7 @@
   function cleanKey(value) {
     const key = String(value ?? "").replace(EDGE, "");
     if (!key) return "";
-    if (!KEY_RE.test(key)) throw new SettingsError("Clé d'API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.");
+    if (!KEY_RE.test(key)) throw new SettingsError("Clé d’API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.");
     return key;
   }
 
@@ -213,7 +214,7 @@
     if (!found || (found[3] && !(Number(found[3]) > 0 && Number(found[3]) < 65536))) {
       throw new SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.");
     }
-    if (head !== text || text.length > 200) throw new SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.");
+    if (head !== text || text.length > 200) throw new SettingsError("Adresse de l’API invalide : sans paramètres ni ancre.");
     if (found[1].toLowerCase() === "http" && !PLAIN_HTTP_HOSTS.includes(found[2].toLowerCase())) {
       throw new SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur " +
         "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.");
@@ -421,7 +422,7 @@
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
-        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre (port-jeton).");
+        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8194-3f9a…");
         secrets.push([SECRET.local, String(local.code).trim()]);
         Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES });
       } else if ("url" in local) {
@@ -539,7 +540,7 @@
   async function writeState(state, expectedTag) {
     const previous = await Store.get("state");
     if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
-      const conflict = new ApiError(409, "L'état a changé ailleurs (appel, autre onglet) : la page le relit.");
+      const conflict = new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.");
       conflict.tag = previous.tag;
       throw conflict;
     }
@@ -669,8 +670,8 @@
       if (saved.locked && saved.known) throw new Vault.VaultLocked();
       key = saved.value;
     }
-    if (!base) throw new ApiError(400, "Adresse de l'API manquante.");
-    if (!key && !(preset.keyless || preset.keyOptional)) throw new ApiError(400, "Colle d'abord la clé d'API.");
+    if (!base) throw new ApiError(400, "Adresse de l’API manquante.");
+    if (!key && !(preset.keyless || preset.keyOptional)) throw new ApiError(400, "Colle d’abord la clé d’API.");
     const config = { kind: preset.kind, label: preset.label, baseUrl: base, apiKey: key, model: "" };
     return json(200, { models: await lazy.providers().listModels(config) }, { "Cache-Control": "no-store" });
   }
@@ -726,7 +727,7 @@
     const Courses = lazy.courses();
     const wish = Courses.checkWish(payload.wish);
     const ai = await requireAi();
-    if (!ai.configured) throw new ApiError(409, "Branche d'abord un modèle d'IA dans les réglages : c'est lui qui écrit le cours.");
+    if (!ai.configured) throw new ApiError(409, "Branche d’abord un modèle d’IA dans les réglages : c’est lui qui écrit le cours.");
     return sse((signal) => Courses.writeCourse(wish, ai, { signal }), request.signal);
   }
 
@@ -749,7 +750,7 @@
   async function courseSource(url) {
     const courseId = courseIdParam(url);
     const value = await courseDocument(courseId);
-    if (value == null) throw new ApiError(404, "Ce cours n'a pas de document Markdown.");
+    if (value == null) throw new ApiError(404, "Ce cours n’a pas de document Markdown.");
     const headers = url.searchParams.get("download") === "1" ? { "Content-Disposition": `attachment; filename="${courseId}.md"` } : {};
     return text(value, "text/markdown; charset=utf-8", headers);
   }
@@ -846,7 +847,7 @@
   function terminalInfo() {
     return json(200, {
       available: false, reason: "remote", pairing: true, download: "api/terminal/pont",
-      message: "Branche le terminal de cet ordinateur : télécharge le pont et lance-le."
+      message: "Branche le terminal de cet ordinateur : télécharge le pont et lance-le."
     }, { "Cache-Control": "no-store" });
   }
 
@@ -859,7 +860,7 @@
   async function bridgeFile(source, filename) {
     const marker = 'EMBEDDED_KENOBI_URL = ""';
     const code = await staticText(source);
-    if (code.split(marker).length !== 2) throw new ApiError(500, "Pont introuvable dans l'application.");
+    if (code.split(marker).length !== 2) throw new ApiError(500, "Pont introuvable dans l’application.");
     // A function, so that a `$&` in the page's path is written as it is, not read as a replacement pattern.
     const body = code.replace(marker, () => `EMBEDDED_KENOBI_URL = ${JSON.stringify(pageAddress())}`);
     return text(body, "text/x-python; charset=utf-8", {
@@ -940,7 +941,7 @@
   async function importData(request) {
     const value = await readJson(request, { object: false });
     if (!value || value.app !== "kenobi" || value.kind !== "backup" || !value.state) {
-      throw new ApiError(400, "Ce fichier n'est pas une sauvegarde de Kenobi.");
+      throw new ApiError(400, "Ce fichier n’est pas une sauvegarde de Kenobi.");
     }
     const Memory = lazy.memory();
     Memory.validateState(value.state);
@@ -1012,7 +1013,7 @@
       if (path === "/api/settings/vault") return vaultAction(request);
       if (path === "/api/courses/import") return importCourse(request);
       if (path === "/api/courses/write") return writeCourse(request);
-      if (path === "/api/voice/install") throw new ApiError(501, "Dans la version web, la voix locale passe par le pont vocal : télécharge-le dans les réglages de la voix.");
+      if (path === "/api/voice/install") throw new ApiError(501, "Dans la version web, la voix locale passe par le pont vocal : télécharge-le dans les réglages de la voix.");
       if (path === "/api/voice/voices") return elevenVoices(request);
       if (path === "/api/voice/test") return voiceTest();
       if (path === "/api/call/phrases") return callPhrases();
@@ -1049,7 +1050,7 @@
     const response = await handle(url.href, { method: "GET" });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || `Erreur ${response.status}`);
+      throw new Error(data.error || DOWNLOAD_FAILED);
     }
     const blob = await response.blob();
     const disposition = response.headers.get("Content-Disposition") || "";
@@ -1086,7 +1087,8 @@
         else if (blobUrl) root.open(blobUrl, "_blank", "noopener");
       }).catch((error) => {
         tab?.close();
-        root.dispatchEvent(new CustomEvent("kenobi:toast", { detail: error.message }));
+        // Only the sentences written above reach the learner; a browser error stays out of sight.
+        root.dispatchEvent(new CustomEvent("kenobi:toast", { detail: error?.constructor === Error ? error.message : DOWNLOAD_FAILED }));
       });
     }, true);
   }

@@ -29,7 +29,7 @@
 
   class VaultLocked extends Error {
     constructor() {
-      super("Clés verrouillées : déverrouille-les avec ta phrase secrète.");
+      super("Clés verrouillées : déverrouille-les avec ta phrase secrète.");
       this.name = "VaultLocked";
       this.status = 423;
     }
@@ -167,7 +167,7 @@
       if (current === "passphrase" && !passphraseKey) throw new VaultLocked();
       const next = change({ ...(cache || {}) });
       if (record && sameSecrets(cache || {}, next)) return;
-      if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer (Web Crypto) : choisis « pour cette visite seulement ».");
+      if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».");
       const key = current === "passphrase" ? passphraseKey : await deviceKeyToWrite();
       // The names (never the values) stay readable, so a locked vault can still say which keys exist.
       const written = { v: 1, mode: current, ...(current === "passphrase" ? { salt: record.salt } : {}), names: Object.keys(next), ...(await encrypt(key, next)) };
@@ -179,7 +179,7 @@
       }
       synced = false; // another tab wrote first: read what it wrote, then try again
     }
-    throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
+    throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
   }
 
   const status = () => exclusive(async () => {
@@ -243,7 +243,7 @@
   // is done before anything changes: a refused change leaves the mode and the keys as they were.
   const changeMode = (next, passphrase) => exclusive(async () => {
     if (!MODES.includes(next)) throw new Error("Mode inconnu.");
-    if (next === "passphrase" && String(passphrase || "").length < 8) throw new Error("Phrase secrète trop courte : 8 caractères au moins.");
+    if (next === "passphrase" && String(passphrase || "").length < 8) throw new Error("Phrase secrète trop courte : 8 caractères au moins.");
     await sync();
     const open = openSecrets();
     if (!open) throw new VaultLocked();
@@ -263,7 +263,7 @@
       lostNames = [];
       return;
     }
-    if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer (Web Crypto) : choisis « pour cette visite seulement ».");
+    if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».");
     let key;
     let salt = null;
     if (next === "passphrase") {
@@ -273,7 +273,7 @@
       key = await deviceKeyToWrite();
     }
     const written = { v: 1, mode: next, ...(salt ? { salt: toBase64(salt) } : {}), names: Object.keys(current), ...(await encrypt(key, current)) };
-    if (!(await Store.replace(RECORD, sameRecord(record), written))) throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
+    if (!(await Store.replace(RECORD, sameRecord(record), written))) throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
     sessionOnly = null;
     record = written;
     cache = current;
@@ -297,7 +297,7 @@
       sessionOnly = {};
     } else if (record?.mode === "passphrase" && passphraseKey) {
       const written = { v: 1, mode: "passphrase", salt: record.salt, names: [], ...(await encrypt(passphraseKey, {})) };
-      if (!(await Store.replace(RECORD, sameRecord(record), written))) throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
+      if (!(await Store.replace(RECORD, sameRecord(record), written))) throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
       record = written;
       cache = {};
     } else {

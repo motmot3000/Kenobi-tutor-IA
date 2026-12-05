@@ -185,11 +185,11 @@ test("the Anthropic protocol uses its own headers, body and events", async () =>
 
 test("HTTP errors are named for the person and never show the key", async () => {
   const cases = [
-    [401, "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
-    [403, "forbidden", "Accès refusé par Stub : boom"],
-    [404, "not_found", "Modèle « stub-fast » ou adresse introuvable chez Stub."],
-    [429, "rate", "Limite ou crédit atteint chez Stub : réessaie dans un instant."],
-    [500, "upstream", "Stub a répondu par une erreur 500 : boom"],
+    [401, "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
+    [403, "forbidden", "Accès refusé par Stub : boom"],
+    [404, "not_found", "Modèle « stub-fast » ou adresse introuvable chez Stub."],
+    [429, "rate", "Limite ou crédit atteint chez Stub : réessaie dans un instant."],
+    [500, "upstream", "Stub a répondu par une erreur 500 : boom"],
   ];
   for (const [status, code, message] of cases) {
     reset();
@@ -245,7 +245,7 @@ test("a refusal that no setting explains teaches nothing", async () => {
   const tooLong = "This model's maximum context length is 8192 tokens.";
   const { fetchImpl, calls } = server(fail(400, tooLong), fail(400, tooLong), openai(["ok"]));
   const error = await failure(P.complete(config(), "", user("a"), { fetchImpl }));
-  assert.deepEqual([error.code, error.message], ["bad_request", `Stub a refusé la demande : ${tooLong}`]);
+  assert.deepEqual([error.code, error.message], ["bad_request", `Stub a refusé la demande : ${tooLong}`]);
   assert.equal(calls.length, 2);
   assert.deepEqual(Object.keys(calls[1].body), ["model", "stream", "messages"]);
   assert.equal(P._quirks.size, 0);
@@ -361,7 +361,7 @@ test("timeouts: headers, silence between chunks, and the whole reply", async () 
   assert.equal(silent.calls[0].init.signal.aborted, true);
   const slow = server(openai(Array.from({ length: 100 }, (_, index) => `${index} `), { gapMs: 15 }));
   error = await failure(P.complete(config(), "", user("a"), { fetchImpl: slow.fetchImpl, timeout: 80 }));
-  assert.deepEqual([error.status, error.code, error.message], [504, "timeout", "Le modèle n'a pas terminé à temps."]);
+  assert.deepEqual([error.status, error.code, error.message], [504, "timeout", "Le modèle n’a pas terminé à temps."]);
 });
 
 test("a reply longer than MAX_REPLY is refused", async () => {
@@ -379,13 +379,13 @@ test("an error inside the stream is reported", async () => {
   reset();
   const openaiError = server(raw(['data: {"choices":[{"delta":{"content":"début"}}]}\n\n', 'data: {"error": {"message": "overloaded"}}\n\n']));
   let error = await failure(P.complete(config(), "", user("a"), { fetchImpl: openaiError.fetchImpl }));
-  assert.deepEqual([error.status, error.code, error.message], [502, "upstream", "Le modèle a signalé une erreur : overloaded"]);
+  assert.deepEqual([error.status, error.code, error.message], [502, "upstream", "Le modèle a signalé une erreur : overloaded"]);
   const plain = server(raw(['data: {"error": "quota"}\n\n']));
   error = await failure(P.complete(config(), "", user("a"), { fetchImpl: plain.fetchImpl }));
-  assert.equal(error.message, "Le modèle a signalé une erreur : quota");
+  assert.equal(error.message, "Le modèle a signalé une erreur : quota");
   const anthropicError = server(raw(['event: error\ndata: {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}\n\n']));
   error = await failure(P.complete(config("anthropic"), "", user("a"), { fetchImpl: anthropicError.fetchImpl }));
-  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
+  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
 });
 
 test("messages alternate and start with the user", () => {
@@ -403,7 +403,7 @@ test("validation errors in a list read like Python's", () => {
   const body = JSON.stringify({ detail: [{ loc: ["body", "x"], msg: "field required" }, { loc: ["y"], type: "int" }, "trois", "quatre"] });
   assert.equal(P._errorDetail(body), "field required; {'loc': ['y'], 'type': 'int'}; trois");
   assert.equal(P._httpError(config(), 422, encoder.encode(body)).message,
-    "Stub a refusé la demande : field required; {'loc': ['y'], 'type': 'int'}; trois");
+    "Stub a refusé la demande : field required; {'loc': ['y'], 'type': 'int'}; trois");
   assert.equal(P._errorDetail('{"error": {"message": "  a\\n\\tb  "}}'), "a b");
   assert.equal(P._errorDetail("pas du JSON"), "");
 });
@@ -437,7 +437,7 @@ test("models are listed without the ones that do not chat, sorted, with their la
   error = await failure(P.listModels(config(), { fetchImpl: broken.fetchImpl }));
   assert.deepEqual([error.status, error.code, error.message], [502, "upstream", "Liste des modèles illisible."]);
   error = await failure(P.listModels({ ...config(), baseUrl: "" }));
-  assert.deepEqual([error.status, error.message], [400, "Adresse de l'API manquante."]);
+  assert.deepEqual([error.status, error.message], [400, "Adresse de l’API manquante."]);
   const many = server(() => new Response(JSON.stringify(Array.from({ length: 600 }, (_, index) => `m-${String(index).padStart(3, "0")}`))));
   assert.equal((await P.listModels(config(), { fetchImpl: many.fetchImpl })).length, 500);
 });
@@ -472,19 +472,19 @@ test("a JSON error answered with status 200 gives the provider's sentence, not a
   let error = await failure(P.complete(config(), "", user("a"),
     { fetchImpl: server(body({ error: { message: "Rate limit reached for this model." } })).fetchImpl }));
   assert.deepEqual([error.status, error.code, error.message],
-    [502, "upstream", "Le modèle a signalé une erreur : Rate limit reached for this model."]);
+    [502, "upstream", "Le modèle a signalé une erreur : Rate limit reached for this model."]);
   error = await failure(P.complete(config("anthropic"), "", user("a"),
     { fetchImpl: server(body({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, 2)).fetchImpl }));
-  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
+  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
   error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(body({})).fetchImpl }));
   assert.equal(error.code, "empty_reply");
 });
 
 test("a 403 that is not about the key tells its reason; the key problems stay key problems", async () => {
   const cases = [
-    ["Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."],
-    ["The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
-    ["", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."],
+    ["Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."],
+    ["The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
+    ["", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."],
   ];
   for (const [detail, code, message] of cases) {
     reset();
@@ -498,7 +498,7 @@ test("a request the browser blocks says so and gives the remedy; other failures 
   const ask = (baseUrl) => failure(P.complete(config("openai", { baseUrl }), "", user("a"), { fetchImpl: offline().fetchImpl }));
   let error = await ask("http://127.0.0.1:11434/v1");
   assert.deepEqual([error.status, error.code], [503, "unreachable"]);
-  assert.equal(error.message, "Stub est injoignable : il est arrêté, ou le navigateur refuse que cette page l’appelle (CORS). "
+  assert.equal(error.message, "Stub est injoignable : il est arrêté, ou le navigateur refuse que cette page l’appelle. "
     + "Pour Ollama, règle OLLAMA_ORIGINS sur l’adresse de cette page.");
   globalThis.location = { origin: "https://lecagibi.ch" };
   try {
@@ -580,7 +580,7 @@ test("a local model is bounded by the total deadline only while its headers are 
   const hanging = server(() => new Promise(() => {}));
   let error = await failure(P.complete(config("openai", { baseUrl: "http://127.0.0.1:11434/v1" }), "", user("a"),
     { fetchImpl: hanging.fetchImpl, connectTimeout: 20, timeout: 120 }));
-  assert.deepEqual([error.status, error.code, error.message], [504, "timeout", "Le modèle n'a pas terminé à temps."]);
+  assert.deepEqual([error.status, error.code, error.message], [504, "timeout", "Le modèle n’a pas terminé à temps."]);
   const slow = server(() => new Promise((resolve) => setTimeout(() => resolve(openai(["tardif"])({ init: {}, log: {} })), 80)));
   const [text] = await P.complete(config("openai", { baseUrl: "http://localhost:11434/v1" }), "", user("a"),
     { fetchImpl: slow.fetchImpl, connectTimeout: 20 });

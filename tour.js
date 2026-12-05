@@ -30,41 +30,41 @@
     return [
       {
         title: "Bienvenue sur Kenobi",
-        content: `${mascot}<p><strong>Kenobi est ton tuteur IA de code.</strong> Un cours, des leçons courtes, un retour à chaque essai : il te fait pratiquer et ne donne la solution que si tu la demandes.</p><p>Petite visite en six étapes.</p>`,
+        content: `${mascot}<p><strong>Kenobi est ton tuteur IA de code.</strong> Un cours, des leçons courtes, un retour à chaque essai : il te fait pratiquer et ne donne la solution que si tu la demandes.</p><p>Petite visite en six étapes.</p>`,
         target: null
       },
       {
         title: "Tes cours",
-        content: "<p>Ici, tes cours. Les parcours <strong>Python</strong>, <strong>Linux</strong> et <strong>Git</strong> sont déjà là pour partir de zéro.</p><p>Tu peux <strong>en ajouter un toi-même</strong> (« Ajouter un cours ») : un document Markdown, ou un cours que ton IA écrit à partir de ce que tu veux apprendre. La bibliothèque officielle des cours de Kenobi arrive bientôt.</p>",
+        content: "<p>Ici, tes cours. Les parcours <strong>Python</strong>, <strong>Linux</strong> et <strong>Git</strong> sont déjà là pour partir de zéro.</p><p>Tu peux <strong>en ajouter un toi-même</strong> (« Ajouter un cours ») : un document Markdown, ou un cours que ton IA écrit à partir de ce que tu veux apprendre. La bibliothèque officielle des cours de Kenobi arrive bientôt.</p>",
         target: first(".learning-section", "#course-list", ".menu-button")
       },
       {
         title: "Ici, tu parles",
         content: document.querySelector("#message-form")
-          ? "<p>Tu écris à Kenobi ici : une question, une réponse, ton code. Souvent, <strong>un clic suffit</strong> : il propose des QCM et des boutons de réponse.</p>"
-          : "<p>Ce bouton ouvre la leçon. En bas de la leçon, tu écris à Kenobi : une question, une réponse, ton code. Souvent, <strong>un clic suffit</strong> : il propose des QCM et des boutons de réponse.</p>",
+          ? "<p>Tu écris à Kenobi ici : une question, une réponse, ton code. Souvent, <strong>un clic suffit</strong> : il propose des QCM et des boutons de réponse.</p>"
+          : "<p>Ce bouton ouvre la leçon. En bas de la leçon, tu écris à Kenobi : une question, une réponse, ton code. Souvent, <strong>un clic suffit</strong> : il propose des QCM et des boutons de réponse.</p>",
         target: first("#message-form", "[data-action=\"resume-course\"]", "#main-content")
       },
       {
         title: "Ici, il te répond",
-        content: "<p>Chaque leçon commence par <strong>un cours court</strong>, puis la pratique : à chaque essai, Kenobi te dit tout de suite si c’est réussi (avec un petit son), sinon ce qui ne va pas et comment le régler. Sa mémoire du cours garde ce que tu sais déjà et ce qui reste à revoir.</p>",
+        content: "<p>Chaque leçon commence par <strong>un cours court</strong>, puis la pratique : à chaque essai, Kenobi te dit tout de suite si c’est réussi (avec un petit son), sinon ce qui ne va pas et comment le régler. Sa mémoire du cours garde ce que tu sais déjà et ce qui reste à revoir.</p>",
         target: first(".message-list .message:last-child", ".chat-start") // nothing yet: the dialog is centred
       },
       {
         title: "Ici, tu l’appelles",
         content: cloud()
-          ? "<p>Parle-lui <strong>à voix haute</strong>, où que tu sois dans Kenobi : il sait où tu en es, répond à tes questions et t’explique les notions. Pour la voix, branche une <strong>clé d’API vocale</strong> dans Réglages › Voix : Mistral (Voxtral) ou ElevenLabs.</p>"
-          : "<p>Parle-lui <strong>à voix haute</strong>, où que tu sois dans Kenobi : il sait où tu en es, répond à tes questions et t’explique les notions. Pour la voix, deux options dans Réglages › Voix :</p><ul><li><strong>Whisper sur ton ordinateur</strong> : gratuit, rien ne sort de chez toi ; un petit programme à télécharger et lancer.</li><li><strong>Une clé d’API vocale</strong> : Mistral (Voxtral) ou ElevenLabs.</li></ul>",
+          ? "<p>Parle-lui <strong>à voix haute</strong>, où que tu sois dans Kenobi : il sait où tu en es, répond à tes questions et t’explique les notions. Pour la voix, branche une <strong>clé d’API vocale</strong> dans Réglages › Voix : Mistral (Voxtral) ou ElevenLabs.</p>"
+          : "<p>Parle-lui <strong>à voix haute</strong>, où que tu sois dans Kenobi : il sait où tu en es, répond à tes questions et t’explique les notions. Pour la voix, deux options dans Réglages › Voix :</p><ul><li><strong>Whisper sur ton ordinateur</strong> : gratuit, rien ne sort de chez toi ; un petit programme à télécharger et lancer.</li><li><strong>Une clé d’API vocale</strong> : Mistral (Voxtral) ou ElevenLabs.</li></ul>",
         target: first("#call-button")
       },
       {
         title: "Ici, le terminal",
-        content: "<p>Pour programmer : un <strong>éditeur</strong> avec le bouton Run et le <strong>vrai terminal</strong> de ton ordinateur. Kenobi voit ce que tu lances et te répond.</p><p>Pour le relier, clique sur « Brancher ce terminal » et suis les étapes : télécharger, lancer, coller le code.</p>",
+        content: "<p>Pour programmer : un <strong>éditeur</strong> avec le bouton Run et le <strong>vrai terminal</strong> de ton ordinateur. Kenobi voit ce que tu lances et te répond.</p><p>Pour le relier, clique sur « Brancher ce terminal » et suis les étapes : télécharger, lancer, coller le code.</p>",
         target: first("#terminal-toggle", "#terminal-drawer")
       },
       {
-        title: "Ici, tu connectes ton IA",
-        content: `<p>Kenobi répond avec le modèle que tu branches : choisis un fournisseur (Mistral, OpenAI, Anthropic, Google, OpenRouter…), <strong>colle ta clé d’API</strong> et choisis un modèle. Un modèle rapide suffit.</p><p>${keyWhere}</p>`,
+        title: "Ici, tu branches ton IA",
+        content: `<p>Kenobi répond avec le modèle que tu branches : choisis un fournisseur (Mistral, OpenAI, Anthropic, Google, OpenRouter…), <strong>colle ta clé d’API</strong> et choisis un modèle. Un modèle rapide suffit.</p><p>${keyWhere}</p>`,
         target: first("#model-button", "#agent-status", ".menu-button")
       }
     ];
@@ -129,34 +129,34 @@
     const dialog = document.getElementById("welcome-dialog");
     if (!dialog) return start();
     const data = web()
-      ? "Pas de compte, pas de serveur Kenobi : tes cours, ta progression et ta clé restent dans ce navigateur."
+      ? "Pas de compte, pas de serveur Kenobi : tes cours, ta progression et ta clé restent dans ce navigateur."
       : cloud()
-        ? "Ton compte garde tes cours, ta progression et la mémoire de Kenobi ; ta clé est chiffrée sur le serveur."
-        : "Pas de compte : tes cours, ta progression et ta clé restent sur l’ordinateur qui fait tourner Kenobi.";
+        ? "Ton compte garde tes cours, ta progression et la mémoire de Kenobi ; ta clé est chiffrée sur le serveur."
+        : "Pas de compte : tes cours, ta progression et ta clé restent sur l’ordinateur qui fait tourner Kenobi.";
     dialog.innerHTML = `
-      <div class="sheet-head welcome-head"><span class="welcome-kicker">${icon("spark")}Tuteur IA de code · open source</span><button class="icon-button" type="button" data-welcome="close" aria-label="Fermer">${icon("close")}</button></div>
+      <div class="sheet-head welcome-head"><span class="welcome-kicker">${icon("spark")}Tuteur IA de code · logiciel libre</span><button class="icon-button" type="button" data-welcome="close" aria-label="Fermer">${icon("close")}</button></div>
       <div class="sheet-body welcome-body" tabindex="-1" autofocus>
         <header class="welcome-hero">
           <img src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
           <div>
             <h2 id="welcome-title">Kenobi t’apprend à coder</h2>
-            <p>Comme un bon prof particulier : <strong>un cours court, puis de la pratique, et un retour à chaque essai</strong>. Il te guide vers la solution sans te la donner, sauf si tu la demandes.</p>
+            <p>Comme un bon prof particulier : <strong>un cours court, puis de la pratique, et un retour à chaque essai</strong>. Il te guide vers la solution sans te la donner, sauf si tu la demandes.</p>
           </div>
         </header>
         <figure class="welcome-shot">
-          <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : le plan du cours à gauche, l’objectif de la leçon et l’exercice au centre, le contrat de la leçon à droite" width="960" height="600" loading="lazy">
+          <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : le plan du cours à gauche, l’objectif de la leçon et l’exercice au centre, le contrat de la leçon à droite" width="960" height="600" loading="lazy">
         </figure>
         <ul class="welcome-points">
           <li>${icon("book")}<span><strong>Trois vrais parcours inclus.</strong> Python, Linux et Git sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
-          <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Un éditeur, ton vrai terminal, des QCM d’un clic : à chaque essai, un verdict immédiat et ce qu’il faut corriger.</span></li>
+          <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Un éditeur, ton vrai terminal, des QCM d’un clic : à chaque essai, un verdict immédiat et ce qu’il faut corriger.</span></li>
           <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> ${cloud() ? "Un appel vocal, avec une clé vocale (Mistral, ElevenLabs)." : "Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs)."}</span></li>
           <li>${icon("lock")}<span><strong>Ton IA, tes données.</strong> Tu branches ta propre clé d’API (Mistral, OpenAI, Anthropic, Google, OpenRouter…). ${data}</span></li>
         </ul>
         <h3 class="welcome-subtitle">Pour commencer</h3>
         <ol class="welcome-steps">
-          <li><strong>Branche ton IA</strong> : un fournisseur, ta clé d’API, un modèle rapide.</li>
-          <li><strong>Ouvre ta première leçon</strong> (Python, Linux ou Git) : « Reprendre le cours ».</li>
-          <li><strong>Apprends</strong> : écris, lance ton code, pose tes questions, à l’écrit ou à voix haute.</li>
+          <li><strong>Branche ton IA</strong> : un fournisseur, ta clé d’API, un modèle rapide.</li>
+          <li><strong>Ouvre ta première leçon</strong> (Python, Linux ou Git) : « Reprendre le cours ».</li>
+          <li><strong>Apprends</strong> : écris, lance ton code, pose tes questions, à l’écrit ou à voix haute.</li>
         </ol>
         <div class="sheet-actions welcome-actions">
           <a class="text-button" href="${REPOSITORY}" target="_blank" rel="noopener noreferrer">${icon("code")}Le code sur GitHub</a>

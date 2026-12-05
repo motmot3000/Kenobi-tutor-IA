@@ -23,7 +23,7 @@ test("validation returns the same object and throws StateValidationError", () =>
   assert.equal(Memory.validateState(state), state);
   assert.throws(() => Memory.validateState({ version: 1, activeCourseId: "x", courses: [] }), (error) =>
     error instanceof Memory.StateValidationError && error.name === "StateValidationError" &&
-    error.message === "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours." &&
+    error.message === "Cette sauvegarde est incohérente : le cours ouvert n’existe pas dans la liste des cours." &&
     error.detail === "state.activeCourseId doit désigner un cours existant.");
 });
 

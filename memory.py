@@ -45,22 +45,22 @@ class StateValidationError(ValueError):
 # Ce que dit une phrase de validation, sans nom de champ : le nom courant de chaque clé de l'état. Les clés qui existent à
 # plusieurs niveaux (id, title…) portent aussi celui de leur conteneur. Même texte dans browser/memory.js.
 _KEY_NAMES = {
-    "activeCourseId": "le cours ouvert", "courses": "la liste des cours", "id": "l'identifiant", "title": "le titre",
+    "activeCourseId": "le cours ouvert", "courses": "la liste des cours", "id": "l’identifiant", "title": "le titre",
     "description": "la description", "updatedAt": "la date de mise à jour", "goals": "les objectifs du cours",
     "tools": "les outils du cours", "language": "le langage des outils", "file": "le fichier des outils",
-    "modules": "la liste des modules", "brief": "la présentation du module", "source": "le titre d'origine du module",
+    "modules": "la liste des modules", "brief": "la présentation du module", "source": "le titre d’origine du module",
     "lessons": "la liste des leçons", "objectives": "les objectifs de la leçon", "duration": "la durée",
-    "status": "l'état", "sessions": "la liste des séances", "startedAt": "la date de début",
-    "lessonId": "la leçon d'une séance", "summary": "le résumé", "messages": "la liste des messages",
-    "role": "l'auteur d'un message", "createdAt": "la date d'un message", "content": "le texte d'un message",
+    "status": "l’état", "sessions": "la liste des séances", "startedAt": "la date de début",
+    "lessonId": "la leçon d’une séance", "summary": "le résumé", "messages": "la liste des messages",
+    "role": "l’auteur d’un message", "createdAt": "la date d’un message", "content": "le texte d’un message",
     "memory": "la mémoire du cours", "lastSessionId": "la dernière séance de la mémoire", "acquired": "les points acquis",
     "toReview": "les points à revoir", "nextFocus": "la prochaine étape", "notes": "les notes",
-    "facts": "ce que Kenobi a retenu", "reviews": "les révisions prévues", "item": "la notion d'une révision",
-    "due": "la date d'une révision",
+    "facts": "ce que Kenobi a retenu", "reviews": "les révisions prévues", "item": "la notion d’une révision",
+    "due": "la date d’une révision",
 }
 _CONTAINER_NAMES = {
-    "state": "de la sauvegarde", "courses": "d'un cours", "modules": "d'un module", "lessons": "d'une leçon",
-    "sessions": "d'une séance", "messages": "d'un message", "reviews": "d'une révision",
+    "state": "de la sauvegarde", "courses": "d’un cours", "modules": "d’un module", "lessons": "d’une leçon",
+    "sessions": "d’une séance", "messages": "d’un message", "reviews": "d’une révision",
 }
 _AT_SEVERAL_LEVELS = {"id", "title", "description", "updatedAt", "status", "duration", "summary"}
 _PATH_PART = re.compile(r"([A-Za-z]+)(?:\[[0-9]+\])?")
@@ -83,23 +83,23 @@ def _invalid(rule, path, detail):
     what = _what(path)
     many = what.startswith("les ")  # le sujet est au pluriel : « les points acquis contiennent… »
     if path == "state":
-        message = "Ce fichier n'est pas une sauvegarde de Kenobi."
+        message = "Ce fichier n’est pas une sauvegarde de Kenobi."
     elif rule == "version":
-        message = "Cette sauvegarde vient d'une autre version de Kenobi : elle ne peut pas être lue ici."
+        message = "Cette sauvegarde vient d’une autre version de Kenobi : elle ne peut pas être lue ici."
     elif rule == "unique":
-        message = "Cette sauvegarde est incohérente : deux cours ont le même identifiant."
+        message = "Cette sauvegarde est incohérente : deux cours ont le même identifiant."
     elif rule == "active":
-        message = "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours."
+        message = "Cette sauvegarde est incohérente : le cours ouvert n’existe pas dans la liste des cours."
     elif rule == "missing":
-        message = f"Cette sauvegarde est incomplète : {what} {'manquent' if many else 'manque'}."
+        message = f"Cette sauvegarde est incomplète : {what} {'manquent' if many else 'manque'}."
     elif rule == "characters":
-        message = f"Cette sauvegarde est abîmée : {what} {'contiennent' if many else 'contient'} des caractères interdits."
+        message = f"Cette sauvegarde est abîmée : {what} {'contiennent' if many else 'contient'} des caractères interdits."
     elif rule == "value":
-        message = f"Cette sauvegarde est abîmée : {what} {'ont' if many else 'a'} une valeur inconnue."
+        message = f"Cette sauvegarde est abîmée : {what} {'ont' if many else 'a'} une valeur inconnue."
     elif path.endswith("]"):
-        message = f"Cette sauvegarde est incomplète : {what} {'contiennent' if many else 'contient'} une valeur illisible."
+        message = f"Cette sauvegarde est incomplète : {what} {'contiennent' if many else 'contient'} une valeur illisible."
     else:
-        message = f"Cette sauvegarde est incomplète : {what} {'sont illisibles' if many else 'est illisible'}."
+        message = f"Cette sauvegarde est incomplète : {what} {'sont illisibles' if many else 'est illisible'}."
     return StateValidationError(message, detail)
 
 
@@ -198,7 +198,7 @@ def validate_state(state):
                 status = _required_string(lesson, "status", lesson_path)
                 if status not in LESSON_STATUSES:
                     allowed = ", ".join(sorted(LESSON_STATUSES))
-                    raise _invalid("value", f"{lesson_path}.status", f"{lesson_path}.status doit valoir : {allowed}.")
+                    raise _invalid("value", f"{lesson_path}.status", f"{lesson_path}.status doit valoir : {allowed}.")
 
         sessions = course.get("sessions")
         if not isinstance(sessions, list):
@@ -363,10 +363,11 @@ def render_course_memory(state, course):
         lines.extend(["## Objectifs du cours", ""])
         lines.extend(f"- {goal}" for goal in goals)
         lines.append("")
+    suffix = "s" if len(lessons) > 1 else ""
     lines += [
         "## Progression",
         "",
-        f"{done_count} / {len(lessons)} leçons terminées ({percent} %).",
+        f"{done_count} / {len(lessons)} leçon{suffix} terminée{suffix} ({percent} %).",
         "",
         "## Prochaine leçon",
         "",
@@ -386,7 +387,7 @@ def render_course_memory(state, course):
         "Aucune révision prévue.",
     )
     lines.extend(["", "## Ce que Kenobi a retenu", ""])
-    _list_section(lines, memory.get("facts") or [], "Rien de noté pour l'instant.")
+    _list_section(lines, memory.get("facts") or [], "Rien de noté pour l’instant.")
     lines.extend(
         [
             "",
@@ -398,7 +399,7 @@ def render_course_memory(state, course):
             "",
             memory["notes"] or "Aucune note enregistrée.",
             "",
-            "## Sessions récentes",
+            "## Séances récentes",
             "",
         ]
     )
@@ -407,13 +408,13 @@ def render_course_memory(state, course):
         course["sessions"], key=lambda session: session["updatedAt"], reverse=True
     )
     if not sessions:
-        lines.append("Aucune session enregistrée.")
+        lines.append("Aucune séance enregistrée.")
     for session in sessions:
         lines.extend(
             [
                 f"### {session['title']}",
                 "",
-                f"Mis à jour : {_utc_label(str(session['updatedAt']))}",
+                f"Mis à jour : {_utc_label(str(session['updatedAt']))}",
                 "",
                 session["summary"] or "Aucun résumé enregistré.",
                 "",

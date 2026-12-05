@@ -70,11 +70,11 @@ _lock = threading.RLock()
 KEY_SLOTS = ("ai.apiKey", "voice.elevenlabs.apiKey", "voice.mistral.apiKey")
 
 _FILE_PROBLEMS = {
-    "link": "Le fichier de réglages est un lien, ou n’est pas un fichier ordinaire : Kenobi ne l’utilise pas et "
+    "link": "Le fichier de réglages est un lien, ou n’est pas un fichier ordinaire : Kenobi ne l’utilise pas et "
             "refuse de le remplacer. Remplace-le par un fichier ordinaire de droits 0600, puis recharge la page.",
-    "open": "Le fichier de réglages est lisible par d’autres comptes, ou appartient à un autre compte : Kenobi "
+    "open": "Le fichier de réglages est lisible par d’autres comptes, ou appartient à un autre compte : Kenobi "
             "l’ignore et refuse de l’écraser. Donne-lui les droits 0600 (chmod 600), puis recharge la page.",
-    "broken": "Le fichier de réglages est illisible (JSON abîmé, ou accès refusé) : Kenobi refuse de l’écraser pour "
+    "broken": "Le fichier de réglages est illisible (JSON abîmé, ou accès refusé) : Kenobi refuse de l’écraser pour "
               "ne pas perdre tes clés. Répare-le ou renomme-le, puis recharge la page.",
 }
 
@@ -87,7 +87,7 @@ class SettingsFileError(SettingsError):
     """Le fichier de réglages existe mais Kenobi ne le lit pas : l'écrire effacerait ce qu'il contient."""
 
     def __init__(self, problem, path):
-        super().__init__(f"{_FILE_PROBLEMS[problem]} Fichier : {path}")
+        super().__init__(f"{_FILE_PROBLEMS[problem]} Fichier : {path}")
         self.problem = problem
 
 
@@ -112,7 +112,7 @@ def _clean_key(value):
     if not key:
         return ""
     if not _KEY_RE.fullmatch(key):
-        raise SettingsError("Clé d'API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.")
+        raise SettingsError("Clé d’API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.")
     return key
 
 
@@ -129,7 +129,7 @@ def normalize_base_url(value):
     if not found or (found.group(3) and not 0 < int(found.group(3)) < 65536):
         raise SettingsError("Adresse de l'API invalide : attendu http(s)://hôte[:port]/v1.")
     if head != text or len(text) > 200:
-        raise SettingsError("Adresse de l'API invalide : sans paramètres ni ancre.")
+        raise SettingsError("Adresse de l’API invalide : sans paramètres ni ancre.")
     if found.group(1).lower() == "http" and found.group(2).lower() not in _PLAIN_HTTP_HOSTS:
         raise SettingsError("Adresse de l’API invalide : le HTTP simple n’est accepté que vers cet ordinateur "
                             "(localhost ou 127.0.0.1) ; pour un autre hôte, utilise https://.")

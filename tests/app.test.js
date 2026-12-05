@@ -136,6 +136,19 @@ test("the message does not go to the model when it could not be saved", async ()
   assert.equal(app.control.chatStreams.length, 1, "retrying sends it");
 });
 
+test("a course of one lesson says « 1 leçon », in the sidebar and in the plan", async () => {
+  const server = createServer();
+  addCourse(server, "mini", { modules: [{ id: "m1", title: "Module un", description: "", lessons: [
+    { id: "l1", title: "Seule leçon", duration: 5, status: "todo" }] }] });
+  const app = await bootApp({ server });
+  const sidebar = () => app.node("course-list").innerHTML;
+  assert.match(sidebar(), /0\/1 leçon</, "the course of one lesson is in the singular");
+  assert.match(sidebar(), /\d+\/\d+ leçons</, "a longer course keeps the plural");
+  app.run("switchCourse('mini')");
+  assert.match(app.html(), /0 sur 1 leçon</);
+  assert.match(app.html(), /<span>1 leçon · 1 module<\/span>/);
+});
+
 test("blocks of a reply go to the course that owns the session, not the one on screen", async () => {
   const server = createServer();
   addCourse(server, "cours-b", { tools: { terminal: false } });
@@ -176,7 +189,8 @@ test("a memory that cannot be read shows the error with a retry, never the loadi
   app.control.memoryFails = true;
   app.run("handleAction({ dataset: { action: 'retry-memory' } })");
   await settle();
-  assert.match(app.html(), /Le serveur ne répond pas/);
+  assert.match(app.html(), /Pas de réponse/);
+  assert.doesNotMatch(app.html(), /fetch/i, "the browser's own English is not shown");
 });
 
 test("a memory answer that comes after a change of course is dropped", async () => {
@@ -328,12 +342,54 @@ test("a save that gets no answer fails after a delay and the next one goes throu
   app.control.holdPosts = true;
   assert.equal(await app.run("persist()"), false);
   assert.match(app.node("save-status").textContent, /Échec/);
-  assert.match(app.toastText(), /le serveur ne répond pas/);
+  assert.match(app.toastText(), /Pas de réponse/);
 
   app.control.holdPosts = false;
   assert.equal(await app.run("persist()"), true);
   assert.equal(app.node("save-status").textContent, "Enregistré localement");
   assert.equal(app.count("POST api/state"), 3, "the startup save, the one that hung, the one that went through");
+});
+
+test("a save the browser cannot send says so in French, and a bare HTTP failure gives no status code", async () => {
+  const app = await bootApp();
+  app.control.offlinePosts = true;
+  assert.equal(await app.run("persist()"), false);
+  assert.match(app.toastText(), /non enregistrée : Pas de réponse : vérifie ta connexion/);
+  assert.doesNotMatch(app.toastText(), /fetch/i);
+  assert.doesNotMatch(app.node("save-status").title, /fetch/i, "nor the tooltip of the status");
+
+  app.control.offlinePosts = false;
+  app.control.htmlPosts = true;
+  assert.equal(await app.run("persist()"), false);
+  assert.match(app.toastText(), /Le serveur n’a pas répondu correctement/);
+  assert.doesNotMatch(app.toastText(), /502|HTTP/);
+});
+
+test("a reply that cannot start says it in French, in the bubble and in the toast", async () => {
+  const app = await bootApp();
+  app.control.chatOffline = true;
+  await app.run("sendMessage('Explique-moi les boucles')");
+  await settle();
+  const last = app.run("activeSession().messages.at(-1).content");
+  assert.match(last, /^Kenobi n’a pas pu répondre : Pas de réponse : vérifie ta connexion/);
+  assert.doesNotMatch(last, /fetch/i);
+  assert.doesNotMatch(app.toastText(), /fetch/i);
+});
+
+test("the opening failure names the storage in the web version, the server elsewhere, and shows no browser text", async () => {
+  const web = await bootApp({ backend: "browser", control: { stateFails: true } });
+  assert.equal(web.node("save-status").textContent, "Stockage indisponible");
+  assert.match(web.html(), /Impossible d’ouvrir Kenobi/);
+  assert.match(web.html(), /Pas de réponse : vérifie ta connexion, puis réessaie\. Recharge la page/);
+  assert.doesNotMatch(web.html(), /fetch/i);
+  await assert.rejects(bootApp({ control: { stateFails: true } }), /Serveur indisponible/);
+});
+
+test("a copy the browser refuses tells what to do, not what the browser said", async () => {
+  const refuse = async () => { throw new DOMException("Write permission denied.", "NotAllowedError"); };
+  const app = await bootApp({ globals: { navigator: { clipboard: { writeText: refuse } } } });
+  await app.run("copyText('texte', null)");
+  assert.match(app.toastText(), /^Impossible de copier automatiquement : sélectionne le texte, puis copie-le à la main\.$/);
 });
 
 test("the check for a newer state does not wait for ever behind a hung save", async () => {
@@ -422,5 +478,5 @@ test("the head of « Ce que Kenobi voit » follows the mode and the state of the
   assert.doesNotMatch(scope(), /seules les commandes/);
   watch = "closed";
   open();
-  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
+  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
 });

@@ -13,10 +13,10 @@
   const STORE = "kv";
 
   const MESSAGES = {
-    quota: "Le navigateur n’a plus de place pour Kenobi : exporte une sauvegarde, puis libère de l’espace (données d’autres sites, anciens cours).",
-    unavailable: "Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre.",
-    version: "Kenobi a été mis à jour dans un autre onglet : recharge la page.",
-    failed: "Le navigateur n’a pas pu écrire dans son stockage : réessaie, ou recharge la page."
+    quota: "Le navigateur n’a plus de place pour Kenobi : exporte une sauvegarde, puis libère de l’espace (données d’autres sites, anciens cours).",
+    unavailable: "Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre.",
+    version: "Kenobi a été mis à jour dans un autre onglet : recharge la page.",
+    failed: "Le navigateur n’a pas pu écrire dans son stockage : réessaie, ou recharge la page."
   };
 
   // A failure of the browser's storage, with a message the learner can act on (never an "internal error").

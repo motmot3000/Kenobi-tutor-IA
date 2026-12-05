@@ -45,12 +45,34 @@
   const TAB_SELECTOR = "#account-dialog [role=tab]";
   const tabButtons = () => [...document.querySelectorAll(TAB_SELECTOR)];
 
+  const NO_ANSWER = "Pas de réponse : vérifie ta connexion, puis réessaie.";
+  const HTTP_PROBLEM = "Le serveur n’a pas répondu correctement : réessaie dans un instant.";
+  const UNEXPECTED = "Quelque chose n’a pas marché : réessaie dans un instant.";
+
+  // Offline, fetch rejects with the browser's own English text (« Failed to fetch »): the page says it in French.
+  async function send(path, init) {
+    try {
+      return await fetch(path, init);
+    } catch {
+      throw new Error(NO_ANSWER);
+    }
+  }
+
+  // The sentence of the server, or the status in the console for an answer without one.
+  function failure(response, data) {
+    if (!data.error) console.warn("Kenobi : réponse HTTP", response.status);
+    return Object.assign(new Error(data.error || HTTP_PROBLEM), { status: response.status });
+  }
+
+  // The sentences above and the server's are plain Errors; anything else the browser throws stays out of sight.
+  const reason = (error) => (error?.constructor === Error && error.message ? error.message : UNEXPECTED);
+
   async function request(path, body) {
-    const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
+    const response = await send(path, body === undefined ? { cache: "no-store" } : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(data.error || `Erreur ${response.status}`), { status: response.status });
+    if (!response.ok) throw failure(response, data);
     return data;
   }
 
@@ -124,7 +146,7 @@
         <div class="account-message-head"><strong>${item.from === "team" ? "L’équipe Kenobi" : "Toi"}</strong><time datetime="${e(item.at)}">${e(formatDate(item.at))}</time></div>
         ${item.subject ? `<p class="account-message-subject">${e(item.subject)}</p>` : ""}
         <p class="account-message-body">${e(item.body)}</p>
-      </li>`).join("") : `<li class="field-hint">Aucun message pour l’instant. Une question, un bug, une idée ? Écris-nous ci-dessous.</li>`;
+      </li>`).join("") : `<li class="field-hint">Aucun message pour l’instant. Une question, un bug, une idée ? Écris-nous ci-dessous.</li>`;
     return `
       <p class="sheet-intro">Tes échanges avec l’équipe de Kenobi. Elle te répond ici, ou par e-mail à ${e(account.email)}.</p>
       <ol class="account-thread" id="account-thread">${thread}</ol>
@@ -148,7 +170,7 @@
       </section>
       <section class="account-section" aria-labelledby="account-import-title">
         <h3 id="account-import-title">Reprendre une sauvegarde</h3>
-        <p class="sheet-intro">Tu utilisais Kenobi sans compte ? Exporte ta sauvegarde (Réglages › Données), puis dépose-la ici : elle <strong>remplace</strong> le parcours de ce compte. L’état actuel est gardé en copie sur le serveur.</p>
+        <p class="sheet-intro">Tu utilisais Kenobi sans compte ? Exporte ta sauvegarde (Réglages › Données), puis dépose-la ici : elle <strong>remplace</strong> le parcours de ce compte. L’état actuel est gardé en copie sur le serveur.</p>
         <div class="field-row"><input id="account-import-file" type="file" accept="application/json,.json"><button class="button secondary" type="button" data-account="import">${icon("upload")}Importer</button></div>
         <span class="sheet-status" id="account-import-status" role="status"></span>
       </section>
@@ -172,7 +194,7 @@
 
   function showPanelError(error) {
     const body = $("account-body-panel");
-    if (body) body.innerHTML = `<p class="sheet-warning is-error">${icon("info")}<span>${e(error.message)}</span></p>`;
+    if (body) body.innerHTML = `<p class="sheet-warning is-error">${icon("info")}<span>${e(reason(error))}</span></p>`;
   }
 
   function selectTab(name, { focus = false } = {}) {
@@ -210,7 +232,7 @@
       if (!list) return;
       list.innerHTML = sessions.map((item) => `<li><span class="account-device-name">${e(item.agent || "Navigateur")}${item.current ? ` <em>cet appareil</em>` : ""}</span><span class="field-hint">${item.method === "google" ? "Google · " : ""}vu le ${e(formatDate(item.lastSeenAt))}</span></li>`).join("");
     } catch (error) {
-      if (list) list.innerHTML = `<li class="field-hint">${e(error.message)}</li>`;
+      if (list) list.innerHTML = `<li class="field-hint">${e(reason(error))}</li>`;
     }
   }
 
@@ -278,7 +300,7 @@
         updateButton();
         setStatus("account-name-status", "Enregistré.", "ok");
         window.dispatchEvent(new CustomEvent("kenobi:profile", { detail: account }));
-      } catch (error) { setStatus("account-name-status", error.message, "error"); }
+      } catch (error) { setStatus("account-name-status", reason(error), "error"); }
     } else if (action === "save-password") {
       const next = $("account-new").value;
       if (next.length < 8) return setStatus("account-password-status", "Le mot de passe doit faire au moins 8 caractères.", "error");
@@ -289,20 +311,20 @@
         setStatus("account-password-status", "Mot de passe enregistré. Tes autres appareils ont été déconnectés.", "ok");
         // The panel was redrawn: the focus goes back to the field that was just emptied.
         $("account-new")?.focus();
-      } catch (error) { setStatus("account-password-status", error.message, "error"); }
+      } catch (error) { setStatus("account-password-status", reason(error), "error"); }
     } else if (action === "logout-others") {
       try {
         const data = await request("api/account/logout-others", {});
         setStatus("account-devices-status", data.revoked ? `${data.revoked} autre${data.revoked > 1 ? "s" : ""} appareil${data.revoked > 1 ? "s" : ""} déconnecté${data.revoked > 1 ? "s" : ""}.` : "Aucun autre appareil n’était connecté.", "ok");
         loadDevices();
-      } catch (error) { setStatus("account-devices-status", error.message, "error"); }
+      } catch (error) { setStatus("account-devices-status", reason(error), "error"); }
     } else if (action === "logout") {
       try {
         await request("api/auth/logout", {});
       } catch (error) {
         // Not confirmed by the server: the session may still be valid here, so the page does not say goodbye.
         // A 401 is the one exception: the session was already over.
-        if (error.status !== 401) return setStatus("account-devices-status", error.message, "error");
+        if (error.status !== 401) return setStatus("account-devices-status", reason(error), "error");
       }
       leaving = true;
       window.location.replace("./?au-revoir=1");
@@ -315,20 +337,20 @@
         renderPanel();
         setStatus("account-message-status", "Message envoyé. L’équipe te répond ici ou par e-mail.", "ok");
         $("account-body")?.focus();
-      } catch (error) { setStatus("account-message-status", error.message, "error"); }
+      } catch (error) { setStatus("account-message-status", reason(error), "error"); }
     } else if (action === "import") {
       const file = $("account-import-file").files?.[0];
       if (!file) return setStatus("account-import-status", "Choisis d’abord le fichier de sauvegarde.", "error");
       try {
         const text = await file.text();
         JSON.parse(text);
-        const response = await fetch("api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+        const response = await send("api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
-        setStatus("account-import-status", `Sauvegarde reprise : ${data.courses} cours. Rechargement…`, "ok");
+        if (!response.ok) throw failure(response, data);
+        setStatus("account-import-status", `Sauvegarde reprise : ${data.courses} cours. Rechargement…`, "ok");
         setTimeout(() => window.location.reload(), 900);
       } catch (error) {
-        setStatus("account-import-status", error instanceof SyntaxError ? "Ce fichier n’est pas une sauvegarde de Kenobi." : error.message, "error");
+        setStatus("account-import-status", error instanceof SyntaxError ? "Ce fichier n’est pas une sauvegarde de Kenobi." : reason(error), "error");
       }
     } else if (action === "delete") {
       const check = $("account-delete-check").value;
@@ -337,7 +359,7 @@
         await request("api/account/delete", account.hasPassword ? { password: check } : { confirm: check });
         leaving = true;
         window.location.replace("./?compte=supprime");
-      } catch (error) { setStatus("account-delete-status", error.message, "error"); }
+      } catch (error) { setStatus("account-delete-status", reason(error), "error"); }
     }
   }
 
@@ -366,12 +388,12 @@
 
   function start() {
     refresh().then((data) => {
-      if (data.unread) toast(`Tu as ${data.unread > 1 ? `${data.unread} messages` : "un message"} de l’équipe Kenobi : ouvre « Mon compte ».`);
+      if (data.unread) toast(`Tu as ${data.unread > 1 ? `${data.unread} messages` : "un message"} de l’équipe Kenobi : ouvre « Mon compte ».`);
     }).catch(() => { /* hors ligne : l'application le dira */ });
     const params = new URLSearchParams(window.location.search);
     if (params.get("compte") === "relie") {
       history.replaceState(null, "", window.location.pathname);
-      setTimeout(() => toast("Ton compte est maintenant relié à Google. Pour entrer aussi avec un mot de passe, choisis-en un dans « Mon compte »."), 800);
+      setTimeout(() => toast("Ton compte est maintenant relié à Google. Pour entrer aussi avec un mot de passe, choisis-en un dans « Mon compte »."), 800);
     }
     setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 120000);
   }

@@ -206,8 +206,8 @@ class OutlineTests(unittest.TestCase):
                          [[20, 45, 45], [45, 20, 45]])
         course, notice = courses.import_course(REGRESSION_DOCUMENTS["durations-by-title"], "c.md")
         self.assertEqual([lesson["duration"] for lesson in course["modules"][0]["lessons"]], [20, 45, 45])
-        self.assertEqual(notice, "Aucun modèle d'IA branché : structure tirée des titres du document. "
-                                 "Les durées sont indicatives : 20 min par leçon, 45 min pour un projet.")
+        self.assertEqual(notice, "Aucun modèle d’IA branché : structure tirée des titres du document. "
+                                 "Les durées sont indicatives : 20 min par leçon, 45 min pour un projet.")
         git, _ = courses.import_course((ROOT / "courses" / "ligne-de-commande-et-git.md").read_text(encoding="utf-8"), "git.md")
         self.assertIn(45, [lesson["duration"] for module in git["modules"] for lesson in module["lessons"]])
 
@@ -247,7 +247,7 @@ class OutlineTests(unittest.TestCase):
         self.assertIn("\ufffd", windows_1252)
         with self.assertRaises(courses.CourseError) as raised:
             courses.check_document(windows_1252)
-        self.assertEqual(str(raised.exception), "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.")
+        self.assertEqual(str(raised.exception), "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.")
         with self.assertRaises(courses.CourseError):
             courses.import_course(windows_1252, "cp1252.md")
         self.assertEqual(courses.check_document("# Première leçon\n\nUn cours écrit en UTF-8, avec des accents.\n")[:9], "# Premièr")

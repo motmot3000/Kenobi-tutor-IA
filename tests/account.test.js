@@ -169,6 +169,23 @@ test("a 401 on the sign-in routes does not end the session, and a 401 anywhere e
   assert.deepEqual(replaced, ["./?session=expiree"]);
 });
 
+test("a request the browser cannot send, or an answer with no sentence, is told in French with no code", async () => {
+  const offline = await opened({ reply: server({ "POST api/account/profile": () => { throw new TypeError("Failed to fetch"); } }) });
+  offline.doc.getElementById("account-name").value = "Ada";
+  click(offline.doc, action(offline.doc, "save-name"));
+  await tick();
+  const status = offline.doc.getElementById("account-name-status").textContent;
+  assert.equal(status, "Pas de réponse : vérifie ta connexion, puis réessaie.");
+
+  const html = await opened({ reply: server({ "POST api/account/profile": { status: 502, body: {} } }) });
+  html.doc.getElementById("account-name").value = "Ada";
+  click(html.doc, action(html.doc, "save-name"));
+  await tick();
+  const text = html.doc.getElementById("account-name-status").textContent;
+  assert.equal(text, "Le serveur n’a pas répondu correctement : réessaie dans un instant.");
+  assert.doesNotMatch(text, /502|Erreur \d/);
+});
+
 test("a wrong current password is reported in the form, and the learner stays on the page", async () => {
   // The server answers 403 to a wrong password: a 401 is reserved for « no session », which ends the visit.
   const wrong = { status: 403, body: { error: "Mot de passe actuel incorrect." } };

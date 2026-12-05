@@ -103,7 +103,7 @@ def check_token(header, path=None):
     """Vrai si l'en-tête Authorization porte le jeton de la passerelle (comparaison à temps constant)."""
     expected = read_token(path)
     if not expected:
-        raise GatewayError(404, "Passerelle vocale fermée : lance « python3 gateway.py --creer-jeton ».", "not_found")
+        raise GatewayError(404, "Passerelle vocale fermée : lance « python3 gateway.py --creer-jeton ».", "not_found")
     scheme, _, value = str(header or "").partition(" ")
     if scheme.lower() != "bearer" or not hmac.compare_digest(value.strip().encode(), expected.encode()):
         raise GatewayError(401, "Jeton de la passerelle refusé.", "authentication_error")
@@ -115,7 +115,7 @@ def heard_text(payload):
         raise GatewayError(400, "Corps JSON attendu.")
     model = payload.get("model")
     if model not in (None, "", MODEL):
-        raise GatewayError(404, f"Modèle inconnu : seul « {MODEL} » répond ici.", "not_found")
+        raise GatewayError(404, f"Modèle inconnu : seul « {MODEL} » répond ici.", "not_found")
     messages = payload.get("messages")
     if not isinstance(messages, list):
         raise GatewayError(400, "Champ messages manquant.")

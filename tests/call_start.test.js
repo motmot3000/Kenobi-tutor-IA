@@ -56,6 +56,29 @@ test("a server error on the availability check is a server problem, not a missin
   assert.doesNotMatch(notice(env), /Branche d’abord un modèle/);
 });
 
+test("the web version, which has no server, does not blame one", async () => {
+  const env = createEnv();
+  env.sandbox.KENOBI_BACKEND = "browser";
+  env.world.routes["api/health"] = hanging;
+  initCall(env);
+  env.api.open();
+  await flushAll();
+  advance(env.world, 9000);
+  await flushAll();
+  assert.match(notice(env), /Kenobi ne répond pas dans ce navigateur : recharge la page\./);
+  assert.doesNotMatch(notice(env), /serveur/i);
+});
+
+test("a browser without the audio features is called too old, without naming them", async () => {
+  const env = createEnv();
+  env.sandbox.AudioWorkletNode = undefined;
+  initCall(env);
+  env.api.open();
+  await flushAll();
+  assert.equal(status(env), "Indisponible");
+  assert.match(notice(env), /^Ce navigateur est trop ancien pour l’appel : mets-le à jour ou essaie-en un autre\.$/);
+});
+
 test("a save queue that never ends does not hold the turn back for ever", async () => {
   const env = createEnv();
   await startCall(env, { beforeTurn: () => new Promise(() => {}) });
@@ -80,7 +103,7 @@ test("a refused microphone keeps its message, a busy one has its own", async () 
   const denied = createEnv();
   denied.world.mic.error = new DOMException("Permission denied", "NotAllowedError");
   await startCall(denied);
-  assert.equal(notice(denied), "Micro refusé : autorise-le pour cette page dans le navigateur, puis rappelle.");
+  assert.equal(notice(denied), "Micro refusé : autorise-le pour cette page dans le navigateur, puis rappelle.");
   const busy = createEnv();
   busy.world.mic.error = new DOMException("Could not start audio source", "NotReadableError");
   await startCall(busy);

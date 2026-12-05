@@ -27,9 +27,9 @@
   // sound. « sortie-juste » : the output is right but the instruction is not quite followed (the right sound, the
   // instruction stays open). « presque » only exists in sessions from before 2026-12-02.
   const VERDICTS = {
-    reussi: { label: "Réussi", title: "Bravo, c’est réussi !", short: "Bravo, c’est réussi !", tone: "ok", sound: "success" },
+    reussi: { label: "Réussi", title: "Bravo, c’est réussi !", short: "Bravo, c’est réussi !", tone: "ok", sound: "success" },
     "sortie-juste": { label: "Sortie juste", title: "La sortie est juste, mais ce n’est pas encore la consigne", short: "Sortie juste, consigne à revoir", tone: "near", sound: "success" },
-    presque: { label: "Presque", title: "Presque : pas encore réussi", short: "Presque", tone: "near", sound: "error" },
+    presque: { label: "Presque", title: "Presque : pas encore réussi", short: "Presque", tone: "near", sound: "error" },
     "pas-encore": { label: "Pas encore", title: "Pas encore réussi", short: "Pas encore réussi", tone: "miss", sound: "error" }
   };
   const FIELD_ALIASES = {
@@ -62,6 +62,45 @@
 
   function stripAccents(value) {
     return String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+
+  // « 0 ligne », « 1 ligne », « 2 lignes » : French keeps the singular up to one. `shown` is the number as displayed.
+  function plural(count, word, shown = count) {
+    return `${shown} ${word}${count > 1 ? "s" : ""}`;
+  }
+
+  const ERROR_TEXT = Object.freeze({
+    noAnswer: "Pas de réponse : vérifie ta connexion, puis réessaie.",
+    http: "Le serveur n’a pas répondu correctement : réessaie dans un instant.",
+    unexpected: "Quelque chose n’a pas marché : réessaie dans un instant."
+  });
+  const BROWSER_ERROR_NAMES = /^(TypeError|SyntaxError|RangeError|ReferenceError|EvalError|URIError|AggregateError)$/;
+  const NETWORK_FAILURE = /fetch|network|load failed|body stream|connection|terminated|socket|time ?out/i;
+
+  // What the browser itself throws (a failed fetch, a refused clipboard or microphone, a bug) is English and means nothing
+  // to the learner. The name is tested, not instanceof: the error may come from another realm.
+  function isBrowserError(error) {
+    if (!error || typeof error !== "object") return true;
+    return BROWSER_ERROR_NAMES.test(String(error.name || "")) || error.constructor?.name === "DOMException";
+  }
+
+  // The sentence to show for a caught error: the application's own (an Error written in French, an answer of the server)
+  // as it is, the browser's replaced by a fixed one. The detail goes to the console, never the text of a SyntaxError
+  // (it can quote what was parsed) nor a message of ours.
+  function userMessage(error, fallback = ERROR_TEXT.unexpected) {
+    if (!isBrowserError(error)) return String(error.message || "").trim() || fallback;
+    const name = String(error?.name || typeof error);
+    const detail = /^(TypeError|RangeError|ReferenceError)$/.test(name) ? String(error.message || "") : "";
+    globalThis.console?.warn?.("Kenobi : erreur du navigateur", name, detail);
+    return name === "TypeError" && NETWORK_FAILURE.test(detail) ? ERROR_TEXT.noAnswer : fallback;
+  }
+
+  // A failed answer with no sentence of its own (a proxy answering in HTML): the learner reads a sentence, the status
+  // goes to the console.
+  function httpError(response, data) {
+    const own = typeof data?.error === "string" ? data.error.trim() : "";
+    if (!own) globalThis.console?.warn?.("Kenobi : réponse HTTP", response?.status);
+    return new Error(own || ERROR_TEXT.http);
   }
 
   // Cuts by code points: a UTF-16 cut inside an emoji leaves a lone surrogate, which the server cannot write as UTF-8.
@@ -437,7 +476,7 @@
 
   function createSession(course, lessonId, now = new Date(), id) {
     const lesson = getLesson(course, lessonId) || getProgress(course).current;
-    if (!lesson) throw new Error("Aucune leçon disponible pour cette session.");
+    if (!lesson) throw new Error("Aucune leçon disponible pour cette séance.");
     const timestamp = now.toISOString();
     return {
       id: id || `session-${now.getTime()}`,
@@ -447,7 +486,7 @@
       duration: 0,
       status: "active",
       lessonId: lesson.id,
-      summary: `Session consacrée à « ${lesson.title} ».`,
+      summary: `Séance consacrée à « ${lesson.title} ».`,
       messages: []
     };
   }
@@ -1131,9 +1170,9 @@
 
   // Why this file cannot join the message (null when it can), before reading it.
   function attachmentProblem({ name, size }, joined = []) {
-    if (!attachedFileLanguage(name)) return `${name} : seuls les fichiers texte se joignent (.py, .txt, .csv, .json, .md…).`;
+    if (!attachedFileLanguage(name)) return `${name} : seuls les fichiers texte se joignent (.py, .txt, .csv, .json, .md…).`;
     if (joined.length >= ATTACH_LIMITS.files) return `${ATTACH_LIMITS.files} fichiers au plus par message.`;
-    if (size > ATTACH_LIMITS.bytes) return `${name} est trop gros pour la discussion : colle seulement la partie utile.`;
+    if (size > ATTACH_LIMITS.bytes) return `${name} est trop gros pour la discussion : colle seulement la partie utile.`;
     return null;
   }
 
@@ -1142,11 +1181,11 @@
     const content = String(text ?? "").replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
     if (content.includes("\u0000")) return { error: `${name} n’est pas un fichier texte.` };
     // The browser reads UTF-8: a file saved as Windows-1252 (French Excel CSV) arrives with « � » for each accent.
-    if (content.includes("\ufffd")) return { error: `${name} n’est pas enregistré en UTF-8 : les accents seraient illisibles. Réenregistre-le en UTF-8 (dans Excel : « CSV UTF-8 »), puis joins-le de nouveau.` };
+    if (content.includes("\ufffd")) return { error: `${name} n’est pas enregistré en UTF-8 : les accents seraient illisibles. Réenregistre-le en UTF-8 (dans Excel : « CSV UTF-8 »), puis joins-le de nouveau.` };
     if (!content.trim()) return { error: `${name} est vide.` };
-    if (content.length > ATTACH_LIMITS.fileChars) return { error: `${name} est trop long (60 000 caractères au plus, environ 1 500 lignes) : joins la partie utile.` };
+    if (content.length > ATTACH_LIMITS.fileChars) return { error: `${name} est trop long (60 000 caractères au plus, environ 1 500 lignes) : joins la partie utile.` };
     const total = joined.reduce((sum, item) => sum + item.chars, 0) + content.length;
-    if (total > ATTACH_LIMITS.totalChars) return { error: `Trop de texte pour un seul message (100 000 caractères au plus) : envoie ${name} dans le message suivant.` };
+    if (total > ATTACH_LIMITS.totalChars) return { error: `Trop de texte pour un seul message (100 000 caractères au plus) : envoie ${name} dans le message suivant.` };
     const lines = content.replace(/\n$/, "").split("\n").length;
     return { file: { name, content, lines, chars: content.length } };
   }
@@ -1287,20 +1326,20 @@
       return {
         command: `py "$((ls $HOME\\Downloads\\${BRIDGE_GLOB} | sort LastWriteTime | select -Last 1).FullName)"`,
         where: "Dans PowerShell",
-        note: "Elle lance la dernière copie téléchargée. Ou double-clique sur le fichier. Il faut Python 3 : python.org, ou « winget install Python.Python.3.13 »."
+        note: "Elle lance la dernière copie téléchargée. Ou double-clique sur le fichier. Il faut Python 3 : python.org, ou « winget install Python.Python.3.13 »."
       };
     }
     if (os === "macos") {
       return {
         command: `python3 "$(ls -t ~/Downloads/${BRIDGE_GLOB} | head -n 1)"`,
         where: "Dans le Terminal",
-        note: "Elle lance la dernière copie téléchargée. Python 3 est là sur la plupart des Mac ; sinon python.org."
+        note: "Elle lance la dernière copie téléchargée. Python 3 est là sur la plupart des Mac ; sinon python.org."
       };
     }
     return {
       command: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} | head -n 1)"`,
       where: "Dans ton terminal",
-      note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
+      note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
     };
   }
 
@@ -1413,6 +1452,10 @@
     stripAccents,
     ATTACH_LIMITS,
     ATTACH_ACCEPT,
+    plural,
+    ERROR_TEXT,
+    userMessage,
+    httpError,
     cleanFileName,
     attachedFileLanguage,
     attachmentProblem,

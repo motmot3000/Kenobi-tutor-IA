@@ -134,7 +134,7 @@ test("a stale page is refused, a fresh one saves", async () => {
   state.courses[0].memory.notes = "Page B";
   const stale = await post("state", state, { "If-Match": `"${tag}"` });
   assert.equal(stale.status, 409);
-  assert.deepEqual(await stale.json(), { error: "L'état a changé ailleurs (appel, autre onglet) : la page le relit.", conflict: true, tag: next });
+  assert.deepEqual(await stale.json(), { error: "L’état a changé ailleurs (appel, autre onglet) : la page le relit.", conflict: true, tag: next });
   const invalid = await post("state", { version: 1 });
   assert.equal(invalid.status, 400);
 });
@@ -151,7 +151,7 @@ test("settings never give a key back, and a key follows its provider", async () 
   assert.equal(info.ai.hasKey, true);
   const refused = await post("settings", { ai: { apiKey: "sk with spaces" } });
   assert.equal(refused.status, 400);
-  assert.match((await refused.json()).error, /Clé d'API illisible/);
+  assert.match((await refused.json()).error, /Clé d’API illisible/);
 });
 
 test("extra-high reasoning is a valid setting and an unknown one is refused", async () => {
@@ -366,7 +366,7 @@ test("only the voice failing is told in the greeting; a bug is an internal error
     Voice.speak = async () => { throw new TypeError("bug"); };
     const bug = await post("call/greeting", { place: { view: "home" } });
     assert.equal(bug.status, 500);
-    assert.equal((await bug.json()).error, "Erreur interne du serveur.");
+    assert.equal((await bug.json()).error, "Erreur interne de Kenobi.");
   } finally {
     Object.assign(Voice, original);
     console.error = consoleError;

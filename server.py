@@ -82,7 +82,7 @@ VOICE_TERMS = {
 
 
 def _reject_json_constant(value):
-    raise ValueError(f"Valeur JSON non standard : {value}")
+    raise ValueError(f"Valeur JSON non standard : {value}")
 
 
 def _repair_surrogates(text):
@@ -241,7 +241,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         except ApiError as error:
             self._send_error_json(error.status, error.message)
         except StateConflict as error:
-            self._send_json(409, {"error": "L'état a changé ailleurs (appel, autre onglet) : la page le relit.",
+            self._send_json(409, {"error": "L’état a changé ailleurs (appel, autre onglet) : la page le relit.",
                                   "conflict": True, "tag": error.tag})
         except gateway.GatewayError as error:
             self._send_json(error.status, {"error": {"message": error.message, "type": error.kind}})
@@ -261,7 +261,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._send_error_json(500, "Erreur interne du serveur.")
+            self._send_error_json(500, "Erreur interne de Kenobi.")
 
     def _serve(self, route):
         """Every method comes in here: a `Host` that is not this computer's is refused before any route runs.
@@ -543,7 +543,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
+            self._emit_quietly(emit, {"message": "Erreur interne de Kenobi.", "status": 500})
         finally:
             events.close()
 
@@ -591,9 +591,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if not key and preset.get("env") and self.allow_env_keys:
             key = os.environ.get(preset["env"], "").strip()
         if not base:
-            raise ApiError(400, "Adresse de l'API manquante.")
+            raise ApiError(400, "Adresse de l’API manquante.")
         if not key and not (preset.get("keyless") or preset.get("keyOptional")):
-            raise ApiError(400, "Colle d'abord la clé d'API.")
+            raise ApiError(400, "Colle d’abord la clé d’API.")
         self._check_api_address(preset, base)
         config = {"kind": preset["kind"], "label": preset["label"], "baseUrl": base, "apiKey": key, "model": ""}
         self._send_json(200, {"models": providers.list_models(config)}, {"Cache-Control": "no-store"})
@@ -637,7 +637,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._emit_quietly(emit, {"message": "Erreur interne du serveur.", "status": 500})
+            self._emit_quietly(emit, {"message": "Erreur interne de Kenobi.", "status": 500})
 
     def _post_course_write(self):
         """Écrit le document d'un cours avec le modèle branché : flux SSE delta, puis done {markdown} ou error."""
@@ -645,7 +645,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         wish = courses.check_wish(payload.get("wish"))
         ai = self.space.settings.ai()
         if not ai.get("configured"):
-            raise ApiError(409, "Branche d'abord un modèle d'IA dans les réglages : c'est lui qui écrit le cours.")
+            raise ApiError(409, "Branche d’abord un modèle d’IA dans les réglages : c’est lui qui écrit le cours.")
         cancel = providers.Cancel()
         events = courses.write_course(wish, ai, cancel=cancel)
         try:
@@ -666,7 +666,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         course_id, query = self._course_id_param()
         path = tutor.course_document({"id": course_id}, self.space.data_dir, self.space.runtime_dir)
         if not path:
-            raise ApiError(404, "Ce cours n'a pas de document Markdown.")
+            raise ApiError(404, "Ce cours n’a pas de document Markdown.")
         headers = {}
         content_type = "text/plain; charset=utf-8"  # the page opens it in a tab: a Markdown type would be downloaded
         if query.get("download") == ["1"]:
@@ -842,7 +842,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                 "reason": "remote",
                 "pairing": True,
                 "download": "api/terminal/pont",
-                "message": "Branche le terminal de cet ordinateur : télécharge le pont et lance-le.",
+                "message": "Branche le terminal de cet ordinateur : télécharge le pont et lance-le.",
             }
         else:
             token = terminal_bridge.read_token()

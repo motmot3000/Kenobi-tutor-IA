@@ -219,7 +219,7 @@
     if (button) {
       button.classList.toggle("is-live", active);
       button.dataset.state = active ? mode : "";
-      button.title = active ? "Appel en cours : afficher le panneau" : "";
+      button.title = active ? "Appel en cours : afficher le panneau" : "";
     }
     if (active) tickClock();
   }
@@ -386,7 +386,7 @@
     owned.meter.connect(owned.ctx.destination); // le processeur sort du silence, jamais le micro
     captured.getAudioTracks().forEach((track) => {
       track.enabled = !muted;
-      track.onended = () => { if (call === owned) suspend("Le micro s’est coupé. Clique sur « Reprendre le micro »."); };
+      track.onended = () => { if (call === owned) suspend("Le micro s’est coupé. Clique sur « Reprendre le micro »."); };
     });
   }
 
@@ -401,10 +401,10 @@
   // What the browser's getUserMedia refusals mean for the learner, without the English technical text.
   function micProblem(error) {
     const name = error?.name;
-    if (name === "NotAllowedError" || name === "SecurityError") return "Micro refusé : autorise-le pour cette page dans le navigateur";
-    if (name === "NotFoundError") return "Aucun micro détecté : branche-en un";
-    if (name === "NotReadableError") return "Le micro est pris par une autre application : ferme-la";
-    return "Le micro ne répond pas : vérifie-le";
+    if (name === "NotAllowedError" || name === "SecurityError") return "Micro refusé : autorise-le pour cette page dans le navigateur";
+    if (name === "NotFoundError") return "Aucun micro détecté : branche-en un";
+    if (name === "NotReadableError") return "Le micro est pris par une autre application : ferme-la";
+    return "Le micro ne répond pas : vérifie-le";
   }
 
   async function resumeMic() {
@@ -425,12 +425,12 @@
       if (call !== owned) return;
       suspended = owned.ctx.state !== "running";
       vad.reset();
-      notice(suspended ? "Le micro attend le navigateur. Clique sur « Reprendre le micro »." : "Appel repris.", 2500);
+      notice(suspended ? "Le micro attend le navigateur. Clique sur « Reprendre le micro »." : "Appel repris.", 2500);
     } catch (error) {
       if (call === owned) {
         suspended = true;
-        notice(asking ? `${micProblem(error)}, puis clique sur « Reprendre le micro ».`
-          : "Le micro n’a pas repris. L’appel est conservé : clique sur « Reprendre le micro ».");
+        notice(asking ? `${micProblem(error)}, puis clique sur « Reprendre le micro ».`
+          : "Le micro n’a pas repris. L’appel est conservé : clique sur « Reprendre le micro ».");
       }
     }
     display();
@@ -741,7 +741,8 @@
       if (!health.agent?.configured) return { problem: "Branche d’abord un modèle d’IA dans les réglages.", label };
       return { problem: voice.ready ? "" : voice.problem || "La voix n’est pas prête.", label };
     } catch {
-      return { problem: "Le serveur de Kenobi ne répond pas.", label: "" };
+      return { problem: window.KENOBI_BACKEND === "browser" ? "Kenobi ne répond pas dans ce navigateur : recharge la page."
+        : "Le serveur de Kenobi ne répond pas.", label: "" };
     } finally {
       clearTimeout(timer);
     }
@@ -753,7 +754,7 @@
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       problem = "Le micro demande une page sûre : ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.";
     } else if (!window.AudioWorkletNode || !(window.AudioContext || window.webkitAudioContext) || !VoiceActivity) {
-      problem = "Ce navigateur est trop ancien pour l’appel (AudioWorklet manquant).";
+      problem = "Ce navigateur est trop ancien pour l’appel : mets-le à jour ou essaie-en un autre.";
     } else {
       checks += 1;
       display();
@@ -774,7 +775,7 @@
         link.textContent = "Ouvrir les réglages";
         link.addEventListener("click", () => hooks.openSettings(problem.includes("modèle") ? "ai" : "voice"));
         foot.append(link);
-      } else foot.textContent = label === "Voix locale" ? "Voix locale · rien ne quitte cet ordinateur" : `Voix : ${label}`;
+      } else foot.textContent = label === "Voix locale" ? "Voix locale · rien ne quitte cet ordinateur" : `Voix : ${label}`;
     }
     if (!call) notice(problem);
     display();
@@ -785,7 +786,7 @@
   function startProblem(step, error) {
     if (step === "mic") return `${micProblem(error)}, puis rappelle.`;
     if (step === "worklet") return "Le module audio de l’appel n’a pas pu se charger. Recharge la page, puis rappelle.";
-    if (step === "suspended") return "Le navigateur garde l’audio suspendu. Clique de nouveau sur « Appeler ».";
+    if (step === "suspended") return "Le navigateur garde l’audio suspendu. Clique de nouveau sur « Appeler ».";
     return "L’appel n’a pas pu démarrer. Recharge la page, puis rappelle.";
   }
 

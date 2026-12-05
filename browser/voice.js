@@ -281,7 +281,7 @@
         if (code === 400 && told === NOTHING_TO_SAY) throw new NothingToSay();
         if (told) throw new VoiceError(told, code === 503 || code === 504 ? code : 502);
         if (code === 401 || code === 403) {
-          throw new VoiceError(messages.auth || `Clé refusée par ${service} : vérifie-la dans les réglages de la voix.`);
+          throw new VoiceError(messages.auth || `Clé refusée par ${service} : vérifie-la dans les réglages de la voix.`);
         }
         if (code === 429) throw new VoiceError(messages.rate || `Limite ou crédit atteint chez ${service}.`, 503);
         const status = bridge && (code === 503 || code === 504) ? code : 502;
@@ -336,20 +336,20 @@
 
   // fetch does not tell an unreachable bridge from one that refuses this page's address (no CORS header): both are said.
   const BRIDGE_MESSAGES = {
-    auth: "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre.",
-    unreachable: "Le pont vocal de cet ordinateur est injoignable, ou il refuse cette adresse de Kenobi : "
+    auth: "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre.",
+    unreachable: "Le pont vocal de cet ordinateur est injoignable, ou il refuse cette adresse de Kenobi : "
       + "vérifie qu’il est lancé, ou relance-le avec --kenobi suivi de l’adresse de cette page.",
-    rate: "Le pont vocal est occupé : réessaie dans un instant.",
+    rate: "Le pont vocal est occupé : réessaie dans un instant.",
     status: (code) => `Le pont vocal a répondu par une erreur ${code}.`,
     tooLarge: "Réponse du pont vocal trop volumineuse.",
   };
 
   // Another server that speaks the OpenAI audio API (Speaches, LocalAI…): its messages name the server.
   const SERVER_MESSAGES = {
-    auth: "Clé refusée par le serveur vocal : vérifie-la dans les réglages de la voix.",
-    unreachable: "Le serveur vocal est injoignable, ou il refuse cette adresse de Kenobi (CORS) : "
+    auth: "Clé refusée par le serveur vocal : vérifie-la dans les réglages de la voix.",
+    unreachable: "Le serveur vocal est injoignable, ou il refuse cette adresse de Kenobi : "
       + "vérifie qu’il est lancé et qu’il autorise cette page.",
-    rate: "Le serveur vocal est occupé ou limité : réessaie dans un instant.",
+    rate: "Le serveur vocal est occupé ou limité : réessaie dans un instant.",
     status: (code) => `Le serveur vocal a répondu par une erreur ${code}.`,
     tooLarge: "Réponse du serveur vocal trop volumineuse.",
   };
@@ -381,7 +381,7 @@
 
     problem() {
       if (this.url) return null;
-      return "La voix locale n'est pas branchée : lance le pont vocal de Kenobi sur ton ordinateur, puis colle son code dans les réglages de la voix.";
+      return "La voix locale n’est pas branchée : lance le pont vocal de Kenobi sur ton ordinateur, puis colle son code dans les réglages de la voix.";
     }
 
     headers(json) {
@@ -402,7 +402,7 @@
       const data = loadsBytes(raw);
       if (!Py.isDict(data)) {
         throw new VoiceError(this.bridge ? "Transcription locale impossible."
-          : "Le serveur vocal n’a pas rendu de texte : vérifie le nom du modèle de transcription.");
+          : "Le serveur vocal n’a pas rendu de texte : vérifie le nom du modèle de transcription.");
       }
       const text = Py.get(data, "text");
       return Py.strip(Py.str(Py.truthy(text) ? text : ""));
@@ -415,7 +415,7 @@
         { method: "POST", headers: this.headers(true), body: JSON.stringify(payload) }, this.request(64 * MiB, signal));
       if (audio.length < 44 || !isRiff(audio)) {
         throw new VoiceError(this.bridge ? "Synthèse locale impossible."
-          : "Le serveur vocal n’a pas rendu un son WAV : vérifie le nom du modèle et de la voix de synthèse.");
+          : "Le serveur vocal n’a pas rendu un son WAV : vérifie le nom du modèle et de la voix de synthèse.");
       }
       return { audio, mime: "audio/wav" };
     }
@@ -433,7 +433,7 @@
     }
 
     problem() {
-      return this.key ? null : "Voix Voxtral : il manque la clé d'API Mistral dans les réglages de la voix.";
+      return this.key ? null : "Voix Voxtral : il manque la clé d’API Mistral dans les réglages de la voix.";
     }
 
     async transcribe(audio, terms = [], { signal = null } = {}) {
@@ -475,8 +475,8 @@
     }
 
     problem() {
-      if (!this.key) return "Voix ElevenLabs : il manque la clé d'API dans les réglages de la voix.";
-      if (!this.voice) return "Voix ElevenLabs : choisis une voix dans les réglages.";
+      if (!this.key) return "Voix ElevenLabs : il manque la clé d’API dans les réglages de la voix.";
+      if (!this.voice) return "Voix ElevenLabs : choisis une voix dans les réglages.";
       return null;
     }
 
@@ -847,7 +847,7 @@
         });
       } catch (error) {
         if (!cancel.signal.aborted) {
-          publish("error", { message: messageOf(error, "Erreur pendant l'appel."), status: statusOf(error, 500) });
+          publish("error", { message: messageOf(error, "Erreur pendant l’appel."), status: statusOf(error, 500) });
         }
       }
     }
