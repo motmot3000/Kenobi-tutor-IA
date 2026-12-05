@@ -350,6 +350,32 @@ test("a save that gets no answer fails after a delay and the next one goes throu
   assert.equal(app.count("POST api/state"), 3, "the startup save, the one that hung, the one that went through");
 });
 
+test("a large state gets the time it needs to travel, when it is sent and when it is read", async () => {
+  const delays = [];
+  const recorded = (fn, ms, ...args) => {
+    if (ms >= 10000) delays.push(ms);
+    return setTimeout(fn, ms >= 10000 ? 250 : ms >= 1500 ? 150 : ms, ...args);
+  };
+  const app = await bootApp({ globals: { setTimeout: recorded } });
+  const base = 20000;
+  const forBytes = (bytes) => base + Math.ceil(bytes / (32 * 1024)) * 1000;
+  const during = async (code) => {
+    delays.length = 0;
+    await app.run(code);
+    return delays.slice();
+  };
+
+  const small = await during("persist()");
+  assert.deepEqual(small, [forBytes(app.run("snapshotState().length")), base], "the state sent, then a short answer");
+  app.run("state.courses[0].padding = 'x'.repeat(40 * 32 * 1024)");
+  const large = await during("persist()");
+  assert.deepEqual(large, [forBytes(app.run("snapshotState().length")), base]);
+  assert.ok(large[0] >= small[0] + 40000, "one more second for every 32 KiB sent");
+
+  app.control.stateLength = 64 * 32 * 1024;
+  assert.deepEqual(await during("fetchState()"), [base, base + 64000], "the answer that starts gets the time its size needs");
+});
+
 test("a save the browser cannot send says so in French, and a bare HTTP failure gives no status code", async () => {
   const app = await bootApp();
   app.control.offlinePosts = true;

@@ -49,13 +49,15 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], failPosts: false, chatStreams: [], chatStatus: 200,
     memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryFails: false,
     // The failures a browser reports in English (offline) or a proxy in HTML (a status with no JSON in it).
-    offlinePosts: false, htmlPosts: false, stateFails: false, chatOffline: false, ...start
+    offlinePosts: false, htmlPosts: false, stateFails: false, chatOffline: false,
+    // The Content-Length that the answer to GET api/state announces (none by default).
+    stateLength: null, ...start
   };
   const fetch = (url, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     log.push(`${method} ${url}`);
     if (method === "GET" && url === "api/state" && control.stateFails) return Promise.reject(new TypeError("Failed to fetch"));
-    if (method === "GET" && url === "api/state") return Promise.resolve(jsonResponse(clone(server.state), { tag: String(server.tag) }));
+    if (method === "GET" && url === "api/state") return Promise.resolve(jsonResponse(clone(server.state), { tag: String(server.tag), length: control.stateLength }));
     if (method === "GET" && url === "api/state/tag") return Promise.resolve(jsonResponse({ tag: String(server.tag) }));
     if (method === "POST" && url === "api/state") {
       if (control.offlinePosts) return Promise.reject(new TypeError("Failed to fetch"));

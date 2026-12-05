@@ -27,7 +27,8 @@ serve:
   not have, drops the courses that were deleted elsewhere, and saves again. Answer: `{ok: true, tag}`. Validation
   errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste des cours est
   illisible. »), never a field name. A course removed from the state goes to the trash with its sessions, memory and
-  document. The page gives up a request that gets no answer after 20 seconds and shows the save as failed.
+  document. The page gives up a request that gets no answer after 20 seconds, plus one second for every
+  32 KiB that it sends or that the answer announces, and shows the save as failed.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation

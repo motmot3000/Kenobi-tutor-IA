@@ -167,11 +167,12 @@ function evaluate(realm, code) {
   return vm.runInContext(code, realm.sandbox);
 }
 
-function jsonResponse(data, { status = 200, tag = null } = {}) {
+function jsonResponse(data, { status = 200, tag = null, length = null } = {}) {
+  const headers = { etag: tag ? `"${tag}"` : null, "content-length": length ? String(length) : null };
   return {
     ok: status >= 200 && status < 300,
     status,
-    headers: { get: (name) => (String(name).toLowerCase() === "etag" && tag ? `"${tag}"` : null) },
+    headers: { get: (name) => headers[String(name).toLowerCase()] ?? null },
     json: async () => data,
     text: async () => (typeof data === "string" ? data : JSON.stringify(data)),
     body: null

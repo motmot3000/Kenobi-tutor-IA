@@ -104,6 +104,10 @@ const capitalize = (text) => String(text || "").replace(/^\s*\p{Ll}/u, (letter) 
 // A request that never gets an answer must not freeze the save queue or the check for a newer state: it fails
 // after a delay. Whatever it carries is only used once the whole answer has arrived in time.
 const REQUEST_TIMEOUT_MS = 20000;
+// A large state needs more than that to travel on a slow link, and a save that always fails blocks the conversation:
+// one more second for every 32 KiB sent, then for every 32 KiB the answer announces.
+const SLOW_LINK_BYTES_PER_SECOND = 32 * 1024;
+const requestDelay = (bytes) => REQUEST_TIMEOUT_MS + Math.ceil((Number(bytes) || 0) / SLOW_LINK_BYTES_PER_SECOND) * 1000;
 
 const readJson = (response) => response.json().catch(() => ({}));
 
@@ -111,15 +115,28 @@ const readJson = (response) => response.json().catch(() => ({}));
 function fetchWithin(path, options, read = readJson) {
   const controller = new AbortController();
   let timer;
-  const expired = new Promise((resolve, reject) => {
+  let over = false;
+  let giveUp;
+  const expired = new Promise((resolve, reject) => { giveUp = reject; });
+  // Called again when the answer starts: its body gets the time its size needs.
+  const allow = (bytes) => {
+    clearTimeout(timer);
+    if (over) return;
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error(C.ERROR_TEXT.noAnswer));
-    }, REQUEST_TIMEOUT_MS);
-  });
+      giveUp(new Error(C.ERROR_TEXT.noAnswer));
+    }, requestDelay(bytes));
+  };
+  allow(typeof options?.body === "string" ? options.body.length : 0);
   const answered = fetch(path, { ...options, signal: controller.signal })
-    .then(async (response) => ({ response, data: await read(response) }));
-  return Promise.race([answered, expired]).finally(() => clearTimeout(timer));
+    .then(async (response) => {
+      allow(response.headers?.get("Content-Length"));
+      return { response, data: await read(response) };
+    });
+  return Promise.race([answered, expired]).finally(() => {
+    over = true;
+    clearTimeout(timer);
+  });
 }
 
 async function requestJson(path, options) {
