@@ -722,7 +722,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     } else if (action === "vault-forget") {
       const before = info.vault?.mode;
       const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
-      confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et le code du pont vocal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true })
+      confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true })
         .then((yes) => (yes ? vault("forget").then(() => {
           renderPanel();
           const kept = info.vault?.mode === before;
