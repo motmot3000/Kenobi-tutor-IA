@@ -63,7 +63,7 @@ test("an answer without a message of its own gives a sentence, not its status co
 
 test("a new session is a « séance » for the learner: its summary and its error say so", () => {
   const created = C.createSession(course, "functions-write", new Date("2026-12-04T10:00:00Z"), "s-1");
-  assert.equal(created.summary, `Séance consacrée à « ${created.title} ».`);
+  assert.equal(created.summary, `Séance consacrée à « ${created.title} ».`);
   assert.throws(() => C.createSession({ id: "vide", modules: [], sessions: [] }, "x"), { message: "Aucune leçon disponible pour cette séance." });
 });
 
@@ -779,7 +779,7 @@ test("a right output that misses the instruction sounds right but keeps the inst
   }
   assert.deepEqual([C.VERDICTS.reussi.sound, C.VERDICTS["sortie-juste"].sound, C.VERDICTS["pas-encore"].sound, C.VERDICTS.presque.sound],
     ["success", "success", "error", "error"]);
-  assert.equal(C.VERDICTS.reussi.title, "Bravo, c’est réussi !");
+  assert.equal(C.VERDICTS.reussi.title, "Bravo, c’est réussi !");
   // Kenobi writes the verdict first: it is read as soon as its block is closed, before the rest arrives.
   assert.equal(C.replyVerdict("```kenobi-verdict\nresultat: sortie-juste\n```\n\nLa liste est"), "sortie-juste");
   assert.equal(C.replyVerdict("```kenobi-verdict\nresultat: reus"), null);

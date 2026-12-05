@@ -23,7 +23,7 @@
   const MODES = {
     coach: { label: "Coach", icon: "eye", hint: "Tant qu’une consigne est en cours, Kenobi répond à chaque lancement (réussi, presque, pas encore). Hors consigne, seulement quand ton code plante." },
     silent: { label: "Silencieux", icon: "eye", hint: "Kenobi voit tes exécutions et ton fichier, mais ne parle que quand tu lui écris." },
-    off: { label: "Ne regarde pas", icon: "eye-off", hint: "Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible." }
+    off: { label: "Ne regarde pas", icon: "eye-off", hint: "Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible." }
   };
   const SCROLLBAR = {
     scrollbarSliderBackground: "rgba(255, 247, 240, 0.14)",
@@ -499,8 +499,8 @@
     plugBusy = false;
     if (!pasted) return;
     pasted = false;
-    if (next === "rekey") plugError = "Le pont a refusé ce code : copie celui qu’affiche sa fenêtre, sous « Code à coller dans Kenobi ».";
-    else if (next === "absent") plugError = `Rien ne répond sur le port ${plugDetail.port || ""} : la fenêtre du pont est-elle encore ouverte ?`;
+    if (next === "rekey") plugError = "Le pont a refusé ce code : copie celui qu’affiche sa fenêtre, sous « Code à coller dans Kenobi ».";
+    else if (next === "absent") plugError = `Rien ne répond sur le port ${plugDetail.port || ""} : la fenêtre du pont est-elle encore ouverte ?`;
     else plugError = "";
   }
 
@@ -574,7 +574,7 @@
   function pairWith(text, { link = false } = {}) {
     const pairing = C.parsePairing(text);
     if (!pairing) {
-      plugError = "Code illisible : copie toute la ligne que le pont affiche, par exemple 8194-3f9a…";
+      plugError = "Code illisible : copie toute la ligne que le pont affiche, par exemple 8194-3f9a…";
       overlayView = null;
       updateOverlay();
       return;
@@ -806,15 +806,15 @@
       return ["Le pont refuse l’adresse de cette page", `${plugDetail.message || "Ce pont n’accepte pas cette adresse."} Ou ouvre Kenobi par l’adresse du réseau local.`];
     }
     return {
-      unpaired: ["Brancher le terminal de cet ordinateur", "Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. Une seule fois par ordinateur."],
-      absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
-      foreign: ["Le pont lancé ne répond pas à cette page", `Sur le port ${port} tourne une ancienne copie du pont, réglée pour une autre adresse de Kenobi, ou un autre programme. Ferme la fenêtre de ce pont, puis lance celui que tu télécharges ici : il se branche tout seul.`],
-      rekey: ["Le pont a changé de code", "Ce navigateur garde un ancien code : pont relancé avec --nouveau-jeton, ou code d’un autre ordinateur. Colle celui qu’affiche la fenêtre du pont."],
-      outdated: ["Le pont est trop ancien", `Télécharge la nouvelle version du pont${plugDetail.version ? ` (ton pont est en version ${plugDetail.version})` : ""}, ferme la fenêtre de l’ancien, puis lance le nouveau : il se branche tout seul.`],
+      unpaired: ["Brancher le terminal de cet ordinateur", "Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. Une seule fois par ordinateur."],
+      absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
+      foreign: ["Le pont lancé ne répond pas à cette page", `Sur le port ${port} tourne une ancienne copie du pont, réglée pour une autre adresse de Kenobi, ou un autre programme. Ferme la fenêtre de ce pont, puis lance celui que tu télécharges ici : il se branche tout seul.`],
+      rekey: ["Le pont a changé de code", "Ce navigateur garde un ancien code : pont relancé avec --nouveau-jeton, ou code d’un autre ordinateur. Colle celui qu’affiche la fenêtre du pont."],
+      outdated: ["Le pont est trop ancien", `Télécharge la nouvelle version du pont${plugDetail.version ? ` (ton pont est en version ${plugDetail.version})` : ""}, ferme la fenêtre de l’ancien, puis lance le nouveau : il se branche tout seul.`],
       blocked: ["Le navigateur bloque la connexion au pont", plugDetail.chrome
-        ? "Chrome et Edge interdisent à une page du réseau de joindre cet ordinateur. Ouvre Kenobi dans Firefox, à la même adresse, puis colle le code du pont : le pont, lui, peut rester lancé."
+        ? "Chrome et Edge interdisent à une page du réseau de joindre cet ordinateur. Ouvre Kenobi dans Firefox, à la même adresse, puis colle le code du pont : le pont, lui, peut rester lancé."
         : plugDetail.held
-          ? "Le navigateur attend ton accord pour que cette page joigne le pont de cet ordinateur : accepte sa demande (fenêtre ou icône à gauche de l’adresse), puis Réessayer."
+          ? "Le navigateur attend ton accord pour que cette page joigne le pont de cet ordinateur : accepte sa demande (fenêtre ou icône à gauche de l’adresse), puis Réessayer."
           : "Le pont répond, mais le navigateur coupe la connexion. Autorise cette page à joindre les appareils locaux (icône à gauche de l’adresse) ou désactive l’extension qui bloque, puis Réessayer."]
     }[status];
   }
@@ -823,10 +823,10 @@
   function detectionNote() {
     if (status !== "unpaired" || !detected) return "";
     const notes = [];
-    if (detected.port) notes.push(`<p class="plug-found">${icon("check")}Pont détecté sur le port ${e(detected.port)} : colle le code qu’affiche sa fenêtre.</p>`);
-    if (detected.old) notes.push(`<p class="plug-warning">${icon("info")}Le pont du port ${e(detected.old)} est une ancienne version : télécharge la nouvelle, ferme la fenêtre de l’ancien, puis lance celle-ci.</p>`);
+    if (detected.port) notes.push(`<p class="plug-found">${icon("check")}Pont détecté sur le port ${e(detected.port)} : colle le code qu’affiche sa fenêtre.</p>`);
+    if (detected.old) notes.push(`<p class="plug-warning">${icon("info")}Le pont du port ${e(detected.old)} est une ancienne version : télécharge la nouvelle, ferme la fenêtre de l’ancien, puis lance celle-ci.</p>`);
     if (detected.foreign) notes.push(`<p class="plug-warning">${icon("info")}Le port ${e(detected.foreign)} est pris par une ancienne copie du pont ou un autre programme. Si c’est un ancien pont, ferme sa fenêtre et lance celui que tu télécharges ici.</p>`);
-    if (detected.held) notes.push(`<p class="plug-warning">${icon("info")}Le navigateur demande ton accord pour joindre cet ordinateur : accepte-le (icône à gauche de l’adresse).</p>`);
+    if (detected.held) notes.push(`<p class="plug-warning">${icon("info")}Le navigateur demande ton accord pour joindre cet ordinateur : accepte-le (icône à gauche de l’adresse).</p>`);
     return notes.join("");
   }
 
@@ -846,15 +846,15 @@
     if (fresh || status === "absent") {
       steps.push(`
         <li>
-          <div class="plug-step-copy"><strong>${status === "absent" ? "Relance le pont" : "Lance-le"}</strong><span>${e(launch.where)} :</span></div>
+          <div class="plug-step-copy"><strong>${status === "absent" ? "Relance le pont" : "Lance-le"}</strong><span>${e(launch.where)} :</span></div>
           <div class="plug-command"><code>${e(launch.command)}</code><button type="button" data-plug="copy-command" aria-label="Copier la commande">${icon("copy")}<span>Copier</span></button></div>
           <p class="plug-note">${e(launch.note)}</p>
         </li>`);
     }
     if (status !== "blocked") {
-      const lead = status === "rekey" ? ["Colle son code", "La fenêtre du pont l’affiche sous « Code à coller dans Kenobi »."]
-        : status === "absent" ? ["S’il affiche un autre code", "Colle-le ici :"]
-        : ["Colle le code du pont", "Kenobi s’ouvre souvent tout seul, déjà branché. Sinon, colle le code que la fenêtre du pont affiche :"];
+      const lead = status === "rekey" ? ["Colle son code", "La fenêtre du pont l’affiche sous « Code à coller dans Kenobi »."]
+        : status === "absent" ? ["S’il affiche un autre code", "Colle-le ici :"]
+        : ["Colle le code du pont", "Kenobi s’ouvre souvent tout seul, déjà branché. Sinon, colle le code que la fenêtre du pont affiche :"];
       steps.push(`
         <li>
           <div class="plug-step-copy"><strong>${e(lead[0])}</strong><span>${e(lead[1])}</span></div>
@@ -871,7 +871,7 @@
           <span class="plug-icon">${icon("plug")}</span>
           <div><h3 id="plug-title">${e(copy[0])}</h3><p>${e(copy[1])}</p></div>
         </header>
-        ${BLOCKS_LOCAL_ACCESS ? `<p class="plug-warning">${icon("info")}Chrome et Edge bloquent le branchement depuis une page du réseau : ouvre Kenobi dans Firefox.</p>` : ""}
+        ${BLOCKS_LOCAL_ACCESS ? `<p class="plug-warning">${icon("info")}Chrome et Edge bloquent le branchement depuis une page du réseau : ouvre Kenobi dans Firefox.</p>` : ""}
         ${detectionNote()}
         ${fresh || status === "absent" ? `<div class="plug-os" role="radiogroup" aria-label="Système de cet ordinateur">${Object.entries(OS_NAMES).map(([os, name]) => `<button type="button" role="radio" data-plug-os="${os}" aria-checked="${os === plugOs}">${e(name)}</button>`).join("")}</div>` : ""}
         ${steps.length ? `<ol class="plug-steps">${steps.join("")}</ol>` : ""}
@@ -887,11 +887,11 @@
     const overlay = $("term-overlay");
     let view = "";
     if (NEEDS_PLUG.has(status)) view = plugOverlay();
-    else if (status === "bridge") view = simpleOverlay("Le pont du terminal est arrêté", "Relance-le sur l’ordinateur qui fait tourner Kenobi : python3 terminal_bridge.py --service (ou son service, par exemple systemctl --user restart kenobi-terminal.service)", "retry", "Réessayer");
+    else if (status === "bridge") view = simpleOverlay("Le pont du terminal est arrêté", "Relance-le sur l’ordinateur qui fait tourner Kenobi : python3 terminal_bridge.py --service (ou son service, par exemple systemctl --user restart kenobi-terminal.service)", "retry", "Réessayer");
     else if (status === "offline") view = simpleOverlay("Le pont du terminal ne répond pas", config?.mode === "paired"
       ? "Nouvelle tentative automatique dans quelques secondes. S’il reste muet, ferme la fenêtre du pont et relance-le."
-      : "Nouvelle tentative automatique dans quelques secondes. S’il reste arrêté, relance-le : python3 terminal_bridge.py --service (ou son service).", "retry", "Réessayer");
-    else if (status === "stale") view = simpleOverlay("Le pont du terminal est trop ancien", "Mets Kenobi à jour sur l’ordinateur qui le fait tourner, puis relance le pont : systemctl --user restart kenobi-terminal.service (ou python3 terminal_bridge.py --service).", "retry", "Réessayer");
+      : "Nouvelle tentative automatique dans quelques secondes. S’il reste arrêté, relance-le : python3 terminal_bridge.py --service (ou son service).", "retry", "Réessayer");
+    else if (status === "stale") view = simpleOverlay("Le pont du terminal est trop ancien", "Mets Kenobi à jour sur l’ordinateur qui le fait tourner, puis relance le pont : systemctl --user restart kenobi-terminal.service (ou python3 terminal_bridge.py --service).", "retry", "Réessayer");
     else if (status === "failed") view = simpleOverlay("Le pont n’a pas pu lancer le terminal", plugDetail.message || "Le détail est dans la fenêtre du pont.", "retry", "Réessayer");
     else if (status === "exited") view = simpleOverlay("Le terminal s’est fermé", exitCode === 0 ? "Le shell a quitté (commande exit)." : exitCode ? `Le shell s’est arrêté avec le code ${exitCode}.` : "Le shell s’est arrêté.", "restart", "Relancer le terminal");
     else if (status === "replaced") view = simpleOverlay("Terminal ouvert dans un autre onglet", "Un seul onglet à la fois pilote le terminal.", "retry", "Le reprendre ici");
@@ -1001,7 +1001,7 @@
     if (!wasOpen && settings.own) {
       settings.own = false;
       storeSettings();
-      hooks.toast("Terminal intégré réactivé : Kenobi voit de nouveau ce que tu lances.");
+      hooks.toast("Terminal intégré réactivé : Kenobi voit de nouveau ce que tu lances.");
     }
     activate();
     if (focus) requestAnimationFrame(() => {
@@ -1202,7 +1202,7 @@
       term?.clearSelection();
       hooks.toast(selected ? "Sélection copiée." : lastRun?.output ? "Dernière sortie copiée." : "Écran du terminal copié.");
     } catch {
-      hooks.toast("Le navigateur refuse la copie : sélectionne, puis Ctrl+C.");
+      hooks.toast("Le navigateur refuse la copie : sélectionne, puis Ctrl+C.");
     }
   }
 
@@ -1213,7 +1213,7 @@
       if (text) term.paste(text);
       term.focus();
     } catch {
-      hooks.toast("Le navigateur refuse la lecture du presse-papiers : clique dans le terminal, puis Ctrl+V.");
+      hooks.toast("Le navigateur refuse la lecture du presse-papiers : clique dans le terminal, puis Ctrl+V.");
     }
   }
 
@@ -1287,9 +1287,9 @@
     if (conflictHere() && !dirty()) conflict = null;
     const dot = $("file-dirty");
     dot.hidden = !dirty();
-    dot.title = conflictHere() ? "Pas enregistré : le fichier a changé sur le disque"
+    dot.title = conflictHere() ? "Pas enregistré : le fichier a changé sur le disque"
       : connected() ? "Enregistrement en cours"
-        : "Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans cette page";
+        : "Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans cette page";
     const notice = $("file-conflict");
     if (notice) notice.hidden = !conflictHere();
   }
@@ -1424,13 +1424,13 @@
   function noteOffline(always = false) {
     if (offlineNoted && !always) return;
     offlineNoted = true;
-    hooks.toast("Le terminal n’est pas branché : ton texte reste dans la page et sera enregistré dès qu’il le sera.");
+    hooks.toast("Le terminal n’est pas branché : ton texte reste dans la page et sera enregistré dès qu’il le sera.");
   }
 
   async function save({ announce = false, overwrite = false, create = false } = {}) {
     clearTimeout(saveTimer);
     if (!loaded()) {
-      if (announce) hooks.toast("Rien à enregistrer : le fichier de la leçon n’est pas encore chargé.");
+      if (announce) hooks.toast("Rien à enregistrer : le fichier de la leçon n’est pas encore chargé.");
       return false;
     }
     const text = editor.getValue();
@@ -1440,7 +1440,7 @@
       return false;
     }
     if (conflictHere() && !overwrite) {
-      if (announce) hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier ».");
+      if (announce) hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier ».");
       return false;
     }
     const name = file;
@@ -1449,13 +1449,13 @@
       const outcome = await commit({ key: docKey(), lesson: lesson.id, course: lesson.course, file: name, text }, expected);
       updateDirty();
       if (outcome === "conflict") {
-        hooks.toast(`${name} n’est pas enregistré : le fichier a changé sur le disque depuis que tu l’as ouvert.`);
+        hooks.toast(`${name} n’est pas enregistré : le fichier a changé sur le disque depuis que tu l’as ouvert.`);
         return false;
       }
       if (announce) hooks.toast(`${name} enregistré.`);
       return true;
     } catch (error) {
-      hooks.toast(`${name} non enregistré : ${C.userMessage(error)}`);
+      hooks.toast(`${name} non enregistré : ${C.userMessage(error)}`);
       return false;
     }
   }
@@ -1473,8 +1473,8 @@
     };
     drafts.set(key, entry);
     if (connected() && entry.conflict === null) flushDraft(key);
-    else if (entry.conflict === null) hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé dans la page, il le sera dès que le terminal sera de nouveau branché.`);
-    else hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
+    else if (entry.conflict === null) hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé dans la page, il le sera dès que le terminal sera de nouveau branché.`);
+    else hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
   }
 
   async function flushDraft(key) {
@@ -1482,9 +1482,9 @@
     if (!entry || entry.conflict !== null || !connected()) return;
     try {
       const outcome = await commit({ key, lesson: entry.lesson, course: entry.course, file: entry.file, text: entry.text }, entry.mtime);
-      if (outcome === "conflict") hooks.toast(`${entry.file} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
+      if (outcome === "conflict") hooks.toast(`${entry.file} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
     } catch (error) {
-      hooks.toast(`${entry.file} non enregistré : ${C.userMessage(error)}. Ton brouillon est gardé dans la page.`);
+      hooks.toast(`${entry.file} non enregistré : ${C.userMessage(error)}. Ton brouillon est gardé dans la page.`);
     }
   }
 
@@ -1503,7 +1503,7 @@
     conflict = null;
     if (queuedCode && queuedCode.key !== key) {
       queuedCode = null;
-      hooks.toast("Le code de Kenobi n’a pas été placé dans l’éditeur : tu as changé de leçon ou de fichier entre-temps.");
+      hooks.toast("Le code de Kenobi n’a pas été placé dans l’éditeur : tu as changé de leçon ou de fichier entre-temps.");
     }
     if (editor) {
       editor.setDiagnostic(null);
@@ -1635,7 +1635,7 @@
     const before = markerCount;
     setTimeout(() => {
       if (connected() && markerCount === before && !info.integration) {
-        hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
+        hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
       }
     }, UNTRACKED_DELAY);
   }
@@ -1649,9 +1649,9 @@
     if (!lesson.id) return hooks.toast("Ouvre une leçon pour lancer ton code.");
     if (drawer.dataset.state !== "open") setOpen(true);
     if (!connected()) return hooks.toast(NEEDS_PLUG.has(status) ? "Branche d’abord le terminal de cet ordinateur." : "Le terminal n’est pas encore branché.");
-    if (status !== "ready") return hooks.toast(status === "exited" ? "Le terminal s’est fermé : relance-le, puis lance ton code." : "Le terminal n’est pas encore prêt : réessaie dans un instant.");
-    if (editor && !loaded()) return hooks.toast("Le fichier de la leçon n’est pas encore chargé : réessaie dans un instant.");
-    if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier » avant de lancer.");
+    if (status !== "ready") return hooks.toast(status === "exited" ? "Le terminal s’est fermé : relance-le, puis lance ton code." : "Le terminal n’est pas encore prêt : réessaie dans un instant.");
+    if (editor && !loaded()) return hooks.toast("Le fichier de la leçon n’est pas encore chargé : réessaie dans un instant.");
+    if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier » avant de lancer.");
     // One gesture, one launch: until the shell says the command started, another Run is ignored.
     launching = true;
     let started = false;
@@ -1761,7 +1761,7 @@
     if (status !== "ready" || !loaded()) {
       // Kept for the file open now, and for that one only: another lesson or file must never receive it.
       queuedCode = { key: docKey(), text };
-      hooks.toast(NEEDS_PLUG.has(status) ? "Branche le terminal : le code ira dans l’éditeur." : "Le code ira dans l’éditeur dès que le terminal sera prêt.");
+      hooks.toast(NEEDS_PLUG.has(status) ? "Branche le terminal : le code ira dans l’éditeur." : "Le code ira dans l’éditeur dès que le terminal sera prêt.");
       return;
     }
     editor.replaceAll(text);
@@ -1834,8 +1834,8 @@
     const action = target.closest("[data-plug]")?.dataset.plug;
     if (action === "copy-command") {
       writeClipboard(C.bridgeLaunch(plugOs).command)
-        .then(() => hooks.toast("Commande copiée : colle-la dans ton terminal."))
-        .catch(() => hooks.toast("Copie refusée : sélectionne la commande à la main."));
+        .then(() => hooks.toast("Commande copiée : colle-la dans ton terminal."))
+        .catch(() => hooks.toast("Copie refusée : sélectionne la commande à la main."));
     } else if (action === "retry") reconnectNow();
     else if (action === "restart") restartTerminal();
   }
@@ -1896,7 +1896,7 @@
       storeSettings();
       updateModeButton();
       $("terminal-mode-popover").hidePopover();
-      hooks.toast(`Kenobi : ${MODES[settings.mode].label.toLowerCase()}.`);
+      hooks.toast(`Kenobi : ${MODES[settings.mode].label.toLowerCase()}.`);
       hooks.onModeChange?.(settings.mode);
     });
     $("file-list").addEventListener("click", (event) => {

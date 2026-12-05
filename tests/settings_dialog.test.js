@@ -83,7 +83,7 @@ test("the models note counts one model in the singular", async () => {
 
 test("a server that does not answer, or answers without a sentence, is told in French with no code", async () => {
   const failures = [
-    [() => { throw new TypeError("Failed to fetch"); }, /^Pas de réponse : vérifie ta connexion/, /fetch/i],
+    [() => { throw new TypeError("Failed to fetch"); }, /^Pas de réponse : vérifie ta connexion/, /fetch/i],
     [() => json(502, {}), /^Le serveur n’a pas répondu correctement/, /502|HTTP|Erreur \d/]
   ];
   for (const [route, expected, forbidden] of failures) {

@@ -354,7 +354,7 @@ test("a save the browser cannot send says so in French, and a bare HTTP failure 
   const app = await bootApp();
   app.control.offlinePosts = true;
   assert.equal(await app.run("persist()"), false);
-  assert.match(app.toastText(), /non enregistrée : Pas de réponse : vérifie ta connexion/);
+  assert.match(app.toastText(), /non enregistrée : Pas de réponse : vérifie ta connexion/);
   assert.doesNotMatch(app.toastText(), /fetch/i);
   assert.doesNotMatch(app.node("save-status").title, /fetch/i, "nor the tooltip of the status");
 
@@ -371,7 +371,7 @@ test("a reply that cannot start says it in French, in the bubble and in the toas
   await app.run("sendMessage('Explique-moi les boucles')");
   await settle();
   const last = app.run("activeSession().messages.at(-1).content");
-  assert.match(last, /^Kenobi n’a pas pu répondre : Pas de réponse : vérifie ta connexion/);
+  assert.match(last, /^Kenobi n’a pas pu répondre : Pas de réponse : vérifie ta connexion/);
   assert.doesNotMatch(last, /fetch/i);
   assert.doesNotMatch(app.toastText(), /fetch/i);
 });
@@ -380,7 +380,7 @@ test("the opening failure names the storage in the web version, the server elsew
   const web = await bootApp({ backend: "browser", control: { stateFails: true } });
   assert.equal(web.node("save-status").textContent, "Stockage indisponible");
   assert.match(web.html(), /Impossible d’ouvrir Kenobi/);
-  assert.match(web.html(), /Pas de réponse : vérifie ta connexion, puis réessaie\. Recharge la page/);
+  assert.match(web.html(), /Pas de réponse : vérifie ta connexion, puis réessaie\. Recharge la page/);
   assert.doesNotMatch(web.html(), /fetch/i);
   await assert.rejects(bootApp({ control: { stateFails: true } }), /Serveur indisponible/);
 });
@@ -389,7 +389,7 @@ test("a copy the browser refuses tells what to do, not what the browser said", a
   const refuse = async () => { throw new DOMException("Write permission denied.", "NotAllowedError"); };
   const app = await bootApp({ globals: { navigator: { clipboard: { writeText: refuse } } } });
   await app.run("copyText('texte', null)");
-  assert.match(app.toastText(), /^Impossible de copier automatiquement : sélectionne le texte, puis copie-le à la main\.$/);
+  assert.match(app.toastText(), /^Impossible de copier automatiquement : sélectionne le texte, puis copie-le à la main\.$/);
 });
 
 test("the check for a newer state does not wait for ever behind a hung save", async () => {
@@ -478,5 +478,5 @@ test("the head of « Ce que Kenobi voit » follows the mode and the state of the
   assert.doesNotMatch(scope(), /seules les commandes/);
   watch = "closed";
   open();
-  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
+  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
 });

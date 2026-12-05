@@ -175,14 +175,14 @@ test("a request the browser cannot send, or an answer with no sentence, is told 
   click(offline.doc, action(offline.doc, "save-name"));
   await tick();
   const status = offline.doc.getElementById("account-name-status").textContent;
-  assert.equal(status, "Pas de réponse : vérifie ta connexion, puis réessaie.");
+  assert.equal(status, "Pas de réponse : vérifie ta connexion, puis réessaie.");
 
   const html = await opened({ reply: server({ "POST api/account/profile": { status: 502, body: {} } }) });
   html.doc.getElementById("account-name").value = "Ada";
   click(html.doc, action(html.doc, "save-name"));
   await tick();
   const text = html.doc.getElementById("account-name-status").textContent;
-  assert.equal(text, "Le serveur n’a pas répondu correctement : réessaie dans un instant.");
+  assert.equal(text, "Le serveur n’a pas répondu correctement : réessaie dans un instant.");
   assert.doesNotMatch(text, /502|Erreur \d/);
 });
 

@@ -45,9 +45,9 @@
   const TAB_SELECTOR = "#account-dialog [role=tab]";
   const tabButtons = () => [...document.querySelectorAll(TAB_SELECTOR)];
 
-  const NO_ANSWER = "Pas de réponse : vérifie ta connexion, puis réessaie.";
-  const HTTP_PROBLEM = "Le serveur n’a pas répondu correctement : réessaie dans un instant.";
-  const UNEXPECTED = "Quelque chose n’a pas marché : réessaie dans un instant.";
+  const NO_ANSWER = "Pas de réponse : vérifie ta connexion, puis réessaie.";
+  const HTTP_PROBLEM = "Le serveur n’a pas répondu correctement : réessaie dans un instant.";
+  const UNEXPECTED = "Quelque chose n’a pas marché : réessaie dans un instant.";
 
   // Offline, fetch rejects with the browser's own English text (« Failed to fetch »): the page says it in French.
   async function send(path, init) {
@@ -146,7 +146,7 @@
         <div class="account-message-head"><strong>${item.from === "team" ? "L’équipe Kenobi" : "Toi"}</strong><time datetime="${e(item.at)}">${e(formatDate(item.at))}</time></div>
         ${item.subject ? `<p class="account-message-subject">${e(item.subject)}</p>` : ""}
         <p class="account-message-body">${e(item.body)}</p>
-      </li>`).join("") : `<li class="field-hint">Aucun message pour l’instant. Une question, un bug, une idée ? Écris-nous ci-dessous.</li>`;
+      </li>`).join("") : `<li class="field-hint">Aucun message pour l’instant. Une question, un bug, une idée ? Écris-nous ci-dessous.</li>`;
     return `
       <p class="sheet-intro">Tes échanges avec l’équipe de Kenobi. Elle te répond ici, ou par e-mail à ${e(account.email)}.</p>
       <ol class="account-thread" id="account-thread">${thread}</ol>
@@ -170,7 +170,7 @@
       </section>
       <section class="account-section" aria-labelledby="account-import-title">
         <h3 id="account-import-title">Reprendre une sauvegarde</h3>
-        <p class="sheet-intro">Tu utilisais Kenobi sans compte ? Exporte ta sauvegarde (Réglages › Données), puis dépose-la ici : elle <strong>remplace</strong> le parcours de ce compte. L’état actuel est gardé en copie sur le serveur.</p>
+        <p class="sheet-intro">Tu utilisais Kenobi sans compte ? Exporte ta sauvegarde (Réglages › Données), puis dépose-la ici : elle <strong>remplace</strong> le parcours de ce compte. L’état actuel est gardé en copie sur le serveur.</p>
         <div class="field-row"><input id="account-import-file" type="file" accept="application/json,.json"><button class="button secondary" type="button" data-account="import">${icon("upload")}Importer</button></div>
         <span class="sheet-status" id="account-import-status" role="status"></span>
       </section>
@@ -347,7 +347,7 @@
         const response = await send("api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw failure(response, data);
-        setStatus("account-import-status", `Sauvegarde reprise : ${data.courses} cours. Rechargement…`, "ok");
+        setStatus("account-import-status", `Sauvegarde reprise : ${data.courses} cours. Rechargement…`, "ok");
         setTimeout(() => window.location.reload(), 900);
       } catch (error) {
         setStatus("account-import-status", error instanceof SyntaxError ? "Ce fichier n’est pas une sauvegarde de Kenobi." : reason(error), "error");
@@ -388,12 +388,12 @@
 
   function start() {
     refresh().then((data) => {
-      if (data.unread) toast(`Tu as ${data.unread > 1 ? `${data.unread} messages` : "un message"} de l’équipe Kenobi : ouvre « Mon compte ».`);
+      if (data.unread) toast(`Tu as ${data.unread > 1 ? `${data.unread} messages` : "un message"} de l’équipe Kenobi : ouvre « Mon compte ».`);
     }).catch(() => { /* hors ligne : l'application le dira */ });
     const params = new URLSearchParams(window.location.search);
     if (params.get("compte") === "relie") {
       history.replaceState(null, "", window.location.pathname);
-      setTimeout(() => toast("Ton compte est maintenant relié à Google. Pour entrer aussi avec un mot de passe, choisis-en un dans « Mon compte »."), 800);
+      setTimeout(() => toast("Ton compte est maintenant relié à Google. Pour entrer aussi avec un mot de passe, choisis-en un dans « Mon compte »."), 800);
     }
     setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 120000);
   }
