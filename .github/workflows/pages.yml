@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   build:
+    # The private mirror has no Pages site: only the public repository publishes.
+    if: github.repository == 'motmot3000/Kenobi-tutor-IA'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
