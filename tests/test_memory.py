@@ -134,8 +134,8 @@ class MemoryTests(unittest.TestCase):
         course["sessions"][0]["updatedAt"] = "2026-12-04T23:30:13.123Z"
         course["sessions"][1]["updatedAt"] = "hier"
         markdown = render_course_memory(state, course)
-        self.assertIn("Mis à jour : 2026-12-04 23:30 UTC", markdown)  # 00 h 30 le 5 décembre à Genève
-        self.assertIn("Mis à jour : hier", markdown)
+        self.assertIn("Mis à jour : 2026-12-04 23:30 UTC", markdown)  # 00 h 30 le 5 décembre à Genève
+        self.assertIn("Mis à jour : hier", markdown)
         self.assertNotIn("23:30:13", markdown)
         self.assertIn('mis_a_jour: "2026-11-03T09:30:00Z"', markdown, "l'en-tête garde l'horodatage tel quel")
 
@@ -268,24 +268,24 @@ class MemoryTests(unittest.TestCase):
         cases = []
         for label, change, sentence in (
             ("version", lambda s: s.update(version=2),
-             "Cette sauvegarde vient d'une autre version de Kenobi : elle ne peut pas être lue ici."),
-            ("courses", lambda s: s.update(courses={}), "Cette sauvegarde est incomplète : la liste des cours est illisible."),
+             "Cette sauvegarde vient d’une autre version de Kenobi : elle ne peut pas être lue ici."),
+            ("courses", lambda s: s.update(courses={}), "Cette sauvegarde est incomplète : la liste des cours est illisible."),
             ("active course", lambda s: s.update(activeCourseId="autre"),
-             "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours."),
+             "Cette sauvegarde est incohérente : le cours ouvert n’existe pas dans la liste des cours."),
             ("course id", lambda s: s["courses"][0].update(id="Python 3"),
-             "Cette sauvegarde est abîmée : l'identifiant d'un cours contient des caractères interdits."),
+             "Cette sauvegarde est abîmée : l’identifiant d’un cours contient des caractères interdits."),
             ("lesson title", lambda s: s["courses"][0]["modules"][0]["lessons"][0].update(title=3),
-             "Cette sauvegarde est incomplète : le titre d'une leçon est illisible."),
+             "Cette sauvegarde est incomplète : le titre d’une leçon est illisible."),
             ("lesson status", lambda s: s["courses"][0]["modules"][0]["lessons"][0].update(status="fini"),
-             "Cette sauvegarde est abîmée : l'état d'une leçon a une valeur inconnue."),
+             "Cette sauvegarde est abîmée : l’état d’une leçon a une valeur inconnue."),
             ("session duration", lambda s: s["courses"][0]["sessions"][0].pop("duration"),
-             "Cette sauvegarde est incomplète : la durée d'une séance manque."),
-            ("memory", lambda s: s["courses"][0].update(memory=[]), "Cette sauvegarde est incomplète : la mémoire du cours est illisible."),
+             "Cette sauvegarde est incomplète : la durée d’une séance manque."),
+            ("memory", lambda s: s["courses"][0].update(memory=[]), "Cette sauvegarde est incomplète : la mémoire du cours est illisible."),
             ("acquired", lambda s: s["courses"][0]["memory"].update(acquired=["a", 3]),
-             "Cette sauvegarde est incomplète : les points acquis contiennent une valeur illisible."),
+             "Cette sauvegarde est incomplète : les points acquis contiennent une valeur illisible."),
             ("review", lambda s: s["courses"][0]["memory"].update(reviews=[{"item": "", "due": "x"}]),
-             "Cette sauvegarde est incomplète : la notion d'une révision est illisible."),
-            ("state", lambda s: None, "Ce fichier n'est pas une sauvegarde de Kenobi."),
+             "Cette sauvegarde est incomplète : la notion d’une révision est illisible."),
+            ("state", lambda s: None, "Ce fichier n’est pas une sauvegarde de Kenobi."),
         ):
             state = sample_state()
             change(state)

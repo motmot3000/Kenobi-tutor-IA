@@ -235,22 +235,22 @@
   // What a validation sentence says, without a field name: the usual name of each key of the state. The keys that exist
   // at several levels (id, title…) also carry the one of their container. Same text as memory.py.
   const KEY_NAMES = {
-    activeCourseId: "le cours ouvert", courses: "la liste des cours", id: "l'identifiant", title: "le titre",
+    activeCourseId: "le cours ouvert", courses: "la liste des cours", id: "l’identifiant", title: "le titre",
     description: "la description", updatedAt: "la date de mise à jour", goals: "les objectifs du cours",
     tools: "les outils du cours", language: "le langage des outils", file: "le fichier des outils",
-    modules: "la liste des modules", brief: "la présentation du module", source: "le titre d'origine du module",
+    modules: "la liste des modules", brief: "la présentation du module", source: "le titre d’origine du module",
     lessons: "la liste des leçons", objectives: "les objectifs de la leçon", duration: "la durée",
-    status: "l'état", sessions: "la liste des séances", startedAt: "la date de début",
-    lessonId: "la leçon d'une séance", summary: "le résumé", messages: "la liste des messages",
-    role: "l'auteur d'un message", createdAt: "la date d'un message", content: "le texte d'un message",
+    status: "l’état", sessions: "la liste des séances", startedAt: "la date de début",
+    lessonId: "la leçon d’une séance", summary: "le résumé", messages: "la liste des messages",
+    role: "l’auteur d’un message", createdAt: "la date d’un message", content: "le texte d’un message",
     memory: "la mémoire du cours", lastSessionId: "la dernière séance de la mémoire", acquired: "les points acquis",
     toReview: "les points à revoir", nextFocus: "la prochaine étape", notes: "les notes",
-    facts: "ce que Kenobi a retenu", reviews: "les révisions prévues", item: "la notion d'une révision",
-    due: "la date d'une révision",
+    facts: "ce que Kenobi a retenu", reviews: "les révisions prévues", item: "la notion d’une révision",
+    due: "la date d’une révision",
   };
   const CONTAINER_NAMES = {
-    state: "de la sauvegarde", courses: "d'un cours", modules: "d'un module", lessons: "d'une leçon",
-    sessions: "d'une séance", messages: "d'un message", reviews: "d'une révision",
+    state: "de la sauvegarde", courses: "d’un cours", modules: "d’un module", lessons: "d’une leçon",
+    sessions: "d’une séance", messages: "d’un message", reviews: "d’une révision",
   };
   const AT_SEVERAL_LEVELS = new Set(["id", "title", "description", "updatedAt", "status", "duration", "summary"]);
   const PATH_PART = /^([A-Za-z]+)(?:\[[0-9]+\])?$/;
@@ -274,15 +274,15 @@
     const what = whatIs(path);
     const many = what.startsWith("les "); // the subject is plural: « les points acquis contiennent… »
     let message;
-    if (path === "state") message = "Ce fichier n'est pas une sauvegarde de Kenobi.";
-    else if (rule === "version") message = "Cette sauvegarde vient d'une autre version de Kenobi : elle ne peut pas être lue ici.";
-    else if (rule === "unique") message = "Cette sauvegarde est incohérente : deux cours ont le même identifiant.";
-    else if (rule === "active") message = "Cette sauvegarde est incohérente : le cours ouvert n'existe pas dans la liste des cours.";
-    else if (rule === "missing") message = `Cette sauvegarde est incomplète : ${what} ${many ? "manquent" : "manque"}.`;
-    else if (rule === "characters") message = `Cette sauvegarde est abîmée : ${what} ${many ? "contiennent" : "contient"} des caractères interdits.`;
-    else if (rule === "value") message = `Cette sauvegarde est abîmée : ${what} ${many ? "ont" : "a"} une valeur inconnue.`;
-    else if (path.endsWith("]")) message = `Cette sauvegarde est incomplète : ${what} ${many ? "contiennent" : "contient"} une valeur illisible.`;
-    else message = `Cette sauvegarde est incomplète : ${what} ${many ? "sont illisibles" : "est illisible"}.`;
+    if (path === "state") message = "Ce fichier n’est pas une sauvegarde de Kenobi.";
+    else if (rule === "version") message = "Cette sauvegarde vient d’une autre version de Kenobi : elle ne peut pas être lue ici.";
+    else if (rule === "unique") message = "Cette sauvegarde est incohérente : deux cours ont le même identifiant.";
+    else if (rule === "active") message = "Cette sauvegarde est incohérente : le cours ouvert n’existe pas dans la liste des cours.";
+    else if (rule === "missing") message = `Cette sauvegarde est incomplète : ${what} ${many ? "manquent" : "manque"}.`;
+    else if (rule === "characters") message = `Cette sauvegarde est abîmée : ${what} ${many ? "contiennent" : "contient"} des caractères interdits.`;
+    else if (rule === "value") message = `Cette sauvegarde est abîmée : ${what} ${many ? "ont" : "a"} une valeur inconnue.`;
+    else if (path.endsWith("]")) message = `Cette sauvegarde est incomplète : ${what} ${many ? "contiennent" : "contient"} une valeur illisible.`;
+    else message = `Cette sauvegarde est incomplète : ${what} ${many ? "sont illisibles" : "est illisible"}.`;
     throw new StateValidationError(message, detail);
   }
 
@@ -362,7 +362,7 @@
           duration(lesson.duration, `${lessonPath}.duration`);
           const status = requiredString(lesson, "status", lessonPath);
           if (!LESSON_STATUSES.includes(status)) {
-            fail("value", `${lessonPath}.status`, `${lessonPath}.status doit valoir : ${[...LESSON_STATUSES].sort().join(", ")}.`);
+            fail("value", `${lessonPath}.status`, `${lessonPath}.status doit valoir : ${[...LESSON_STATUSES].sort().join(", ")}.`);
           }
         });
       });
@@ -555,14 +555,14 @@
       `${str(item(review, "due"))} — ${str(item(review, "item"))} (J+${str(get(review, "step", 1))})`),
     "Aucune révision prévue.");
     lines.push("", "## Ce que Kenobi a retenu", "");
-    listSection(lines, orList(get(memory, "facts")), "Rien de noté pour l'instant.");
+    listSection(lines, orList(get(memory, "facts")), "Rien de noté pour l’instant.");
     lines.push("", "## Prochaine étape", "", str(orText(item(memory, "nextFocus"), "Aucune prochaine étape enregistrée.")),
       "", "## Notes", "", str(orText(item(memory, "notes"), "Aucune note enregistrée.")), "", "## Séances récentes", "");
 
     const sessions = sortedBy(item(course, "sessions"), (session) => item(session, "updatedAt"), true);
     if (!sessions.length) lines.push("Aucune séance enregistrée.");
     for (const session of sessions) {
-      lines.push(`### ${str(item(session, "title"))}`, "", `Mis à jour : ${utcLabel(str(item(session, "updatedAt")))}`, "",
+      lines.push(`### ${str(item(session, "title"))}`, "", `Mis à jour : ${utcLabel(str(item(session, "updatedAt")))}`, "",
         str(orText(item(session, "summary"), "Aucun résumé enregistré.")), "");
     }
     return `${rstrip(lines.join("\n"))}\n`;

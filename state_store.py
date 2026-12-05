@@ -127,7 +127,7 @@ class StateStore:
         try:
             state = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ApiError(500, "Le fichier d'état ne contient pas un JSON valide.") from error
+            raise ApiError(500, "Le fichier d’état ne contient pas un JSON valide.") from error
         if self._course_ids is None and isinstance(state, dict):
             self._course_ids = {course.get("id") for course in state.get("courses") or [] if isinstance(course, dict)}
         if isinstance(state, dict):

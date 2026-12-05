@@ -320,7 +320,7 @@ class TurnTests(unittest.TestCase):
     def test_local_voice_says_when_it_is_not_installed(self):
         status = self.manager.status()
         self.assertEqual((status["engine"], status["ready"], status["local"]["installed"]), ("local", False, False))
-        self.assertIn("n'est pas installée", status["problem"])
+        self.assertIn("n’est pas installée", status["problem"])
         with self.assertRaises(voice.VoiceError):
             self.manager.test()
 

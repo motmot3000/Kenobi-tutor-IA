@@ -130,7 +130,7 @@ test("an unlocked vault without a voice key still says the key is missing", asyn
   await tab.post("settings", { voice: { engine: "mistral" } });
   const status = await tab.json(await tab.api("voice/status"));
   assert.equal(status.ready, false);
-  assert.match(status.problem, /il manque la clé d'API Mistral/);
+  assert.match(status.problem, /il manque la clé d’API Mistral/);
   assert.equal((await tab.post("voice/voices", {})).status, 400);
 });
 

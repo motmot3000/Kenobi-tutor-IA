@@ -120,7 +120,7 @@ class _Call:
         if self.cancel is not None and self.cancel.is_set():
             return ProviderError(499, "Réponse interrompue.", "cancelled")
         if self.expired or time.monotonic() > self.deadline:
-            return ProviderError(504, "Le modèle n'a pas terminé à temps.", "timeout")
+            return ProviderError(504, "Le modèle n’a pas terminé à temps.", "timeout")
         return None
 
     def close(self):
@@ -210,7 +210,7 @@ def _headers(config, stream=True):
     if re.search(r"[^\x21-\x7e]", key):
         # Un en-tête ne peut pas porter ce caractère : la requête ne partirait pas, et l'erreur passerait pour une panne réseau.
         label = config.get("label") or "Le fournisseur"
-        raise ProviderError(502, f"Clé illisible pour {label} : elle contient un caractère non permis (espace, "
+        raise ProviderError(502, f"Clé illisible pour {label} : elle contient un caractère non permis (espace, "
                                  "guillemet typographique, caractère invisible). Retape-la dans les réglages.", "auth")
     headers = {"Content-Type": "application/json", "User-Agent": "Kenobi/1.0"}
     if stream:
@@ -262,7 +262,7 @@ def _http_error(config, error, body=b""):
     label = config.get("label") or "Le fournisseur"
     detail = _error_detail(body)
     code = error.code
-    refused = ProviderError(502, f"Clé refusée par {label} : vérifie-la dans les réglages.", "auth")
+    refused = ProviderError(502, f"Clé refusée par {label} : vérifie-la dans les réglages.", "auth")
     if code == 401:
         return refused
     if code == 403:
@@ -270,24 +270,24 @@ def _http_error(config, error, body=b""):
         if _KEY_PROBLEM.search(detail):
             return refused
         if detail:
-            return ProviderError(502, f"Accès refusé par {label} : {detail}", "forbidden")
-        return ProviderError(502, f"Accès refusé par {label} (erreur 403) : vérifie ta clé, ses droits et le modèle choisi.",
+            return ProviderError(502, f"Accès refusé par {label} : {detail}", "forbidden")
+        return ProviderError(502, f"Accès refusé par {label} (erreur 403) : vérifie ta clé, ses droits et le modèle choisi.",
                              "forbidden")
     if code == 404:
         if not config.get("model"):  # la liste des modèles : aucun modèle n'est en cause
             return ProviderError(502, f"Adresse de l’API introuvable chez {label}.", "not_found")
-        return ProviderError(502, f"Modèle « {config.get('model')} » ou adresse introuvable chez {label}.", "not_found")
+        return ProviderError(502, f"Modèle « {config.get('model')} » ou adresse introuvable chez {label}.", "not_found")
     if code == 429:
-        return ProviderError(503, f"Limite ou crédit atteint chez {label} : réessaie dans un instant.", "rate")
+        return ProviderError(503, f"Limite ou crédit atteint chez {label} : réessaie dans un instant.", "rate")
     if code in (400, 422):
         # Certains fournisseurs répondent 400, et non 401, à une clé absente ou fausse (Google).
         if _KEY_PROBLEM.search(detail):
             return refused
-        return ProviderError(502, f"{label} a refusé la demande{' : ' + detail if detail else '.'}", "bad_request")
+        return ProviderError(502, f"{label} a refusé la demande{' : ' + detail if detail else '.'}", "bad_request")
     if 300 <= code < 400:
-        return ProviderError(502, f"{label} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé : "
+        return ProviderError(502, f"{label} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé : "
                                   "vérifie l’adresse de l’API dans les réglages.", "redirect")
-    return ProviderError(502, f"{label} a répondu par une erreur {code}{' : ' + detail if detail else '.'}", "upstream")
+    return ProviderError(502, f"{label} a répondu par une erreur {code}{' : ' + detail if detail else '.'}", "upstream")
 
 
 def _open(config, path, payload=None, *, stream=True, timeout=None, call=None):
@@ -442,7 +442,7 @@ def _error_in_body(body):
         return
     if isinstance(data, dict) and data.get("error"):
         detail = _error_detail(body)
-        raise ProviderError(502, "Le modèle a signalé une erreur" + (f" : {detail}" if detail else "."), "upstream")
+        raise ProviderError(502, "Le modèle a signalé une erreur" + (f" : {detail}" if detail else "."), "upstream")
 
 
 def _sse(response, call):
@@ -511,7 +511,7 @@ def _read_openai(response, call):
         if chunk.get("error"):
             error = chunk["error"]
             detail = error.get("message") if isinstance(error, dict) else str(error)
-            raise ProviderError(502, f"Le modèle a signalé une erreur : {str(detail)[:200]}", "upstream")
+            raise ProviderError(502, f"Le modèle a signalé une erreur : {str(detail)[:200]}", "upstream")
         for choice in chunk.get("choices") or []:
             if not isinstance(choice, dict):
                 continue
@@ -537,7 +537,7 @@ def _read_anthropic(response, call):
         kind = chunk.get("type") or event
         if kind == "error":
             error = chunk.get("error") if isinstance(chunk.get("error"), dict) else {}
-            raise ProviderError(502, f"Le modèle a signalé une erreur : {str(error.get('message', ''))[:200]}", "upstream")
+            raise ProviderError(502, f"Le modèle a signalé une erreur : {str(error.get('message', ''))[:200]}", "upstream")
         if kind == "content_block_delta":
             delta = chunk.get("delta") if isinstance(chunk.get("delta"), dict) else {}
             if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str) and delta["text"]:
@@ -555,7 +555,7 @@ def _read_anthropic(response, call):
 def stream_chat(config, system, messages, *, max_tokens=4000, temperature=0.4, timeout=180, cancel=None):
     """Génère ('delta', texte) au fil de la réponse, puis ('done', {elapsed, firstToken, truncated, model})."""
     if not config.get("configured"):
-        raise ProviderError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour en choisir un.", "unconfigured")
+        raise ProviderError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour en choisir un.", "unconfigured")
     messages = normalize_messages(messages)
     if not messages:
         raise ProviderError(400, "Message vide.", "empty")
@@ -638,7 +638,7 @@ def complete(config, system, messages, **options):
 def list_models(config):
     """Modèles de conversation proposés par le fournisseur : [{id, label}]."""
     if not config.get("baseUrl"):
-        raise ProviderError(400, "Adresse de l'API manquante.", "unconfigured")
+        raise ProviderError(400, "Adresse de l’API manquante.", "unconfigured")
     path = "/models?limit=200" if config["kind"] == "anthropic" else "/models"
     try:
         with _open(config, path, None, stream=False, timeout=20) as response:

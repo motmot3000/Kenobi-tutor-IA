@@ -696,8 +696,8 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
     course, session = find_session(state, session_id)
     if not course or not session:
         if not course_of(state):
-            raise ChatError(409, "Aucun cours dans l'état de l'interface.")
-        raise ChatError(404, "Séance introuvable : recharge la page.")
+            raise ChatError(409, "Aucun cours dans l’état de l’interface.")
+        raise ChatError(404, "Séance introuvable : recharge la page.")
     today = today or date.today()
     learner = learner or {}
     name = (learner.get("name") or "").strip()
@@ -997,7 +997,7 @@ def status(settings):
     with _last_lock:
         problem = "" if _last["ok"] in (None, True) else _last["message"]
     if not ai["configured"]:
-        detail = "Aucun modèle d'IA branché : ouvre les réglages pour brancher une clé d'API."
+        detail = "Aucun modèle d’IA branché : ouvre les réglages pour brancher une clé d’API."
     elif problem:
         detail = problem
     else:
@@ -1046,7 +1046,7 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, v
     stored = settings.load()
     ai = settings.ai(stored)
     if not ai["configured"]:
-        raise ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour brancher une clé d'API.")
+        raise ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.")
     learner = stored["learner"]
     system = build_system(state, session_id, learner=learner, data_dir=data_dir, runtime_dir=runtime_dir,
                           today=today or _payload_day(payload), terminal=payload.get("terminal"))
@@ -1353,11 +1353,11 @@ def stream_call_reply(state, payload, *, settings, data_dir=None, runtime_dir=No
     if not message:
         raise ChatError(400, "Message vide.")
     if len(message) > CALL_MESSAGE_LIMIT:
-        raise ChatError(413, "Phrase trop longue pour un tour d'appel.")
+        raise ChatError(413, "Phrase trop longue pour un tour d’appel.")
     stored = settings.load()
     ai = settings.ai(stored)
     if not ai["configured"]:
-        raise ChatError(409, "Aucun modèle d'IA n'est branché : ouvre les réglages pour brancher une clé d'API.")
+        raise ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.")
     system = build_call_system(state, payload.get("place"), learner=stored["learner"], data_dir=data_dir,
                                runtime_dir=runtime_dir, today=today or _payload_day(payload))
     history = build_call_history(payload.get("history"), message)
@@ -1369,7 +1369,7 @@ def test_connection(settings):
     """Un aller-retour minuscule avec le modèle réglé : prouve la clé, l'adresse et le nom du modèle."""
     ai = settings.ai()
     if not ai["configured"]:
-        raise ChatError(409, "Réglage incomplet : fournisseur, clé et modèle sont nécessaires.")
+        raise ChatError(409, "Réglage incomplet : fournisseur, clé et modèle sont nécessaires.")
     try:
         text, result = providers.complete(ai, "Réponds par le seul mot : ok.", [{"role": "user", "content": "Test."}],
                                           max_tokens=200, temperature=0, timeout=40)

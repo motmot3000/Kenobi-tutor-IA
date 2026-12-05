@@ -138,7 +138,7 @@ def _send(request, timeout, limit, service):
         error.close()
         # Le code seulement : le corps et les en-têtes peuvent reprendre la demande.
         if error.code in (401, 403):
-            raise VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.") from None
+            raise VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.") from None
         if error.code == 429:
             raise VoiceError(f"Limite ou crédit atteint chez {service}.", 503) from None
         raise VoiceError(f"{service} a répondu par une erreur {error.code}.") from None
@@ -191,9 +191,9 @@ class LocalVoice:
 
     def problem(self):
         if self.install_state["running"]:
-            return "La voix locale s'installe : encore un instant."
+            return "La voix locale s’installe : encore un instant."
         if not self.manifest():
-            return "La voix locale n'est pas installée : lance l'installation dans les réglages de la voix."
+            return "La voix locale n’est pas installée : lance l’installation dans les réglages de la voix."
         return None
 
     def status(self):
@@ -242,9 +242,9 @@ class LocalVoice:
                                                   percent=event.get("percent"))
                 code = process.wait()
                 if code != 0 and not error:
-                    error = "L'installation de la voix locale s'est arrêtée avant la fin."
+                    error = "L’installation de la voix locale s’est arrêtée avant la fin."
             except OSError:
-                error = "Impossible de lancer l'installateur de la voix."
+                error = "Impossible de lancer l’installateur de la voix."
             with self.install_lock:
                 self.install_state.update(running=False, error=error)
                 if not error:
@@ -278,7 +278,7 @@ class LocalVoice:
 
     def _failed_start(self, detail=""):
         detail = f" ({detail[:200]})" if detail else ""
-        self.start_error = f"La voix locale n’a pas démarré{detail} : relance son installation dans les réglages de la voix."
+        self.start_error = f"La voix locale n’a pas démarré{detail} : relance son installation dans les réglages de la voix."
         return VoiceError(self.start_error, 503)
 
     def _start(self):
@@ -329,7 +329,7 @@ class LocalVoice:
         except queue.Empty:
             raise VoiceError("La voix locale ne répond pas.", 504) from None
         if not isinstance(reply, dict):
-            raise VoiceError("La voix locale s'est arrêtée.", 503)
+            raise VoiceError("La voix locale s’est arrêtée.", 503)
         return reply
 
     def _watch_idle(self, process):
@@ -374,7 +374,7 @@ class LocalVoice:
                 raise
             except (OSError, ValueError):
                 self._stop()
-                raise VoiceError("La voix locale s'est arrêtée : elle redémarre au prochain essai.", 503) from None
+                raise VoiceError("La voix locale s’est arrêtée : elle redémarre au prochain essai.", 503) from None
             self.last_used = time.monotonic()
         return reply
 
@@ -419,7 +419,7 @@ class MistralVoice:
         self.voice = voice
 
     def problem(self):
-        return None if self.key else "Voix Voxtral : il manque la clé d'API Mistral dans les réglages de la voix."
+        return None if self.key else "Voix Voxtral : il manque la clé d’API Mistral dans les réglages de la voix."
 
     def transcribe(self, audio, terms=()):
         fields = [("model", MISTRAL_STT_MODEL), ("language", "fr")]
@@ -463,9 +463,9 @@ class ElevenLabsVoice:
 
     def problem(self):
         if not self.key:
-            return "Voix ElevenLabs : il manque la clé d'API dans les réglages de la voix."
+            return "Voix ElevenLabs : il manque la clé d’API dans les réglages de la voix."
         if not self.voice:
-            return "Voix ElevenLabs : choisis une voix dans les réglages."
+            return "Voix ElevenLabs : choisis une voix dans les réglages."
         return None
 
     def transcribe(self, audio, terms=()):
@@ -751,7 +751,7 @@ class VoiceManager:
                         total=round(time.monotonic() - started, 2), **result)
             except Exception as error:
                 if not cancel.is_set():
-                    publish("error", message=getattr(error, "message", None) or "Erreur pendant l'appel.",
+                    publish("error", message=getattr(error, "message", None) or "Erreur pendant l’appel.",
                             status=getattr(error, "status", 500))
             finally:
                 cancel.set()

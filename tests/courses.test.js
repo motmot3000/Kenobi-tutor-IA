@@ -48,7 +48,7 @@ test("the AbortSignal reaches the provider and a cancelled analysis is thrown ag
 test("providers default to globalThis.KenobiProviders, and are not needed without a model", async () => {
   const [course, notice] = await Courses.importCourse(DOCUMENT, "git.md", {});
   assert.equal(course.source.analysis, "titres");
-  assert.match(notice, /^Aucun modèle d'IA branché/);
+  assert.match(notice, /^Aucun modèle d’IA branché/);
   const seen = [];
   globalThis.KenobiProviders = {
     async *streamChat(config) {
@@ -76,8 +76,8 @@ test("a provider failure is recognised by its class as well as by its name", asy
   };
   const [course, notice] = await Courses.importCourse(DOCUMENT, "git.md", { ai: { configured: true }, providers });
   assert.equal(course.source.analysis, "titres");
-  assert.equal(notice, "Analyse par le modèle impossible (Clé refusée.) : structure tirée des titres du document. " +
-    "Les durées sont indicatives : 20 min par leçon, 45 min pour un projet.");
+  assert.equal(notice, "Analyse par le modèle impossible (Clé refusée.) : structure tirée des titres du document. " +
+    "Les durées sont indicatives : 20 min par leçon, 45 min pour un projet.");
 });
 
 test("dates are written like Python's isoformat", () => {
@@ -146,7 +146,7 @@ test("the level and tools lines, the plan layout and the durations are read with
   assert.deepEqual(course.tools, { terminal: true, language: "shell", file: "exercice.sh" });
   assert.equal(course.modules[0].lessons[0].duration, 45);
   assert.deepEqual(course.modules[0].lessons[0].objectives, ["faire"]);
-  assert.match(notice, /Les durées sont indicatives : 20 min par leçon, 45 min pour un projet\.$/);
+  assert.match(notice, /Les durées sont indicatives : 20 min par leçon, 45 min pour un projet\.$/);
   const plan = Courses.outline("# Parcours\n\n## 1. Philosophie\n\n# PARTIE A\n\n## Module 0 — Bases\n\n# PARTIE B\n\n## Module 1 — Suite\n", "p.md");
   assert.equal(plan.title, "Parcours");
   assert.deepEqual(plan.modules.map((module) => module.title), ["Module 0 — Bases", "Module 1 — Suite"]);

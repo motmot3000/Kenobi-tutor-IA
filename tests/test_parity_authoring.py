@@ -164,7 +164,7 @@ class WriteRouteTests(unittest.TestCase):
     def test_write_route(self):
         status, body = self.post("/api/courses/write", {"wish": "Je veux apprendre Git pour mes projets de classe."})
         self.assertEqual(status, 409, "sans modèle branché")
-        self.assertIn("Branche d'abord un modèle", body)
+        self.assertIn("Branche d’abord un modèle", body)
         self.server.settings.update({"ai": {"provider": "custom", "baseUrl": self.stub.base_url, "model": "stub-fast"}})
         self.assertEqual(self.post("/api/courses/write", {"wish": "court"})[0], 400)
         self.stub.say("```markdown\n# Git en classe\n\n", "## Module 1 — Dépôt\n\n### Leçon 1 — init\n```")

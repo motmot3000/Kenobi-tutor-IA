@@ -111,7 +111,7 @@ class CourseError(ValueError):
 
 
 # Un fichier lu en UTF-8 alors qu'il est en Windows-1252 donne « � » à la place de chaque lettre accentuée.
-NOT_UTF8 = "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+NOT_UTF8 = "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
 
 
 # ── Outils ──────────────────────────────────────────────────────────────────
@@ -172,7 +172,7 @@ def _strings(values, limit, count):
 
 DEFAULT_DURATION = 20
 PROJECT_DURATION = 45
-DURATIONS_NOTICE = (f"Les durées sont indicatives : {DEFAULT_DURATION} min par leçon, {PROJECT_DURATION} min pour un "
+DURATIONS_NOTICE = (f"Les durées sont indicatives : {DEFAULT_DURATION} min par leçon, {PROJECT_DURATION} min pour un "
                     "projet.")
 _MINUTES = re.compile(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*(min|mins|minute|minutes|mn|m|h|heure|heures)\.?\s*")
 
@@ -211,13 +211,13 @@ def check_document(markdown):
         raise CourseError("Document illisible.")
     text = markdown.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     if "\x00" in text:
-        raise CourseError("Ce fichier n'est pas un document texte.")
+        raise CourseError("Ce fichier n’est pas un document texte.")
     if "\ufffd" in text:
         raise CourseError(NOT_UTF8)
     if len(text.strip()) < MIN_DOCUMENT:
         raise CourseError("Document trop court pour en tirer un cours.")
     if len(text) > MAX_DOCUMENT:
-        raise CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.")
+        raise CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.")
     return text
 
 
@@ -479,7 +479,7 @@ def parse_analysis(text):
             continue
         if isinstance(value, dict):
             return value
-    raise CourseError("La réponse du modèle n'est pas une structure de cours lisible.")
+    raise CourseError("La réponse du modèle n’est pas une structure de cours lisible.")
 
 
 def _frame(text):
@@ -610,7 +610,7 @@ def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", h
             module["source"] = source
         modules.append(module)
     if not modules:
-        raise CourseError("Aucun module ni leçon reconnu dans ce document : ajoute des titres (##, ###).")
+        raise CourseError("Aucun module ni leçon reconnu dans ce document : ajoute des titres (##, ###).")
     modules[0]["lessons"][0]["status"] = "current"
     first = modules[0]["lessons"][0]["title"]
     return {
@@ -632,7 +632,7 @@ def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", h
             "toReview": [],
             "reviews": [],
             "facts": [],
-            "nextFocus": f"Commencer par « {first} ».",
+            "nextFocus": f"Commencer par « {first} ».",
             "notes": _text(raw.get("notes"), 900),
         },
     }
@@ -654,18 +654,18 @@ def import_course(markdown, filename, *, ai=None, existing_ids=(), on_progress=N
         except providers.ProviderError as error:
             if error.code == "cancelled":
                 raise
-            notice = f"Analyse par le modèle impossible ({error.message}) : structure tirée des titres du document."
+            notice = f"Analyse par le modèle impossible ({error.message}) : structure tirée des titres du document."
         except CourseError as error:
             notice = f"{error} Structure tirée des titres du document."
     else:
-        notice = "Aucun modèle d'IA branché : structure tirée des titres du document."
+        notice = "Aucun modèle d’IA branché : structure tirée des titres du document."
     if raw is not None:
         try:
             course = build_course(raw, existing_ids=existing_ids, filename=filename, chars=len(text),
                                   analysis="ia", headings=headings)
             if raw.get("informatique") is False:
-                notice = ("Ce document ne semble pas porter sur l'informatique : Kenobi est un tuteur de code et "
-                          "d'informatique, le cours est importé tel quel.")
+                notice = ("Ce document ne semble pas porter sur l’informatique : Kenobi est un tuteur de code et "
+                          "d’informatique, le cours est importé tel quel.")
             return course, notice
         except CourseError as error:
             notice = f"{error} Structure tirée des titres du document."
@@ -739,9 +739,9 @@ def author_messages(wish):
 def check_wish(wish):
     text = str(wish or "").replace("\r\n", "\n").strip()
     if len(text) < 10:
-        raise CourseError("Décris en quelques phrases le cours que tu veux : le sujet, ton niveau, ton but.")
+        raise CourseError("Décris en quelques phrases le cours que tu veux : le sujet, ton niveau, ton but.")
     if len(text) > AUTHOR_MAX_WISH:
-        raise CourseError(f"Description trop longue : {AUTHOR_MAX_WISH} caractères au plus.")
+        raise CourseError(f"Description trop longue : {AUTHOR_MAX_WISH} caractères au plus.")
     return text
 
 
@@ -767,7 +767,7 @@ def write_course(wish, ai, *, cancel=None):
     """Le document du cours écrit par le modèle branché, en flux : ('delta', texte)… puis ('done', {...})."""
     text = check_wish(wish)
     if not (ai and ai.get("configured")):
-        raise CourseError("Branche d'abord un modèle d'IA dans les réglages : c'est lui qui écrit le cours.")
+        raise CourseError("Branche d’abord un modèle d’IA dans les réglages : c’est lui qui écrit le cours.")
     parts, result = [], {}
     for kind, value in providers.stream_chat(ai, AUTHOR_SYSTEM, author_messages(text), max_tokens=AUTHOR_TOKENS,
                                              temperature=0.5, timeout=300, cancel=cancel):

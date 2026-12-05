@@ -80,7 +80,7 @@ class FakeEngine {
   }
 }
 
-const BRIDGE_UNREACHABLE = "Le pont vocal de cet ordinateur est injoignable, ou il refuse cette adresse de Kenobi : "
+const BRIDGE_UNREACHABLE = "Le pont vocal de cet ordinateur est injoignable, ou il refuse cette adresse de Kenobi : "
   + "vérifie qu’il est lancé, ou relance-le avec --kenobi suivi de l’adresse de cette page.";
 
 const voiceConfig = (extra = {}) => ({
@@ -200,8 +200,8 @@ test("Voxtral synthesis reads base64 WAV and refuses anything else", async () =>
 test("HTTP failures of a voice service are told like Python's _send", async () => {
   const engine = (reply) => new V.MistralVoice(KEY, "v", { fetchImpl: server(reply).fetchImpl });
   const cases = [
-    [status(401), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
-    [status(403), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
+    [status(401), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
+    [status(403), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
     [status(429), 503, "Limite ou crédit atteint chez Mistral."],
     [status(500), 502, "Mistral a répondu par une erreur 500."],
     [() => { throw new TypeError("Failed to fetch"); }, 503, "Mistral est injoignable."],
@@ -256,7 +256,7 @@ test("ElevenLabs: transcription fields, synthesis URL and language, voices Frenc
   assert.equal(voices[0].language, "en");
   const refused = server(status(401));
   const error = await failure(new V.ElevenLabsVoice(KEY, "", "m", { fetchImpl: refused.fetchImpl }).voices());
-  assert.equal(error.message, "Clé refusée par ElevenLabs : vérifie-la dans les réglages de la voix.");
+  assert.equal(error.message, "Clé refusée par ElevenLabs : vérifie-la dans les réglages de la voix.");
   assert.equal(refused.calls.length, 1);
   assert.equal((await failure(V.voices({ config: voiceConfig() }))).message, "Clé ElevenLabs manquante.");
   const byKey = server(json({ voices: [{ voice_id: "z", name: "Zoé", labels: { language: "fr" } }] }));
@@ -266,7 +266,7 @@ test("ElevenLabs: transcription fields, synthesis URL and language, voices Frenc
 });
 
 test("the local voice talks to the bridge with the OpenAI audio API", async () => {
-  assert.match(new V.LocalVoice({ url: "  " }).problem(), /^La voix locale n'est pas branchée : lance le pont vocal/);
+  assert.match(new V.LocalVoice({ url: "  " }).problem(), /^La voix locale n’est pas branchée : lance le pont vocal/);
   const audio = riff(80);
   const { fetchImpl, calls } = server(json({ text: "  une boucle  " }), bytes(audio));
   const engine = new V.LocalVoice({ url: "127.0.0.1:5111/v1/", token: "code-1234", voice: "jessica", fetchImpl });
@@ -288,7 +288,7 @@ test("the local voice talks to the bridge with the OpenAI audio API", async () =
   assert.deepEqual(plain.calls[0].headers, {});
   assert.equal(plain.calls[0].body.get("prompt"), null);
   const cases = [
-    [status(401), 502, "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre."],
+    [status(401), 502, "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre."],
     [() => { throw new TypeError("Failed to fetch"); }, 503, BRIDGE_UNREACHABLE],
     [status(500), 502, "Le pont vocal a répondu par une erreur 500."],
     [bytes("pas un wav, pas du tout, vraiment pas du tout, non"), 502, "Synthèse locale impossible."],
@@ -311,7 +311,7 @@ test("the bridge's own message reaches the page, the body of another server does
     [bridgeError("Hôte refusé : le pont de la voix ne répond qu'à 127.0.0.1.", 403), 502, "Hôte refusé : le pont de la voix ne répond qu'à 127.0.0.1."],
     [bridgeError("Enregistrement trop volumineux (8 Mio au plus).", 413), 502, "Enregistrement trop volumineux (8 Mio au plus)."],
     // Code refused: the page's own text; a body that says nothing usable: the generic text.
-    [bridgeError("Code du pont absent ou faux.", 401), 502, "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre."],
+    [bridgeError("Code du pont absent ou faux.", 401), 502, "Code refusé par le pont vocal : recolle le code affiché dans sa fenêtre."],
     [json({ error: "texte" }, 503), 503, "Le pont vocal a répondu par une erreur 503."],
     [bytes("<html>Bad gateway</html>", 502), 502, "Le pont vocal a répondu par une erreur 502."],
     [bridgeError("x".repeat(5000), 500), 502, "Le pont vocal a répondu par une erreur 500."],
@@ -353,11 +353,11 @@ test("another speech server gets its own models and voice, and its errors name t
 
   const down = () => { throw new TypeError("Failed to fetch"); };
   const cases = [
-    [down, 503, /^Le serveur vocal est injoignable, ou il refuse cette adresse de Kenobi \(CORS\)/],
+    [down, 503, /^Le serveur vocal est injoignable, ou il refuse cette adresse de Kenobi :/],
     [status(401), 502, /^Clé refusée par le serveur vocal/],
     [status(429), 503, /^Le serveur vocal est occupé ou limité/],
     [status(500), 502, /^Le serveur vocal a répondu par une erreur 500\./],
-    [bytes("pas un wav, pas du tout, vraiment pas du tout, non"), 502, /^Le serveur vocal n’a pas rendu un son WAV : vérifie le nom du modèle/],
+    [bytes("pas un wav, pas du tout, vraiment pas du tout, non"), 502, /^Le serveur vocal n’a pas rendu un son WAV : vérifie le nom du modèle/],
   ];
   for (const [reply, code, message] of cases) {
     const error = await failure(new V.LocalVoice({ url: "http://127.0.0.1:1", bridge: false, fetchImpl: server(reply).fetchImpl }).speak("Salut"));
@@ -386,7 +386,7 @@ test("the engine, the status and the test sentence follow the settings", async (
   });
   assert.equal(V.status({ config: voiceConfig() }).local.installed, true);
   const noKey = V.status({ config: voiceConfig({ engine: "mistral" }) });
-  assert.deepEqual([noKey.ready, noKey.label, noKey.problem], [false, "Voxtral (Mistral)", "Voix Voxtral : il manque la clé d'API Mistral dans les réglages de la voix."]);
+  assert.deepEqual([noKey.ready, noKey.label, noKey.problem], [false, "Voxtral (Mistral)", "Voix Voxtral : il manque la clé d’API Mistral dans les réglages de la voix."]);
   const error = await failure(V.test({ config: voiceConfig({ engine: "mistral" }) }));
   assert.deepEqual([error.status, error.name], [503, "VoiceError"]);
 
@@ -560,7 +560,7 @@ test("errors become an error event with the message and status of the applicatio
   const bug = () => { throw new TypeError("x is not a function"); };
   events = [];
   for await (const event of V.turn({ config: voiceConfig(), engine: [new FakeEngine(), "v"], startReply: bug, text: "Salut" })) events.push(event);
-  assert.deepEqual(events[events.length - 1], ["error", { message: "Erreur pendant l'appel.", status: 500 }]);
+  assert.deepEqual(events[events.length - 1], ["error", { message: "Erreur pendant l’appel.", status: 500 }]);
 });
 
 test("closing the turn stops the model and the voice", async () => {
