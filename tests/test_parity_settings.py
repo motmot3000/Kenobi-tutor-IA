@@ -1,6 +1,8 @@
 """browser/backend.js validates settings like settings.py: same addresses, keys, names, same answers to a patch.
 
-Both versions refuse or accept the same inputs, with the same message. No network, no browser.
+Both versions refuse or accept the same inputs, with the same message. One rule differs on purpose: the server calls
+the model itself and accepts plain HTTP towards its owner's network, the page only towards this computer. The two are
+compared with the rule of the page (`local_network=False`). No network, no browser.
 """
 import os
 import tempfile
@@ -73,6 +75,10 @@ def python_outcome(call, *args):
         return {"error": str(error)}
 
 
+def page_rule(address):
+    return settings_module.normalize_base_url(address, local_network=False)
+
+
 def js_outcome(answer):
     if isinstance(answer, JsError):
         return {"error": answer.message} if answer.name == "SettingsError" else {"crash": answer.message}
@@ -88,16 +94,26 @@ class SettingsParityTests(unittest.TestCase):
 
     def test_api_addresses_are_judged_the_same(self):
         answers = js_many([("backend", "_internals.normalizeBaseUrl", [address]) for address in ADDRESSES])
-        self.check_same([python_outcome(settings_module.normalize_base_url, address) for address in ADDRESSES],
+        self.check_same([python_outcome(page_rule, address) for address in ADDRESSES],
                         [js_outcome(answer) for answer in answers], ADDRESSES)
 
     def test_the_http_rule_is_enforced_by_both(self):
         for address in ("http://api.exemple.test/v1", "http://192.168.1.20:11434/v1", "http://[::1]:11434/v1"):
             with self.subTest(address=address):
                 with self.assertRaisesRegex(SettingsError, "HTTP simple"):
-                    settings_module.normalize_base_url(address)
+                    page_rule(address)
                 with self.assertRaisesRegex(JsError, "HTTP simple"):
                     js("backend", "_internals.normalizeBaseUrl", address)
+
+    def test_only_the_server_reaches_its_owners_network_and_neither_the_internet(self):
+        local, internet = "http://192.168.1.20:11434/v1", "http://api.exemple.test/v1"
+        self.assertEqual(settings_module.normalize_base_url(local), local)
+        with self.assertRaisesRegex(JsError, "HTTP simple"):
+            js("backend", "_internals.normalizeBaseUrl", local)
+        with self.assertRaisesRegex(SettingsError, "HTTP simple"):
+            settings_module.normalize_base_url(internet)
+        with self.assertRaisesRegex(JsError, "HTTP simple"):
+            js("backend", "_internals.normalizeBaseUrl", internet)
 
     def test_keys_are_judged_the_same(self):
         answers = js_many([("backend", "_internals.cleanKey", [key]) for key in KEYS])
@@ -115,6 +131,7 @@ class SettingsParityTests(unittest.TestCase):
             for name in ("MISTRAL_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY"):
                 os.environ.pop(name, None)
             settings = Settings(Path(directory) / "config")
+            settings.local_network = False  # the rule of the page
             expected = []
             for patch in PATCHES:
                 try:

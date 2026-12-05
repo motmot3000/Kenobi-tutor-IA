@@ -363,7 +363,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _require_settings_access(self):
         if not self._can_edit_settings():
-            raise ApiError(403, "Les réglages se modifient depuis l'ordinateur qui héberge Kenobi (http://127.0.0.1).")
+            raise ApiError(403, "Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).")
 
     def _check_api_address(self, preset, base):
         """Avant d'appeler l'API d'un fournisseur pour un réglage : ici tout est permis (c'est l'ordinateur de l'apprenant)."""
@@ -582,7 +582,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if saved.get("keySource") == "env" and not self.allow_env_keys:
             saved = {**saved, "apiKey": ""}
         if preset.get("editableUrl"):
-            base = settings_module.normalize_base_url(wanted.get("baseUrl")) or preset["baseUrl"]
+            typed = settings_module.normalize_base_url(wanted.get("baseUrl"), self.space.settings.local_network)
+            base = typed or preset["baseUrl"]
         else:
             base = preset["baseUrl"]
         key = str(wanted.get("apiKey") or "").strip()

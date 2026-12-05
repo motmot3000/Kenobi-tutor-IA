@@ -302,6 +302,19 @@ test("in the web version the code goes to the encrypted vault, and « Oublier »
   assert.equal(again.status(), "unpaired");
 });
 
+test("the panel says how long the code is kept: with the keys in the web version, for the tab elsewhere", async () => {
+  const routes = { terminal: { available: false, reason: "remote" }, health: {} };
+  const web = boot({ backend: "browser", vault: { get: async () => "", set: async () => {} }, routes });
+  await web.settle();
+  assert.equal(web.status(), "unpaired");
+  assert.match(web.el("term-overlay").innerHTML, /ce navigateur garde son code avec tes clés/);
+  const hosted = boot({ routes });
+  await hosted.settle();
+  assert.equal(hosted.status(), "unpaired");
+  assert.match(hosted.el("term-overlay").innerHTML, /son code est redemandé dans chaque nouvel onglet/);
+  assert.doesNotMatch(hosted.el("term-overlay").innerHTML, /Une seule fois par ordinateur/);
+});
+
 test("« Débrancher » forgets the code everywhere", async () => {
   const h = paired();
   await h.settle();

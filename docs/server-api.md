@@ -27,7 +27,8 @@ serve:
   not have, drops the courses that were deleted elsewhere, and saves again. Answer: `{ok: true, tag}`. Validation
   errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste des cours est
   illisible. »), never a field name. A course removed from the state goes to the trash with its sessions, memory and
-  document. The page gives up a request that gets no answer after 20 seconds and shows the save as failed.
+  document. The page gives up a request that gets no answer after 20 seconds, plus one second for every
+  32 KiB that it sends or that the answer announces, and shows the save as failed.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation
@@ -55,7 +56,8 @@ serve:
   is only locked is not a lost key: it says so in `vault.locked`.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
   is forgotten when the provider or the address changes, and a provider changed without `baseUrl` takes its own
-  address. An address is `http(s)://host[:port]/path`; plain `http` only for `localhost` and `127.0.0.1`; a key is
+  address. An address is `http(s)://host[:port]/path`; plain `http` only for `localhost` and `127.0.0.1` (**server**:
+  also the owner's network, that is private and tailnet addresses and local names, never the Internet); a key is
   visible ASCII, 512 characters at most; anything else is a 400 with a message. **server**: only from the server's
   computer (loopback client and `Host`, `Sec-Fetch-Site` same-origin or none), else 403; a `settings.json` that
   exists but is ignored is never overwritten (400, the message tells how to fix it). **web**: `voice.local.code` pairs the voice bridge
