@@ -802,11 +802,14 @@
 
   function plugCopy() {
     const port = plugDetail.port || BRIDGE_PORTS[0];
+    // Where the code is kept (see loadPairing) decides how often it is asked for.
+    const kept = vault() ? "Le pont se télécharge une seule fois, et ce navigateur garde son code avec tes clés."
+      : "Le pont se télécharge une seule fois ; son code est redemandé dans chaque nouvel onglet.";
     if (status === "foreign" && plugDetail.origin) {
       return ["Le pont refuse l’adresse de cette page", `${plugDetail.message || "Ce pont n’accepte pas cette adresse."} Ou ouvre Kenobi par l’adresse du réseau local.`];
     }
     return {
-      unpaired: ["Brancher le terminal de cet ordinateur", "Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. Une seule fois par ordinateur."],
+      unpaired: ["Brancher le terminal de cet ordinateur", `Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. ${kept}`],
       absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
       foreign: ["Le pont lancé ne répond pas à cette page", `Sur le port ${port} tourne une ancienne copie du pont, réglée pour une autre adresse de Kenobi, ou un autre programme. Ferme la fenêtre de ce pont, puis lance celui que tu télécharges ici : il se branche tout seul.`],
       rekey: ["Le pont a changé de code", "Ce navigateur garde un ancien code : pont relancé avec --nouveau-jeton, ou code d’un autre ordinateur. Colle celui qu’affiche la fenêtre du pont."],
