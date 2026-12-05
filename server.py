@@ -363,7 +363,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _require_settings_access(self):
         if not self._can_edit_settings():
-            raise ApiError(403, "Les réglages se modifient depuis l'ordinateur qui héberge Kenobi (http://127.0.0.1).")
+            raise ApiError(403, "Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).")
 
     def _check_api_address(self, preset, base):
         """Avant d'appeler l'API d'un fournisseur pour un réglage : ici tout est permis (c'est l'ordinateur de l'apprenant)."""
