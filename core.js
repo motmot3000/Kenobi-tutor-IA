@@ -1147,6 +1147,28 @@
     ].join("\n");
   }
 
+  function formatShellActivity({ commands, cwd }, { attempt = 0, expected = "", budget = 7000 } = {}) {
+    const recent = commands.slice(-12);
+    const values = recent.flatMap(({ cmd }) => commandSecretValues(cmd));
+    const redact = (text) => maskKnownValues(maskScreen(text), values);
+    // Allocate space to every command, not just the last long output.
+    const perCommand = Math.max(220, Math.floor((budget - 700) / recent.length));
+    const transcript = recent.map((entry) => {
+      const command = truncateLines(maskKnownValues(maskCommand(entry.cmd), values), { max: Math.min(600, Math.floor(perCommand * 0.43)) });
+      const folder = truncateLines(redact(entry.cwd), { max: Math.min(180, Math.floor(perCommand * 0.19)) });
+      const status = Number.isInteger(entry.exit) ? entry.exit : "inconnu";
+      const output = truncateLines(redact(entry.output), { max: Math.max(45, perCommand - command.length - folder.length - 85) });
+      return `${folder ? `Dossier de départ : ${folder}\n` : ""}$ ${command}\nCode de retour : ${status}\nSortie${entry.truncated ? " (tronquée)" : ""} : ${output || "(aucune sortie)"}`;
+    }).join("\n\n");
+    return [
+      attempt ? `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}]`
+        : "[Terminal — activité récente de la séance]",
+      "Commandes terminées, dans l’ordre (sorties parfois abrégées).",
+      cwd && `Dernier dossier signalé par le terminal : ${clip(redact(cwd), 240)}`,
+      fence("text", transcript)
+    ].filter(Boolean).join("\n");
+  }
+
   // ── Fichiers joints à un message (code écrit ailleurs : VS Code, son propre terminal) ──
 
   const ATTACH_LIMITS = { files: 5, fileChars: 60000, totalChars: 100000, bytes: 512 * 1024 };
@@ -1449,6 +1471,7 @@
     isCourseCommand,
     isAttempt,
     formatCheckForKenobi,
+    formatShellActivity,
     stripAccents,
     ATTACH_LIMITS,
     ATTACH_ACCEPT,

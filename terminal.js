@@ -104,6 +104,24 @@
   let info = {};
   let busy = false;
   let lesson = { id: "", title: "", course: "", language: "python", file: DEFAULT_FILE };
+  const shellOnly = () => lesson.language === "shell";
+  const editorVisible = () => !shellOnly() && settings.editor;
+  let shellCommandStarted = false;
+  let shellCommands = [];
+  let sharedCommand = null;
+
+  function resetShellActivity() {
+    shellCommandStarted = false;
+    shellCommands = [];
+    sharedCommand = null;
+  }
+
+  function shellActivity({ pending = false } = {}) {
+    if (!shellOnly() || !settings.open || status !== "ready" || settings.mode === "off") return null;
+    const shared = pending ? shellCommands.indexOf(sharedCommand) + 1 : 0;
+    const commands = shellCommands.slice(shared).filter((entry) => Date.now() - entry.at < 30 * 60 * 1000);
+    return commands.length ? { commands, cwd: info.cwd || "" } : null;
+  }
   let available = true;
   let currentFolder = "";
   let file = DEFAULT_FILE;
@@ -377,6 +395,7 @@
     const timer = setTimeout(() => {
       if (socket !== opened) return;
       socket = null;
+      shellCommandStarted = false;
       opened.close();
       if (others.length) return openSocket(others, chain);
       retryLater("offline", { port: target.port });
@@ -525,6 +544,7 @@
 
   // Forget the current socket before closing it, so that its closing does not touch the status.
   function dropSocket() {
+    shellCommandStarted = false;
     const closing = socket;
     socket = null;
     stopHeartbeat();
@@ -692,7 +712,7 @@
       }
       updateTitle();
       updateMenu();
-      resumeDocument();
+      if (!shellOnly()) resumeDocument();
       hooks.onActiveChange?.(true);
     } else if (event.t === "state") {
       busy = Boolean(event.busy);
@@ -708,6 +728,7 @@
       markerCount += 1;
       endLaunch();
       busy = true;
+      shellCommandStarted = shellOnly() && Boolean(lesson.session) && settings.open && settings.mode !== "off";
       updateRunButton();
       editor?.setDiagnostic(null);
       if (C.isCourseCommand(event.cmd, lesson.language)) showLast({ running: true, cmd: event.cmd });
@@ -724,6 +745,8 @@
       setStatus("exited");
     } else if (event.t === "restarted") {
       endLaunch();
+      resetShellActivity();
+      hooks.onShellActivity?.();
       term?.reset();
     }
   }
@@ -757,6 +780,19 @@
       lesson: event.lesson || "",
       at: Date.now()
     };
+    if (shellOnly()) {
+      const captured = shellCommandStarted && settings.open && settings.mode !== "off" && run.source === "shell" && run.cmd.trim();
+      shellCommandStarted = false;
+      lastRun = { ...run, file: "", code: "" };
+      if (captured) {
+        shellCommands = [...shellCommands.slice(-11), {
+          cmd: run.cmd, cwd: run.cwd, output: run.output, exit: run.exit, truncated: run.truncated, at: run.at
+        }];
+        hooks.onShellActivity?.();
+      }
+      if (run.cmd.trim()) showLast({ run: lastRun, delivery: captured ? "dans l’activité à partager" : "" });
+      return;
+    }
     if (!run.lesson && run.cwd.replace(/\\/g, "/").endsWith(`/${lesson.id}`)) run.lesson = lesson.id;
     if (run.source === "run" || C.isCourseCommand(run.cmd, lesson.language)) {
       lastRun = run;
@@ -952,9 +988,10 @@
   function updateRunButton() {
     const button = $("run-button");
     if (!button) return;
-    const usable = status === "ready" && Boolean(lesson.id);
+    const usable = !shellOnly() && status === "ready" && Boolean(lesson.id);
     const stop = usable && busy;
-    drawer.dataset.busy = String(Boolean(stop));
+    drawer.dataset.busy = String(status === "ready" && busy);
+    button.hidden = shellOnly();
     button.disabled = !usable;
     button.classList.toggle("is-stop", stop);
     button.innerHTML = stop ? `${icon("stop")}<span>Arrêter</span>` : `${icon("play")}<span>Run</span>`;
@@ -976,6 +1013,10 @@
     if (theme) theme.textContent = settings.theme === "konsole" ? "Couleurs de Kenobi" : "Couleurs de Konsole";
     const toggle = document.querySelector('#terminal-menu [data-term="editor"] span');
     if (toggle) toggle.textContent = settings.editor ? "Masquer l’éditeur" : "Afficher l’éditeur";
+    const editorItem = document.querySelector('#terminal-menu [data-term="editor"]');
+    if (editorItem) editorItem.hidden = shellOnly();
+    const show = drawer.querySelector('[data-term="show"]');
+    if (show) show.title = shellOnly() ? "Envoyer à Kenobi la sélection ou l’activité récente" : "Envoyer à Kenobi la sélection, sinon l’écran du terminal";
     const unplugItem = document.querySelector('#terminal-menu [data-term="unplug"]');
     if (unplugItem) unplugItem.hidden = config?.mode !== "paired" || !config?.available;
   }
@@ -997,7 +1038,7 @@
       deactivate();
       return;
     }
-    ensureEditor();
+    if (!shellOnly()) ensureEditor();
     updateEditable();
     ensureTerminal();
     scheduleFit();
@@ -1009,7 +1050,7 @@
     activate();
     if (focus) requestAnimationFrame(() => {
       if (NEEDS_PLUG.has(status)) $("term-overlay").querySelector("a, input, button")?.focus();
-      else if (settings.editor) editor?.focus();
+      else if (editorVisible()) editor?.focus();
       else term?.focus();
     });
   }
@@ -1026,6 +1067,8 @@
   // Closed: save the file, leave the bridge, forget what Kenobi would have received. The shell keeps running
   // in the bridge and comes back as it was when the drawer opens again.
   async function deactivate() {
+    resetShellActivity();
+    hooks.onShellActivity?.();
     clearTimeout(reconnectTimer);
     clearTimeout(saveTimer);
     connectSeq += 1;
@@ -1054,9 +1097,9 @@
     $("terminal-maximize").setAttribute("aria-pressed", String(settings.maximized));
     $("terminal-maximize").setAttribute("aria-label", settings.maximized ? "Réduire le terminal" : "Agrandir le terminal");
     $("terminal-maximize").querySelector("use").setAttribute("href", settings.maximized ? "#i-shrink" : "#i-expand");
-    $("terminal-body").style.gridTemplateColumns = settings.editor ? `minmax(0, ${settings.split}fr) 7px minmax(0, ${1 - settings.split}fr)` : "minmax(0, 1fr)";
-    $("editor-pane").hidden = !settings.editor;
-    $("pane-splitter").hidden = !settings.editor;
+    $("terminal-body").style.gridTemplateColumns = editorVisible() ? `minmax(0, ${settings.split}fr) 7px minmax(0, ${1 - settings.split}fr)` : "minmax(0, 1fr)";
+    $("editor-pane").hidden = !editorVisible();
+    $("pane-splitter").hidden = !editorVisible();
     drawer.dataset.theme = settings.theme;
     drawer.style.setProperty("--editor-font-size", `${settings.fontSize}px`);
     scheduleFit();
@@ -1348,7 +1391,7 @@
   }
 
   async function reloadFileIfChanged() {
-    if (!editor || !lesson.id || !connected() || dirty()) return;
+    if (shellOnly() || !editor || !lesson.id || !connected() || dirty()) return;
     if (!loaded()) return loadFile();
     const key = docKey();
     try {
@@ -1536,7 +1579,7 @@
 
   // After a file change: bring the draft of the new file back to the bridge, or read the file.
   function openDocument() {
-    if (status !== "ready" || !available) return Promise.resolve();
+    if (shellOnly() || status !== "ready" || !available) return Promise.resolve();
     if (!loaded()) return loadFile({ force: true });
     if (dirty() && !conflictHere()) save();
     return Promise.resolve();
@@ -1644,6 +1687,7 @@
   }
 
   async function run() {
+    if (shellOnly()) return;
     if (busy && status === "ready") {
       send({ t: "interrupt" });
       return;
@@ -1658,10 +1702,12 @@
     // One gesture, one launch: until the shell says the command started, another Run is ignored.
     launching = true;
     let started = false;
+    const key = docKey();
     try {
       // The file goes through save, which refuses to replace a version changed on disk; the bridge then runs
       // what is in the file, and never writes the page's text over it.
       if (editor && !(await save({ create: true }))) return;
+      if (shellOnly() || docKey() !== key) return;
       const result = await request({ t: "run", lesson: lesson.id, course: lesson.course, file });
       if (result.t === "run-refused") {
         hooks.toast(result.message);
@@ -1699,7 +1745,9 @@
     $("mode-options").innerHTML = Object.entries(MODES).map(([mode, item]) => `
       <button class="mode-option" type="button" role="radio" data-mode="${mode}" aria-checked="false">
         <span class="mode-icon">${icon(item.icon)}</span>
-        <span class="mode-copy"><strong>${e(item.label)}</strong><small>${e(item.hint)}</small></span>
+        <span class="mode-copy"><strong>${e(item.label)}</strong><small>${e(shellOnly() && mode !== "off"
+          ? "Les commandes récentes accompagnent tes messages ou tes vérifications. Aucune réponse automatique."
+          : item.hint)}</small></span>
         <svg class="icon selected-check" aria-hidden="true"><use href="#i-check"/></svg>
       </button>`).join("");
   }
@@ -1709,20 +1757,34 @@
   function setLesson(next) {
     const id = next?.id || "";
     const course = next?.course || "";
-    const same = id === lesson.id && course === lesson.course;
-    if (same) lesson.title = next?.title || lesson.title;
+    if ((next?.session || "") !== (lesson.session || "")) resetShellActivity();
+    const same = id === lesson.id && course === lesson.course && (next?.language || "python") === lesson.language;
+    if (same) {
+      lesson.title = next?.title || lesson.title;
+      lesson.session = next?.session || "";
+    }
     else {
       // The text on screen is the old file's: put it aside before the editor shows the new one.
       leaveDocument();
-      lesson = { id, title: next?.title || "", course, language: next?.language || "python", file: next?.file || DEFAULT_FILE };
+      resetShellActivity();
+      lesson = { id, title: next?.title || "", course, session: next?.session || "", language: next?.language || "python", file: next?.file || DEFAULT_FILE };
       file = lesson.file;
       currentFolder = "";
-      enterDocument();
+      lastRun = null;
+      hideLast();
+      if (!shellOnly()) {
+        if (settings.open) ensureEditor();
+        enterDocument();
+      }
     }
     setAvailable(next ? next.terminal !== false : true);
     if (same) return;
     updateFileLabels();
     updateRunButton();
+    buildModeOptions();
+    updateModeButton();
+    updateMenu();
+    applyLayout();
     openDocument();
   }
 
@@ -1757,6 +1819,7 @@
   }
 
   function loadCode(code) {
+    if (shellOnly()) return;
     showEditor();
     setOpen(true);
     if (!editor) return;
@@ -1773,6 +1836,7 @@
   }
 
   async function openFile(name) {
+    if (shellOnly()) return;
     showEditor();
     setOpen(true, { focus: true });
     if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
@@ -1780,6 +1844,7 @@
   }
 
   async function goToLine(name, line, lessonId) {
+    if (shellOnly()) return;
     if (lessonId && lessonId !== lesson.id) return hooks.toast("Ce code appartient à une autre leçon que celle ouverte.");
     showEditor();
     setOpen(true);
@@ -1788,7 +1853,7 @@
   }
 
   function currentFile() {
-    if (!editor || !lesson.id || !loaded()) return null;
+    if (shellOnly() || !editor || !lesson.id || !loaded()) return null;
     return { file, code: editor.getValue(), lesson: lesson.id, course: lesson.course };
   }
 
@@ -1805,14 +1870,16 @@
     else if (action === "interrupt") send({ t: "interrupt" });
     else if (action === "show") {
       const snapshot = screenText();
-      if (!snapshot.text.trim()) hooks.toast("L’écran du terminal est vide.");
+      const activity = !snapshot.selection && shellActivity();
+      if (activity) hooks.onShow({ activity });
+      else if (!snapshot.text.trim()) hooks.toast("L’écran du terminal est vide.");
       else hooks.onShow(snapshot);
     } else if (action === "show-reply") hooks.onShowReply?.();
     else if (action === "restart") restartTerminal();
     else if (action === "font-up") setFontSize(1);
     else if (action === "font-down") setFontSize(-1);
     else if (action === "theme") toggleTheme();
-    else if (action === "editor") {
+    else if (action === "editor" && !shellOnly()) {
       settings.editor = !settings.editor;
       storeSettings();
       applyLayout();
@@ -1896,6 +1963,7 @@
       const option = event.target.closest("[data-mode]");
       if (!option) return;
       settings.mode = option.dataset.mode;
+      if (settings.mode === "off") resetShellActivity();
       storeSettings();
       updateModeButton();
       $("terminal-mode-popover").hidePopover();
@@ -1934,7 +2002,7 @@
         if (!available) return;
         event.preventDefault();
         setOpen(drawer.dataset.state !== "open", { focus: true });
-      } else if (key === "enter" && drawer.contains(event.target) && !event.target.closest("#term-overlay")) {
+      } else if (!shellOnly() && key === "enter" && drawer.contains(event.target) && !event.target.closest("#term-overlay")) {
         event.preventDefault();
         if (!event.repeat) run();
       }
@@ -1976,6 +2044,10 @@
     watchState: () => (available && settings.open && status === "ready" ? (MODES[settings.mode] ? settings.mode : "coach") : "closed"),
     ready: () => available && status === "ready",
     language: () => lesson.language,
+    shellActivity,
+    shellBusy: () => shellOnly() && busy,
+    shellTracked: () => Boolean(info.integration),
+    acknowledgeShellActivity: ({ commands }) => { sharedCommand = commands.at(-1); },
     // For a course done on the command line: open on the terminal itself, and hand over what is on screen.
     open: () => { setOpen(true); requestAnimationFrame(() => term?.focus()); },
     screen: () => (term ? screenText() : { text: "", selection: false })

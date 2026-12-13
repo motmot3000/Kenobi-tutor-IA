@@ -415,6 +415,7 @@ function render() {
   }
   watchChatSize();
   terminal?.setLesson(currentLesson());
+  if (terminal?.language?.() === "shell") updateAttachments();
   callUi?.syncPlace();
 }
 
@@ -598,6 +599,7 @@ function currentLesson() {
   const lesson = session ? C.getLesson(currentCourse, session.lessonId) : C.getProgress(currentCourse).current;
   return {
     id: lesson?.id || "", title: lesson?.title || "", course: currentCourse.id,
+    session: session?.id || "",
     language: tools.language || "python", file: tools.file || "exercice.py", terminal: tools.terminal
   };
 }
@@ -913,7 +915,8 @@ function renderRich(text) {
 function renderCodeBlock(content, language) {
   const output = C.isOutputLanguage(language);
   const code = ["python", "py", "python3", "javascript", "js", "bash", "sh", "shell"].includes(String(language).toLowerCase());
-  const toEditor = !output && code && terminal && C.courseTools(course()).terminal ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
+  const tools = C.courseTools(course());
+  const toEditor = !output && code && terminal && tools.terminal && tools.language !== "shell" ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
   const copy = output ? "" : `<button class="copy-code" type="button" data-action="copy-code" aria-label="Copier ce code">${icon("copy")}<span>Copier</span></button>`;
   return `<div class="code-block ${output ? "is-output" : ""}"><div class="code-head"><span class="code-language">${icon(output ? "terminal" : "code")}${e(C.languageLabel(language))}</span><span class="code-actions">${toEditor}${copy}</span></div><pre><code>${C.highlightCode(content, language)}</code></pre></div>`;
 }
@@ -967,13 +970,14 @@ function renderNotice(message, time) {
     </article>`;
 }
 
-// « Vérifier » : the terminal screen sent as an attempt, folded behind « Ce que Kenobi a reçu ».
+// « Vérifier » : the evidence sent as an attempt, folded behind « Ce que Kenobi a reçu ».
 function renderCheckMessage(message, time) {
+  const label = message.content.includes("\nCommandes terminées, dans l’ordre") ? "Activité du terminal" : "Écran du terminal";
   return `
     <article class="message is-user is-run" data-message-id="${e(message.id)}">
       <div class="message-body">
         <div class="message-meta"><strong>${e(learnerName())}</strong><span class="meta-subtle">Vérification n° ${message.attempt}</span>${time}</div>
-        <section class="run-card is-ok"><div class="run-card-head">${icon("terminal")}<code>Écran du terminal</code></div>${receivedDetails(message.content)}</section>
+        <section class="run-card is-ok"><div class="run-card-head">${icon("terminal")}<code>${label}</code></div>${receivedDetails(message.content)}</section>
       </div>
     </article>`;
 }
@@ -1027,6 +1031,15 @@ function renderMessage(message, session) {
     if (message.qcm) return renderQuizAnswer(message, time);
     if (message.run || message.file || message.files?.length) return renderAttachedMessage(message, time);
     if (message.attempt) return renderCheckMessage(message, time);
+    if (typeof message.text === "string" && receivedPart(message).startsWith("[Terminal — activité récente de la séance]")) {
+      return `<article class="message is-user is-run" data-message-id="${e(message.id)}">
+        <div class="message-body">
+          <div class="message-meta"><strong>${e(learnerName())}</strong><span class="meta-subtle">Activité du terminal</span>${time}</div>
+          ${message.text ? `<div class="message-text">${renderRich(message.text)}</div>` : ""}
+          <section class="run-card">${receivedDetails(receivedPart(message))}</section>
+        </div>
+      </article>`;
+    }
     return `
       <article class="message is-user" data-message-id="${e(message.id)}">
         <div class="message-body">
@@ -1176,7 +1189,7 @@ function renderBlock(block, message, session) {
       // The command line: the learner works in the terminal and asks for the check.
       if (drawer && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
       note = done ? `Réussie en ${plural(attempts, "vérification")}.`
-        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran."))
+        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : tools.language === "shell" ? "Tape tes commandes dans le terminal, puis clique sur « Vérifier »." : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran."))
         : "Remplacée par la consigne suivante.";
     }
     return `
@@ -1574,6 +1587,7 @@ function updateModeScope() {
   const never = "Il ne tape jamais dans ton terminal.";
   scope.textContent = watch === "closed" ? `Terminal fermé : Kenobi ne voit rien, quel que soit le mode. ${never}`
     : watch === "off" ? `Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible. ${never}`
+    : terminal.language?.() === "shell" ? `Les commandes récentes sont jointes à ton prochain message ou envoyées avec « Vérifier ». Rien ne part pendant que tu tapes. ${never}`
     : `Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. ${never}`;
 }
 
@@ -1581,6 +1595,7 @@ function updateModeScope() {
 function messageAttachments(session) {
   if (!terminal || !session || !["coach", "silent"].includes(terminalWatch())) return {};
   const result = {};
+  if (C.courseTools(course()).language === "shell") return { activity: terminal.shellActivity?.({ pending: true }) };
   if (pendingRun && pendingRun.lesson === session.lessonId && Date.now() - pendingRun.at < ATTACH_MAX_AGE) result.run = pendingRun;
   const current = terminal.currentFile();
   if (current && current.lesson === session.lessonId && current.code.trim()
@@ -1595,7 +1610,7 @@ function sessionDrafts(session) {
 }
 
 function renderAttachments(session) {
-  const { run, file } = messageAttachments(session);
+  const { run, file, activity } = messageAttachments(session);
   const chips = sessionDrafts(session).map((item) => `<span class="attachment-chip is-joined">${icon("file")}<span><strong>${e(item.name)}</strong> · ${e(plural(item.lines, "ligne"))}</span><button class="chip-remove" type="button" data-action="drop-attachment" data-file-id="${e(item.id)}" aria-label="Retirer ${e(item.name)}">${icon("close")}</button></span>`);
   if (run) {
     const summary = C.summarizeRun(run);
@@ -1603,6 +1618,9 @@ function renderAttachments(session) {
   }
   if (file) {
     chips.push(`<span class="attachment-chip">${icon("file")}<span>${e(file.file)} sera joint</span><button class="chip-remove" type="button" data-action="drop-file" aria-label="Ne pas joindre ce fichier">${icon("close")}</button></span>`);
+  }
+  if (activity) {
+    chips.push(`<span class="attachment-chip">${icon("terminal")}<span>${e(plural(activity.commands.length, "commande"))} à joindre</span><button class="chip-remove" type="button" data-action="drop-shell-activity" aria-label="Ne pas joindre ces commandes">${icon("close")}</button></span>`);
   }
   return chips.join("");
 }
@@ -1718,15 +1736,28 @@ async function sendRun(run, reason, task) {
   terminal?.setDelivery(run.id, label, { reply: !reply.error, verdict });
 }
 
-// « Vérifier » on an instruction done on the command line: the terminal screen is the attempt.
+// « Vérifier » sends the command sequence, independently of what is currently visible on screen.
 async function checkTask() {
   const session = currentView === "chat" ? activeSession() : null;
   const task = session ? C.openTask(session) : null;
   if (!session || !task || refuseWhileBusy()) return;
   if (!terminal?.ready()) return showToast("Ouvre d’abord le terminal : Kenobi vérifie ce qui s’y affiche.");
+  const attempt = task.attempts + 1;
+  if (C.courseTools(course()).language === "shell") {
+    if (terminal.shellBusy?.()) return showToast("Attends le retour de l’invite. Si tu es dans le lecteur de « git log » ou « git diff », quitte-le avec q.");
+    if (terminalWatch() === "off") return showToast("Choisis Coach ou Silencieux et rejoue les étapes à vérifier, ou décris-les dans la discussion.");
+    const activity = terminal.shellActivity?.();
+    if (activity) {
+      const text = C.formatShellActivity(activity, { attempt, expected: task.expected });
+      terminal.acknowledgeShellActivity(activity);
+      await sendMessage(text, { attach: false, background: true, attempt, reason: "exercise", text: "" });
+      return;
+    }
+    if (terminal.shellTracked?.()) return showToast("Aucune commande enregistrée dans cette séance. Termine une commande, ou partage la sortie avec « Montrer à Kenobi ».");
+    // A shell with no integration can still be checked from its visible output.
+  }
   const snapshot = terminal.screen();
   if (!snapshot.text.trim()) return showToast("L’écran du terminal est vide : fais d’abord la consigne.");
-  const attempt = task.attempts + 1;
   const text = C.formatCheckForKenobi(snapshot.text, { attempt, expected: task.expected });
   await sendMessage(text, { attach: false, background: true, attempt, reason: "exercise", text: "" });
 }
@@ -1749,6 +1780,10 @@ function handleShow(snapshot) {
   const session = currentView === "chat" ? activeSession() : null;
   if (!session) return showToast("Ouvre une séance pour montrer ton terminal à Kenobi.");
   if (refuseWhileBusy()) return;
+  if (snapshot.activity) {
+    terminal.acknowledgeShellActivity(snapshot.activity);
+    return sendMessage(C.formatShellActivity(snapshot.activity), { attach: false, background: true, text: "" });
+  }
   sendMessage(C.formatTerminalSnapshot(snapshot.text, { selection: snapshot.selection }), { attach: false, background: true });
 }
 
@@ -1793,8 +1828,12 @@ async function sendMessage(override, extra = {}) {
     draftFiles = [];
   }
   if (extra.attach !== false && typed.length < 10500) {
-    const { run, file } = messageAttachments(session);
+    const { run, file, activity } = messageAttachments(session);
     const terminalParts = [];
+    if (activity && typed.length < 8000) {
+      terminalParts.push(C.formatShellActivity(activity, { budget: Math.min(7000, 11500 - typed.length) }));
+      terminal.acknowledgeShellActivity(activity);
+    }
     if (run) {
       terminalParts.push(C.formatRunForKenobi(run, { reason: "attached", budget: 11500 - typed.length - (file ? 3200 : 0) }));
       stored.run = C.runRecord(run);
@@ -2041,6 +2080,10 @@ async function handleAction(button) {
   } else if (action === "drop-run") {
     pendingRun = null;
     updateAttachments();
+  } else if (action === "drop-shell-activity") {
+    const activity = terminal?.shellActivity?.({ pending: true });
+    if (activity) terminal.acknowledgeShellActivity(activity);
+    updateAttachments();
   } else if (action === "drop-file") {
     droppedCode = terminal?.currentFile()?.code ?? null;
     updateAttachments();
@@ -2236,6 +2279,7 @@ async function init() {
       onShow: handleShow,
       toast: showToast,
       onEditorChange: updateAttachments,
+      onShellActivity: updateAttachments,
       onModeChange: () => {
         updateAttachments();
         updateModeScope();

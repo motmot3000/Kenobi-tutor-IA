@@ -1,7 +1,8 @@
 # The terminal
 
-Kenobi's terminal is **your computer's real terminal**, shown in the page, next to an editor with a Run button.
-Kenobi sees what you run (if you let it) and answers each attempt; it never types anything itself.
+Kenobi's terminal is **your computer's real terminal**, shown in the page. Python and other programming courses
+can use an editor and Run. In Linux and Git, the terminal takes the full width: type your commands directly.
+Kenobi never types anything itself.
 
 A web page cannot open a terminal on its own: a small program, the **terminal bridge**, does it on your computer.
 
@@ -43,6 +44,18 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
 - What Kenobi sees, in the bar: **Coach** (each run of an open instruction, and errors), **Silencieux** (runs join
   your next message), **Ne regarde pas** (nothing). Closed drawer = Kenobi sees nothing.
 - « Je passe sur mon terminal »: you code elsewhere (VS Code…) and paste your code and output, or attach files.
+
+### Linux and Git
+
+With **Coach** or **Silencieux**, the tab keeps up to 12 recent completed commands for the open lesson session
+(30 minutes). Your next written message can include the new commands. **Vérifier** sends the recent sequence
+as an exercise attempt. Kenobi receives commands in order with their starting directories, outputs and exit codes,
+including successful commands that print nothing. Long outputs are shortened. No reply is triggered by typing.
+
+Closing the terminal, restarting the shell, changing sessions or choosing **Ne regarde pas** clears the sequence.
+**Montrer à Kenobi** sends your selection if you have one, otherwise the recent sequence or the visible screen.
+A shell without command tracking uses the visible screen for an explicit check instead. Keep secrets out of the
+terminal output you share; automatic masking only catches known patterns.
 
 ## Options
 

@@ -451,6 +451,35 @@ test("a command-line exercise offers the terminal buttons where a terminal exist
   assert.match(html, /data-action="check-task"/);
 });
 
+test("Vérifier and the composer transmit command activity, not the visible screen or a script", async () => {
+  const server = createServer();
+  addCourse(server, "git", { tools: { terminal: true, language: "shell" } });
+  const activity = { cwd: "~/Kenobi/demo", commands: [
+    { cmd: "git init", exit: 0, output: "Initialized empty Git repository", cwd: "~/Kenobi/demo" },
+    { cmd: "git status --short", exit: 0, output: "", cwd: "~/Kenobi/demo" }
+  ] };
+  let acknowledged = 0;
+  const app = await bootApp({ server, globals: { KenobiTerminal: terminalStub({
+    language: () => "shell", shellActivity: ({ pending } = {}) => pending && acknowledged ? null : activity,
+    acknowledgeShellActivity: () => { acknowledged += 1; },
+    screen: () => ({ text: "old unrelated viewport" })
+  }) } });
+  tutorMessage(app, EXERCISE, "git");
+  assert.match(app.run("renderAttachments(activeSession())"), /2 commandes à joindre/);
+  const question = app.run(`sendMessage("Pourquoi rien ne s’affiche ?")`);
+  await answer(app, "C’est normal ici.");
+  await question;
+  const check = app.run("checkTask()");
+  await answer(app, "```kenobi-verdict\nresultat: reussi\n```\nBien joué.", { index: 1 });
+  await check;
+  const sent = app.json("activeSession().messages.filter(message => message.role === 'user')");
+  assert.match(sent.at(-2).content, /Pourquoi rien[\s\S]*git init[\s\S]*git status --short/);
+  assert.match(sent.at(-1).content, /tentative n° 1[\s\S]*git init[\s\S]*git status --short/);
+  assert.doesNotMatch(sent.at(-1).content, /old unrelated viewport|exercice\.sh/);
+  assert.equal(sent.at(-1).attempt, 1);
+  assert.equal(acknowledged, 2);
+});
+
 test("no terminal buttons on a phone, where the drawer is hidden: the card says where to do it", async () => {
   const server = createServer();
   addCourse(server, "ligne", { tools: { terminal: true, language: "shell" } });

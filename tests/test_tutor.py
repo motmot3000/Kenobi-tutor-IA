@@ -131,11 +131,11 @@ class ContextTests(unittest.TestCase):
             system = tutor.build_system(state, "session-git", learner={"name": "", "about": ""}, runtime_dir=runtime,
                                         terminal="coach")
         for expected in ("Objectifs du cours", "créer un dépôt", "Dépôt, index, commit.", "initialiser un dépôt avec git init",
-                         "Les trois zones de Git.", "toutes ses commandes", "il clique sur « Vérifier »", "ton élève",
-                         "exercice.sh"):
+                         "Les trois zones de Git.", "commandes récentes jointes", "il clique sur « Vérifier »", "ton élève"):
             with self.subTest(expected=expected):
                 self.assertIn(expected, system)
         self.assertNotIn("Autre chose.", system)
+        self.assertNotIn("fichier: exercice.sh", system)
 
     def test_a_course_without_terminal_has_no_exercise_block(self):
         course = imported_course()
@@ -173,8 +173,9 @@ class ContextTests(unittest.TestCase):
                 "duration": 0, "status": "active", "lessonId": first_lesson["id"], "summary": "", "messages": [],
             }]
             system = tutor.build_system(state, f"session-{course_id}-0", learner=LEARNER, data_dir=DATA, terminal="coach")
-            self.assertIn("toutes ses commandes", system)
+            self.assertIn("commandes récentes jointes", system)
             self.assertIn("il clique sur « Vérifier »", system)
+            self.assertIn("sans éditeur ni bouton Run", system)
             self.assertIn(first_lesson["objectives"][0], system)
             self.assertIn(course["modules"][0]["title"], system)
 

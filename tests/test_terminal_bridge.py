@@ -705,6 +705,32 @@ class LiveBridgeMixin:
         self.assertEqual(refused["t"], "error")
         client.close()
 
+    def test_linux_git_sequence_reports_directory_errors_and_silent_success(self):
+        if self.shell not in ("bash", "zsh") or not shutil.which("git"):
+            self.skipTest("nécessite Bash ou Zsh et Git")
+        client = self.connect()
+
+        def execute(command):
+            client.send({"t": "input", "d": f"{command}\r"})
+            started = client.wait_for(lambda event: event["t"] == "command-start")
+            finished = client.wait_for(lambda event: event["t"] == "command-done")
+            self.assertEqual(started["cmd"], command)
+            self.assertEqual(finished["cmd"], command)
+            self.assertEqual(finished["source"], "shell")
+            return finished
+
+        self.assertNotEqual(execute("cd missing")["exit"], 0)
+        mkdir = execute("mkdir practice")
+        self.assertEqual((mkdir["exit"], mkdir["output"]), (0, ""))
+        self.assertEqual(execute("cd practice")["exit"], 0)
+        initialized = execute("git init --quiet")
+        self.assertTrue(initialized["cwd"].endswith("/practice"))
+        self.assertEqual(initialized["exit"], 0)
+        status = execute("git status --short --branch")
+        self.assertEqual(status["exit"], 0)
+        self.assertIn("##", status["output"])
+        client.close()
+
     def test_marks_forged_in_a_program_output_are_not_believed(self):
         if not self.forged:
             self.skipTest("pas de printf dans ce shell")
