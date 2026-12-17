@@ -749,6 +749,15 @@
     };
   }
 
+  // The question the QCM card shows: the block's, unless the text above already asks it. With a question nowhere,
+  // a plain one, so the options never stand alone.
+  function quizPrompt(quiz, text) {
+    const question = quiz?.question || "";
+    const plain = (value) => plainOption(value).replace(/[‘’]/g, "'");
+    if (question) return plain(text).includes(plain(question)) ? "" : question;
+    return String(text ?? "").includes("?") ? "" : "Quelle est la bonne réponse ?";
+  }
+
   // The QCM a message carries, or null.
   function messageQuiz(message) {
     const block = messageBlocks(message).find((item) => item.type === "qcm");
@@ -1456,6 +1465,7 @@
     rememberFacts,
     quizAnswerIndex,
     quizOf,
+    quizPrompt,
     messageQuiz,
     quizAnswer,
     latestQuiz,

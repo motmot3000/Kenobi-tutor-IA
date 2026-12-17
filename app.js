@@ -468,6 +468,9 @@ function renderTheoryCode(content, language) {
 }
 
 // The sheet grows out of the button that opened it and goes back into it: one sees where to find it again.
+// Decoration only: a browser that refuses an animation (`::backdrop` is not animatable everywhere) or does not play
+// it simply skips it.
+const THEORY_CLOSE_MS = 220;
 function theoryMotion(opening) {
   const visible = (node) => Boolean(node?.isConnected && node.getClientRects().length);
   const anchor = visible(theoryFrom) ? theoryFrom : document.getElementById("theory-button");
@@ -478,9 +481,15 @@ function theoryMotion(opening) {
   const dy = from.top + from.height / 2 - (box.top + box.height / 2);
   const folded = { transform: `translate(${dx}px, ${dy}px) scale(0.06)`, opacity: 0 };
   const open = { transform: "translate(0, 0) scale(1)", opacity: 1 };
-  const timing = { duration: opening ? 280 : 220, easing: opening ? "cubic-bezier(0.22, 0.61, 0.36, 1)" : "cubic-bezier(0.55, 0, 0.75, 0.2)" };
-  theoryDialog.animate(opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], { ...timing, pseudoElement: "::backdrop" });
-  return theoryDialog.animate(opening ? [folded, open] : [open, folded], timing);
+  const timing = { duration: opening ? 280 : THEORY_CLOSE_MS, easing: opening ? "cubic-bezier(0.22, 0.61, 0.36, 1)" : "cubic-bezier(0.55, 0, 0.75, 0.2)" };
+  try {
+    theoryDialog.animate(opening ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], { ...timing, pseudoElement: "::backdrop" });
+  } catch { /* ::backdrop not animatable here */ }
+  try {
+    return theoryDialog.animate(opening ? [folded, open] : [open, folded], timing);
+  } catch {
+    return null;
+  }
 }
 
 function openTheory(trigger) {
@@ -508,18 +517,25 @@ function openTheory(trigger) {
   theoryMotion(true);
 }
 
+// The sheet always closes: at the end of its animation, or a moment later if the browser never plays it (background
+// tab, window that does not paint), so a stuck animation can never keep it on screen.
 function closeTheory() {
   if (!theoryDialog?.open || theoryDialog.dataset.closing) return;
+  theoryDialog.getAnimations?.({ subtree: true }).forEach((animation) => animation.cancel());
   const motion = theoryMotion(false);
   if (!motion) {
     theoryDialog.close();
     return;
   }
   theoryDialog.dataset.closing = "1";
-  motion.finished.catch(() => {}).finally(() => {
+  const finish = () => {
+    if (!theoryDialog.dataset.closing) return;
     delete theoryDialog.dataset.closing;
     theoryDialog.close();
-  });
+    theoryDialog.getAnimations?.({ subtree: true }).forEach((animation) => animation.cancel());
+  };
+  motion.finished.then(finish, finish);
+  setTimeout(finish, THEORY_CLOSE_MS + 150);
 }
 
 theoryDialog?.addEventListener("cancel", (event) => {
@@ -1112,6 +1128,7 @@ function replyActive(message, session) {
 function renderQuiz(block, message, session) {
   const quiz = C.quizOf(block.fields, message.id);
   if (!quiz) return "";
+  const question = C.quizPrompt(quiz, C.extractKenobiBlocks(message.content).text);
   const answer = session ? C.quizAnswer(session, message.id) : null;
   const latest = session ? C.latestQuiz(session) === message.id : false;
   const open = Boolean(!answer && !message.pending && latest);
@@ -1137,7 +1154,7 @@ function renderQuiz(block, message, session) {
   return `
     <section class="quiz-card ${answer ? "is-answered" : ""}" aria-label="QCM">
       <div class="card-head">${icon("quiz")}<span>QCM · une seule bonne réponse</span></div>
-      ${quiz.question ? `<p class="quiz-question">${C.inlineMarkdown(quiz.question)}</p>` : ""}
+      ${question ? `<p class="quiz-question">${C.inlineMarkdown(question)}</p>` : ""}
       <div class="quiz-options" role="group" aria-label="Choix de réponse">${options}</div>
       ${feedback}
     </section>`;

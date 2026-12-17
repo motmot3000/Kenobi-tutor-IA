@@ -104,7 +104,8 @@ class ContextTests(unittest.TestCase):
             self.assertIn(block, system)
         for rule in ("LE COURS — chaque leçon commence par un vrai cours", "**À quoi ça sert**", "RÉPONDRE EN UN CLIC",
                      "Question fermée (oui ou non", "bouton: Non, on continue",
-                     "Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours)"):
+                     "Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours)",
+                     "LE FOND AVANT LA FORME", "félicite-le vraiment", "question: <la question posée"):
             self.assertIn(rule, system)
         self.assertIn("l'interface t'envoie chacun de ses\nlancements".replace("\n", " "), system.replace("\n", " "))
         self.assertNotIn("{name}", system)
@@ -268,7 +269,8 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("peut être un QCM", tutor.turn_note(session, "Et ensuite ?", tools))
         session["messages"] += [{"role": "tutor", "content": "Bien."} for _ in range(tutor.QUIZ_EVERY)]
         self.assertEqual(tutor.replies_since_quiz(session), tutor.QUIZ_EVERY)
-        self.assertIn("peut être un QCM (bloc ```kenobi-qcm)", tutor.turn_note(session, "Et ensuite ?", tools))
+        self.assertIn("peut être un QCM (bloc ```kenobi-qcm, qui commence par la ligne question:)",
+                      tutor.turn_note(session, "Et ensuite ?", tools))
         self.assertIn("la suite peut être un QCM", tutor.turn_note(session, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools))
         self.assertEqual(tutor.replies_since_quiz({"messages": []}), 0)
 
@@ -306,7 +308,8 @@ class HistoryTests(unittest.TestCase):
     def test_the_verdict_opens_the_reply_and_tells_what_is_wrong_and_how_to_fix_it(self):
         system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="coach")
         for expected in ("Ce bloc OUVRE ta réponse", "(« reussi », « sortie-juste » ou « pas-encore ».)",
-                         "la sortie est l'attendu, mais la consigne n'est pas tout à fait respectée",
+                         "la sortie est bonne, mais sans la notion que la leçon fait travailler",
+                         "Jamais pour un détail de forme.", "dans le doute, « reussi »",
                          "**ce qui manque par rapport à la consigne**", "**une piste pour régler le problème**",
                          "ni la ligne corrigée, ni un morceau du code attendu", "sauf le verdict, qui l'ouvre"):
             with self.subTest(expected=expected):
@@ -314,8 +317,12 @@ class HistoryTests(unittest.TestCase):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         note = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools)
         for expected in ("commence par le bloc ```kenobi-verdict", "sortie-juste", "une piste pour le régler",
-                         "ni la ligne corrigée"):
+                         "ni la ligne corrigée", "félicite-le pour ce qu'il a bien fait", "juge le fond",
+                         "son premier essai"):
             self.assertIn(expected, note)
+        later = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 3 pour la consigne en cours.]", tools)
+        self.assertNotIn("son premier essai", later)
+        self.assertIn("juge le fond", later)
         # La sortie est juste mais la consigne n'est pas respectée : la consigne reste ouverte.
         block = "```kenobi-exercice\nattendu: ['chat', 'rat']\n```"
         attempt = {"role": "user", "content": "[Exécution — tentative n° 1 …]", "run": {"status": "ok", "attempt": 1}, "reason": "exercise"}

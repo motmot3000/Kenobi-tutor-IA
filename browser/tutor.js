@@ -779,7 +779,7 @@
   function turnNote(session, message, tools, voice = false, revision = false) {
     const notes = [];
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
-    const attempt = message.startsWith("[Exécution — tentative");
+    const attempt = message.match(/^\[Exécution — tentative(?: n° (\d+))?/);
     const quizDue = repliesSinceQuiz(session) >= T.QUIZ_EVERY;
     const spoken = truthy(voice);
     const terminal = truthy(get(tools, "terminal"));
@@ -788,18 +788,27 @@
     // kenobi-lecon block, and the start-of-lesson reminder only holds for a lesson not started yet.
     if (attempt) {
       notes.push("c'est une tentative sur la consigne en cours : commence par le bloc ```kenobi-verdict (reussi, " +
-        "sortie-juste ou pas-encore), puis 1 à 3 lignes — réussi : ce qui est juste et la suite ; sortie " +
-        "juste : ce qui manque par rapport à la consigne ; pas encore : ce qui ne va pas, précisément, " +
-        "et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne répète pas l'attendu");
+        "sortie-juste ou pas-encore), puis 1 à 3 lignes — réussi : félicite-le pour ce qu'il a bien fait, " +
+        "puis la suite ; sortie juste : ce qui manque par rapport à la consigne ; pas encore : ce qui ne " +
+        "va pas, précisément, et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne " +
+        "répète pas l'attendu");
       if (tools.language === "shell") {
         notes.push("juge l'effet des commandes dans l'ordre et l'état démontré ; une sortie vide peut être normale " +
           "et une erreur peut avoir été rattrapée. Si une preuve manque, demande-la");
+      } else {
+        notes.push("juge le fond : si ça marche, c'est réussi, même avec une faute d'orthographe, une majuscule, des " +
+          "espaces ou une autre façon valable de faire");
       }
-      if (quizDue) notes.push("si c'est réussi, la suite peut être un QCM (bloc ```kenobi-qcm)");
+      if (attempt[1] === "1") notes.push("c'est son premier essai : si c'est réussi, félicite-le franchement");
+      if (quizDue) {
+        notes.push("si c'est réussi, la suite peut être un QCM (bloc ```kenobi-qcm, qui commence par la ligne " +
+          "question:)");
+      }
     } else if (message.startsWith("[QCM")) {
       notes.push("c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et " +
-        "l'explication, ne les répète pas ; juste : passe directement à la suite ; faux : dis simplement, " +
-        "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier");
+        "l'explication, ne les répète pas ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, " +
+        "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question " +
+        "sur la ligne question: du bloc)");
     } else if (!(contract && truthy(get(contract, "objective")))) {
       const express = truthy(revision);
       length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code" : "10 à 20 lignes hors code";
@@ -826,7 +835,7 @@
       }
       if (quizDue) {
         notes.push("pas de QCM depuis plusieurs réponses : ta prochaine question peut être un QCM (bloc " +
-          "```kenobi-qcm)");
+          "```kenobi-qcm, qui commence par la ligne question:)");
       }
       notes.push(T.CLICK_RULE);
       notes.push("une explication terminée ou sa question répondue : des boutons pour la suite (bloc " +

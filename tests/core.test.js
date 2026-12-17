@@ -918,6 +918,20 @@ test("QCM options are mixed the same way every time, and the right one moves bet
   assert.equal(C.quizOf({ choix: ["a", "b", "c"], reponse: "peut-être" }, "x").judged, false);
 });
 
+test("a QCM card always asks its question, once", () => {
+  const reply = "```python\nprint(len([1, 2]))\n```\n\n```kenobi-qcm\nquestion: Qu'affiche ce `print` ?\nchoix: 1\nchoix: 2\nchoix: 3\nreponse: 2\n```";
+  const { text, blocks } = C.extractKenobiBlocks(reply);
+  const quiz = C.quizOf(blocks[0].fields, "q");
+  assert.equal(quiz.question, "Qu'affiche ce `print` ?");
+  assert.equal(C.quizPrompt(quiz, text), "Qu'affiche ce `print` ?");
+  // Already asked in the text above the card: not twice.
+  assert.equal(C.quizPrompt(quiz, "Bien vu. Qu’affiche ce print ?"), "");
+  // Asked nowhere: the options never stand alone.
+  const bare = C.quizOf({ choix: ["1", "2"], reponse: "2" }, "q");
+  assert.equal(C.quizPrompt(bare, "Bien vu."), "Quelle est la bonne réponse ?");
+  assert.equal(C.quizPrompt(bare, "Que vaut `x` ?"), "");
+});
+
 test("a QCM is answered once, with the newest one alone waiting for a click", () => {
   const session = { messages: [quizReply("q1")] };
   const quiz = C.messageQuiz(session.messages[0]);
