@@ -61,8 +61,14 @@ course stay readable between sessions and exportable as Markdown.
   lesson (no instruction, no correction). Animated head of Kenobi, listening, thinking, speaking, interruption by
   voice, a filler when the answer takes time. Local voice (Whisper + Piper) or Voxtral (Mistral) or ElevenLabs by API
   key.
-- Memory of each course in Markdown: skills, points to review, spaced reviews, facts kept by the tutor, thread of
-  sessions.
+- Memory of each course in Markdown: the learner's profile (where it costs them, what helps, how they react when it
+  is hard), every notion with its level (solid, acquired, fragile, in difficulty) and what showed it, the lessons done,
+  facts kept by the tutor, thread of sessions. When a lesson is validated, Kenobi reads it again with what the
+  interface counted (runs, verdicts, QCM answers, help asked) and updates the memory; a difficulty seen during an
+  exercise is noted at once.
+- A revision lesson at the end of each module, just before its project: a condensed sheet of the module, then quick
+  questions on every lesson (QCM, short questions, small programs), starting with what the memory notes as fragile.
+  No review ever interrupts a lesson.
 - Integrated terminal: editor with Run, real terminal of the learner's computer, runs seen by Kenobi according to the
   chosen mode. Kenobi reads, it never types.
 - Guided tour on the first visit: courses, conversation, call, terminal, connecting an AI.

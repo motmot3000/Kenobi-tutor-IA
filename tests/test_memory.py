@@ -3,8 +3,8 @@ import json
 import unittest
 from pathlib import Path
 
-from memory import (FORMER_LESSON_IDS, StateValidationError, offer_builtin_courses, render_course_memory, sync_builtin_plan,
-                    validate_state)
+from memory import (FORMER_LESSON_IDS, SKILL_LEVELS, StateValidationError, migrate_memory, offer_builtin_courses,
+                    render_course_memory, sync_builtin_plan, validate_state)
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 
@@ -93,8 +93,14 @@ def sample_state():
                 ],
                 "memory": {
                     "lastSessionId": "session-new",
-                    "acquired": ["Affecter une variable", "Lire une condition"],
-                    "toReview": ["Indentation"],
+                    "profile": ["La syntaxe lui coûte plus que la logique."],
+                    "skills": [
+                        {"name": "Indentation", "level": "fragile", "note": "fausse deux fois", "updatedAt": "2026-11-02"},
+                        {"name": "Lire une condition", "level": "acquis"},
+                        {"name": "Affecter une variable", "level": "solide", "note": "du premier coup",
+                         "updatedAt": "2026-11-01"},
+                    ],
+                    "journal": [{"id": "variables", "title": "Variables", "date": "2026-11-01", "note": "Réussi seul."}],
                     "nextFocus": "Écrire trois conditions.",
                     "notes": "Reprendre avec un exemple court.",
                 },
@@ -113,12 +119,47 @@ class MemoryTests(unittest.TestCase):
         self.assertIn('mis_a_jour: "2026-11-03T09:30:00Z"', markdown)
         self.assertIn("1 / 4 leçons terminées (25 %).", markdown)
         self.assertIn("## Prochaine leçon\n\nConditions", markdown)
-        self.assertIn("- Affecter une variable", markdown)
-        self.assertIn("- Indentation", markdown)
         self.assertIn("Écrire trois conditions.", markdown)
         self.assertIn("Reprendre avec un exemple court.", markdown)
         self.assertLess(markdown.index("Résumé récent."), markdown.index("Résumé ancien."))
         self.assertNotIn("MESSAGE_COMPLET_A_NE_PAS_EXPORTER", markdown)
+
+    def test_the_memory_is_a_profile_then_the_skills_from_the_most_fragile_to_the_most_solid(self):
+        state = sample_state()
+        markdown = render_course_memory(state, state["courses"][0])
+        self.assertIn("## Profil de l’apprenant\n\n- La syntaxe lui coûte plus que la logique.\n", markdown)
+        self.assertIn("### Fragiles\n\n- Indentation — fausse deux fois (2026-11-02)\n", markdown)
+        self.assertIn("### Acquises\n\n- Lire une condition\n", markdown)
+        self.assertIn("### Solides\n\n- Affecter une variable — du premier coup (2026-11-01)\n", markdown)
+        self.assertNotIn("### En difficulté", markdown)  # a level with no skill has no heading
+        order = ["## Profil de l’apprenant", "## Notions", "### Fragiles", "### Acquises", "### Solides", "## Leçons faites"]
+        self.assertEqual([markdown.index(title) for title in order], sorted(markdown.index(title) for title in order))
+        self.assertIn("## Leçons faites\n\n- 2026-11-01 — Variables\u00a0: Réussi seul.\n", markdown)
+        for gone in ("Points acquis", "Points à revoir", "Révisions prévues", "J+"):
+            self.assertNotIn(gone, markdown)
+
+    def test_a_memory_without_analysis_says_so(self):
+        state = sample_state()
+        course = state["courses"][0]
+        for key in ("profile", "skills", "journal"):
+            del course["memory"][key]
+        self.assertIs(validate_state(state), state)
+        markdown = render_course_memory(state, course)
+        self.assertIn("## Profil de l’apprenant\n\n- Pas encore d’analyse\u00a0: Kenobi la fait à chaque leçon validée.", markdown)
+        self.assertIn("## Notions\n\n- Aucune notion enregistrée pour l’instant.\n\n## Leçons faites", markdown)
+        self.assertIn("## Leçons faites\n\n- Aucune leçon validée pour l’instant.", markdown)
+
+    def test_the_lessons_done_come_newest_first(self):
+        state = sample_state()
+        course = state["courses"][0]
+        course["memory"]["journal"] = [
+            {"id": "a", "title": "A", "date": "2026-11-01"},
+            {"id": "c", "title": "C", "date": "2026-12-04", "note": "Bloqué sur self."},
+            {"id": "b", "title": "B", "date": "2026-11-20"},
+        ]
+        markdown = render_course_memory(state, course)
+        self.assertLess(markdown.index("2026-12-04 — C\u00a0: Bloqué sur self."), markdown.index("2026-11-20 — B"))
+        self.assertLess(markdown.index("2026-11-20 — B"), markdown.index("2026-11-01 — A"))
 
     def test_the_memory_calls_a_session_a_seance(self):
         state = sample_state()
@@ -212,28 +253,54 @@ class MemoryTests(unittest.TestCase):
 
     def test_memory_arrays_must_contain_strings(self):
         state = sample_state()
-        state["courses"][0]["memory"]["acquired"] = ["Variables", 3]
-        self.assertInvalid(state, "acquired")
+        state["courses"][0]["memory"]["profile"] = ["La syntaxe", 3]
+        self.assertInvalid(state, "profile")
 
-    def test_reviews_are_validated_and_listed_by_due_date(self):
+    def test_the_lists_from_before_the_profile_are_still_read_and_still_checked(self):
+        # An old backup stays valid: migrate_memory files its lists, and they are not shown as they were.
         state = sample_state()
         memory = state["courses"][0]["memory"]
-        memory["reviews"] = [
-            {"item": "Boucle while", "step": 7, "due": "2026-11-15"},
-            {"item": "Indentation", "step": 1, "due": "2026-11-09"},
-        ]
+        memory.update(acquired=["Variables"], toReview=["Indentation"],
+                      reviews=[{"item": "Boucle while", "step": 7, "due": "2026-11-15"}])
         self.assertIs(validate_state(state), state)
-        markdown = render_course_memory(state, state["courses"][0])
-        self.assertIn("## Révisions prévues", markdown)
-        self.assertLess(
-            markdown.index("2026-11-09 — Indentation (J+1)"),
-            markdown.index("2026-11-15 — Boucle while (J+7)"),
-        )
-
+        self.assertNotIn("Boucle while", render_course_memory(state, state["courses"][0]))
+        memory["acquired"] = ["Variables", 3]
+        self.assertInvalid(state, "acquired")
+        memory["acquired"] = []
         memory["reviews"] = [{"item": "", "due": "2026-11-09"}]
         self.assertInvalid(state, "reviews")
         memory["reviews"] = "pas une liste"
         self.assertInvalid(state, "reviews")
+
+    def test_skills_and_the_journal_are_validated(self):
+        for key, value in (("skills", "texte"), ("skills", [{"name": "", "level": "acquis"}]),
+                           ("skills", [{"name": "x"}]), ("skills", [{"name": "x", "level": "excellent"}]),
+                           ("skills", [{"name": "x", "level": "acquis", "note": 3}]),
+                           ("skills", [{"name": "x", "level": "acquis", "updatedAt": None}]), ("skills", ["x"]),
+                           ("skills", [{"name": "x", "level": "acquis", "lessonId": ["variables"]}]),
+                           ("journal", "texte"), ("journal", [{"id": "", "title": "T", "date": "2026-11-01"}]),
+                           ("journal", [{"id": "a", "date": "2026-11-01"}]), ("journal", [{"id": "a", "title": "T", "date": ""}]),
+                           ("journal", [{"id": "a", "title": "T", "date": "2026-11-01", "note": 3}]), ("journal", [3])):
+            with self.subTest(key=key, value=str(value)):
+                state = sample_state()
+                state["courses"][0]["memory"][key] = value
+                self.assertInvalid(state, key)
+        state = sample_state()
+        self.assertIs(validate_state(state), state)
+        for level in SKILL_LEVELS:
+            state["courses"][0]["memory"]["skills"] = [{"name": "x", "level": level}]
+            self.assertIs(validate_state(state), state)
+        state["courses"][0]["memory"]["skills"] = [{"name": "x", "level": "fragile", "lessonId": "variables"}]
+        self.assertIs(validate_state(state), state)
+        self.assertNotIn("variables", render_course_memory(state, state["courses"][0]).split("## Notions")[1].split("##")[0])
+
+    def test_a_lesson_kind_is_a_string(self):
+        state = sample_state()
+        lesson = state["courses"][0]["modules"][0]["lessons"][0]
+        lesson["kind"] = "revision"
+        self.assertIs(validate_state(state), state)
+        lesson["kind"] = 3
+        self.assertInvalid(state, "kind")
 
     def test_imported_course_fields_are_checked_and_written_to_the_memory(self):
         state = sample_state()
@@ -286,6 +353,26 @@ class MemoryTests(unittest.TestCase):
              "Cette sauvegarde est incomplète : les points acquis contiennent une valeur illisible."),
             ("review", lambda s: s["courses"][0]["memory"].update(reviews=[{"item": "", "due": "x"}]),
              "Cette sauvegarde est incomplète : la notion d’une révision est illisible."),
+            ("profile", lambda s: s["courses"][0]["memory"].update(profile=["a", 3]),
+             "Cette sauvegarde est incomplète : le profil de l’apprenant contient une valeur illisible."),
+            ("skill name", lambda s: s["courses"][0]["memory"].update(skills=[{"name": "", "level": "acquis"}]),
+             "Cette sauvegarde est incomplète : le nom d’une notion est illisible."),
+            ("skill level", lambda s: s["courses"][0]["memory"].update(skills=[{"name": "x", "level": "excellent"}]),
+             "Cette sauvegarde est abîmée : le niveau d’une notion a une valeur inconnue."),
+            ("skill note", lambda s: s["courses"][0]["memory"].update(skills=[{"name": "x", "level": "acquis", "note": 3}]),
+             "Cette sauvegarde est incomplète : la note d’une notion est illisible."),
+            ("skill date", lambda s: s["courses"][0]["memory"].update(skills=[{"name": "x", "level": "acquis", "updatedAt": 3}]),
+             "Cette sauvegarde est incomplète : la date de mise à jour d’une notion est illisible."),
+            ("skill lesson", lambda s: s["courses"][0]["memory"].update(skills=[{"name": "x", "level": "acquis", "lessonId": 3}]),
+             "Cette sauvegarde est incomplète : la leçon d’une notion est illisible."),
+            ("session lesson", lambda s: s["courses"][0]["sessions"][0].update(lessonId=None),
+             "Cette sauvegarde est incomplète : la leçon d’une séance est illisible."),
+            ("journal", lambda s: s["courses"][0]["memory"].update(journal=[{"id": "a", "title": "T", "date": ""}]),
+             "Cette sauvegarde est incomplète : la date d’une leçon faite est illisible."),
+            ("journal title", lambda s: s["courses"][0]["memory"].update(journal=[{"id": "a", "date": "2026-11-01"}]),
+             "Cette sauvegarde est incomplète : le titre d’une leçon faite manque."),
+            ("lesson kind", lambda s: s["courses"][0]["modules"][0]["lessons"][0].update(kind=3),
+             "Cette sauvegarde est incomplète : le type de la leçon est illisible."),
             ("state", lambda s: None, "Ce fichier n’est pas une sauvegarde de Kenobi."),
         ):
             state = sample_state()
@@ -396,12 +483,103 @@ class BuiltinPlanTests(unittest.TestCase):
                 with self.subTest(course=course_id, lesson=lesson["id"]):
                     self.assertTrue(2 <= len(lesson["objectives"]) <= 3)
                     project = "projet" in lesson["id"] or module_id == "module-13-portfolio"
-                    self.assertTrue(15 <= lesson["duration"] <= (90 if project else 35))
-                    if module_id == "module-0-bases" and not project:
+                    review = lesson.get("kind") == "revision"
+                    self.assertTrue(15 <= lesson["duration"] <= (90 if project else 40 if review else 35))
+                    if module_id == "module-0-bases" and not project and not review:
                         self.assertLessEqual(lesson["duration"], 25)
         python_ids = {lesson["id"] for module in self.default["courses"][0]["modules"] for lesson in module["lessons"]}
         self.assertEqual(python_ids & set(FORMER_LESSON_IDS), set())
         self.assertLessEqual(set(FORMER_LESSON_IDS.values()), python_ids)
+
+    def test_every_module_revises_its_lessons_just_before_its_project(self):
+        # Lessons one by one, then the revision of the module, then the project that says whether the skills are there.
+        revisions = 0
+        for course in self.default["courses"]:
+            for module in course["modules"]:
+                lessons = module["lessons"]
+                with self.subTest(course=course["id"], module=module["id"]):
+                    if module["id"] == "module-13-portfolio":
+                        self.assertEqual([lesson.get("kind") for lesson in lessons], [None] * len(lessons))  # the module is the project
+                        continue
+                    self.assertIn("projet", lessons[-1]["id"])
+                    self.assertEqual(lessons[-2].get("kind"), "revision")
+                    self.assertEqual(sum(lesson.get("kind") == "revision" for lesson in lessons), 1)
+                    self.assertTrue(lessons[-2]["id"].endswith("-revision"))
+                    self.assertGreaterEqual(len(lessons), 5 if module["id"] == "module-12-distribution" else 4)
+                    revisions += 1
+        self.assertEqual(revisions, 13 + 9 + 8)
+
+    def test_a_revision_lesson_arrived_after_its_project_is_already_behind(self):
+        # A learner who began before the revision lessons existed: modules 0 and 1 finished, module 2 begun.
+        state = copy.deepcopy(self.default)
+        python = state["courses"][0]
+        for module in python["modules"]:
+            module["lessons"] = [{key: value for key, value in lesson.items() if key != "kind"}
+                                 for lesson in module["lessons"] if lesson.get("kind") != "revision"]
+        for module in python["modules"][:2]:
+            for lesson in module["lessons"]:
+                lesson["status"] = "done"
+        python["modules"][2]["lessons"][0]["status"] = "done"
+        self.assertTrue(sync_builtin_plan(state, self.default))
+        validate_state(state)
+        lessons = {lesson["id"]: lesson for module in python["modules"] for lesson in module["lessons"]}
+        self.assertEqual((lessons["m0-revision"]["status"], lessons["m1-revision"]["status"]), ("done", "done"))
+        self.assertEqual(lessons["m0-revision"]["kind"], "revision")
+        self.assertEqual(lessons["m2-revision"]["status"], "todo")  # module 2 is not finished: its revision is still ahead
+        current = [lesson["id"] for lesson in lessons.values() if lesson["status"] == "current"]
+        self.assertEqual(current, [python["modules"][2]["lessons"][1]["id"]])  # nobody is sent back to module 0
+        self.assertFalse(sync_builtin_plan(state, self.default))
+
+    def test_a_revision_lesson_the_learner_already_has_is_not_marked_done_for_them(self):
+        state = copy.deepcopy(self.default)
+        for lesson in state["courses"][0]["modules"][0]["lessons"]:
+            lesson["status"] = "todo" if lesson["id"] == "m0-revision" else "done"
+        sync_builtin_plan(state, self.default)
+        statuses = {lesson["id"]: lesson["status"] for lesson in state["courses"][0]["modules"][0]["lessons"]}
+        self.assertEqual((statuses["m0-revision"], statuses["m0-projet-nombre"]), ("current", "done"))
+
+    def test_the_memory_before_the_profile_becomes_skills_with_a_level(self):
+        state = former_python_state()
+        memory = state["courses"][0]["memory"]
+        memory.update(acquired=["écrire une boucle for", "Affectation"], toReview=["TypeError et ValueError"], reviews=[
+            {"item": "affectation et réaffectation (J+1) (J+1)", "step": 1, "due": "2026-11-13"},
+            {"item": "distinguer TypeError et ValueError (J+7)", "step": 7, "due": "2026-12-24"},
+            {"item": "range avec un pas négatif", "step": 21, "due": "2026-12-30"},
+            {"item": "affectation", "step": 7, "due": "2026-11-19"}])
+        self.assertTrue(migrate_memory(state))
+        validate_state(state)
+        self.assertEqual(sorted(memory), ["lastSessionId", "nextFocus", "notes", "skills"])
+        self.assertEqual(memory["skills"], [
+            {"name": "écrire une boucle for", "level": "acquis"},
+            {"name": "Affectation", "level": "acquis"},
+            {"name": "affectation et réaffectation", "level": "fragile"},  # still at its first step
+            {"name": "distinguer TypeError et ValueError", "level": "acquis"},  # a review already passed
+            {"name": "range avec un pas négatif", "level": "acquis"},
+            {"name": "TypeError et ValueError", "level": "fragile"}])
+        self.assertFalse(migrate_memory(state))  # nothing left to file
+
+    def test_the_most_fragile_reading_wins_when_a_skill_is_in_two_lists(self):
+        state = sample_state()
+        memory = state["courses"][0]["memory"]
+        memory.update(acquired=["Indentation"], toReview=["indentation "], skills=[
+            {"name": "Lire une condition", "level": "solide", "note": "nickel"}])
+        memory["reviews"] = [{"item": "lire une condition", "step": 1, "due": "2026-11-09"}]
+        self.assertTrue(migrate_memory(state))
+        levels = {skill["name"]: skill["level"] for skill in memory["skills"]}
+        self.assertEqual(levels, {"Lire une condition": "fragile", "Indentation": "fragile"})
+        self.assertEqual(memory["skills"][0]["note"], "nickel")  # the existing entry keeps what it said
+
+    def test_migrating_hand_written_memories_never_fails(self):
+        for state in (None, [], {}, {"courses": "abc"}, {"courses": [None, 3, {"memory": None}, {"memory": []}]},
+                      {"courses": [{"memory": {"reviews": "abc", "acquired": {"a": 1}, "toReview": 5}}]},
+                      {"courses": [{"memory": {"reviews": [None, 3, {"item": 4}, {"item": "x", "step": True},
+                                                          {"item": "y", "step": "7"}], "skills": "abc"}}]}):
+            with self.subTest(state=str(state)):
+                migrate_memory(state)
+        state = {"courses": [{"memory": {"reviews": [{"item": "x", "step": True}, {"item": "y", "step": "7"}, {"item": 4}]}}]}
+        self.assertTrue(migrate_memory(state))
+        self.assertEqual(state["courses"][0]["memory"], {"skills": [{"name": "x", "level": "fragile"},
+                                                                   {"name": "y", "level": "fragile"}]})
 
     def test_sync_builtin_plan_keeps_progress_on_linux_and_git(self):
         state = copy.deepcopy(self.default)

@@ -81,7 +81,7 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     if (method === "POST" && url === "api/chat/stream") {
       if (control.chatOffline) return Promise.reject(new TypeError("Failed to fetch"));
       if (control.chatStatus !== 200) return Promise.resolve(jsonResponse({ error: "Modèle indisponible." }, { status: control.chatStatus }));
-      const stream = sseResponse(init.signal);
+      const stream = Object.assign(sseResponse(init.signal), { body: JSON.parse(init.body || "{}") });
       control.chatStreams.push(stream);
       return Promise.resolve(stream.response);
     }

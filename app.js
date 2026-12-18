@@ -19,14 +19,8 @@ const LAYOUT_KEY = "kenobi.layout.v1";
 // Where the progress is saved: on the learner's account (online version) or on this computer or browser.
 const SAVED_LABEL = window.KENOBI_BACKEND === "cloud" ? "Enregistré sur ton compte" : "Enregistré localement";
 
-// Help the learner can ask for in one click (help-seeking stays their decision).
-const QUICK_ACTIONS = [
-  { id: "hint", label: "Un indice", prompt: "Donne-moi un indice, sans la solution." },
-  { id: "explain", label: "Explique autrement", prompt: "Je ne comprends pas encore. Explique autrement, avec un exemple très simple." },
-  { id: "example", label: "Un exemple", prompt: "Montre-moi un exemple résolu proche, puis laisse-moi essayer." },
-  { id: "solution", label: "La solution", prompt: "Donne-moi la solution, puis une variante à refaire seul." },
-  { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : qu’est-ce que je sais faire seul, et qu’est-ce qui reste fragile ?" }
-];
+// Help the learner can ask for in one click (help-seeking stays their decision); core.js counts them for the memory.
+const QUICK_ACTIONS = C.QUICK_ACTIONS;
 
 let state = null;
 // Version tag of the saved state this page last read or wrote (see fetchState).
@@ -624,7 +618,6 @@ function renderOverview() {
   const currentCourse = course();
   const progress = C.getProgress(currentCourse);
   const next = progress.current;
-  const due = C.dueReviews(currentCourse.memory);
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
   const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
@@ -645,10 +638,10 @@ function renderOverview() {
       ${next ? `
         <section class="next-lesson" aria-labelledby="next-lesson-title">
           <div class="next-lesson-copy">
-            <span class="lesson-position">${icon("play")}Prochaine étape · ${e(next.moduleTitle)}</span>
+            <span class="lesson-position">${icon("play")}${next.kind === "revision" ? "Révision du module" : "Prochaine étape"} · ${e(next.moduleTitle)}</span>
             <h2 id="next-lesson-title">${e(next.title)}</h2>
             <p class="next-lesson-description">${e(intro)}</p>
-            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}${due.length ? `<span class="due-pill">${icon("repeat")}${plural(due.length, "révision")} aujourd’hui</span>` : ""}</div>
+            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
           </div>
           <div class="next-lesson-action">
             <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
@@ -698,7 +691,7 @@ function renderModule(module, next) {
       <ol class="lesson-list">${module.lessons.map((lesson) => `
         <li class="lesson-row is-${lesson.status}">
           <button class="lesson-check" type="button" data-action="toggle-lesson" data-lesson-id="${e(lesson.id)}" aria-label="${lesson.status === "done" ? `Rouvrir la leçon ${e(lesson.title)}` : `Marquer ${e(lesson.title)} comme validée`}">${icon("check")}</button>
-          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}</button>
+          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "revision" ? `<span class="lesson-tag">${icon("repeat")}Révision</span>` : ""}</button>
           <span class="lesson-duration">${lesson.duration} min</span>
         </li>`).join("")}</ol>
     </details>`;
@@ -708,13 +701,6 @@ function renderModule(module, next) {
 function dayLabel(value) {
   const day = C.formatDate(value);
   return ["Aujourd’hui", "Hier"].includes(day) ? day.toLowerCase() : `le ${day}`;
-}
-
-function dueLabel(due) {
-  const today = C.localDate();
-  if (due <= today) return "aujourd’hui";
-  if (due === C.addDays(new Date(), 1)) return "demain";
-  return C.formatDate(`${due}T12:00:00`);
 }
 
 function contextHead(title) {
@@ -765,17 +751,14 @@ function renderLessonPanel(currentCourse, session) {
     </section>`;
 }
 
-// Outside a lesson: what was worked on lately (and acquired), the reviews coming up, and what comes next.
+// Outside a lesson: what was worked on lately (and acquired), what still costs something, and what comes next.
 function renderResumePanel(currentCourse) {
   const memory = currentCourse.memory;
   const next = C.getProgress(currentCourse).current;
   const sessions = C.sortedSessions(currentCourse);
   const ongoing = next ? sessions.find((item) => item.status === "active" && item.lessonId === next.id) : null;
   const history = sessions.filter((item) => item.status === "completed").slice(0, 3);
-  const today = C.localDate();
-  const reviews = (Array.isArray(memory.reviews) ? memory.reviews : []).filter((review) => review?.item);
-  const due = reviews.filter((review) => review.due <= today);
-  const shown = reviews.slice(0, 3);
+  const weak = C.weakSkills(memory, 4);
   const latest = history[0];
   const acquired = latest ? (C.sessionBilan(latest)?.acquis || []).filter(Boolean).slice(0, 3) : [];
   const nextGoals = (next?.objectives || []).filter(Boolean).slice(0, 2);
@@ -796,9 +779,9 @@ function renderResumePanel(currentCourse) {
       <h3 class="context-title" id="resume-history-title">${icon("sessions")}Dernières séances</h3>
       ${history.length ? `<ol class="history-list">${history.map(historyItem).join("")}</ol>` : `<p class="context-hint">Pas encore de séance terminée : le fil se remplit à chaque leçon.</p>`}
     </section>
-    <section class="context-block" aria-labelledby="resume-reviews-title">
-      <h3 class="context-title" id="resume-reviews-title">${icon("repeat")}Révisions${due.length ? `<span class="context-count">${due.length} à faire</span>` : ""}</h3>
-      ${shown.length ? `<ul class="review-list">${shown.map((review) => `<li class="${review.due <= today ? "is-due" : ""}"><span>${C.inlineMarkdown(review.item)}</span><time>${e(dueLabel(review.due))}</time></li>`).join("")}</ul>${reviews.length > shown.length ? `<p class="context-hint">Et ${plural(reviews.length - shown.length, "autre")} : Kenobi les fait revenir pendant la pratique.</p>` : `<p class="context-hint">Kenobi les fait revenir pendant la pratique.</p>`}` : `<p class="context-hint">Aucune révision prévue.</p>`}
+    <section class="context-block" aria-labelledby="resume-weak-title">
+      <h3 class="context-title" id="resume-weak-title">${icon("repeat")}Encore fragile</h3>
+      ${weak.length ? `<ul class="review-list">${weak.map((skill) => `<li class="${skill.level === "difficulte" ? "is-due" : ""}"><span>${C.inlineMarkdown(skill.name)}</span><time>${skill.level === "difficulte" ? "difficile" : "fragile"}</time></li>`).join("")}</ul><p class="context-hint">Kenobi en tient compte ; la révision du module les reprend.</p>` : `<p class="context-hint">Rien de fragile noté pour l’instant.</p>`}
     </section>
     <section class="context-block" aria-labelledby="resume-next-title">
       <h3 class="context-title" id="resume-next-title">${icon("flag")}Prochaine leçon</h3>
@@ -905,8 +888,8 @@ function awaitsStart(session) {
 }
 
 function renderChatStart(lesson, session) {
-  const due = C.dueReviews(course().memory);
   const connected = !health || health.agent?.configured;
+  const review = lesson?.kind === "revision";
   // Even a known lesson starts with the course, in a shorter form.
   const knownPrompt = "Je pense déjà savoir faire : fais-moi le cours en version express, puis teste-moi.";
   const objectives = (lesson?.objectives || []).filter(Boolean);
@@ -915,10 +898,12 @@ function renderChatStart(lesson, session) {
       <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
       <h2>${e(lesson?.title || session.title)}</h2>
       ${objectives.length ? `<ul class="chat-start-goals">${objectives.map((item) => `<li>${icon("target")}<span>${C.inlineMarkdown(capitalize(item))}</span></li>`).join("")}</ul>` : ""}
-      <p>Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques${due.length ? ` (avec ${plural(due.length, "révision")} due${due.length > 1 ? "s" : ""})` : ""} jusqu’à réussir seul.</p>
+      <p>${review
+        ? "Rien de nouveau ici : Kenobi commence par une fiche de révision de tout le module, puis te pose des questions vives (QCM, questions courtes, petits programmes). Le projet qui suit dira si tout est en place."
+        : "Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques jusqu’à réussir seul."}</p>
       ${connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la leçon${icon("arrow")}</button>
       <div class="suggestion-list">
-        <button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>
+        ${review ? "" : `<button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>`}
         <button class="suggestion" type="button" data-action="suggestion" data-prompt="J’ai une question sur cette leçon : ">Poser une question</button>
       </div>` : ""}
     </div>`;
@@ -1217,26 +1202,19 @@ function renderBlock(block, message, session) {
       </section>`;
   }
   if (block.type === "memoire") {
-    const kept = fields.retenir || [];
-    return kept.length ? `<div class="review-chips">${kept.map((item) => `<span class="review-chip is-note">${icon("memory")}Noté · ${C.inlineMarkdown(item)}</span>`).join("")}</div>` : "";
+    const kept = (fields.retenir || []).map((item) => ({ text: item, label: "Noté" }));
+    const trouble = (fields.difficulte || []).map((line) => ({ text: line.split("|")[0].trim(), label: "Difficulté notée" })).filter((item) => item.text);
+    const chips = [...kept, ...trouble];
+    return chips.length ? `<div class="review-chips">${chips.map((item) => `<span class="review-chip is-note">${icon("memory")}${item.label} · ${C.inlineMarkdown(item.text)}</span>`).join("")}</div>` : "";
   }
-  if (block.type === "revision") {
-    return `<div class="review-chips">${(fields.revu || []).map((line) => {
-      const [item, result = ""] = line.split("|").map((part) => part.trim());
-      const ok = /^(ok|r[ée]ussi|acquis|juste)/i.test(result);
-      return `<span class="review-chip ${ok ? "is-ok" : "is-miss"}">${icon(ok ? "check" : "repeat")}${ok ? "Révision réussie" : "À revoir demain"} · ${C.inlineMarkdown(item)}</span>`;
-    }).join("")}</div>`;
-  }
+  // The spaced reviews of before the revision lessons: a reply saved at that time still carries the block, which says nothing now.
+  if (block.type === "revision") return "";
   if (block.type !== "bilan") return "";
   const acquired = C.isValidatedStatus(fields.statut);
   const currentCourse = course();
   const lesson = session ? C.getLesson(currentCourse, session.lessonId) : null;
   const next = C.getProgress(currentCourse).current;
   const row = (label, values) => values && values.length ? `<div><dt>${label}</dt><dd>${values.length > 1 ? `<ul>${values.map((value) => `<li>${C.inlineMarkdown(value)}</li>`).join("")}</ul>` : C.inlineMarkdown(values[0])}</dd></div>` : "";
-  const revisions = (fields.revision || []).map((line) => {
-    const parsed = C.parseRevision(line);
-    return parsed ? `${parsed.item} — dans ${parsed.step} j` : "";
-  }).filter(Boolean);
   let actions = "";
   if (message.pending) actions = "";
   else if (acquired && lesson && lesson.status !== "done") {
@@ -1251,7 +1229,7 @@ function renderBlock(block, message, session) {
     <section class="bilan-card ${acquired ? "is-acquired" : "is-consolidate"}" aria-label="Bilan de la leçon">
       <div class="card-head">${icon("flag")}<span>Bilan de la leçon</span><span class="bilan-status">${acquired ? "Compétence acquise" : "À consolider"}</span></div>
       ${(fields.preuve || []).length ? `<p class="bilan-proof">${C.inlineMarkdown(fields.preuve.join(" "))}</p>` : ""}
-      <dl class="bilan-grid">${row("Acquis", fields.acquis)}${row("À revoir", fields.a_revoir)}${row("Révisions", revisions)}${fields.prochaine_etape ? row("Ensuite", [fields.prochaine_etape]) : ""}</dl>
+      <dl class="bilan-grid">${row("Acquis", fields.acquis)}${row("À revoir", fields.a_revoir)}${fields.prochaine_etape ? row("Ensuite", [fields.prochaine_etape]) : ""}</dl>
       ${actions}
     </section>`;
 }
@@ -1272,9 +1250,9 @@ function renderSessions() {
 // Where the data lives depends on the version: a file of the server's data folder, or this browser's storage.
 function memoryNote(courseId) {
   const backend = window.KENOBI_BACKEND;
-  if (backend === "browser") return "La mémoire est gardée dans ce navigateur, régénérée à chaque enregistrement. « Exporter » en fait un fichier Markdown. Les bilans de Kenobi la mettent à jour.";
-  if (backend === "cloud") return "Document de mémoire du cours, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.";
-  return `Fichier <code>data/runtime/${e(courseId)}/MEMORY.md</code>, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.`;
+  if (backend === "browser") return "La mémoire est gardée dans ce navigateur, régénérée à chaque enregistrement. « Exporter » en fait un fichier Markdown. Kenobi la met à jour à chaque leçon validée.";
+  if (backend === "cloud") return "Document de mémoire du cours, régénéré à chaque enregistrement. Kenobi le met à jour à chaque leçon validée.";
+  return `Fichier <code>data/runtime/${e(courseId)}/MEMORY.md</code>, régénéré à chaque enregistrement. Kenobi le met à jour à chaque leçon validée.`;
 }
 
 function renderMemory() {
@@ -1284,7 +1262,7 @@ function renderMemory() {
     : `<div class="loading-state"><span class="loading-line"></span><p>Lecture du document Markdown…</p></div>`;
   return `
     <section class="memory-view" aria-labelledby="memory-title">
-      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : acquis, points fragiles, révisions, ce qu’il a retenu de toi et le fil des séances.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}<span>Copier</span></button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
+      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : ton profil, où tu en es notion par notion, les leçons faites et ce qu’il a retenu de toi.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}<span>Copier</span></button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
       <div class="markdown-preview">${preview}</div>
       <p class="memory-explanation">${icon("info")}<span>${memoryNote(course().id)}</span></p>
     </section>`;
@@ -1516,7 +1494,7 @@ async function streamReply(session, reply, text, controller) {
   const response = await fetch("api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    // `today`: the learner's date, not the server's: the due reviews of the context depend on it.
+    // `today`: the learner's date, not the server's: the date of the context depends on it.
     body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch(), today: C.localDate() }),
     signal: controller.signal
   });
@@ -1567,7 +1545,7 @@ function signalVerdict(session, reply) {
   sounds?.play(C.VERDICTS[verdict].sound);
 }
 
-// Interface blocks from Kenobi: lesson contract, bilan (memory), reviews done and facts to remember.
+// Interface blocks from Kenobi: lesson contract, bilan (memory), facts to remember and what gave trouble.
 function applyReplyBlocks(message, session) {
   if (message.blocksApplied) return [];
   // The course that owns the session, not the one on screen: the learner may have moved on during the reply.
@@ -1580,11 +1558,11 @@ function applyReplyBlocks(message, session) {
     } else if (block.type === "bilan") {
       C.applyBilan(currentCourse, session, block.fields, { validate: false });
       notes.push(C.isValidatedStatus(block.fields.statut) ? "Compétence acquise selon Kenobi : valide la leçon pour continuer." : "Bilan enregistré dans la mémoire du cours.");
-    } else if (block.type === "revision") {
-      for (const line of block.fields.revu || []) C.recordReview(currentCourse.memory, line);
-      notes.push("Révision enregistrée.");
     } else if (block.type === "memoire") {
-      if (C.rememberFacts(currentCourse.memory, block.fields).length) notes.push("Noté dans la mémoire du cours.");
+      const facts = C.rememberFacts(currentCourse.memory, block.fields).length;
+      const trouble = C.noteDifficulties(currentCourse.memory, block.fields, { today: C.localDate(), lessonId: session.lessonId }).length;
+      if (trouble) notes.push("Difficulté notée dans la mémoire du cours.");
+      else if (facts) notes.push("Noté dans la mémoire du cours.");
     }
   }
   message.blocksApplied = true;
@@ -1989,10 +1967,75 @@ function validateLesson(sessionId) {
   const session = currentCourse?.sessions.find((item) => item.id === sessionId) || activeSession();
   if (!session) return;
   const result = C.completeLesson(currentCourse, session);
+  C.recordJournal(currentCourse, session);
   currentCourse.memory.lastSessionId = session.id;
   render();
   persist();
   showToast(result.next ? `Leçon validée. Prochaine : « ${result.next.title} ».` : "Leçon validée : cours terminé.");
+  updateMemoryAfterLesson(currentCourse.id, session.id);
+}
+
+// What Kenobi answers to the turn that updates the memory: only the text of the reply, which never enters a session.
+async function requestMemoryUpdate(session, digest, signal) {
+  const response = await fetch("api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: session.id, message: digest, purpose: "memory", today: C.localDate() }),
+    signal
+  });
+  if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let reply = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
+    let boundary;
+    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+      const event = parseSse(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 2);
+      if (event?.type === "delta") reply += event.data.text || "";
+      else if (event?.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
+    }
+  }
+  return reply;
+}
+
+// A lesson has just been validated: Kenobi reads the whole session against the memory and updates it (the level of each
+// notion, the profile, a line for the journal). Without a model, or if it fails, the memory stays as the bilan left it.
+const MEMORY_UPDATE_TIMEOUT_MS = 120000;
+async function updateMemoryAfterLesson(courseId, sessionId) {
+  if (health && !health.agent?.configured) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MEMORY_UPDATE_TIMEOUT_MS);
+  try {
+    await saveQueue;
+    const lookup = () => {
+      const owner = state?.courses.find((item) => item.id === courseId);
+      return { owner, session: owner?.sessions.find((item) => item.id === sessionId) };
+    };
+    const asked = lookup();
+    if (!asked.session) return;
+    const reply = await requestMemoryUpdate(asked.session, C.lessonDigest(asked.owner, asked.session), controller.signal);
+    const fields = C.extractKenobiBlocks(reply).blocks.find((block) => block.type === "memoire")?.fields;
+    const { owner, session } = lookup();
+    if (!fields || !session) throw new Error("la réponse de Kenobi n’était pas lisible.");
+    const done = C.applyMemoryUpdate(owner, session, fields);
+    render();
+    await persist();
+    if (currentView === "memory") loadMemory();
+    const parts = [];
+    if (done.skills) parts.push(`${plural(done.skills, "notion")} à jour`);
+    if (done.profile) parts.push("profil refait");
+    showToast(parts.length ? `Mémoire mise à jour : ${parts.join(", ")}.` : "Mémoire relue : rien à changer.");
+  } catch (error) {
+    const reason = controller.signal.aborted ? "Kenobi a mis trop de temps à répondre." : C.userMessage(error);
+    showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${reason}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function insertBlock(language, placeholder) {

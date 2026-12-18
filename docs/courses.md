@@ -33,6 +33,11 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
   word: « Objectifs du cours » (also « Compétences visées », « But du cours »…), then « Prérequis », « Ressources »,
   « Annexes », « Glossaire », « Introduction », « Évaluation »… A document with several `#` titles and `## Module N`
   sections (« PARTIE A », « PARTIE B »…) gives the first title as the course title and the `## Module N` as the modules.
+- Each module gets a revision lesson, « Révision : <module> », just before its project (its last lesson, when the
+  title says « projet »), or at its end when it has none. It takes the whole module back with quick questions (QCM,
+  short questions, small programs) and teaches nothing new; it lasts about 15 minutes plus 2 per lesson of the module,
+  from 20 to 40. A module with fewer than three lessons to revise gets none, and a lesson of the document whose title
+  starts with « Révision » is taken as the module's own revision lesson.
 - The document must be a UTF-8 text file: another encoding (Windows-1252 « ANSI », for instance) is refused with a
   message asking to save it again as UTF-8.
 - Each course has its own sessions and its own memory. Deleting a course keeps a copy (the trash of the data
@@ -88,9 +93,12 @@ Good practice:
 reads for each module (the titles of the modules are the same in the plan and in the document); they are not meant
 to be imported, nothing needs to be:
 
-- **Python** (14 modules, 86 lessons) — `data/plan-formation-python.md`;
-- **Linux** (9 modules, 52 lessons) — `data/plan-formation-linux.md`;
-- **Git** (8 modules, 43 lessons) — `data/plan-formation-git.md`.
+- **Python** (14 modules, 99 lessons, 13 of them revision lessons) — `data/plan-formation-python.md`;
+- **Linux** (9 modules, 61 lessons, 9 of them revision lessons) — `data/plan-formation-linux.md`;
+- **Git** (8 modules, 51 lessons, 8 of them revision lessons) — `data/plan-formation-git.md`.
+
+The revision lessons are in the plans only (`"kind": "revision"`), not in the documents: the final module of Python,
+the portfolio, has none.
 
 The plan of each built-in course present in the learner's state follows these files: on load and save, titles,
 durations, goals and order are aligned, while progress and sessions are kept. A renamed lesson keeps its progress

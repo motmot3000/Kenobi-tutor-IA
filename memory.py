@@ -3,10 +3,16 @@
 import copy
 import json
 import re
+import unicodedata
 
 
 COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
 LESSON_STATUSES = {"done", "current", "todo", "review"}
+# Niveaux d'une notion suivie dans la mémoire, du plus fragile au plus solide : le rang est la position.
+SKILL_LEVELS = ("difficulte", "fragile", "acquis", "solide")
+SKILL_TITLES = {"difficulte": "En difficulté", "fragile": "Fragiles", "acquis": "Acquises", "solide": "Solides"}
+# Ce que la mémoire gardait avant le profil : listes « acquis » et « à revoir », révisions espacées J+N.
+LEGACY_MEMORY_KEYS = ("acquired", "toReview", "reviews")
 
 # Anciens identifiants des leçons du parcours Python livré avec l'application (leçons renommées le 2026-11-14) :
 # une leçon renommée garde sa progression et ses séances.
@@ -30,7 +36,7 @@ FORMER_LESSON_IDS = {
 }
 PLAN_COURSE_FIELDS = ("title", "shortTitle", "description", "level", "goals")
 PLAN_MODULE_FIELDS = ("id", "title", "description", "brief", "source")
-PLAN_LESSON_FIELDS = ("id", "title", "duration", "objectives")
+PLAN_LESSON_FIELDS = ("id", "title", "duration", "objectives", "kind")
 # Le seul cours livré avec l'application avant que l'état ne garde la liste des cours livrés qu'il a reçus
 # (`builtinCourses`, 2026-12-05) : absent d'un état plus ancien, il a été retiré par l'apprenant et ne revient pas.
 FIRST_BUILTIN_COURSES = ("python",)
@@ -54,18 +60,21 @@ _KEY_NAMES = {
     "modules": "la liste des modules", "brief": "la présentation du module", "source": "le titre d’origine du module",
     "lessons": "la liste des leçons", "objectives": "les objectifs de la leçon", "duration": "la durée",
     "status": "l’état", "sessions": "la liste des séances", "startedAt": "la date de début",
-    "lessonId": "la leçon d’une séance", "summary": "le résumé", "messages": "la liste des messages",
+    "lessonId": "la leçon", "summary": "le résumé", "messages": "la liste des messages",
     "role": "l’auteur d’un message", "createdAt": "la date d’un message", "content": "le texte d’un message",
     "memory": "la mémoire du cours", "lastSessionId": "la dernière séance de la mémoire", "acquired": "les points acquis",
     "toReview": "les points à revoir", "nextFocus": "la prochaine étape", "notes": "les notes",
     "facts": "ce que Kenobi a retenu", "reviews": "les révisions prévues", "item": "la notion d’une révision",
-    "due": "la date d’une révision",
+    "due": "la date d’une révision", "kind": "le type de la leçon", "profile": "le profil de l’apprenant",
+    "skills": "les notions suivies", "name": "le nom d’une notion", "level": "le niveau d’une notion",
+    "journal": "les leçons faites", "date": "la date d’une leçon faite", "note": "la note",
 }
 _CONTAINER_NAMES = {
     "state": "de la sauvegarde", "courses": "d’un cours", "modules": "d’un module", "lessons": "d’une leçon",
-    "sessions": "d’une séance", "messages": "d’un message", "reviews": "d’une révision",
+    "sessions": "d’une séance", "messages": "d’un message", "reviews": "d’une révision", "skills": "d’une notion",
+    "journal": "d’une leçon faite",
 }
-_AT_SEVERAL_LEVELS = {"id", "title", "description", "updatedAt", "status", "duration", "summary"}
+_AT_SEVERAL_LEVELS = {"id", "title", "description", "updatedAt", "status", "duration", "summary", "note", "lessonId"}
 _PATH_PART = re.compile(r"([A-Za-z]+)(?:\[[0-9]+\])?")
 
 
@@ -195,6 +204,8 @@ def validate_state(state):
                 _required_string(lesson, "title", lesson_path)
                 if "objectives" in lesson:
                     _string_list(lesson["objectives"], f"{lesson_path}.objectives")
+                if "kind" in lesson:
+                    _string(lesson["kind"], f"{lesson_path}.kind")
                 if "duration" not in lesson:
                     raise _invalid("missing", f"{lesson_path}.duration", f"{lesson_path}.duration est requis.")
                 _duration(lesson["duration"], f"{lesson_path}.duration")
@@ -238,14 +249,15 @@ def validate_state(state):
         last_session_id = memory["lastSessionId"]
         if last_session_id is not None:
             _string(last_session_id, f"{path}.memory.lastSessionId")
+        # Les listes d'avant le profil sont encore lues : une sauvegarde ancienne reste valide, migrate_memory les range.
         for key in ("acquired", "toReview"):
-            if key not in memory:
-                raise _invalid("missing", f"{path}.memory.{key}", f"{path}.memory.{key} est requis.")
-            _string_list(memory[key], f"{path}.memory.{key}")
+            if key in memory:
+                _string_list(memory[key], f"{path}.memory.{key}")
         for key in ("nextFocus", "notes"):
             _required_string(memory, key, f"{path}.memory")
-        if "facts" in memory:
-            _string_list(memory["facts"], f"{path}.memory.facts")
+        for key in ("facts", "profile"):
+            if key in memory:
+                _string_list(memory[key], f"{path}.memory.{key}")
         if "reviews" in memory:
             reviews = memory["reviews"]
             if not isinstance(reviews, list):
@@ -255,6 +267,33 @@ def validate_state(state):
                 _mapping(review, review_path)
                 _required_string(review, "item", review_path, nonempty=True)
                 _required_string(review, "due", review_path, nonempty=True)
+        if "skills" in memory:
+            skills = memory["skills"]
+            if not isinstance(skills, list):
+                raise _invalid("type", f"{path}.memory.skills", f"{path}.memory.skills doit être un tableau.")
+            for skill_index, skill in enumerate(skills):
+                skill_path = f"{path}.memory.skills[{skill_index}]"
+                _mapping(skill, skill_path)
+                _required_string(skill, "name", skill_path, nonempty=True)
+                level = _required_string(skill, "level", skill_path)
+                if level not in SKILL_LEVELS:
+                    allowed = ", ".join(SKILL_LEVELS)
+                    raise _invalid("value", f"{skill_path}.level", f"{skill_path}.level doit valoir : {allowed}.")
+                for key in ("note", "updatedAt", "lessonId"):
+                    if key in skill:
+                        _string(skill[key], f"{skill_path}.{key}")
+        if "journal" in memory:
+            journal = memory["journal"]
+            if not isinstance(journal, list):
+                raise _invalid("type", f"{path}.memory.journal", f"{path}.memory.journal doit être un tableau.")
+            for entry_index, entry in enumerate(journal):
+                entry_path = f"{path}.memory.journal[{entry_index}]"
+                _mapping(entry, entry_path)
+                _required_string(entry, "id", entry_path, nonempty=True)
+                _required_string(entry, "title", entry_path)
+                _required_string(entry, "date", entry_path, nonempty=True)
+                if "note" in entry:
+                    _string(entry["note"], f"{entry_path}.note")
 
     if len(course_ids) != len(set(course_ids)):
         raise _invalid("unique", "state.courses", "Les identifiants de cours doivent être uniques.")
@@ -280,10 +319,16 @@ def sync_builtin_plan(state, default_state):
         if not any(lesson.get("id") in plan_ids or lesson.get("id") in moved for lesson in current):
             continue  # un cours importé qui porte le même identifiant
         done = {moved.get(lesson.get("id"), lesson.get("id")) for lesson in current if lesson.get("status") == "done"}
+        current_ids = [lesson.get("id") for lesson in current]
         modules = []
         for module in reference.get("modules") or []:
             lessons = [{**{key: lesson[key] for key in PLAN_LESSON_FIELDS if key in lesson},
                         "status": "done" if lesson["id"] in done else "todo"} for lesson in module.get("lessons") or []]
+            # Une leçon de révision arrivée après coup dans un module dont le projet est déjà validé : il est passé.
+            for position, lesson in enumerate(lessons):
+                if lesson.get("kind") == "revision" and lesson["id"] not in current_ids \
+                        and any(later["status"] == "done" for later in lessons[position + 1:]):
+                    lesson["status"] = "done"
             modules.append({**{key: module[key] for key in PLAN_MODULE_FIELDS if key in module}, "lessons": lessons})
         first = next((lesson for module in modules for lesson in module["lessons"] if lesson["status"] != "done"), None)
         if first:
@@ -336,6 +381,67 @@ def offer_builtin_courses(state, default_state):
     return True
 
 
+_LEGACY_DELAY = re.compile(r"(?: ?\(J\+[0-9]+\))+$")
+
+
+def _skill_key(text):
+    """Un nom de notion tel qu'on le compare : sans casse, sans accents, espaces ramenés à un."""
+    plain = "".join(char for char in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(char) != "Mn")
+    return re.sub(r"[ \t\r\n]+", " ", plain).strip()
+
+
+def _level_rank(level):
+    return SKILL_LEVELS.index(level) if level in SKILL_LEVELS else len(SKILL_LEVELS)
+
+
+def _take_legacy_skill(skills, name, level):
+    """Range une notion de l'ancienne mémoire dans la liste : si elle y est déjà, la lecture la plus fragile l'emporte."""
+    if not isinstance(name, str):
+        return
+    name = _LEGACY_DELAY.sub("", name.strip()).strip()
+    if not name:
+        return
+    key = _skill_key(name)
+    for skill in skills:
+        if isinstance(skill, dict) and isinstance(skill.get("name"), str) and _skill_key(skill["name"]) == key:
+            if _level_rank(level) < _level_rank(skill.get("level")):
+                skill["level"] = level
+            return
+    skills.append({"name": name, "level": level})
+
+
+def migrate_memory(state):
+    """Les mémoires d'avant le profil (listes « acquis » et « à revoir », révisions espacées J+N) deviennent des notions
+    avec un niveau : une révision encore au premier pas est fragile, une révision déjà réussie (J+7, J+21) est acquise, et
+    la lecture la plus fragile l'emporte. Les anciennes clés disparaissent, on peut donc l'appeler à chaque lecture et à
+    chaque écriture. Ne lève jamais d'erreur. Renvoie True si l'état a changé."""
+    courses = state.get("courses") if isinstance(state, dict) else None
+    if not isinstance(courses, list):
+        return False
+    changed = False
+    for course in courses:
+        memory = course.get("memory") if isinstance(course, dict) else None
+        if not isinstance(memory, dict) or not any(key in memory for key in LEGACY_MEMORY_KEYS):
+            continue
+        skills = memory["skills"] if isinstance(memory.get("skills"), list) else []
+        acquired, reviews, to_review = (memory.get(key) if isinstance(memory.get(key), list) else []
+                                        for key in ("acquired", "reviews", "toReview"))
+        for name in acquired:
+            _take_legacy_skill(skills, name, "acquis")
+        for review in reviews:
+            if isinstance(review, dict):
+                step = review.get("step")
+                fresh = not isinstance(step, (int, float)) or isinstance(step, bool) or step <= 1
+                _take_legacy_skill(skills, review.get("item"), "fragile" if fresh else "acquis")
+        for name in to_review:
+            _take_legacy_skill(skills, name, "fragile")
+        memory["skills"] = skills
+        for key in LEGACY_MEMORY_KEYS:
+            memory.pop(key, None)
+        changed = True
+    return changed
+
+
 def _lessons(course):
     for module in course["modules"]:
         for lesson in module["lessons"]:
@@ -362,6 +468,21 @@ def _utc_label(stamp):
     pas le fuseau de l'apprenant : l'heure est dite en UTC, et le dit (la version navigateur écrit la même chose)."""
     match = _UTC_STAMP.fullmatch(stamp)
     return f"{match.group(1)} {match.group(2)} UTC" if match else stamp
+
+
+def _skill_line(skill):
+    """« notion — ce qui l'a montré (2026-12-18) » : la note et la date, quand il y en a."""
+    line = f"- {skill['name']}"
+    if skill.get("note"):
+        line += f" — {skill['note']}"
+    if skill.get("updatedAt"):
+        line += f" ({skill['updatedAt']})"
+    return line
+
+
+def _journal_line(entry):
+    line = f"{entry['date']} — {entry['title']}"
+    return f"{line} : {entry['note']}" if entry.get("note") else line
 
 
 def render_course_memory(state, course):
@@ -407,19 +528,22 @@ def render_course_memory(state, course):
         "",
         next_lesson["title"] if next_lesson else "Aucune leçon à venir.",
         "",
-        "## Points acquis",
+        "## Profil de l’apprenant",
         "",
     ]
-    _list_section(lines, memory["acquired"], "Aucun point acquis enregistré.")
-    lines.extend(["", "## Points à revoir", ""])
-    _list_section(lines, memory["toReview"], "Aucun point à revoir enregistré.")
-    reviews = sorted(memory.get("reviews") or [], key=lambda review: str(review.get("due", "")))
-    lines.extend(["", "## Révisions prévues", ""])
-    _list_section(
-        lines,
-        [f"{review['due']} — {review['item']} (J+{review.get('step', 1)})" for review in reviews],
-        "Aucune révision prévue.",
-    )
+    _list_section(lines, memory.get("profile") or [], "Pas encore d’analyse : Kenobi la fait à chaque leçon validée.")
+    lines.extend(["", "## Notions"])
+    skills = memory.get("skills") or []
+    if not skills:
+        lines.extend(["", "- Aucune notion enregistrée pour l’instant."])
+    for level in SKILL_LEVELS:
+        group = [skill for skill in skills if skill["level"] == level]
+        if group:
+            lines.extend(["", f"### {SKILL_TITLES[level]}", ""])
+            lines.extend(_skill_line(skill) for skill in group)
+    journal = sorted(memory.get("journal") or [], key=lambda entry: entry["date"], reverse=True)
+    lines.extend(["", "## Leçons faites", ""])
+    _list_section(lines, [_journal_line(entry) for entry in journal], "Aucune leçon validée pour l’instant.")
     lines.extend(["", "## Ce que Kenobi a retenu", ""])
     _list_section(lines, memory.get("facts") or [], "Rien de noté pour l’instant.")
     lines.extend(

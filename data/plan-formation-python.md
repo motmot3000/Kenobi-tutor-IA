@@ -504,12 +504,14 @@ Chaque projet doit répondre à une question : **qu'ai-je réellement appris à 
 
 1. **Le cours :** ce qu'on va faire, à quoi ça sert, un exemple concret et sa sortie, ce qu'il faut retenir, l'objectif du jour. Une notion déjà connue a son cours express.
 2. **Questions :** je pose les miennes, puis « C'est parti ! ».
-3. **Pratique guidée :** des consignes dans l'éditeur, un retour à chaque lancement ; des QCM pour vérifier la compréhension ; les révisions dues, de mémoire.
+3. **Pratique guidée :** des consignes dans l'éditeur, un retour à chaque lancement ; des QCM pour vérifier la compréhension.
 4. **Pratique seule :** le même type de tâche, sans appui.
 5. **Transfert :** une tâche nouvelle qui mobilise la notion autrement.
-6. **Bilan :** ce que je sais faire seul, ce qui reste fragile, les révisions à prévoir ; je valide la leçon.
+6. **Bilan :** ce que je sais faire seul, ce qui reste fragile ; je valide la leçon, et Kenobi met à jour ce qu'il sait de moi.
 
 Un mini-projet prend 45 à 90 minutes, en une ou plusieurs séances. Ces durées sont des repères pour doser la pratique, pas des limites.
+
+**La révision du module :** avant le projet de chaque module, une leçon de révision reprend tout le module : une fiche condensée, puis des questions vives (QCM, questions courtes, petits programmes), à commencer par ce qui reste fragile. Elle n'apprend rien de nouveau, et aucune révision n'interrompt une leçon.
 
 **Répondre en un clic :** tout ce qui se choisit se clique — un QCM quand une seule réponse est juste, des boutons pour oui ou non et pour la suite. J'écris dans la discussion pour expliquer avec mes mots ou poser une question ; le code s'écrit dans l'éditeur.
 
@@ -637,7 +639,7 @@ Ces projets peuvent évoluer depuis les modules précédents : il n'est pas néc
 Le mini-projet du nombre mystère sert de bilan du module 0. Ce qu'il montre oriente la suite :
 
 - une notion maîtrisée a, dans les modules 1 à 3, un cours express et une pratique courte ;
-- une notion fragile, notée dans la mémoire du cours, revient en révision et au début du module qui l'approfondit ;
+- une notion fragile, notée dans la mémoire du cours, revient dans la leçon de révision du module et au début du module qui l'approfondit ;
 - aucun module n'est sauté d'office : on avance par maîtrise, démontrée sur des problèmes nouveaux.
 
 ---

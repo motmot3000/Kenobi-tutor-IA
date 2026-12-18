@@ -30,7 +30,15 @@ def rich_state():
     module["brief"] = "Dépôt, index, commit."
     module["source"] = "Module 1"
     module["lessons"][0]["objectives"] = ["initialiser un dépôt", "lire l'état"]
+    module["lessons"][1]["kind"] = "revision"
     course["memory"]["facts"] = ["veut versionner ses cours"]
+    course["memory"]["profile"] = ["La syntaxe lui coûte plus que la logique.", "Se décourage devant un long message d'erreur."]
+    course["memory"]["skills"] = [{"name": "Indentation", "level": "difficulte", "note": "fausse trois fois", "updatedAt": "2026-11-09"},
+                                  {"name": "Boucle while", "level": "fragile", "lessonId": "conditions"},
+                                  {"name": "Lire une condition", "level": "acquis", "updatedAt": "2026-11-02"},
+                                  {"name": "Affecter une variable", "level": "solide", "note": "du premier coup"}]
+    course["memory"]["journal"] = [{"id": "variables", "title": "Variables", "date": "2026-11-01", "note": "Réussi seul."},
+                                   {"id": "conditions", "title": "Conditions", "date": "2026-11-09"}]
     course["memory"]["reviews"] = [{"item": "Boucle while", "step": 7, "due": "2026-11-15"},
                                    {"item": "Indentation", "due": "2026-11-09"}]
     second = copy.deepcopy(course)
@@ -97,9 +105,26 @@ def targeted_states():
                     ["x"], [{"item": "a", "due": "2026-11-09", "step": "x"}], [{"item": "\x85", "due": "d"}],
                     [{"item": "a", "due": "\ufeff"}], [None], {"item": "a", "due": "d"}):
         states.append(mutated(sample_state(), ("courses", 0, "memory", "reviews"), reviews))
-    for key in ("acquired", "toReview", "facts", "goals", "objectives"):
+    skills = [{"name": "a", "level": "acquis"}, {"name": "b", "level": "solide", "note": "n", "updatedAt": "2026-11-09"}]
+    for value in ("texte", [], [{}], ["x"], [None], skills, [{"name": " ", "level": "acquis"}], [{"name": "a"}],
+                  [{"name": "a", "level": "Acquis"}], [{"name": "a", "level": "excellent"}], [{"name": "a", "level": 1}],
+                  [{"name": "a", "level": "fragile", "note": 1}], [{"name": "a", "level": "fragile", "note": ""}],
+                  [{"name": "a", "level": "fragile", "updatedAt": None}], [{"name": "a", "level": "difficulte", "extra": 1}],
+                  [{"name": "a", "level": "fragile", "lessonId": "variables"}], [{"name": "a", "level": "fragile", "lessonId": ""}],
+                  [{"name": "a", "level": "fragile", "lessonId": 3}], [{"name": "a", "level": "fragile", "lessonId": None}],
+                  [{"name": "\x85", "level": "acquis"}], [{"name": "\ufeff", "level": "acquis"}], {"name": "a", "level": "acquis"}):
+        states.append(mutated(sample_state(), ("courses", 0, "memory", "skills"), value))
+    entry = {"id": "a", "title": "A", "date": "2026-11-01"}
+    for value in ("texte", [], [{}], ["x"], [None], [entry], [{**entry, "note": "n"}], [{**entry, "note": 1}], [{**entry, "id": ""}],
+                  [{**entry, "id": " "}], [{**entry, "title": ""}], [{**entry, "date": ""}], [{**entry, "date": "\x1c"}],
+                  [{"id": "a", "date": "2026-11-01"}], [{"id": "a", "title": "A"}], [{"title": "A", "date": "2026-11-01"}], {"id": "a"}):
+        states.append(mutated(sample_state(), ("courses", 0, "memory", "journal"), value))
+    revision = mutated(sample_state(), ("courses", 0, "modules", 0, "lessons", 0, "kind"), "revision")
+    for value in (DELETE, "revision", "", None, 1, [], "Révision"):
+        states.append(mutated(revision, ("courses", 0, "modules", 0, "lessons", 0, "kind"), value))
+    for key in ("acquired", "toReview", "facts", "profile", "goals", "objectives"):
         for value in ([], ["a", "b"], ["a", 1], "a", None, [""], [["a"]]):
-            if key in ("facts",):
+            if key in ("facts", "profile"):
                 states.append(mutated(sample_state(), ("courses", 0, "memory", key), value))
             elif key == "goals":
                 states.append(mutated(sample_state(), ("courses", 0, "goals"), value))
@@ -158,6 +183,7 @@ def py_pipeline(state, default):
     try:
         memory.validate_state(state)
         changed = memory.sync_builtin_plan(state, copy.deepcopy(default))
+        memory.migrate_memory(state)
         memory.validate_state(state)
         return {"changed": changed, "state": state,
                 "memories": [memory.render_course_memory(state, course) for course in state["courses"]]}
@@ -317,15 +343,20 @@ def render_states():
         cases.append((state(done=done, total=total), 0))
     cases.append((state(done=1, total=4, current=False), 0))
     cases.append((state(done=4, total=4), 0))
-    review = lambda due, item, **extra: dict({"item": item, "due": due}, **extra)  # noqa: E731
+    skill = lambda name, level, **extra: dict({"name": name, "level": level}, **extra)  # noqa: E731
+    entry = lambda lesson, date, title="T", **extra: dict({"id": lesson, "title": title, "date": date}, **extra)  # noqa: E731
     memories = [
-        {"reviews": [review("2026-11-15", "b", step=7), review("2026-11-09", "a"), review("2026-11-09", "c", step="3"),
-                     review("2026-11-09", "d", step=None), review("2026-11-10", "e", step=2.5),
-                     review("2026-11-10", "f", step=True), review("2026-11-11", "g", step=[1]),
-                     review("2026-11-11", "h", step={"a": "b"}), review("\uff01", "i"), review("\U0001F600", "j"),
-                     review("2026-11-09", "k", step=1e-05), review("2026-11-09", "l", step=2 ** 53),
-                     review("2026-11-09", "m", step=10 ** 20), review("2026-11-09", "n", step=1.5e300),
-                     review("2026-11-09", "o", step=1e22), review("2026-11-09", "p", step=-0.25)]},
+        {"profile": ["La syntaxe lui coûte plus que la logique.", "Se décourage\nvite.", "\x85", " "],
+         "skills": [skill("a", "difficulte", note="fausse trois fois", updatedAt="2026-11-09"), skill("b", "fragile"),
+                    skill("c", "acquis", note=""), skill("d", "solide", updatedAt=""),
+                    skill("e", "fragile", note="n", updatedAt="2026-11-02"), skill("é\u3000", "acquis"),
+                    skill("\U0001F600", "solide", note="\x85 note \ufeff"), skill("f", "difficulte"), skill("g", "acquis")],
+         "journal": [entry("a", "2026-11-15"), entry("b", "2026-11-09", note="Bloqué sur self."), entry("c", "2026-11-09"),
+                     entry("d", "\uff01"), entry("e", "\U0001F600"), entry("f", "2026-11-20", title="", note="\u3000"),
+                     entry("g", "2026-12-04T23:30:13.123Z", note="x\ny")]},
+        {"profile": [], "skills": [], "journal": []},
+        {"skills": [skill("seul niveau", "solide")]},
+        {"journal": [entry("a", "2026-11-09", note="Une note.")]},
         {"facts": ["aime les jeux", "préfère l'écrit"], "nextFocus": "", "notes": ""},
         {"facts": [], "acquired": [], "toReview": [], "reviews": []},
         {"nextFocus": "Faire\nune boucle", "notes": "Note finale avec espaces \x85\x1c\u3000 "},
@@ -477,6 +508,62 @@ class OfferParityTests(unittest.TestCase):
                 self.assertNotIsInstance(answer, JsError)
                 self.assertEqual(answer, py_offer(state, default))
         self.assertGreater(sum(py_offer(state, default)["changed"] for state, default in cases), 30)
+
+
+def py_migrate(state):
+    state = copy.deepcopy(state)
+    return {"changed": memory.migrate_memory(state), "state": state}
+
+
+def migrate_cases():
+    """Memories from before the profile, well formed and not: the old lists are filed the same way on both sides."""
+    legacy = lambda **fields: {"courses": [{"id": "x", "memory": fields}]}  # noqa: E731
+    review = lambda item, step=None, **extra: dict({"item": item, "due": "2026-11-09"}, **({} if step is None else {"step": step}), **extra)  # noqa: E731
+    cases = [
+        legacy(acquired=["Boucle for", "boucle  FOR ", "Affectation", "écrire une fonction", "ECRIRE UNE FONCTION"],
+               toReview=["TypeError et ValueError", "indentation (J+1)", "  Indentation  "],
+               reviews=[review("affectation et réaffectation (J+1) (J+1)", 1), review("distinguer TypeError et ValueError (J+7)", 7),
+                        review("range avec un pas négatif", 21), review("affectation", 7), review("sans pas")]),
+        legacy(reviews=[review("a", 0), review("b", -3), review("c", 1.0), review("d", 1.5), review("e", 2 ** 53), review("f", "7"),
+                        review("g", True), review("h", False), review("i", [1]), review("j", {"a": 1}), review("k", 1e22),
+                        {"item": "l", "due": "d", "step": None}, {"item": "m", "due": "d", "step": 7, "extra": 1}]),
+        legacy(acquired=["x"], skills=[{"name": "X ", "level": "solide", "note": "nickel"}]),
+        legacy(toReview=["x"], skills=[{"name": "x", "level": "acquis"}, {"name": "y", "level": "fragile"}]),
+        legacy(reviews=[review("x", 1)], skills=[{"name": "x", "level": "excellent"}, {"level": "acquis"}, "z", None]),
+        legacy(acquired=["x"], skills="abc"), legacy(acquired=["x"], skills=None), legacy(acquired=["x"], skills={"name": "x"}),
+        legacy(acquired="abc", toReview={"a": 1}, reviews=5), legacy(acquired=None, toReview=None, reviews=None),
+        legacy(acquired=[], toReview=[], reviews=[]), legacy(acquired=[None, 3, [], {}, True, "", "  ", "(J+1)", " (J+7)"]),
+        legacy(reviews=[None, 3, "x", [], {"item": 4}, {"item": ""}, {"item": " (J+1)"}, {"due": "d"}, {}, {"item": "ok", "step": 1}]),
+        legacy(acquired=["é", "É", "e\u0301", "\u3000a\u3000", "a\x85", "a\ufeff"], toReview=["E", "a"]),
+        legacy(acquired=["x" * 300, "y (J+" + "9" * 30 + ")", "z (J+1)(J+2)", "w(J+1) (J+2)", "v (J+٣)", "u (J+1) t"]),
+        legacy(reviews=[review("İstanbul"), review("istanbul"), review("ΟΔΟΣ"), review("οδος"), review("ß"), review("SS")]),
+        legacy(facts=["a"], nextFocus="b", notes="c", lastSessionId=None), legacy(skills=[{"name": "x", "level": "acquis"}]),
+        legacy(profile=["p"], journal=[{"id": "a", "title": "A", "date": "d"}]), legacy(),
+        {"courses": [{"id": "x", "memory": None}, {"id": "y", "memory": []}, {"id": "z", "memory": "m"}, None, 3, "c",
+                     {"id": "w", "memory": {"acquired": ["w"]}}]},
+        {"courses": [{"memory": {"acquired": ["a"]}}, {"memory": {"toReview": ["b"]}}, {"memory": {"reviews": [review("c", 7)]}}]},
+        {"courses": "abc"}, {"courses": {"a": 1}}, {"courses": None}, {"courses": []}, {}, None, [], "abc", 3,
+    ]
+    rng = random.Random(20261219)
+    for _ in range(60):
+        state = fuzz_state(rng)
+        course = state["courses"][0]
+        course["memory"].update(acquired=[f"acquis {rng.randint(0, 4)}" for _ in range(rng.randint(0, 4))],
+                                toReview=[f"Acquis {rng.randint(0, 4)} " for _ in range(rng.randint(0, 3))])
+        cases.append(state)
+    return cases
+
+
+@unittest.skipUnless(NODE, "node absent")
+class MigrateParityTests(unittest.TestCase):
+    def test_the_old_memories_are_filed_alike(self):
+        cases = migrate_cases()
+        answers = js_many([("test:memory_harness", "migrate", [state]) for state in cases], timeout=300)
+        for state, answer in zip(cases, answers):
+            with self.subTest(state=json.dumps(state, ensure_ascii=False)[:200]):
+                self.assertNotIsInstance(answer, JsError)
+                self.assertEqual(answer, py_migrate(state))
+        self.assertGreater(sum(py_migrate(state)["changed"] for state in cases), 60)
 
 
 @unittest.skipUnless(NODE, "node absent")

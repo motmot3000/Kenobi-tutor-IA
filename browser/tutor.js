@@ -506,6 +506,61 @@
 
   // ── Session context ─────────────────────────────────────────────────────────
 
+  // « notion — what showed it (2026-12-18) »: the note and the date, when there are some.
+  function skillText(skill) {
+    let result = strip(str(get(skill, "name")));
+    const note = strip(str(or(get(skill, "note"), "")));
+    const day = strip(str(or(get(skill, "updatedAt"), "")));
+    if (note) result += ` — ${note}`;
+    if (day) result += ` (${day})`;
+    return result;
+  }
+
+  // The memory of the course as Kenobi rereads it (tutor._memory_lines). `full`: the turn that updates the memory, which
+  // has to see many more skills.
+  function memoryLines(memory, full = false) {
+    const skills = iterate(get(memory, "skills")).filter(isDict);
+    const [shown, names] = full ? [T.SKILLS_SHOWN_FULL, T.NAMES_SHOWN_FULL] : [T.SKILLS_SHOWN, T.NAMES_SHOWN];
+    const profile = iterate(get(memory, "profile")).map((item) => strip(str(item))).filter(Boolean);
+    const lines = [
+      "Mémoire du parcours :",
+      "- Profil de l'apprenant (ton analyse, refaite à chaque leçon validée) :",
+      bullets(profile, "pas encore d'analyse", 8),
+    ];
+    for (const [level, title] of [["difficulte", "Notions en difficulté"], ["fragile", "Notions fragiles"]]) {
+      const group = skills.filter((skill) => get(skill, "level") === level).map(skillText);
+      lines.push(`- ${title} :`, bullets(group, "aucune", shown));
+    }
+    for (const [level, title] of [["acquis", "Notions acquises"], ["solide", "Notions solides"]]) {
+      const known = skills.filter((skill) => get(skill, "level") === level)
+        .map((skill) => strip(str(get(skill, "name")))).filter(Boolean);
+      if (known.length) {
+        const more = known.length - names;
+        const tail = more > 0 ? ` … et ${more} autre${more > 1 ? "s" : ""}` : "";
+        lines.push(`- ${title} : ` + known.slice(0, names).join(" ; ") + tail);
+      }
+    }
+    const facts = iterate(get(memory, "facts")).map((fact) => strip(str(fact))).filter(Boolean);
+    if (facts.length) lines.push("- Ce que tu as retenu de lui :", bullets(facts, "", 12));
+    if (truthy(get(memory, "nextFocus"))) lines.push(`- Prochaine étape notée : ${str(get(memory, "nextFocus"))}`);
+    if (truthy(get(memory, "notes"))) lines.push(`- Notes : ${str(get(memory, "notes"))}`);
+    return lines;
+  }
+
+  // The lessons that the revision lesson takes up: the ones before it in the module, with what they teach.
+  function reviewLines(module, index) {
+    const entries = [];
+    for (const item of iterate(get(module, "lessons")).slice(0, index)) {
+      if (!isDict(item)) continue;
+      const goals = iterate(get(item, "objectives")).map((goal) => strip(str(goal))).filter(Boolean);
+      const text = `« ${str(get(item, "title"))} »` + (goals.length ? " : " + goals.join(" ; ") : "");
+      entries.push(slice(text, 0, T.REVIEW_ENTRY_LIMIT));
+    }
+    return ["Leçon de révision : elle ne fait rien apprendre de nouveau, elle remet en place les leçons ci-dessous, " +
+      "sur lesquelles tu poses au moins une question chacune.",
+    "Leçons du module à passer en revue :", bullets(entries, "aucune", T.REVIEW_LESSONS_SHOWN)];
+  }
+
   function sortedByDescendingKey(items, key) {
     return items.map((item, index) => [key(item), index, item])
       .sort((a, b) => compare(b[0], a[0]) || a[1] - b[1])
@@ -529,9 +584,6 @@
     }
     const done = lessons.filter((item) => get(item, "status") === "done").length;
     const memory = or(get(course, "memory"), {});
-    const reviews = iterate(get(memory, "reviews")).filter(isDict);
-    const due = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) <= 0);
-    const upcoming = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) > 0);
     const messages = iterate(get(session, "messages")).filter((item) => !truthy(get(item, "pending")) && !truthy(get(item, "error")));
     const previous = messages.length && !isTutor(get(messages[messages.length - 1], "role")) ? messages.slice(0, -1) : messages;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
@@ -563,6 +615,7 @@
           "pratique, pas une limite.");
       }
       if (truthy(following)) lines.push(`Leçon suivante du plan : « ${str(get(following, "title"))} ».`);
+      if (get(lesson, "kind") === "revision") lines.push(...reviewLines(module, index));
     }
     if (contract && truthy(get(contract, "objective"))) {
       lines.push(`Contrat de la leçon (déjà annoncé) : ${str(get(contract, "objective"))}`);
@@ -587,24 +640,7 @@
       if (task.expected) lines.push(`- Attendu : ${task.expected}`);
       if (task.text) lines.push("- Énoncé :", ...dataBlock(task.text));
     }
-    lines.push(
-      "",
-      "Mémoire du parcours :",
-      "- Acquis :",
-      bullets(get(memory, "acquired"), "aucun pour l'instant"),
-      "- À revoir :",
-      bullets(get(memory, "toReview"), "rien de noté"),
-      "- Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours) :",
-      bullets(due.map((review) => `${str(get(review, "item"))} (J+${str(get(review, "step"))})`), "aucune"),
-    );
-    if (upcoming.length) {
-      lines.push("- Révisions à venir : " +
-        upcoming.slice(0, 4).map((review) => `${str(get(review, "item"))} le ${str(get(review, "due"))}`).join(" ; "));
-    }
-    const facts = iterate(get(memory, "facts")).map((fact) => strip(str(fact))).filter(Boolean);
-    if (facts.length) lines.push("- Ce que tu as retenu de lui :", bullets(facts, "", 12));
-    if (truthy(get(memory, "nextFocus"))) lines.push(`- Prochaine étape notée : ${str(get(memory, "nextFocus"))}`);
-    if (truthy(get(memory, "notes"))) lines.push(`- Notes : ${str(get(memory, "notes"))}`);
+    lines.push("", ...memoryLines(memory));
     const recent = sortedByDescendingKey(iterate(get(course, "sessions")), (item) => str(get(item, "updatedAt")))
       .filter((item) => !equal(get(item, "id"), sessionId) && get(item, "status") === "completed" && truthy(get(item, "summary")))
       .slice(0, 2);
@@ -622,7 +658,7 @@
 
   // The whole system prompt: identity, session context, block format.
   function buildSystem(state, sessionId, options = {}) {
-    const [course] = findSession(state, sessionId);
+    const [course, session] = findSession(state, sessionId);
     const context = buildContext(state, sessionId, options);
     const name = strip(str(or(get(or(options.learner, {}), "name"), ""))) || "ton élève";
     const tools = courseTools(course);
@@ -631,7 +667,54 @@
     const protocol = replaceAll(T.PROTOCOL_BASE, "{name}", name) + "\n\n" + (tools.terminal
       ? tools.language === "shell" ? T.PROTOCOL_SHELL : replaceAll(replaceAll(T.PROTOCOL_CODE, "{file}", tools.file), "{delivery}", delivery)
       : T.PROTOCOL_NO_CODE);
-    return [persona, context, protocol].join("\n\n");
+    const lesson = lessonPosition(course, get(session, "lessonId"))[2];
+    const rules = truthy(lesson) && get(lesson, "kind") === "revision" ? [T.REVISION_RULES] : [];
+    return [persona, ...rules, context, protocol].join("\n\n");
+  }
+
+  // The prompt of the turn that updates the memory when a lesson has just been validated: its instruction, then the
+  // lesson and the current memory, whole (tutor.build_memory_system).
+  function buildMemorySystem(state, sessionId, { learner = null, today = null } = {}) {
+    const [course, session] = findSession(state, sessionId);
+    if (!truthy(course) || !truthy(session)) {
+      if (!truthy(courseOf(state))) throw new ChatError(409, "Aucun cours dans l’état de l’interface.");
+      throw new ChatError(404, "Séance introuvable : recharge la page.");
+    }
+    const day = calendarDay(today);
+    const person = or(learner, {});
+    const name = strip(str(or(get(person, "name"), "")));
+    const [module, index, lesson] = lessonPosition(course, get(session, "lessonId"));
+    const memory = or(get(course, "memory"), {});
+    const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
+    const lines = ["CONTEXTE — reconstruit à chaque mise à jour, il fait foi.", "", `Date : ${frenchDate(day.iso)}.`];
+    if (name || truthy(get(person, "about"))) {
+      const about = strip(str(or(get(person, "about"), "")));
+      lines.push(`Apprenant : ${name || "prénom non renseigné"}${about ? " — " + about : ""}`);
+    }
+    lines.push(`Cours : ${str(get(course, "title", ""))}.`);
+    if (truthy(module) && truthy(lesson)) {
+      lines.push(`Module : ${str(get(module, "title"))}.`);
+      lines.push(`Leçon validée : « ${str(get(lesson, "title"))} » (${index + 1}/${iterate(get(module, "lessons")).length} du module).`);
+      const objectives = iterate(get(lesson, "objectives")).map((item) => strip(str(item))).filter(Boolean);
+      if (objectives.length) lines.push("Ce que la leçon devait lui apprendre :", bullets(objectives, "", 5));
+      if (get(lesson, "kind") === "revision") {
+        lines.push("C'était la leçon de révision du module : une réponse fausse ici est une erreur faite pendant " +
+          "les révisions, dis-le dans la note de la notion.");
+      }
+    }
+    if (contract && truthy(get(contract, "objective"))) {
+      lines.push(`Contrat de la leçon : ${str(get(contract, "objective"))}`);
+      lines.push(bullets(get(contract, "criteria"), "(aucun critère noté)"));
+    }
+    lines.push("", ...memoryLines(memory, true));
+    const journal = iterate(get(memory, "journal")).filter(isDict);
+    if (journal.length) {
+      lines.push("- Leçons déjà faites, les plus récentes d'abord : " + journal.slice(-T.JOURNAL_SHOWN).reverse().map((entry) =>
+        `${str(get(entry, "date"))} « ${str(get(entry, "title"))} »` +
+        (truthy(get(entry, "note")) ? ` : ${str(get(entry, "note"))}` : "")).join(" ; "));
+    }
+    const title = truthy(lesson) ? str(get(lesson, "title")) : str(or(get(session, "title"), "la leçon"));
+    return replaceAll(replaceAll(T.MEMORY_UPDATE, "{name}", name || "ton élève"), "{lesson}", title) + "\n\n" + lines.join("\n");
   }
 
   // ── Session history ─────────────────────────────────────────────────────────
@@ -775,9 +858,11 @@
   }
 
   // Reminders appended to the current message, where the model follows them best. Never saved. `revision`: the lesson
-  // is already validated, its course is an express course.
-  function turnNote(session, message, tools, voice = false, revision = false) {
+  // is already validated, its course is an express course. `moduleReview`: the revision lesson of the module, which
+  // opens with a revision sheet and goes on with quick exercises.
+  function turnNote(session, message, tools, voice = false, revision = false, moduleReview = false) {
     const notes = [];
+    let started = true;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
     const attempt = message.match(/^\[Exécution — tentative(?: n° (\d+))?/);
     const quizDue = repliesSinceQuiz(session) >= T.QUIZ_EVERY;
@@ -810,11 +895,19 @@
         "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question " +
         "sur la ligne question: du bloc)");
     } else if (!(contract && truthy(get(contract, "objective")))) {
+      started = false;
       const express = truthy(revision);
       length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code" : "10 à 20 lignes hors code";
-      notes.push(`début de leçon : c'est le cours${express ? " express, la leçon est déjà validée" : ""} (ce qu'on va faire, ` +
-        "à quoi ça sert, un exemple concret avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice " +
-        "ni question de rappel, même s'il dit connaître déjà ; s'il a posé une question, réponds-y d'abord en une phrase");
+      const expressText = express ? " express, la leçon est déjà validée" : "";
+      if (truthy(moduleReview)) {
+        notes.push(`début de la leçon de révision du module : à la place du cours${expressText}, la fiche de révision ` +
+          "(une ligne par leçon du module : la notion et son exemple minimal), puis l'objectif du jour ; " +
+          "ni exercice ni question dans la fiche ; s'il a posé une question, réponds-y d'abord en une phrase");
+      } else {
+        notes.push(`début de leçon : c'est le cours${expressText} (ce qu'on va faire, ` +
+          "à quoi ça sert, un exemple concret avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice " +
+          "ni question de rappel, même s'il dit connaître déjà ; s'il a posé une question, réponds-y d'abord en une phrase");
+      }
       notes.push("termine par les blocs ```kenobi-lecon puis ```kenobi-pret");
     } else if (awaitsStart(session)) {
       const first = terminal ? "le premier exercice, terminé par son bloc ```kenobi-exercice"
@@ -840,6 +933,11 @@
       notes.push(T.CLICK_RULE);
       notes.push("une explication terminée ou sa question répondue : des boutons pour la suite (bloc " +
         "```kenobi-boutons)");
+    }
+    if (truthy(moduleReview) && started) {
+      notes.push("leçon de révision : une question vive à la fois (QCM, question courte ou mini-programme), au moins " +
+        "une par leçon du module, rien de nouveau ; réussi : un mot et la suite ; raté : une phrase sur ce " +
+        "qui a trompé, puis une question proche");
     }
     return `[Interface — rappels pour cette réponse (${length}) : ` + notes.join(" ; ") + ".]";
   }
@@ -922,6 +1020,14 @@
     if (!ai || !truthy(ai.configured)) {
       throw new ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.");
     }
+    if (get(payload, "purpose") === "memory" && !spoken) {
+      // The lesson has just been validated: this turn updates the memory, it does not enter the session.
+      const memorySystem = buildMemorySystem(state, sessionId, { learner, today: truthy(today) ? today : payloadDay(payload) });
+      const [, memorySession] = findSession(state, sessionId);
+      yield* streamModel(ai, memorySystem, buildHistory(memorySession, slice(message, 0, T.MEMORY_DIGEST_LIMIT)),
+        T.MEMORY_OUTPUT_TOKENS, signal, providers);
+      return;
+    }
     const system = buildSystem(state, sessionId, {
       learner, documentText, today: truthy(today) ? today : payloadDay(payload), terminal: get(payload, "terminal"),
     });
@@ -930,7 +1036,8 @@
     const lesson = lessonPosition(course, get(session, "lessonId"))[2];
     // What follows holds for this turn only: the saved history keeps the message as it was written.
     const note = byPhone ? phoneNote(session)
-      : turnNote(session, message, courseTools(course), spoken, truthy(lesson) && get(lesson, "status") === "done");
+      : turnNote(session, message, courseTools(course), spoken, truthy(lesson) && get(lesson, "status") === "done",
+        truthy(lesson) && get(lesson, "kind") === "revision");
     const current = history[history.length - 1];
     if (spoken) {
       const name = strip(str(or(get(learner, "name"), ""))) || "ton élève";
@@ -1152,27 +1259,7 @@
       }
     }
     const memory = or(get(course, "memory"), {});
-    const reviews = iterate(get(memory, "reviews")).filter(isDict);
-    const due = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) <= 0);
-    const upcomingReviews = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) > 0);
-    lines.push(
-      "",
-      "Mémoire du parcours :",
-      "- Acquis :",
-      bullets(get(memory, "acquired"), "aucun pour l'instant"),
-      "- À revoir :",
-      bullets(get(memory, "toReview"), "rien de noté"),
-      "- Révisions dues :",
-      bullets(due.map((review) => str(get(review, "item"))), "aucune"),
-    );
-    if (upcomingReviews.length) {
-      lines.push("- Révisions à venir : " +
-        upcomingReviews.slice(0, 4).map((review) => `${str(get(review, "item"))} le ${str(get(review, "due"))}`).join(" ; "));
-    }
-    const facts = iterate(get(memory, "facts")).map((fact) => strip(str(fact))).filter(Boolean);
-    if (facts.length) lines.push("- Ce que tu as retenu de lui :", bullets(facts, "", 12));
-    if (truthy(get(memory, "nextFocus"))) lines.push(`- Prochaine étape notée : ${str(get(memory, "nextFocus"))}`);
-    if (truthy(get(memory, "notes"))) lines.push(`- Notes : ${str(get(memory, "notes"))}`);
+    lines.push("", ...memoryLines(memory));
     const recent = sortedByDescendingKey(iterate(get(course, "sessions")), (item) => str(get(item, "updatedAt")))
       .filter((item) => get(item, "status") === "completed" && truthy(get(item, "summary")))
       .slice(0, 3);
@@ -1271,6 +1358,7 @@
     courseTools,
     buildContext,
     buildSystem,
+    buildMemorySystem,
     planExcerpt,
     buildHistory,
     normalizeMessages,

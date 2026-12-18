@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from memory import StateValidationError
+from memory import StateValidationError, render_course_memory
 from state_store import COURSE_ID_RE, ApiError, DefaultPlan, StateConflict, StateStore, atomic_write
 import courses
 import gateway
@@ -675,13 +675,24 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             content_type = "text/markdown; charset=utf-8"
         self._send_bytes(200, path.read_bytes(), content_type, headers)
 
+    def _current_memory(self, course_id):
+        """MEMORY.md tel que le prochain enregistrement l'écrira : le fichier d'une mémoire d'avant le profil resterait
+        lu dans son ancien format jusque-là. None si l'état n'a pas ce cours ou ne se laisse pas rendre."""
+        try:
+            state = self.space.load_state()
+            course = next(item for item in state["courses"] if item["id"] == course_id)
+            return render_course_memory(state, course).encode("utf-8")
+        except (StopIteration, KeyError, TypeError, AttributeError, ApiError):
+            return None
+
     def _get_memory(self):
         course_id, query = self._course_id_param()
-        memory_path = self.space.runtime_dir / course_id / "MEMORY.md"
-        try:
-            content = memory_path.read_bytes()
-        except FileNotFoundError as error:
-            raise ApiError(404, "MEMORY.md introuvable pour ce cours.") from error
+        content = self._current_memory(course_id)
+        if content is None:
+            try:
+                content = (self.space.runtime_dir / course_id / "MEMORY.md").read_bytes()
+            except FileNotFoundError as error:
+                raise ApiError(404, "MEMORY.md introuvable pour ce cours.") from error
         headers = {}
         if query.get("download") == ["1"]:
             headers["Content-Disposition"] = (

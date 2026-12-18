@@ -19,8 +19,10 @@
 Kenobi teaches you to code the way a good human tutor would: a short lesson first, then practice. Every time you run
 your code, it tells you at once, with a short sound: **« Bravo, c'est réussi ! »** in green, **« La sortie est juste,
 mais… »** in orange when the output is right but the instruction is not quite followed, or **« Pas encore réussi »** in
-red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask. It remembers what you know and what needs review, and
-brings old topics back with spaced repetition.
+red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask.
+After each validated lesson it reads the lesson again and updates what it knows of you: how you learn, and every notion
+marked solid, acquired, fragile or in difficulty. Each module ends with a revision lesson, quick questions on the whole
+module, just before its project.
 
 You bring the AI: paste an API key from Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek or Groq, or use a
 model running on your own computer (Ollama, LM Studio…). There is no Kenobi account and no Kenobi server: your key
@@ -31,8 +33,8 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Three full built-in courses to start from zero**: **Python** (14 modules, 86 lessons), **Linux** (9 modules, 52
-  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 43 lessons — workflow, rebase, reflog,
+- **Three full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
+  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
   bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
   your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
@@ -46,7 +48,8 @@ and your progress stay in your browser.
   (Voxtral) or ElevenLabs API key.
 - **The theory at hand**: « Théorie » reopens the lesson's opening course over the interface, to reread it, then
   close it and answer from memory.
-- **A memory per course**: what you have learned, what is fragile, reviews due, the thread of your sessions.
+- **A memory per course**: your profile as a learner, every notion with its level and what showed it, the lessons
+  done, the thread of your sessions. Kenobi updates it each time you validate a lesson.
   Exportable as Markdown, never locked in.
 - **Your data stays yours**: in the web version everything lives in your browser (IndexedDB); keys are encrypted
   with Web Crypto and only sent to the provider you chose. Export a backup whenever you like.

@@ -46,12 +46,16 @@ def real_state():
             ],
         }
     ]
-    course["memory"]["acquired"] = ["affecte une variable"]
-    course["memory"]["facts"] = ["veut créer des outils pour sa classe"]
-    course["memory"]["reviews"] = [
-        {"item": "print et return", "step": 1, "due": "2026-11-08"},
-        {"item": "indentation", "step": 7, "due": "2026-11-20"},
+    course["memory"]["profile"] = ["La syntaxe lui coûte plus que la logique."]
+    course["memory"]["skills"] = [
+        {"name": "affecte une variable", "level": "acquis"},
+        {"name": "print et return", "level": "fragile", "note": "confond afficher et renvoyer", "updatedAt": "2026-11-08"},
+        {"name": "indentation", "level": "difficulte", "note": "fausse trois fois"},
+        {"name": "lire un message d'erreur", "level": "solide"},
     ]
+    course["memory"]["journal"] = [{"id": "m0-types", "title": "Types et comparaisons", "date": "2026-11-07",
+                                    "note": "Réussi seul, deux essais sur la comparaison."}]
+    course["memory"]["facts"] = ["veut créer des outils pour sa classe"]
     return state
 
 
@@ -65,26 +69,28 @@ def imported_course():
                                   "objectives": ["initialiser un dépôt avec git init"]}]}],
         "sessions": [{"id": "session-git", "title": "Créer un dépôt", "startedAt": "", "updatedAt": "", "duration": 0,
                       "status": "active", "lessonId": "git-0101-creer", "summary": "", "messages": []}],
-        "memory": {"lastSessionId": None, "acquired": [], "toReview": [], "nextFocus": "", "notes": ""},
+        "memory": {"lastSessionId": None, "profile": [], "skills": [], "journal": [], "nextFocus": "", "notes": ""},
     }
 
 
 class ContextTests(unittest.TestCase):
-    def test_context_carries_learner_lesson_memory_reviews_and_plan(self):
+    def test_context_carries_learner_lesson_memory_and_plan(self):
         context = tutor.build_context(real_state(), "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8),
                                       terminal="coach")
         for expected in (
             "dimanche 8 novembre 2026",
             "Apprenant : Camille — Débute en programmation.",
-            "0 leçon(s) validée(s) sur 86",
-            "Leçon en cours : « Premiers pas : afficher, variables, lancer un script » (1/16 du module)",
+            "0 leçon(s) validée(s) sur 99",
+            "Leçon en cours : « Premiers pas : afficher, variables, lancer un script » (1/17 du module)",
             "Ce que la leçon doit lui apprendre :",
             "afficher du texte et des valeurs avec print()",
             "Durée prévue : environ 20 min, cours compris",
             "Leçon suivante du plan : « Types et comparaisons ».",
-            "affecte une variable",
-            "print et return (J+1)",
-            "indentation le 2026-11-20",
+            "- Profil de l'apprenant (ton analyse, refaite à chaque leçon validée) :\n  - La syntaxe lui coûte plus que la logique.",
+            "- Notions en difficulté :\n  - indentation — fausse trois fois",
+            "- Notions fragiles :\n  - print et return — confond afficher et renvoyer (2026-11-08)",
+            "- Notions acquises : affecte une variable",
+            "- Notions solides : lire un message d'erreur",
             "veut créer des outils pour sa classe",
             "Module 0 — Les bases de Python",
             "Mini-projet — Le nombre mystère",
@@ -94,19 +100,35 @@ class ContextTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertIn(expected, context)
+        for gone in ("J+", "Révisions", "- Acquis :", "- À revoir :"):
+            self.assertNotIn(gone, context, "plus de révision espacée dans la séance")
+
+    def test_a_memory_without_analysis_says_so(self):
+        state = real_state()
+        state["courses"][0]["memory"].update(profile=[], skills=[])
+        context = tutor.build_context(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8))
+        self.assertIn("- Profil de l'apprenant (ton analyse, refaite à chaque leçon validée) :\n  pas encore d'analyse", context)
+        self.assertIn("- Notions en difficulté :\n  aucune\n- Notions fragiles :\n  aucune\n", context)
+        self.assertNotIn("Notions acquises", context)
+        self.assertNotIn("Leçon de révision", context)
+        self.assertNotIn(tutor.REVISION_RULES, tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA))
 
     def test_system_prompt_names_the_learner_the_course_and_the_blocks(self):
         system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="coach")
         self.assertIn("le tuteur personnel de\nCamille", system)
         self.assertIn("spécialisé en informatique et en programmation", system)
-        for block in ("kenobi-lecon", "kenobi-pret", "kenobi-qcm", "kenobi-boutons", "kenobi-bilan", "kenobi-revision",
+        for block in ("kenobi-lecon", "kenobi-pret", "kenobi-qcm", "kenobi-boutons", "kenobi-bilan",
                       "kenobi-memoire", "kenobi-exercice", "kenobi-verdict"):
             self.assertIn(block, system)
         for rule in ("LE COURS — chaque leçon commence par un vrai cours", "**À quoi ça sert**", "RÉPONDRE EN UN CLIC",
                      "Question fermée (oui ou non", "bouton: Non, on continue",
-                     "Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours)",
-                     "LE FOND AVANT LA FORME", "félicite-le vraiment", "question: <la question posée"):
+                     "LE FOND AVANT LA FORME", "félicite-le vraiment", "question: <la question posée",
+                     "LA MÉMOIRE — le contexte ci-dessous garde ce que tu sais de Camille",
+                     "difficulte: <notion formulée comme un savoir-faire> | <ce qui a coincé",
+                     "La révision a sa propre leçon, à la fin\n   du module."):
             self.assertIn(rule, system)
+        for gone in ("kenobi-revision", "revision: <notion", "J+7", "Révisions dues"):
+            self.assertNotIn(gone, system, "plus de révision espacée")
         self.assertIn("l'interface t'envoie chacun de ses\nlancements".replace("\n", " "), system.replace("\n", " "))
         self.assertNotIn("{name}", system)
         self.assertNotIn("{file}", system)
@@ -396,14 +418,15 @@ class CallTests(unittest.TestCase):
             "CONTEXTE DE L'APPEL",
             "Apprenant : Camille — Débute en programmation.",
             "Où il est dans l'application : la leçon « Types et comparaisons » du cours « Parcours Python",
-            "(1/86 leçons validées, prochaine leçon : « Types et comparaisons »)",
-            "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/16.",
+            "(1/99 leçons validées, prochaine leçon : « Types et comparaisons »)",
+            "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/17.",
             "Objectif annoncé dans la discussion : Comparer deux valeurs",
             "Dans le plan : avant, « Premiers pas : afficher, variables, lancer un script » ; ensuite,",
             "Cours fait au début de la leçon, celui qu'il a lu",
             "Comparer avec `==`.",
-            "- Acquis :\n  - affecte une variable",
-            "print et return",
+            "- Notions acquises : affecte une variable",
+            "print et return — confond afficher et renvoyer",
+            "La syntaxe lui coûte plus que la logique.",
             "- Dernières séances : « Types et comparaisons » : Les types sont lus.",
             "Extrait du document du cours pour ce module",
         ):
@@ -544,14 +567,12 @@ class ReplyTests(unittest.TestCase):
     def test_the_learner_date_comes_from_the_page_not_from_the_server_clock(self):
         self.stub.say("ok")
         state = real_state()
-        state["courses"][0]["memory"]["reviews"] = [{"item": "indentation", "step": 7, "due": "2026-11-20"}]
-        for today, day, due in (("2026-11-19", "jeudi 19 novembre 2026", False), ("2026-11-20", "vendredi 20 novembre 2026", True)):
+        for today, day in (("2026-11-19", "jeudi 19 novembre 2026"), ("2026-11-20", "vendredi 20 novembre 2026")):
             with self.subTest(today=today):
                 list(tutor.stream_reply(state, {"sessionId": "session-a", "message": "Salut", "today": today},
                                         settings=self.settings, data_dir=DATA))
                 system = self.stub.chat_requests()[-1]["body"]["messages"][0]["content"]
                 self.assertIn(f"Date : {day}.", system)
-                self.assertEqual("indentation (J+7)" in system, due)
         for unreadable in ("2026-02-30", "demain", 5, None, "0000-01-01", "2026-11-2", "2026-11-20\n"):
             with self.subTest(unreadable=unreadable):
                 self.assertIsNone(tutor._payload_day({"today": unreadable}))
@@ -694,13 +715,22 @@ class BlockReadingTests(unittest.TestCase):
     def test_a_cut_list_says_how_many_entries_are_left(self):
         state = real_state()
         memory = state["courses"][0]["memory"]
-        memory["acquired"] = [f"acquis {index}" for index in range(9)]
-        memory["toReview"] = [f"fragile {index}" for index in range(7)]
+        memory["skills"] = ([{"name": f"acquis {index}", "level": "acquis"} for index in range(15)]
+                            + [{"name": f"fragile {index}", "level": "fragile"} for index in range(9)]
+                            + [{"name": f"difficile {index}", "level": "difficulte"} for index in range(8)])
         memory["facts"] = [f"fait {index}" for index in range(12)]
         context = tutor.build_context(state, "session-a", data_dir=DATA, today=date(2026, 11, 8))
-        self.assertIn("  - acquis 5\n  - … et 3 autres\n", context)
-        self.assertIn("  - fragile 5\n  - … et 1 autre\n", context)
+        self.assertIn("  - fragile 7\n  - … et 1 autre\n", context)
+        self.assertIn("  - difficile 7\n", context)
+        self.assertNotIn("difficile 8", context)
+        self.assertIn("- Notions acquises : acquis 0 ; acquis 1 ;", context)
+        self.assertIn(" ; acquis 11 … et 3 autres\n", context)
         self.assertNotIn("fait 11\n  - …", context, "douze faits tiennent dans la limite")
+        # Le tour qui met la mémoire à jour voit presque tout : les listes sont coupées bien plus loin.
+        system = tutor.build_memory_system(state, "session-a", today=date(2026, 11, 8))
+        self.assertIn("  - fragile 8\n", system)
+        self.assertIn(" ; acquis 14\n", system)
+        self.assertNotIn("… et", system)
         self.assertEqual(tutor._bullets(["a", "b", "c"], "rien", limit=3), "  - a\n  - b\n  - c")
         self.assertEqual(tutor._bullets(["a", "b", "c"], "rien", limit=2), "  - a\n  - b\n  - … et 1 autre")
 
@@ -746,6 +776,176 @@ class BlockReadingTests(unittest.TestCase):
         self.assertNotIn("Comparer avec `==`.", context)
         context = tutor.build_call_context(call_state(), CallTests.LESSON, learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8))
         self.assertIn("Comparer avec `==`.", context)
+
+
+def revision_state(contract=True):
+    """Python, with the revision lesson of module 0 open (module 0 finished but for its revision and its project)."""
+    state = real_state()
+    course = state["courses"][0]
+    for lesson in course["modules"][0]["lessons"][:15]:
+        lesson["status"] = "done"
+    session = course["sessions"][0]
+    session.update(lessonId="m0-revision", title="Révision : les bases de Python", messages=[])
+    if contract:
+        session["contract"] = {"objective": "Retrouver seul les notions du module", "criteria": ["Réussir une question par leçon"]}
+    return state
+
+
+class RevisionLessonTests(unittest.TestCase):
+    def test_the_revision_lesson_knows_the_lessons_it_takes_up_and_how_to_run_them(self):
+        state = revision_state(contract=False)
+        context = tutor.build_context(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 12, 19))
+        self.assertIn("Leçon en cours : « Révision : les bases de Python » (16/17 du module)", context)
+        self.assertIn("Leçon de révision : elle ne fait rien apprendre de nouveau, elle remet en place les leçons ci-dessous",
+                      context)
+        listed = context.split("Leçons du module à passer en revue :\n")[1].split("\nContrat de la leçon")[0]
+        self.assertIn("« Premiers pas : afficher, variables, lancer un script » : afficher du texte et des valeurs avec print()",
+                      listed)
+        self.assertIn("« Types et comparaisons »", listed)
+        self.assertNotIn("Révision : les bases", listed)  # it does not revise itself
+        self.assertNotIn("nombre mystère", listed)  # nor the project that follows it
+        system = tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA)
+        self.assertIn(tutor.REVISION_RULES, system)
+        self.assertLess(system.index("LA LEÇON DE RÉVISION DU MODULE"), system.index("CONTEXTE DE L'INTERFACE"))
+        flat = " ".join(system.split())  # the rules wrap over lines
+        for rule in ("fiche de révision condensée", "kenobi-lecon, kenobi-pret", "Rien d'étranger au module",
+                     "ce que la mémoire note fragile ou en difficulté"):
+            self.assertIn(rule, flat)
+        # An ordinary lesson of the same course has none of it.
+        ordinary = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA)
+        self.assertNotIn("LA LEÇON DE RÉVISION DU MODULE", ordinary)
+        self.assertNotIn("Leçons du module à passer en revue", ordinary)
+
+    def test_the_reminders_of_a_revision_lesson_ask_for_a_sheet_then_for_quick_exercises(self):
+        tools = {"terminal": True, "language": "python", "file": "exercice.py"}
+        started = tutor.turn_note({"messages": []}, "On commence", tools, module_review=True)
+        self.assertIn("début de la leçon de révision du module : à la place du cours, la fiche de révision", started)
+        self.assertIn("termine par les blocs ```kenobi-lecon puis ```kenobi-pret", started)
+        self.assertNotIn("c'est le cours", started)
+        self.assertNotIn("une question vive", started)  # the quick exercises come after the sheet
+        self.assertIn("(10 à 20 lignes hors code)", started)
+        express = tutor.turn_note({"messages": []}, "On commence", tools, revision=True, module_review=True)
+        self.assertIn("(5 à 8 lignes hors code)", express)
+        self.assertIn("à la place du cours express, la leçon est déjà validée,", express)
+        session = {"contract": {"objective": "Retrouver seul"}, "messages": []}
+        for message in ("Je suis prêt", "[QCM — il a choisi « a » : c'est la bonne réponse.]"):
+            with self.subTest(message=message):
+                note = tutor.turn_note(session, message, tools, module_review=True)
+                self.assertIn("leçon de révision : une question vive à la fois (QCM, question courte ou mini-programme)", note)
+        self.assertNotIn("une question vive", tutor.turn_note(session, "Je suis prêt", tools))
+        self.assertNotIn("une question vive", tutor.turn_note({"messages": []}, "Salut", tools))
+
+    def test_a_reply_in_a_revision_lesson_carries_its_reminder(self):
+        stub = StubLLM()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                settings = Settings(Path(folder))
+                settings.update({"learner": LEARNER, "ai": {"provider": "custom", "baseUrl": stub.base_url,
+                                                            "apiKey": "clef-de-test", "model": "stub-fast"}})
+                list(tutor.stream_reply(revision_state(contract=False), {"sessionId": "session-a", "message": "On commence"},
+                                        settings=settings, data_dir=DATA))
+                body = stub.chat_requests()[-1]["body"]
+        finally:
+            stub.close()
+        self.assertIn("LA LEÇON DE RÉVISION DU MODULE", body["messages"][0]["content"])
+        self.assertIn("la fiche de révision", body["messages"][-1]["content"])
+
+
+class MemoryUpdateTests(unittest.TestCase):
+    DIGEST = "[Interface — la leçon « Premiers pas » vient d'être validée.]\n- Consignes : 2, réussies : 2.\n- QCM : 1 réponse, toutes justes."
+
+    def setUp(self):
+        self.stub = StubLLM()
+        self.directory = tempfile.TemporaryDirectory()
+        self.settings = Settings(Path(self.directory.name))
+        providers._quirks.clear()
+        self.settings.update({"learner": LEARNER, "ai": {"provider": "custom", "baseUrl": self.stub.base_url,
+                                                          "apiKey": "clef-de-test", "model": "stub-fast"}})
+
+    def tearDown(self):
+        self.stub.close()
+        self.directory.cleanup()
+
+    @staticmethod
+    def validated():
+        """The state when a lesson is validated: the bilan of Kenobi is the last message of the session."""
+        state = real_state()
+        state["courses"][0]["sessions"][0]["messages"].append(
+            {"id": "m4", "role": "tutor", "createdAt": "2026-11-08T10:30:00Z", "content": "Bravo.\n\n```kenobi-bilan\nstatut: acquise\n```"})
+        return state
+
+    def ask(self, state=None, **payload):
+        return list(tutor.stream_reply(state or self.validated(), {"sessionId": "session-a", "message": self.DIGEST,
+                                                                    "purpose": "memory", **payload},
+                                       settings=self.settings, data_dir=DATA))
+
+    def test_the_system_prompt_gives_the_instruction_the_lesson_and_the_whole_memory(self):
+        system = tutor.build_memory_system(real_state(), "session-a", learner=LEARNER, today=date(2026, 12, 19))
+        self.assertTrue(system.startswith("Tu es Kenobi, le tuteur de Camille. La leçon « Premiers pas : afficher, variables, "
+                                          "lancer un script » vient d'être validée"))
+        for expected in ("NIVEAUX D'UNE NOTION", "competence: <notion> | <solide, acquis, fragile ou difficulte>",
+                         "```kenobi-memoire", "Date : samedi 19 décembre 2026.", "Apprenant : Camille — Débute en programmation.",
+                         "Module : Module 0 — Les bases de Python.", "Leçon validée : « Premiers pas : afficher, variables, "
+                         "lancer un script » (1/17 du module).", "afficher du texte et des valeurs avec print()",
+                         "- Profil de l'apprenant", "La syntaxe lui coûte plus que la logique.", "- Notions en difficulté :\n  - indentation",
+                         "- Leçons déjà faites, les plus récentes d'abord : 2026-11-07 « Types et comparaisons » : Réussi seul, "
+                         "deux essais sur la comparaison."):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, system)
+        self.assertNotIn("{name}", system)
+        self.assertNotIn("{lesson}", system)
+        self.assertNotIn("C'était la leçon de révision", system)
+        review = tutor.build_memory_system(revision_state(), "session-a", learner=LEARNER)
+        self.assertIn("C'était la leçon de révision du module : une réponse fausse ici est une erreur faite pendant les révisions",
+                      review)
+        self.assertIn("Contrat de la leçon : Retrouver seul les notions du module\n  - Réussir une question par leçon", review)
+        with self.assertRaises(tutor.ChatError) as caught:
+            tutor.build_memory_system(real_state(), "inconnue")
+        self.assertEqual(caught.exception.status, 404)
+        with self.assertRaises(tutor.ChatError) as caught:
+            tutor.build_memory_system({"courses": []}, "session-a")
+        self.assertEqual(caught.exception.status, 409)
+
+    def test_the_turn_reads_the_session_and_what_the_interface_counted_without_the_usual_reminders(self):
+        self.stub.say("```kenobi-memoire\nprofil: x\n```")
+        events = self.ask()
+        self.assertEqual("".join(data["text"] for kind, data in events if kind == "delta"), "```kenobi-memoire\nprofil: x\n```")
+        body = self.stub.chat_requests()[0]["body"]
+        self.assertIn("La leçon « Premiers pas : afficher, variables, lancer un script » vient d'être validée",
+                      body["messages"][0]["content"])
+        self.assertEqual([item["role"] for item in body["messages"]], ["system", "user", "assistant", "user", "assistant", "user"])
+        self.assertIn("kenobi-lecon", body["messages"][2]["content"])  # the conversation of the lesson
+        self.assertIn("kenobi-bilan", body["messages"][4]["content"])
+        self.assertEqual(body["messages"][-1]["content"], self.DIGEST)  # no rappel, no block rule
+        self.assertNotIn("[Interface — rappels", json.dumps(body, ensure_ascii=False))
+        self.assertNotIn("BLOCS POUR L'INTERFACE", body["messages"][0]["content"])
+        self.assertLessEqual(body.get("max_tokens") or body.get("max_completion_tokens") or 0, tutor.MEMORY_OUTPUT_TOKENS)
+
+    def test_a_long_digest_is_cut_and_another_purpose_is_an_ordinary_turn(self):
+        self.stub.say("ok")
+        self.ask(message="x" * (tutor.MEMORY_DIGEST_LIMIT + 500))
+        self.assertEqual(len(self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"]), tutor.MEMORY_DIGEST_LIMIT)
+        self.ask(purpose="autre")
+        body = self.stub.chat_requests()[-1]["body"]
+        self.assertIn("BLOCS POUR L'INTERFACE", body["messages"][0]["content"])
+        self.assertIn("[Interface — rappels", body["messages"][-1]["content"])
+        # The spoken turns have no such purpose.
+        list(tutor.stream_reply(real_state(), {"sessionId": "session-a", "message": "[Appel vocal] salut", "purpose": "memory"},
+                                settings=self.settings, data_dir=DATA, voice=True))
+        self.assertIn("[Appel vocal : Camille", self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"])
+
+    def test_the_turn_is_refused_like_any_other_without_model_or_session(self):
+        for payload, status in (({"sessionId": "inconnue"}, 404), ({"message": "  "}, 400), ({"sessionId": "x"}, 400)):
+            with self.subTest(status=status):
+                with self.assertRaises(tutor.ChatError) as caught:
+                    self.ask(**payload)
+                self.assertEqual(caught.exception.status, status)
+        empty = Settings(Path(self.directory.name) / "vide")
+        with self.assertRaises(tutor.ChatError) as caught:
+            list(tutor.stream_reply(self.validated(), {"sessionId": "session-a", "message": self.DIGEST, "purpose": "memory"},
+                                    settings=empty))
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(self.stub.chat_requests(), [])
 
 
 class HeadingTests(unittest.TestCase):

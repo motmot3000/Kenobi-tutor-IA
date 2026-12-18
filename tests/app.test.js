@@ -520,6 +520,63 @@ test("« Valider la leçon » stays on the bilan after another session is opened
   assert.match(app.toastText(), /Leçon validée/);
 });
 
+test("a validated lesson is read again by Kenobi, and his reading goes to the memory, not to the session", async () => {
+  const app = await bootApp();
+  tutorMessage(app, "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\nacquis: Écrire une fonction\n```");
+  const sessionId = app.run("activeSessionId");
+  const session = `course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)})`;
+  const count = app.json(`${session}.messages.length`);
+  app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
+  await settle();
+  assert.equal(app.control.chatStreams.length, 1);
+  const stream = app.control.chatStreams[0];
+  assert.equal(stream.body.purpose, "memory");
+  assert.equal(stream.body.sessionId, sessionId);
+  assert.match(stream.body.message, /la leçon « Écrire une fonction » vient d'être validée/);
+  assert.match(stream.body.message, /un seul bloc kenobi-memoire/);
+  stream.event("delta", { text: "```kenobi-memoire\njournal: Fonction écrite seul.\nprofil: Avance par petits pas.\n"
+    + "competence: écrire une fonction qui renvoie | solide | du premier coup\ncompetence: return | fragile | l'oublie\n```" });
+  stream.event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  stream.end();
+  await settle();
+  const memory = app.json("course().memory");
+  assert.deepEqual(memory.profile, ["Avance par petits pas."]);
+  assert.deepEqual(memory.skills.slice(0, 2).map((skill) => [skill.name, skill.level, skill.note]),
+    [["return", "fragile", "l'oublie"], ["écrire une fonction qui renvoie", "solide", "du premier coup"]]);
+  assert.deepEqual(memory.journal.at(-1), { id: "functions-write", title: "Écrire une fonction", date: app.run("C.localDate()"), note: "Fonction écrite seul." });
+  assert.equal(app.json(`${session}.messages.length`), count, "the reading is not a message of the session");
+  assert.match(app.toastText(), /Mémoire mise à jour.*2 notions à jour, profil refait/);
+  assert.deepEqual(app.server.state.courses[0].memory.profile, ["Avance par petits pas."], "and it is saved");
+});
+
+test("a memory that cannot be read again leaves the lesson validated and says why", async () => {
+  const app = await bootApp({ control: { chatStatus: 500 } });
+  tutorMessage(app, "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\n```");
+  const sessionId = app.run("activeSessionId");
+  const before = app.json("course().memory.skills || []");
+  app.run(`validateLesson(${JSON.stringify(sessionId)})`);
+  await settle();
+  assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  assert.match(app.toastText(), /Leçon validée. La mémoire n’a pas pu être mise à jour.*Modèle indisponible/);
+  assert.deepEqual(app.json("course().memory.skills || []"), before);
+
+  const silent = await bootApp();
+  tutorMessage(silent, "Bien joué.");
+  silent.run(`validateLesson(${JSON.stringify(silent.run("activeSessionId"))})`);
+  await settle();
+  silent.control.chatStreams[0].event("delta", { text: "Je n'ai rien à ajouter." });
+  silent.control.chatStreams[0].end();
+  await settle();
+  assert.match(silent.toastText(), /pas pu être mise à jour.*pas lisible/, "a reply without its block changes nothing");
+
+  const unplugged = await bootApp({ control: { healthAnswer: { mode: "server", agent: { configured: false, detail: "Aucun modèle." } } } });
+  tutorMessage(unplugged, "Bien joué.");
+  unplugged.run(`validateLesson(${JSON.stringify(unplugged.run("activeSessionId"))})`);
+  await settle();
+  assert.equal(unplugged.control.chatStreams.length, 0, "no model, no reading: the bilan is what the memory keeps");
+  assert.match(unplugged.toastText(), /Leçon validée/);
+});
+
 test("the head of « Ce que Kenobi voit » follows the mode and the state of the terminal", async () => {
   let watch = "coach";
   const app = await bootApp({ globals: { KenobiTerminal: terminalStub({ watchState: () => watch }) } });

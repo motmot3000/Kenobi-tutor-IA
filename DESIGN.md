@@ -48,7 +48,8 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   panel is hidden).
 - One-line input: tools as icons on the left, text, « Envoyer »; it grows with the text.
 - Right panel (284 px, can be hidden). Outside a lesson, « Reprendre le fil »: the last sessions (the latest one
-  open with its summary and the skills it brought, « Revoir la séance »), the reviews coming up, the next lesson with
+  open with its summary and the skills it brought, « Revoir la séance »), « Encore fragile » (the notions still fragile
+  or in difficulty, which the module's revision lesson takes up), the next lesson with
   its goals and « Commencer la leçon » or « Reprendre la séance ». In a lesson, « Leçon en cours »: module and title,
   the lesson's goals, « Revoir la théorie », and « Où tu en es »: three dots on a line, before (green check when
   validated), now (orange, larger, with a halo), next.
@@ -64,7 +65,8 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 ## Components
 
 - Buttons with an 8 px radius, blue main action, light outlined secondary action.
-- Plan modules are native disclosures, lessons are round checkboxes.
+- Plan modules are native disclosures, lessons are round checkboxes. A module's revision lesson carries a small pale
+  orange « Révision » pill (repeat icon) after its title.
 - Kenobi's messages span the full width with an avatar; the learner's messages are cream insets aligned right, to see
   at a glance who speaks.
 - Midnight-blue code blocks with language, highlighting and an explicit copy button; console output on cream,
