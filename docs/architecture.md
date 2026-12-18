@@ -27,7 +27,7 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
 
 ## The trip of a message
 
-1. The learner writes (or clicks an answer, or runs code). `app.js` adds the message to the session and **saves the
+1. The learner writes, clicks an answer or shares work. `app.js` adds the message to the session and **saves the
    whole state** (`POST api/state`).
 2. `app.js` calls `POST api/chat/stream` with the session id, the message and the terminal state.
 3. The backend rebuilds the context from the **saved state** (`tutor.py` / `browser/tutor.js`):
@@ -99,7 +99,8 @@ local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).
 
 `terminal_bridge.py` starts the computer's default shell in a pseudo-terminal and serves it over a WebSocket on
 `127.0.0.1`. Its shell integration marks each command (OSC 633), so the bridge knows the command, its output and its
-exit code. The Run button saves the editor's file and types the real command. See [terminal.md](terminal.md).
+exit code. Run saves the editor's file and types the real command locally. Only « Montrer à Kenobi » submits
+terminal work to the conversation. See [terminal.md](terminal.md).
 
 ## Memory and progress
 

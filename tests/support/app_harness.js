@@ -118,8 +118,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
 // A terminal that is plugged, so the page offers its buttons.
 function terminalStub(overrides = {}) {
   return {
-    init() {}, setLesson() {}, mode: () => "coach", watchState: () => "coach", ready: () => true,
-    open() {}, openFile() {}, loadCode() {}, goToLine() {}, currentFile: () => null, setDelivery() {}, screen: () => ({ text: "" }),
+    init() {}, setLesson() {}, ready: () => true,
+    open() {}, openFile() {}, loadCode() {}, goToLine() {}, setDelivery() {},
     ...overrides
   };
 }

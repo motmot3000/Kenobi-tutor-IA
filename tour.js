@@ -30,7 +30,7 @@
     return [
       {
         title: "Bienvenue sur Kenobi",
-        content: `${mascot}<p><strong>Kenobi est ton tuteur IA de code.</strong> Un cours, des leçons courtes, un retour à chaque essai : il te fait pratiquer et ne donne la solution que si tu la demandes.</p><p>Petite visite en six étapes.</p>`,
+        content: `${mascot}<p><strong>Kenobi est ton tuteur IA de code.</strong> Il te propose des leçons courtes et des exercices. Il te guide et te donne la solution seulement si tu la demandes.</p><p>Petite visite en six étapes.</p>`,
         target: null
       },
       {
@@ -47,7 +47,7 @@
       },
       {
         title: "Ici, il te répond",
-        content: "<p>Chaque leçon commence par <strong>un cours court</strong>, puis la pratique : à chaque essai, Kenobi te dit tout de suite si c’est réussi (avec un petit son), sinon ce qui ne va pas et comment le régler. Sa mémoire du cours garde ce que tu sais déjà et ce qui reste à revoir.</p>",
+        content: "<p>Après <strong>un cours court</strong>, place à la pratique. Quand tu lui montres ton travail, Kenobi te dit ce que tu as réussi et te donne une piste pour la suite.</p><p>À droite, tu retrouves la leçon en cours, sa durée et les étapes du parcours.</p>",
         target: first(".message-list .message:last-child", ".chat-start") // nothing yet: the dialog is centred
       },
       {
@@ -59,7 +59,7 @@
       },
       {
         title: "Ici, le terminal",
-        content: "<p>Pour programmer : un <strong>éditeur</strong> avec le bouton Run et le <strong>vrai terminal</strong> de ton ordinateur. Kenobi voit ce que tu lances et te répond.</p><p>Pour le relier, clique sur « Brancher ce terminal » et suis les étapes : télécharger, lancer, coller le code.</p>",
+        content: "<p>En Python, écris à gauche et teste avec <strong>Run local</strong>. Le résultat s’affiche à droite. Tu peux recommencer autant que tu veux.</p><p><strong>Montrer à Kenobi</strong> envoie le fichier et le résultat du dernier essai. En Linux et Git, tu tapes directement dans le terminal et tu envoies ta sélection ou tes commandes récentes avec leurs sorties.</p>",
         target: first("#terminal-toggle", "#terminal-drawer")
       },
       {
@@ -140,7 +140,7 @@
           <img src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
           <div>
             <h2 id="welcome-title">Kenobi t’apprend à coder</h2>
-            <p>Comme un bon prof particulier : <strong>un cours court, puis de la pratique, et un retour à chaque essai</strong>. Il te guide vers la solution sans te la donner, sauf si tu la demandes.</p>
+            <p>Comme un bon prof particulier : <strong>un cours court, puis de la pratique</strong>. Il te guide vers la solution sans te la donner, sauf si tu la demandes.</p>
           </div>
         </header>
         <figure class="welcome-shot">
@@ -148,7 +148,7 @@
         </figure>
         <ul class="welcome-points">
           <li>${icon("book")}<span><strong>Trois vrais parcours inclus.</strong> Python, Linux et Git sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
-          <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Un éditeur, ton vrai terminal, des QCM d’un clic : à chaque essai, un verdict immédiat et ce qu’il faut corriger.</span></li>
+          <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Réponds aux QCM en un clic. Dans le terminal intégré, teste librement puis montre ton travail à Kenobi quand tu veux son avis.</span></li>
           <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> ${cloud() ? "Un appel vocal, avec une clé vocale (Mistral, ElevenLabs)." : "Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs)."}</span></li>
           <li>${icon("lock")}<span><strong>Ton IA, tes données.</strong> Tu branches ta propre clé d’API (Mistral, OpenAI, Anthropic, Google, OpenRouter…). ${data}</span></li>
         </ul>
