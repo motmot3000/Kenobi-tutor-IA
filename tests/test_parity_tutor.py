@@ -320,6 +320,56 @@ def set_tools(value):
     return mutate
 
 
+RECALL = {"id": "recall-1-1", "number": 1, "madeAt": "2026-11-24", "attempts": 0, "status": "todo",
+          "items": ["GIT STATUS", "git commit", "git init", "absente"]}
+
+
+def set_recall(recall=RECALL, messages=None, **session_values):
+    """The first session of the Git course becomes a recall session on `recall` (None: its pack is gone)."""
+    def mutate(state):
+        if recall is not None:
+            course_of(state)["memory"]["recalls"] = [copy.deepcopy(recall)]
+        first_session(state).update(recallId=session_values.pop("recallId", RECALL["id"]), lessonId="",
+                                    title="Révision 1", contract=None, **session_values)
+        if messages is not None:
+            first_session(state)["messages"] = messages
+    return mutate
+
+
+def recall_cases():
+    """(label, mutate) for a recall session: its pack, its notions, its messages."""
+    return [
+        ("recall session", set_recall()),
+        ("recall session, no message", set_recall(messages=[])),
+        ("recall session, tried before", set_recall({**RECALL, "attempts": 2})),
+        ("recall session, attempts odd", set_recall({**RECALL, "attempts": "2"})),
+        ("recall session, attempts float", set_recall({**RECALL, "attempts": 1.5})),
+        ("recall session, attempts True", set_recall({**RECALL, "attempts": True})),
+        ("recall session, pack gone", set_recall(None)),
+        ("recall session, empty id", set_recall(recallId="")),
+        ("recall session, id not a string", set_recall(recallId=5)),
+        ("recall session, items of any type",
+         set_recall({**RECALL, "items": [None, 5, ["git commit"], "git commit", " Git  Commit ", "git status"]})),
+        ("recall session, items not a list", set_recall({**RECALL, "items": "git commit"})),
+        ("recall session, many notions",
+         lambda s: (set_memory(skills=[{"name": f"notion {n}", "level": "fragile" if n % 2 else "difficulte",
+                                        "note": "x" * (n * 40), "lessonId": "git-0101" if n % 3 else "absent"}
+                                       for n in range(12)])(s),
+                    set_recall({**RECALL, "items": [f"notion {n}" for n in range(12)]})(s))),
+        ("recall session, notion of a lesson",
+         lambda s: (course_of(s)["memory"]["skills"][2].update(lessonId="git-0102", note="  "),
+                    set_recall()(s))),
+        ("recall session, skills not a list", lambda s: (set_recall()(s), set_memory(skills="abc")(s))),
+        ("recall session, recalls not a list", lambda s: (set_recall()(s), set_memory(recalls={"id": "recall-1-1"})(s))),
+        ("recall session, recalls of odd shape",
+         lambda s: (set_recall()(s), set_memory(recalls=[None, "recall-1-1", {"id": "recall-1-1"}, RECALL])(s))),
+        ("recall session in a course without terminal",
+         lambda s: (course_of(s, 1)["memory"].update(skills=[{"name": "graphe", "level": "fragile"}], recalls=[
+             {"id": "r-t", "number": 1, "items": ["graphe"]}]),
+                    course_of(s, 1)["sessions"][0].update(recallId="r-t", lessonId="", title="Révision 1"))),
+    ]
+
+
 def context_cases():
     """(label, state, session id, options) for build_context / build_system."""
     cases = []
@@ -545,6 +595,9 @@ def context_cases():
          set_memory(acquired=[f"a{n}" for n in range(6)], toReview=[f"r{n}" for n in range(7)], facts=[f"f{n}" for n in range(12)]),
          {}),
     ]
+    for label, mutate in recall_cases():
+        options = {"session": "session-theorie"} if "without terminal" in label else {"terminal": "coach"}
+        variants.append((label, mutate, options))
     for duration in (30, 25.7, "25 min", "environ 45 minutes", "0", 0, -5, "", None, True, False, "٢٠ دقيقة", "１５分",
                      "abc", 10 ** 20, "99999999999999999999 min", 0.5, [20], {"m": 15}, "00012", "𝟒𝟓 minutes"):
         variants.append((f"duration {duration!r}", set_duration(duration), {}))
@@ -890,6 +943,31 @@ class NoteParityTests(ParityTest):
                                                         module_review))
                                 calls.append(call("turnNote", session_value, message, tools, voice, revision, module_review))
         self.assertGreater(self.assertSame(labels, expected, calls), 1600)
+
+    def test_recall_note(self):
+        rappel = "Fini.\n\n```kenobi-rappel\nresultat: reussie\nrevu: git commit | ok\n```"
+        qcm = "```kenobi-qcm\nquestion: Quoi ?\nchoix: a\nchoix: b\nchoix: c\nreponse: 1\n```"
+        sessions = {
+            "start": [],
+            "after the greeting": [ask("Commençons la révision."), say("Première question. " + qcm)],
+            "open task": [ask("Commençons la révision."), say(EXERCISE)],
+            "many replies": [say(f"Question {n}.") for n in range(9)],
+            "closed": [say("Question."), ask("Réponse."), say(rappel)],
+            "pending reply": [say("Question.", pending=True)],
+        }
+        packs = [RECALL, {"items": []}, {"items": ["a"]}, {"items": [None, "a", "  ", 3]}, {"items": "abc"}, {}]
+        labels, expected, calls = [], [], []
+        for session_label, messages in sessions.items():
+            value = {"messages": messages}
+            for message in ("Commençons la révision.", "[QCM — il a choisi « a » : c'est la bonne réponse.]",
+                            "[Exécution — tentative n° 1 pour la consigne en cours.]", "Une question"):
+                for tools in NOTE_TOOLS:
+                    for pack in packs:
+                        for voice in (False, True):
+                            labels.append(f"recallNote {session_label} | {message} | {tools['language']} | {pack} | {voice}")
+                            expected.append(outcome(tutor.recall_note, value, message, tools, pack, voice))
+                            calls.append(call("recallNote", value, message, tools, pack, voice))
+        self.assertGreater(self.assertSame(labels, expected, calls), 500)
 
     def test_open_task_awaited_start_and_quiz_count(self):
         labels, expected, calls = [], [], []

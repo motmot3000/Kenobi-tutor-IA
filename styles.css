@@ -1376,3 +1376,59 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
 @media (max-width: 480px) {
   .home-resume-actions .button { flex: 1; }
 }
+
+/* Révisions à la demande (2026-12-18) : la carte de l'accueil, la page des paquets, la fin d'une révision. */
+.home-now { grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); }
+.home-recalls { display: flex; flex-direction: column; min-width: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.home-recalls.is-ready { border-color: #f0c890; background: var(--accent-light); }
+.home-recalls h2 { display: flex; align-items: center; gap: 9px; font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; }
+.home-recalls h2 .icon { width: 18px; height: 18px; color: var(--muted); }
+.home-recalls.is-ready h2 .icon { color: #8a4a12; }
+.home-recalls-count { min-width: 26px; margin-left: auto; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font: 700 var(--text-xs)/1.5 var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+.home-recalls-body { flex: 1; margin-bottom: 18px; }
+.home-recalls p { margin-top: 8px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.55; }
+.home-recall-list { display: grid; margin: 12px 0 0; padding: 0; list-style: none; }
+.home-recall-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid rgba(23, 28, 46, 0.10); font-size: var(--text-xs); }
+.home-recall-list strong { font-weight: 650; }
+.home-recall-list span { overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
+.home-recalls .button { align-self: flex-start; }
+.button.dark { background: var(--rail); color: var(--rail-text); }
+.button.dark:hover { background: var(--blue-dark); }
+.button.dark .icon:first-child { color: var(--accent); }
+.recalls-view { max-width: 900px; margin: 0 auto; }
+.recall-list { display: grid; gap: 14px; }
+.recall-pack { padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.recall-pack-head { display: flex; align-items: center; gap: 12px; }
+.recall-pack-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.recall-pack-name h3 { font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; }
+.recall-pack-name span { color: var(--muted); font-size: var(--text-xs); }
+.session-state.is-retry { background: var(--accent-light); color: #8a4a12; }
+.recall-pack-modules { display: flex; align-items: flex-start; gap: 7px; margin-top: 14px; color: var(--muted); font-size: var(--text-xs); line-height: 1.5; }
+.recall-pack-modules .icon { width: 14px; height: 14px; margin-top: 2px; }
+.recall-notions { display: grid; gap: 7px; margin: 12px 0 0; padding: 0; list-style: none; }
+.recall-notions li { position: relative; padding-left: 18px; color: var(--ink); font-size: var(--text-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.recall-notions li::before { content: ""; position: absolute; top: 0.5em; left: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.recall-notions li:is(.is-acquis, .is-solide)::before { background: var(--success); }
+.recall-pack-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; }
+.recall-pack-actions .button { min-height: 38px; }
+.recall-pack-actions .card-note { margin-top: 0 !important; }
+.recall-empty { max-width: 480px; margin: 40px auto; text-align: center; }
+.recall-empty img { display: block; margin: 0 auto 6px; }
+.recall-empty h2 { font-size: var(--text-xl); font-weight: 650; }
+.recall-empty p { margin: 8px 0 18px; color: var(--muted); font-size: var(--text-sm); line-height: 1.6; }
+.recall-foot { display: flex; align-items: flex-start; gap: 8px; margin-top: 16px; color: var(--muted); font-size: var(--text-xs); line-height: 1.6; }
+.recall-foot .icon { width: 14px; height: 14px; margin-top: 2px; }
+.recall-result { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface); }
+.recall-result.is-passed { border-color: #a9d3b2; background: #f6fbf7; }
+.recall-result.is-passed .card-head { color: #2f6b3c; }
+.recall-result.is-retry { border-color: #f0c890; background: var(--accent-light); }
+.recall-result.is-retry .card-head { color: #8a4a12; }
+.recall-result .card-head { font-size: var(--text-sm); }
+.recall-marks { display: grid; gap: 5px; margin: 10px 0 0 !important; padding: 0 !important; list-style: none; }
+.recall-marks li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; margin: 0 !important; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.5; }
+.recall-marks .icon { width: 14px; height: 14px; margin-top: 3px; color: #8a4a12; }
+.recall-marks li.is-ok .icon { color: var(--success); }
+.context-panel .recall-notions li { font-size: var(--text-xs); }
+@media (max-width: 980px) {
+  .home-now { grid-template-columns: minmax(0, 1fr); }
+}

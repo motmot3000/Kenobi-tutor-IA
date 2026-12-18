@@ -294,6 +294,26 @@ class MemoryTests(unittest.TestCase):
         self.assertIs(validate_state(state), state)
         self.assertNotIn("variables", render_course_memory(state, state["courses"][0]).split("## Notions")[1].split("##")[0])
 
+    def test_recalls_and_the_recall_of_a_session_are_validated(self):
+        recall = {"id": "recall-1-1", "number": 1, "items": ["Boucle while"], "attempts": 0, "status": "todo",
+                  "madeAt": "2026-11-09"}
+        for value, word in (("texte", "recalls"), ([3], "recalls"), ([{"items": []}], "id"), ([{"id": "", "items": []}], "id"),
+                            ([{"id": "r"}], "items"), ([{"id": "r", "items": "x"}], "items"), ([{"id": "r", "items": [3]}], "items"),
+                            ([{**recall, "status": "faite"}], "status"), ([{**recall, "status": 1}], "status"),
+                            ([{**recall, "number": "1"}], "number"), ([{**recall, "attempts": True}], "attempts"),
+                            ([{**recall, "triedAt": 5}], "triedAt"), ([{**recall, "doneAt": None}], "doneAt")):
+            with self.subTest(value=str(value)):
+                state = sample_state()
+                state["courses"][0]["memory"]["recalls"] = value
+                self.assertInvalid(state, word)
+        state = sample_state()
+        state["courses"][0]["memory"]["recalls"] = [recall, {"id": "recall-2-1", "items": [], "status": "done",
+                                                            "number": 2, "attempts": 1.0, "doneAt": "2026-11-12"}]
+        state["courses"][0]["sessions"][0]["recallId"] = "recall-1-1"
+        self.assertIs(validate_state(state), state)
+        state["courses"][0]["sessions"][0]["recallId"] = 5
+        self.assertInvalid(state, "recallId")
+
     def test_a_lesson_kind_is_a_string(self):
         state = sample_state()
         lesson = state["courses"][0]["modules"][0]["lessons"][0]

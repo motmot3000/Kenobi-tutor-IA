@@ -41,6 +41,11 @@ def rich_state():
                                    {"id": "conditions", "title": "Conditions", "date": "2026-11-09"}]
     course["memory"]["reviews"] = [{"item": "Boucle while", "step": 7, "due": "2026-11-15"},
                                    {"item": "Indentation", "due": "2026-11-09"}]
+    course["memory"]["recalls"] = [{"id": "recall-1-1", "number": 1, "madeAt": "2026-11-09", "triedAt": "2026-11-10",
+                                    "items": ["Indentation", "Boucle while"], "attempts": 1, "status": "todo"},
+                                   {"id": "recall-2-1", "number": 2.0, "items": [], "status": "done", "doneAt": "2026-11-12"}]
+    course["sessions"].append({**copy.deepcopy(course["sessions"][0]), "id": "session-recall", "lessonId": "",
+                               "recallId": "recall-1-1", "title": "Révision 1"})
     second = copy.deepcopy(course)
     second.update({"id": "git", "title": "Git"})
     second["memory"]["lastSessionId"] = None

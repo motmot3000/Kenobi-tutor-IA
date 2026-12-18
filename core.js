@@ -20,7 +20,8 @@
   const BLOCK_KINDS = {
     lecon: "lecon", "leçon": "lecon", bilan: "bilan", revision: "revision", "révision": "revision",
     exercice: "exercice", exercise: "exercice", verdict: "verdict", memoire: "memoire", "mémoire": "memoire", memory: "memoire",
-    pret: "pret", "prêt": "pret", ready: "pret", qcm: "qcm", quiz: "qcm", boutons: "boutons", bouton: "boutons", buttons: "boutons"
+    pret: "pret", "prêt": "pret", ready: "pret", qcm: "qcm", quiz: "qcm", boutons: "boutons", bouton: "boutons", buttons: "boutons",
+    rappel: "rappel", recall: "rappel"
   };
   // « revision » and « revu »: the spaced reviews from before the revision lessons. Replies already saved still carry
   // them; they are read, and nothing files them in the memory any more.
@@ -550,8 +551,9 @@
     return [...(course?.sessions || [])].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
+  // A recall in progress is not the course: « Reprendre » never lands in it.
   function getResumeSession(course, lessonId) {
-    const sessions = sortedSessions(course);
+    const sessions = sortedSessions(course).filter((session) => !session.recallId);
     return sessions.find((session) => session.status === "active" && session.lessonId === lessonId)
       || sessions.find((session) => session.status === "active")
       || null;
@@ -1058,7 +1060,8 @@
     let running = null;
     for (const course of courses) {
       for (const session of course.sessions || []) {
-        if (session.status === "active" && (!running || String(session.updatedAt) > String(running.session.updatedAt))) running = { course, session };
+        if (session.status !== "active" || session.recallId) continue;
+        if (!running || String(session.updatedAt) > String(running.session.updatedAt)) running = { course, session };
       }
     }
     if (running) return { ...running, lesson: getLesson(running.course, running.session.lessonId) };
@@ -1085,6 +1088,158 @@
   function greeting(now = new Date()) {
     const hour = now.getHours();
     return hour >= 18 || hour < 5 ? "Bonsoir" : "Bonjour";
+  }
+
+  // ── Révisions à la demande (« rappels ») ───────────────────────────────────
+  // A recall is a short session the learner may open from the home page, on a few notions the memory marks as weak
+  // (memory.skills, levels « difficulte » and « fragile »). The notions are packed as they pile up; a pack is done
+  // once, or kept as it is to be tried again another day. In the state: memory.recalls, and session.recallId.
+
+  const RECALL_MIN = 3; // weak notions waiting before a pack is made: about five to ten minutes of questions
+  const RECALL_SIZE = 4; // notions in a pack, at most
+  const RECALL_OPEN = 3; // packs waiting in a course, at most: the rest waits in the memory
+  const RECALL_KEPT = 40; // packs a course remembers, the ones done included
+  const RECALL_PASS = 0.8;
+  const RECALL_OK = /^(?:ok|oui|reussi|juste|acquis|bien|solide|valide)/;
+  const RECALL_MISSED = /^(?:a revoir|a refaire|refaire|rate|ko|non|faux|echec|pas|insuffisant|fragile)/;
+  const recallWord = (value) => stripAccents(String(value ?? "")).toLowerCase().replace(/[\s_-]+/g, " ").trim();
+
+  function recallList(memory) {
+    return (Array.isArray(memory?.recalls) ? memory.recalls : []).filter((recall) => recall && typeof recall === "object" && Array.isArray(recall.items));
+  }
+
+  // The packs still to do, each with the notions that are still weak: one that got better in a lesson, or that Kenobi
+  // renamed or dropped when he reread the memory, leaves its pack.
+  function pendingRecalls(course) {
+    const weak = weakSkills(course?.memory, Infinity);
+    return recallList(course?.memory).filter((recall) => recall.status !== "done")
+      .map((recall) => ({ ...recall, items: recall.items.filter((name) => weak.some((skill) => sameItem(skill.name, name))) }))
+      .filter((recall) => recall.items.length);
+  }
+
+  // Makes the packs the memory calls for. A pack with nothing left to review goes; the weak notions that are in no
+  // pack are packed, RECALL_MIN at least and RECALL_SIZE at most, the ones in difficulty first, while fewer than
+  // RECALL_OPEN packs wait. Returns the packs just made.
+  function syncRecalls(course, { now = new Date() } = {}) {
+    const memory = course?.memory;
+    if (!memory || typeof memory !== "object") return [];
+    const weak = weakSkills(memory, Infinity);
+    const isWeak = (name) => weak.some((skill) => sameItem(skill.name, name));
+    const before = recallList(memory);
+    const kept = before.filter((recall) => recall.status === "done" || recall.items.some(isWeak));
+    const open = () => kept.filter((recall) => recall.status !== "done");
+    const waiting = weak.filter((skill) => !open().some((recall) => recall.items.some((name) => sameItem(name, skill.name))));
+    const made = [];
+    let number = kept.reduce((highest, recall) => Math.max(highest, Number(recall.number) || 0), 0);
+    while (waiting.length >= RECALL_MIN && open().length < RECALL_OPEN) {
+      number += 1;
+      const recall = { id: `recall-${number}-${now.getTime()}`, number, madeAt: localDate(now), items: waiting.splice(0, RECALL_SIZE).map((skill) => skill.name), attempts: 0, status: "todo" };
+      kept.push(recall);
+      made.push(recall);
+    }
+    // The oldest packs done go first once the list is over its limit.
+    while (kept.length > RECALL_KEPT && kept.some((recall) => recall.status === "done")) kept.splice(kept.findIndex((recall) => recall.status === "done"), 1);
+    if (made.length || kept.length !== before.length) memory.recalls = kept;
+    return made;
+  }
+
+  function sessionRecall(course, session) {
+    return session?.recallId ? recallList(course?.memory).find((recall) => recall.id === session.recallId) || null : null;
+  }
+
+  // What a pack shows: its notions with what the memory says of them, the modules they come from, and about how long
+  // it takes.
+  function recallDetails(course, recall) {
+    const skills = Array.isArray(course?.memory?.skills) ? course.memory.skills : [];
+    const items = (recall?.items || []).map((name) => {
+      const skill = skills.find((entry) => sameItem(entry.name, name));
+      const lesson = skill?.lessonId ? getLesson(course, skill.lessonId) : null;
+      return { name: skill?.name || name, level: skill?.level || "", note: skill?.note || "", lesson };
+    });
+    return {
+      items,
+      modules: [...new Set(items.map((item) => item.lesson?.moduleTitle).filter(Boolean))],
+      minutes: Math.max(5, Math.min(10, 2 * items.length + 1)),
+      session: sortedSessions(course).find((session) => session.recallId === recall?.id && session.status === "active") || null
+    };
+  }
+
+  function createRecallSession(course, recall, now = new Date(), id) {
+    const timestamp = now.toISOString();
+    const count = pendingRecalls(course).find((item) => item.id === recall.id)?.items.length || recall.items.length;
+    return {
+      id: id || `session-${now.getTime()}`,
+      title: `Révision ${recall.number}`,
+      startedAt: timestamp,
+      updatedAt: timestamp,
+      duration: 0,
+      status: "active",
+      lessonId: "",
+      recallId: recall.id,
+      summary: `Révision à la demande : ${plural(count, "notion")}.`,
+      messages: []
+    };
+  }
+
+  // What Kenobi says at the end of a recall (kenobi-rappel): the result as a whole and notion by notion. Without a
+  // readable result, the notions decide: about 80 % of them right is a pass. A model that closes with a bilan instead
+  // is read the same way.
+  function recallFields(block) {
+    if (block?.type === "rappel") return block.fields;
+    if (block?.type !== "bilan") return null;
+    const fields = block.fields;
+    return {
+      resultat: isValidatedStatus(fields.statut) ? "reussie" : "a-refaire",
+      revu: [...(fields.acquis || []).map((name) => `${name} | ok`), ...(fields.a_revoir || []).map((name) => `${name} | a-revoir`)],
+      resume: fields.resume
+    };
+  }
+
+  function recallOutcome(recall, fields) {
+    const lines = (fields?.revu || []).map((line) => {
+      const [name = "", ...rest] = String(line ?? "").split("|");
+      const word = recallWord(rest.join("|"));
+      return { name: name.trim(), ok: RECALL_OK.test(word) && !RECALL_MISSED.test(word) };
+    }).filter((line) => line.name);
+    const items = (recall?.items || []).map((name) => {
+      const line = lines.find((entry) => sameItem(entry.name, name));
+      return { name, ok: line ? line.ok : null };
+    });
+    const judged = items.filter((item) => item.ok !== null);
+    const word = recallWord(fields?.resultat);
+    const passed = RECALL_MISSED.test(word) ? false
+      : RECALL_OK.test(word) ? true
+      : judged.length > 0 && judged.filter((item) => item.ok).length / judged.length >= RECALL_PASS;
+    return { passed, items };
+  }
+
+  // The end of a recall session, once. Passed: the pack is done, and each notion that came back goes up to « acquis »
+  // (one that did not stays as the memory has it, and will join a later pack). Not passed: the pack stays as it is, to
+  // be tried again another day. The session closes either way, even when its pack has left the memory meanwhile.
+  // Returns { passed, items, recall }, or null when the session is not a recall in progress.
+  function applyRecall(course, session, fields, { now = new Date() } = {}) {
+    if (!session?.recallId || session.status !== "active") return null;
+    const found = sessionRecall(course, session);
+    const recall = found && found.status !== "done" ? found : null;
+    const memory = course.memory;
+    const today = localDate(now);
+    const outcome = recallOutcome(recall || { items: [] }, fields);
+    if (recall) {
+      recall.attempts = (Number(recall.attempts) || 0) + 1;
+      recall.triedAt = today;
+    }
+    if (recall && outcome.passed) {
+      recall.status = "done";
+      recall.doneAt = today;
+      for (const item of outcome.items) {
+        const known = (Array.isArray(memory.skills) ? memory.skills : []).some((skill) => sameItem(skill.name, item.name));
+        if (known && item.ok !== false) upsertSkill(memory, { name: item.name, level: "acquis", note: "retrouvée en révision" }, { today, keep: "stronger" });
+      }
+    }
+    session.status = "completed";
+    session.updatedAt = now.toISOString();
+    session.summary = clip(String(fields?.resume || "").trim(), 300) || (outcome.passed ? "Révision réussie." : "Révision à refaire un autre jour.");
+    return { ...outcome, recall };
   }
 
   // ── Exécutions du terminal intégré ─────────────────────────────────────────
@@ -1666,6 +1821,17 @@
     resumePoint,
     learningSummary,
     greeting,
+    RECALL_MIN,
+    RECALL_SIZE,
+    RECALL_OPEN,
+    pendingRecalls,
+    syncRecalls,
+    sessionRecall,
+    recallDetails,
+    createRecallSession,
+    recallFields,
+    recallOutcome,
+    applyRecall,
     isCourseCommand,
     formatCheckForKenobi,
     formatShellActivity,
