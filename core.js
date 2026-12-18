@@ -333,6 +333,8 @@
     return localDate(value);
   }
 
+  const MAX_REVIEWS = 2;
+
   function parseRevision(line) {
     const [itemPart, delayPart = ""] = String(line ?? "").split("|");
     const item = itemPart.trim();
@@ -345,37 +347,51 @@
     return stripAccents(a).toLowerCase().replace(/\s+/g, " ").trim() === stripAccents(b).toLowerCase().replace(/\s+/g, " ").trim();
   }
 
-  function scheduleReview(memory, item, step, now = new Date()) {
-    memory.reviews = Array.isArray(memory.reviews) ? memory.reviews : [];
-    const existing = memory.reviews.find((review) => sameItem(review.item, item));
-    const entry = { item, step, due: addDays(now, step) };
-    if (existing) Object.assign(existing, entry);
-    else memory.reviews.push(entry);
-    memory.reviews.sort((a, b) => String(a.due).localeCompare(String(b.due)));
+  // Consolidation for the next lesson: kept at the front, deduplicated, and capped at MAX_REVIEWS (never piles up).
+  function scheduleReview(memory, item, step = 1, now = new Date(), { sessionId = null, retry = false } = {}) {
+    const label = String(item || "").trim();
+    if (!label) return;
+    const list = (Array.isArray(memory.reviews) ? memory.reviews : []).filter((review) => review?.item && !sameItem(review.item, label));
+    const entry = { item: label, step: 1, due: localDate(now) };
+    if (sessionId) entry.sessionId = sessionId;
+    if (retry) entry.retry = true;
+    list.unshift(entry);
+    memory.reviews = list.slice(0, MAX_REVIEWS);
   }
 
-  // A review done from memory moves 1 → 7 → 21 → retired; a missed one starts again at J+1.
-  function recordReview(memory, line, now = new Date()) {
+  // A consolidation review passed once is retired (and cleared from toReview); missed, it stays for the next lesson.
+  function recordReview(memory, line, now = new Date(), { sessionId = null } = {}) {
     const [itemPart, resultPart = ""] = String(line ?? "").split("|");
     const item = itemPart.trim();
     if (!item) return null;
     const success = /\b(ok|reussi|réussi|acquis|juste)\b/i.test(resultPart) && !/(a[-_ ]?revoir|rate|raté|ko|echec|échec)/i.test(stripAccents(resultPart));
     memory.reviews = Array.isArray(memory.reviews) ? memory.reviews : [];
-    const existing = memory.reviews.find((review) => sameItem(review.item, item));
+    const existing = memory.reviews.find((review) => review?.item && sameItem(review.item, item));
+    const label = existing ? existing.item : item;
     if (success) {
-      if (!existing) return { item, result: "ok" };
-      const next = { 1: 7, 7: 21 }[Number(existing.step)] || null;
-      if (next) scheduleReview(memory, existing.item, next, now);
-      else memory.reviews = memory.reviews.filter((review) => review !== existing);
-      return { item, result: "ok", next };
+      memory.reviews = memory.reviews.filter((review) => review?.item && !sameItem(review.item, label)).slice(0, MAX_REVIEWS);
+      if (Array.isArray(memory.toReview)) {
+        memory.toReview = memory.toReview.filter((entry) => !sameItem(entry, label));
+      }
+      return { item: label, result: "ok", next: null };
     }
-    scheduleReview(memory, existing ? existing.item : item, 1, now);
-    return { item, result: "a-revoir", next: 1 };
+    scheduleReview(memory, label, 1, now, { sessionId, retry: true });
+    return { item: label, result: "a-revoir", next: 1 };
   }
 
-  function dueReviews(memory, now = new Date()) {
-    const today = localDate(now);
-    return (Array.isArray(memory?.reviews) ? memory.reviews : []).filter((review) => String(review.due) <= today);
+  // Active consolidation reviews for the next lesson (at most MAX_REVIEWS, excluding items just recorded in `sessionId`).
+  function dueReviews(memory, now = new Date(), { sessionId = null } = {}) {
+    const list = Array.isArray(memory?.reviews) ? memory.reviews : [];
+    const active = [];
+    for (const review of list) {
+      const item = String(review?.item || "").trim();
+      if (!item) continue;
+      if (sessionId && review.sessionId === sessionId) continue;
+      if (active.some((entry) => sameItem(entry.item, item))) continue;
+      active.push(review);
+      if (active.length >= MAX_REVIEWS) break;
+    }
+    return active;
   }
 
   function prependUnique(list, values) {
@@ -395,18 +411,40 @@
   }
 
   // Applies a bilan to the course memory; `validate` also closes the lesson and the session.
+  // Keeps at most MAX_REVIEWS (2) consolidation items for the next lesson: any review missed during this session
+  // carries over first, then the consolidation point(s) of this bilan. Stale reviews never accumulate.
   function applyBilan(course, session, bilan, { validate = false, now = new Date() } = {}) {
     const memory = course.memory;
     const acquired = bilan.acquis || [];
     const toReview = bilan.a_revoir || [];
     memory.acquired = prependUnique(memory.acquired, acquired);
     memory.toReview = prependUnique((memory.toReview || []).filter((item) => !acquired.some((done) => sameItem(done, item))), toReview);
-    const planned = (bilan.revision || []).map(parseRevision).filter(Boolean);
-    for (const revision of planned) scheduleReview(memory, revision.item, revision.step, now);
-    for (const item of toReview) {
-      if (!planned.some((revision) => sameItem(revision.item, item))) scheduleReview(memory, item, 1, now);
+    for (const line of bilan.revu || []) recordReview(memory, line, now, { sessionId: session.id });
+    const planned = (bilan.revision || []).map(parseRevision).filter(Boolean).map((entry) => entry.item);
+    const fresh = [];
+    for (const item of [...planned, ...toReview]) {
+      const label = String(item || "").trim();
+      if (!label || fresh.some((entry) => sameItem(entry, label))) continue;
+      fresh.push(label);
+      if (fresh.length >= MAX_REVIEWS) break;
     }
-    for (const line of bilan.revu || []) recordReview(memory, line, now);
+    const existing = (Array.isArray(memory.reviews) ? memory.reviews : [])
+      .filter((review) => review?.item && !acquired.some((done) => sameItem(done, review.item)));
+    const failedNow = existing.filter((review) => review.sessionId === session.id && review.retry);
+    const nextReviews = [];
+    const add = (entry) => {
+      if (!entry?.item || nextReviews.length >= MAX_REVIEWS) return;
+      if (nextReviews.some((kept) => sameItem(kept.item, entry.item))) return;
+      nextReviews.push(entry);
+    };
+    const today = localDate(now);
+    if (failedNow.length || fresh.length) {
+      for (const review of failedNow) add({ item: review.item, step: 1, due: today, sessionId: session.id, retry: true });
+      for (const item of fresh) add({ item, step: 1, due: today, sessionId: session.id });
+    } else {
+      for (const review of existing) add(review);
+    }
+    memory.reviews = nextReviews;
     if (bilan.prochaine_etape) memory.nextFocus = bilan.prochaine_etape;
     if (bilan.resume) session.summary = bilan.resume;
     memory.lastSessionId = session.id;
@@ -1417,6 +1455,7 @@
     MULTI_FIELDS,
     localDate,
     addDays,
+    MAX_REVIEWS,
     parseRevision,
     scheduleReview,
     recordReview,

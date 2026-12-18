@@ -217,7 +217,7 @@ test("a bullet of an open list stays an item even when it holds a colon", () => 
   assert.deepEqual(bulleted, { statut: "acquise", acquis: ["écrit une boucle"], a_revoir: ["portée"], resume: "bien" });
 });
 
-test("a validated bilan closes the lesson, moves on and schedules reviews", () => {
+test("a validated bilan closes the lesson, moves on and schedules next-lesson consolidation", () => {
   const clone = structuredClone(course);
   const session = C.createSession(clone, "functions-write", new Date("2026-11-08T10:00:00"), "session-bilan");
   clone.sessions.push(session);
@@ -237,25 +237,66 @@ test("a validated bilan closes the lesson, moves on and schedules reviews", () =
   assert.equal(session.summary, "Fonction écrite seul.");
   assert.equal(clone.memory.acquired[0], "écrit une fonction qui renvoie une valeur");
   assert.equal(clone.memory.toReview[0], "différence print / return");
-  assert.deepEqual(clone.memory.reviews, [{ item: "différence print / return", step: 7, due: "2026-11-15" }]);
+  assert.deepEqual(clone.memory.reviews, [{ item: "différence print / return", step: 1, due: "2026-11-08", sessionId: "session-bilan" }]);
   assert.equal(clone.memory.nextFocus, "Leçon suivante");
+  // Available immediately in the next session (same day), hidden in the session that just saved it.
+  assert.equal(C.dueReviews(clone.memory, now, { sessionId: "session-bilan" }).length, 0);
+  assert.equal(C.dueReviews(clone.memory, now, { sessionId: "session-next" }).length, 1);
 });
 
-test("reviews move 1 → 7 → 21 → retired and restart at J+1 after a miss", () => {
-  const memory = { reviews: [] };
+test("consolidation reviews stay capped at 2, retire once passed, and carry over when missed", () => {
+  const memory = { toReview: ["boucle while", "distinguer / et ~"], reviews: [] };
   const now = new Date("2026-11-08T09:00:00");
   C.scheduleReview(memory, "boucle while", 1, now);
-  assert.equal(C.dueReviews(memory, new Date("2026-11-09T08:00:00")).length, 1);
-  C.recordReview(memory, "boucle while | ok", now);
-  assert.equal(memory.reviews[0].step, 7);
-  C.recordReview(memory, "Boucle  While | ok", now);
-  assert.equal(memory.reviews[0].step, 21);
-  C.recordReview(memory, "boucle while | à revoir", now);
-  assert.deepEqual(memory.reviews[0], { item: "boucle while", step: 1, due: "2026-11-09" });
-  C.recordReview(memory, "boucle while | ok", now);
-  C.recordReview(memory, "boucle while | ok", now);
-  C.recordReview(memory, "boucle while | ok", now);
+  C.scheduleReview(memory, "distinguer / et ~", 1, now);
+  C.scheduleReview(memory, "ls sans argument", 1, now);
+  assert.equal(memory.reviews.length, C.MAX_REVIEWS);
+  assert.deepEqual(memory.reviews.map((item) => item.item), ["ls sans argument", "distinguer / et ~"]);
+  // Passing a review once retires it immediately and clears it from toReview.
+  const passed = C.recordReview(memory, "Distinguer / et ~ | ok", now, { sessionId: "s2" });
+  assert.equal(passed.result, "ok");
+  assert.equal(passed.next, null);
+  assert.deepEqual(memory.reviews.map((item) => item.item), ["ls sans argument"]);
+  assert.deepEqual(memory.toReview, ["boucle while"]);
+  // Missing a review keeps it for the next lesson until mastered, without re-triggering in the same session.
+  const missed = C.recordReview(memory, "ls sans argument | à revoir", now, { sessionId: "s2" });
+  assert.equal(missed.result, "a-revoir");
+  assert.equal(C.dueReviews(memory, now, { sessionId: "s2" }).length, 0);
+  assert.deepEqual(C.dueReviews(memory, now, { sessionId: "s3" }).map((item) => item.item), ["ls sans argument"]);
+  C.recordReview(memory, "ls sans argument | ok", now, { sessionId: "s3" });
   assert.equal(memory.reviews.length, 0);
+});
+
+test("applyBilan never accumulates stale reviews and carries over a review missed during the session", () => {
+  const clone = structuredClone(course);
+  const now = new Date("2026-11-08T12:00:00");
+  // Old backlog of 4 reviews: replaced cleanly by at most 2 items from the new bilan.
+  clone.memory.reviews = [
+    { item: "ancien 1", step: 1, due: "2026-10-01" },
+    { item: "ancien 2", step: 7, due: "2026-10-10" },
+    { item: "ancien 3", step: 21, due: "2026-10-20" },
+    { item: "ancien 4", step: 1, due: "2026-10-25" }
+  ];
+  assert.equal(C.dueReviews(clone.memory, now).length, C.MAX_REVIEWS);
+  const s1 = C.createSession(clone, "functions-write", now, "s1");
+  clone.sessions.push(s1);
+  C.applyBilan(clone, s1, {
+    statut: "acquise",
+    revision: ["point A", "point B", "point C"]
+  }, { validate: false, now });
+  assert.deepEqual(clone.memory.reviews.map((item) => item.item), ["point A", "point B"]);
+
+  // In session 2, point A is missed, then the bilan adds 2 new points: point A stays in priority + 1 fresh point (max 2).
+  const s2 = C.createSession(clone, "functions-write", now, "s2");
+  clone.sessions.push(s2);
+  C.recordReview(clone.memory, "point A | a-revoir", now, { sessionId: "s2" });
+  C.applyBilan(clone, s2, {
+    statut: "acquise",
+    revision: ["nouveau 1", "nouveau 2"]
+  }, { validate: false, now });
+  assert.deepEqual(clone.memory.reviews.map((item) => item.item), ["point A", "nouveau 1"]);
+  assert.equal(C.dueReviews(clone.memory, now, { sessionId: "s2" }).length, 0);
+  assert.deepEqual(C.dueReviews(clone.memory, now, { sessionId: "s3" }).map((item) => item.item), ["point A", "nouveau 1"]);
 });
 
 test("progress normalization keeps one current lesson, the first incomplete", () => {
@@ -1032,7 +1073,10 @@ test("a closed block of an unknown kind keeps the text around it, only a block n
 });
 
 test("the vocabulary of the blocks is the one of the tutor (shared.js, generated from tutor.py)", () => {
-  const tutor = require("../browser/shared.js").tutor;
+  const shared = require("../browser/shared.js");
+  const tutor = shared.tutor;
+  assert.equal(C.MAX_REVIEWS, tutor.MAX_REVIEWS);
+  assert.equal(C.MAX_REVIEWS, shared.memory.MAX_REVIEWS);
   assert.deepEqual(C.BLOCK_KINDS, tutor.BLOCK_KINDS);
   assert.deepEqual(C.FIELD_ALIASES, tutor.FIELD_ALIASES);
   assert.deepEqual([...C.MULTI_FIELDS].sort(), [...tutor.MULTI_FIELDS].sort());

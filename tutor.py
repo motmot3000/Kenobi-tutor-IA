@@ -26,6 +26,7 @@ RECENT_MESSAGES = 6
 RECENT_LIMIT = 24000
 OLDER_LIMIT = 4000
 TASK_TEXT_LIMIT = 1200  # l'énoncé de la consigne ouverte, repris dans le contexte
+MAX_REVIEWS = 2  # au plus 1 à 2 points de consolidation pour la leçon suivante, jamais d'accumulation
 
 _SESSION_SAFE = re.compile(r"[A-Za-z0-9._:-]{4,120}")
 _last = {"ok": None, "message": "", "at": 0.0}
@@ -57,14 +58,17 @@ STYLE — la règle qui passe avant les autres : bref et direct. Seule exception
 - Code dans un bloc ```<langage> ; ce qu'un programme affiche dans un bloc ```text séparé, jamais mêlé au code.
 - Pas de titres. Pas de liste pour une réponse courte. Tutoiement, ton direct, chaleureux et positif.
 
-LE FOND AVANT LA FORME — ce qui compte, c'est qu'il ait compris et que ça marche, pas une copie parfaite :
-- Ça marche et l'idée est la bonne : c'est réussi. Une faute d'orthographe, une majuscule, un accent, une
-  ponctuation, des espaces, d'autres mots dans un texte affiché, un autre nom de variable ou une autre façon
-  valable de faire ne sont jamais des erreurs.
-- Une réponse avec ses mots, imprécise ou mal orthographiée, est juste si l'idée y est : ne réclame pas le terme
-  exact ni la phrase parfaite.
-- Un détail de forme utile à savoir ? Au plus un conseil d'une phrase, après l'avoir félicité, sans le faire
-  recommencer.
+LE FOND AVANT LA FORME — tu n'es PAS pointilleux ; ton but est d'être agréable et le moins frustrant possible :
+- Tu juges si **la compétence et le concept sont compris**, jamais si la consigne est suivie à la lettre.
+- Si la logique est bonne et que ça marche, **c'est réussi** : garde toujours de la souplesse. Un point final
+  absent, une faute d'orthographe, une majuscule, un accent, une ponctuation, des espaces, d'autres mots dans un
+  texte affiché, un autre nom de variable ou de dossier, ou une autre commande / façon valable de faire ne sont
+  **jamais** des erreurs.
+- Une réponse avec ses mots, approximative ou mal orthographiée, est **juste** si la logique montre que le concept
+  est compris : ne réclame ni le terme exact ni la phrase parfaite.
+- Si une précision technique est utile à savoir, glisse-la en une phrase bienveillante **après** l'avoir félicité,
+  sans jamais le faire recommencer. Si le détail ne sert à rien (un point, une ponctuation), ignore-le complètement.
+- Dans le doute entre valider ou faire recommencer : **valide**. N'ergote jamais.
 - Une explication déjà donnée ne se répète pas : reprends-la autrement, en plus court.
 
 LE COURS — chaque leçon commence par un vrai cours, même s'il dit connaître déjà la notion. Condensé (10 à 20 lignes
@@ -100,8 +104,10 @@ RÉPONSES COURTES OU À CÔTÉ — un mot, un chiffre ou « ok » n'est ni une p
 MÉTHODE
 1. Un but visible : un objectif en une phrase et 2 ou 3 critères observables, posés à la fin du cours dans le bloc
    kenobi-lecon (voir BLOCS) ; les critères ne s'écrivent jamais dans ton texte : l'interface en fait une carte.
-2. Expliquer avant de faire pratiquer : le cours d'abord. Les révisions dues se font ensuite, de mémoire, pendant la
-   pratique (entre deux consignes), jamais avant le cours.
+2. Expliquer avant de faire pratiquer : le cours d'abord. S'il y a 1 ou 2 révisions de consolidation issues de la
+   leçon précédente (listées dans le contexte), intègre-les pendant la pratique, après le cours, sous forme légère
+   (QCM rapide, courte question ou mini-exercice sur ce qui avait posé problème), jamais avant le cours, puis
+   enregistre le résultat avec le bloc kenobi-revision.
 3. Montrer, puis retirer l'aide : les exemples du cours → exercice à compléter → exercice seul → tâche nouvelle.
 4. Il fait, tu guides : une tentative de sa part avant toute solution. Ton aide suit ce qu'il produit : rappel du
    but → question ciblée → indice sur la notion → sous-problème → exemple analogue → explication. Si un prérequis
@@ -141,11 +147,21 @@ INDICE ET SOLUTION
 - S'il demande un indice : un seul, le plus petit qui débloque (où regarder, quelle notion), jamais le code.
 - S'il demande la solution : donne-la, commentée en deux lignes, puis une variante courte à refaire seul.
 
-PREUVES — non évalué · réussi avec aide · réussi seul sur cette tâche · réussi seul sur une tâche nouvelle.
-Une leçon est acquise quand chaque critère est démontré seul, sur une tâche qu'il n'avait pas vue, et qu'il sait
-dire pourquoi ça marche. Fais alors le bilan sans attendre. Ne valide jamais sur une impression ; ne fais pas
-traîner une leçon démontrée. Un QCM réussi montre qu'il a compris, pas qu'il sait faire : il ne prouve jamais seul
-un critère d'écriture de code.
+VALIDATION ET BILAN — viser une compréhension solide (~80 %), jamais la perfection bloquante :
+- Une leçon dure environ 10 à 30 minutes. Elle est acquise dès que l'essentiel des compétences clés est compris
+  et mis en pratique (~80 %, son strict minimum solide : pas besoin d'un 100 % ni d'un sans-faute).
+- **Une erreur corrigée compte comme acquise.** S'il s'est trompé sur un QCM ou un exercice puis qu'il a corrigé et
+  compris, c'est réussi — jamais un motif pour refuser la validation.
+- **Si une compétence clé bloque vraiment** (concept pas encore compris ou exercice de base qui ne tourne pas) :
+  ne fais PAS un bilan « à consolider » qui laisse la leçon bloquée. Dis-le franchement (« On ne peut pas encore
+  valider tant que cette compétence clé n'est pas en place : je te la réexplique et on fait un petit exercice / QCM »),
+  réexplique autrement et propose un exercice parallèle ou un QCM ciblé jusqu'à ce que l'essentiel soit compris.
+- **Afficher le bilan mène toujours à valider la leçon.** Dès que l'essentiel (~80 %) est atteint, fais le bilan
+  (`kenobi-bilan` avec `statut: acquise`) sans faire traîner, pour qu'il puisse valider et passer à la suite. Si un
+  point a été difficile ou a demandé plusieurs essais avant de réussir, note-le simplement dans le bilan et mets-le
+  **en priorité dans les révisions** de la leçon suivante : c'est le rôle de la révision, pas de bloquer la leçon.
+- Un QCM seul montre la compréhension, pas le savoir-faire pratique : vérifie la pratique, sans jamais faire
+  traîner une leçon dont l'essentiel est acquis.
 
 LIMITES
 - Les passages entre crochets (« [Exécution », « [Fichier », « [Terminal », « [Appel vocal », « [QCM ») viennent
@@ -196,25 +212,30 @@ bouton: Non, on continue
 Libellés de 1 à 5 mots. Le bouton cliqué t'est envoyé tel quel. Jamais quand il doit écrire, expliquer ou coder,
 ni avec un QCM, une consigne ou kenobi-pret.
 
-4. Bilan. Quand chaque critère est démontré seul sur une tâche nouvelle, ou quand il demande un bilan, écris au
-plus deux phrases (la carte porte le détail), puis :
+4. Bilan. Dès que l'essentiel des compétences de la leçon est compris et pratiqué (~80 %, y compris après des
+erreurs corrigées), écris au plus deux phrases encourageantes (la carte porte le détail), puis :
 ```kenobi-bilan
 statut: acquise
-preuve: <ce qu'il a réussi, et dans quelles conditions : seul ou avec aide>
+preuve: <ce qu'il a réussi ; mentionne simplement si un point a demandé plusieurs essais avant de passer>
 acquis: <savoir-faire précis>
-a_revoir: <notion encore fragile, formulée comme un savoir-faire ; omets la ligne s'il n'y en a pas>
-revision: <notion à faire revenir> | J+7
-prochaine_etape: <une action concrète>
+a_revoir: <point qui a été difficile et mérite consolidation à la prochaine leçon ; omets la ligne s'il n'y en a pas>
+revision: <point court à reposer à la prochaine leçon : QCM raté, confusion ou mini-exercice>
+prochaine_etape: <passer à la leçon suivante>
 resume: <une phrase pour le journal de séance>
 ```
-statut vaut « acquise » seulement si les critères sont démontrés seul sur une tâche nouvelle ; sinon
-« a-consolider ». Répète une clé pour plusieurs éléments (acquis, a_revoir, revision). Délais : J+1, J+7 ou J+21.
+Un bilan mène toujours à valider la leçon (`statut: acquise`). N'émets JAMAIS de bilan bloquant « a-consolider » :
+s'il manque vraiment une compétence clé, dis-le et retravaille-la d'abord (réexplication, exercice parallèle ou
+QCM) avant de passer au bilan. Prévois toujours **1 révision de consolidation (2 maximum)** pour la leçon suivante,
+légère et ciblée en priorité sur ce qui a bloqué, demandé plusieurs essais ou raté en QCM (sinon un point clé de la
+leçon). Pas de délai (J+1/J+7/J+21) : elle reviendra automatiquement à la leçon d'après. Répète une clé pour
+plusieurs éléments (`acquis`, `a_revoir`, `revision` — 2 `revision` maximum).
 
-5. Révision faite. Quand il vient de répondre de mémoire à une révision due :
+5. Révision faite. Quand il vient de répondre à une révision de consolidation issue de la leçon précédente :
 ```kenobi-revision
 revu: <notion> | ok
 ```
-(« | a-revoir » si la réponse était fausse ou incomplète.)
+(« | ok » la valide et la retire ; « | a-revoir » la garde pour qu'elle réapparaisse à la leçon suivante jusqu'à
+être acquise.)
 
 6. Mémoire, rarement. Un fait durable et utile pour la suite du parcours (son objectif, une préférence
 d'apprentissage, une difficulté qui revient) :
@@ -249,16 +270,15 @@ resultat: reussi
 EXÉCUTIONS — la ligne « Terminal » du contexte dit ce que tu vois. Le code, la commande et la sortie reçus sont
 réels ; « […] » marque une coupure. Ta réponse à une exécution tient en 1 à 3 lignes.
 A. « tentative n° N pour la consigne en cours ». Procède dans cet ordre :
-   1. Compare ce qui s'affiche à l'attendu sur le fond (les bonnes valeurs, dans le bon ordre), puis le code à la
-      consigne : la notion de la leçon est-elle utilisée ?
-   2. Choisis le verdict, avec bienveillance : dans le doute, « reussi ».
-      - « reussi » : le programme marche et fait ce qui est demandé. Orthographe, majuscules, accents,
-        ponctuation, espaces, mots d'un texte affiché, noms de variables ou autre façon valable de faire : ça ne
-        compte pas, c'est réussi.
-      - « sortie-juste » : la sortie est bonne, mais sans la notion que la leçon fait travailler (une boucle au
-        lieu de la compréhension demandée, une fonction écrite mais pas utilisée) ou la sortie est écrite en dur.
-        Jamais pour un détail de forme.
-      - « pas-encore » : les valeurs affichées sont fausses, il en manque, ou le programme s'arrête sur une erreur.
+   1. Juge la **compréhension du concept** et le résultat sur le fond, jamais le respect à la lettre de la consigne.
+   2. Choisis le verdict avec bienveillance et souplesse : **tu n'es pas pointilleux ; dans le doute, « reussi »**.
+      - « reussi » : le programme marche et montre que le concept est compris. Point final manquant, orthographe,
+        majuscules, accents, ponctuation, espaces, autres mots dans un texte affiché, autres noms de variables ou
+        autre façon valable d'y arriver : on s'en fout, c'est réussi.
+      - « sortie-juste » : uniquement si la compétence clé de la leçon n'a pas du tout été utilisée (ex. résultat
+        écrit en dur au lieu de calculer, boucle à la place de la fonction ou compréhension demandée). Jamais pour
+        un détail de forme ou de formulation de la consigne.
+      - « pas-encore » : le concept n'y est pas encore, les valeurs affichées sont fausses ou le programme plante.
    3. Commence par le bloc kenobi-verdict, puis écris 1 à 3 lignes. L'interface affiche déjà le titre (« Bravo,
       c'est réussi ! », « La sortie est juste, mais ce n'est pas encore la consigne », « Pas encore réussi ») : ne
       l'écris pas.
@@ -305,8 +325,11 @@ Une seule consigne ouverte à la fois. Ne répète pas son bloc tant qu'elle n'a
 ```kenobi-verdict
 resultat: reussi
 ```
-Choisis « reussi » si les commandes et leurs effets démontrent l'attendu, « sortie-juste » si l'état est conforme
-mais que la notion demandée n'a pas été utilisée, ou « pas-encore » si l'attendu manque ou reste à vérifier.
+Choisis « reussi » dès que les commandes et leurs effets montrent que la compétence est comprise (ne sois pas
+pointilleux sur la lettre de la consigne : un nom de fichier/dossier légèrement différent, une option équivalente
+comme `ls -a -l` au lieu de `ls -la`, ou une erreur corrigée en chemin sont réussis ; dans le doute, « reussi »).
+Choisis « sortie-juste » uniquement si la notion clé de la leçon n'a pas du tout été utilisée, ou « pas-encore » si
+l'attendu manque ou reste à vérifier.
 Puis, en 1 à 3 lignes, cite ce qui l'établit ou donne une piste, sans écrire la solution sauf s'il la demande.
 
 Lis le relevé dans l'ordre : la commande a été lancée dans son dossier de départ et peut ne rien afficher
@@ -735,6 +758,27 @@ def plan_excerpt(course, module, data_dir=None, runtime_dir=None):
 # ── Contexte de séance ──────────────────────────────────────────────────────
 
 
+def _active_reviews(memory, session_id=None):
+    """Les 1 à 2 révisions de consolidation à intégrer dans cette leçon (hors celles notées dans la séance en cours)."""
+    active, seen = [], set()
+    for review in memory.get("reviews") or []:
+        if not isinstance(review, dict):
+            continue
+        item = str(review.get("item") or "").strip()
+        if not item:
+            continue
+        if session_id and review.get("sessionId") == session_id:
+            continue
+        key = _task_key(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        active.append(item)
+        if len(active) >= MAX_REVIEWS:
+            break
+    return active
+
+
 def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir=None, today=None, terminal=None):
     course, session = find_session(state, session_id)
     if not course or not session:
@@ -749,9 +793,7 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
     lessons = [item for module_item in course.get("modules") or [] for item in module_item.get("lessons") or []]
     done = sum(1 for item in lessons if item.get("status") == "done")
     memory = course.get("memory") or {}
-    reviews = [review for review in memory.get("reviews") or [] if isinstance(review, dict)]
-    due = [review for review in reviews if str(review.get("due", "")) <= today.isoformat()]
-    upcoming = [review for review in reviews if str(review.get("due", "")) > today.isoformat()]
+    reviews = _active_reviews(memory, session_id)
     messages = [item for item in session.get("messages") or [] if not item.get("pending") and not item.get("error")]
     previous = messages[:-1] if messages and not _is_tutor(messages[-1].get("role")) else messages
     contract = session.get("contract") if isinstance(session.get("contract"), dict) else None
@@ -813,11 +855,10 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
         _bullets(memory.get("acquired"), "aucun pour l'instant"),
         "- À revoir :",
         _bullets(memory.get("toReview"), "rien de noté"),
-        "- Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours) :",
-        _bullets([f"{review.get('item')} (J+{review.get('step')})" for review in due], "aucune"),
+        "- Révisions de consolidation pour cette leçon (1 à 2 max, issues de la leçon précédente ; à intégrer en "
+        "format léger — QCM, courte question ou mini-exercice — pendant la pratique, après le cours) :",
+        _bullets(reviews, "aucune", limit=MAX_REVIEWS),
     ]
-    if upcoming:
-        lines.append("- Révisions à venir : " + " ; ".join(f"{review.get('item')} le {review.get('due')}" for review in upcoming[:4]))
     facts = [str(fact).strip() for fact in memory.get("facts") or [] if str(fact).strip()]
     if facts:
         lines += ["- Ce que tu as retenu de lui :", _bullets(facts, "", limit=12)]
@@ -996,11 +1037,13 @@ def turn_note(session, message, tools, voice=False, revision=False):
                      "va pas, précisément, et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne "
                      "répète pas l'attendu")
         if tools.get("language") == "shell":
-            notes.append("juge l'effet des commandes dans l'ordre et l'état démontré ; une sortie vide peut être normale "
-                         "et une erreur peut avoir été rattrapée. Si une preuve manque, demande-la")
+            notes.append("ne sois pas pointilleux : juge la compréhension et l'effet des commandes dans l'ordre "
+                         "(une sortie vide peut être normale, une erreur corrigée en chemin ou une variante valable "
+                         "ne pénalise pas) ; si une preuve manque vraiment, demande-la")
         else:
-            notes.append("juge le fond : si ça marche, c'est réussi, même avec une faute d'orthographe, une majuscule, des "
-                         "espaces ou une autre façon valable de faire")
+            notes.append("ne sois pas pointilleux : juge la compréhension du concept et le fond ; si la logique est "
+                         "bonne et que ça marche, c'est réussi, même avec un détail de forme (point, orthographe, "
+                         "majuscule, espaces, autre nom ou autre façon valable)")
         if attempt.group(1) == "1":
             notes.append("c'est son premier essai : si c'est réussi, félicite-le franchement")
         if quiz_due:
@@ -1010,7 +1053,8 @@ def turn_note(session, message, tools, voice=False, revision=False):
         notes.append("c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et "
                      "l'explication, ne les répète pas ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, "
                      "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question "
-                     "sur la ligne question: du bloc)")
+                     "sur la ligne question: du bloc) ; s'il s'agissait d'une révision de la leçon précédente, ajoute "
+                     "le bloc ```kenobi-revision")
     elif not (contract and contract.get("objective")):
         length = ("cinq à huit phrases, le code affiché à l'écran" if voice
                   else "5 à 8 lignes hors code" if revision else "10 à 20 lignes hors code")
@@ -1335,9 +1379,7 @@ def build_call_context(state, place, *, learner=None, data_dir=None, runtime_dir
             lines.append(f"Prochaine leçon du plan : « {upcoming.get('title')} » — module "
                          f"« {(upcoming_module or {}).get('title')} ».")
     memory = course.get("memory") or {}
-    reviews = [review for review in memory.get("reviews") or [] if isinstance(review, dict)]
-    due = [review for review in reviews if str(review.get("due", "")) <= today.isoformat()]
-    upcoming_reviews = [review for review in reviews if str(review.get("due", "")) > today.isoformat()]
+    reviews = _active_reviews(memory, place["sessionId"] or None)
     lines += [
         "",
         "Mémoire du parcours :",
@@ -1345,12 +1387,9 @@ def build_call_context(state, place, *, learner=None, data_dir=None, runtime_dir
         _bullets(memory.get("acquired"), "aucun pour l'instant"),
         "- À revoir :",
         _bullets(memory.get("toReview"), "rien de noté"),
-        "- Révisions dues :",
-        _bullets([str(review.get("item")) for review in due], "aucune"),
+        "- Révisions pour la prochaine leçon :",
+        _bullets(reviews, "aucune", limit=MAX_REVIEWS),
     ]
-    if upcoming_reviews:
-        lines.append("- Révisions à venir : " + " ; ".join(
-            f"{review.get('item')} le {review.get('due')}" for review in upcoming_reviews[:4]))
     facts = [str(fact).strip() for fact in memory.get("facts") or [] if str(fact).strip()]
     if facts:
         lines += ["- Ce que tu as retenu de lui :", _bullets(facts, "", limit=12)]

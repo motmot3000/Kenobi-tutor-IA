@@ -19,8 +19,8 @@
 Kenobi teaches you to code the way a good human tutor would: a short lesson first, then practice. Every time you run
 your code, it tells you at once, with a short sound: **« Bravo, c'est réussi ! »** in green, **« La sortie est juste,
 mais… »** in orange when the output is right but the instruction is not quite followed, or **« Pas encore réussi »** in
-red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask. It remembers what you know and what needs review, and
-brings old topics back with spaced repetition.
+red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask. It remembers what you know and what needs consolidation, and
+brings back one or two fragile points in the next lesson.
 
 You bring the AI: paste an API key from Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek or Groq, or use a
 model running on your own computer (Ollama, LM Studio…). There is no Kenobi account and no Kenobi server: your key
