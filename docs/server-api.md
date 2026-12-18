@@ -35,7 +35,7 @@ serve:
 
 - `POST api/chat/stream` `{sessionId, message, terminal, today?}` → server-sent events: `delta {text}`… then
   `done {mode, elapsed, firstToken, truncated, model}` or `error`. The backend reads the **saved** state to build the
-  context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. `today` is the learner's
+  context: the page saves before calling. `terminal` is `open` or `closed`. `today` is the learner's
   local date (`YYYY-MM-DD`): the context (date, reviews due) uses it, and the clock of the server only when it is
   missing or unreadable. `truncated` is always present: `true` when the reply stops before its end, either because the
   model reached its length limit or because the stream ended without a mark of its own end (`[DONE]`, a

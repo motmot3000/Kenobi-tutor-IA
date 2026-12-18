@@ -595,33 +595,6 @@ test("runs are kept in the conversation as a short record", () => {
   });
 });
 
-test("coach mode answers every run of an open instruction, and only errors outside one", () => {
-  const ok = { ...failingRun, exit: 0, output: "TOM" };
-  const task = { messageId: "m1", file: "exercice.py", expected: "TOM", attempts: 2 };
-  // Outside an instruction: an error is sent alone, a success waits for the next message.
-  assert.deepEqual(C.runDelivery(failingRun, { mode: "coach", hasSession: true }), { action: "send", reason: "error" });
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true }), { action: "attach", reason: "success" });
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, fix: true }), { action: "send", reason: "fixed" });
-  assert.equal(C.runDelivery(failingRun, { mode: "coach", hasSession: true, busy: true }).action, "attach");
-  // While an instruction is open: every run is an attempt, right or wrong, as many times as wanted.
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, task }), { action: "send", reason: "exercise" });
-  assert.deepEqual(C.runDelivery(failingRun, { mode: "coach", hasSession: true, task }), { action: "send", reason: "exercise" });
-  // Kenobi still answering: the run waits its turn instead of being lost.
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, task, busy: true }), { action: "queue", reason: "exercise" });
-  // A run typed by hand counts too; the console or an interrupted program does not.
-  assert.equal(C.runDelivery({ ...ok, source: "shell", cmd: "python3 exercice.py" }, { mode: "coach", hasSession: true, task }).action, "send");
-  assert.equal(C.runDelivery({ ...ok, source: "shell", cmd: "pip install rich" }, { mode: "coach", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery({ ...ok, cmd: "python3" }, { mode: "coach", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery({ ...failingRun, exit: 130 }, { mode: "coach", hasSession: true, task }).action, "attach");
-  // The learner's choices come first.
-  assert.equal(C.runDelivery(failingRun, { mode: "silent", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery(failingRun, { mode: "coach", hasSession: false }).action, "attach");
-  assert.equal(C.runDelivery(failingRun, { mode: "off", hasSession: true, task }).action, "ignore");
-  // On the command line nothing leaves by itself: the learner asks for the check.
-  const gitRun = { cmd: "git status", exit: 128, output: "fatal: not a git repository", source: "shell" };
-  assert.deepEqual(C.runDelivery(gitRun, { mode: "coach", hasSession: true, task, language: "shell" }), { action: "attach", reason: "shell" });
-});
-
 test("files from the learner's computer are checked, read and formatted for Kenobi", () => {
   assert.equal(C.cleanFileName("C:\\projets\\jeu`1`.py"), "jeu1.py");
   assert.equal(C.attachedFileLanguage("jeu.PY"), "python");
@@ -708,17 +681,6 @@ test("the bridge launch command runs the newest copy in the real downloads folde
   assert.equal(C.bridgeLaunch("linux").command,
     'python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"');
   for (const os of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(os).note, /dernière copie/);
-});
-
-test("after a hint on an automatic error, the next success is the fix", () => {
-  const session = { messages: [
-    { id: "a", role: "user", content: "[Exécution …]", run: { status: "error" }, auto: true },
-    { id: "b", role: "tutor", content: "Regarde la ligne 2." }
-  ] };
-  assert.equal(C.awaitingFix(session), true);
-  session.messages.push({ id: "c", role: "user", content: "Je ne vois pas." });
-  assert.equal(C.awaitingFix(session), false);
-  assert.equal(C.awaitingFix({ messages: [{ role: "user", content: "x", run: { status: "error" } }] }), false);
 });
 
 const exerciseMessage = { id: "m1", role: "tutor", content: "Écris un programme qui affiche ton prénom en majuscules.\n\n```kenobi-exercice\nfichier: prenom.py\nattendu: TOM\n```" };
@@ -1033,7 +995,7 @@ test("answers in one click are offered when Kenobi asks a yes/no question withou
 });
 
 test("a course says what it works with: terminal, language, default file", () => {
-  assert.deepEqual(C.courseTools({ id: "python" }), { label: "Python", file: "exercice.py", watch: "tes commandes Python", runs: true, terminal: true, language: "python" });
+  assert.deepEqual(C.courseTools({ id: "python" }), { label: "Python", file: "exercice.py", runs: true, terminal: true, language: "python" });
   assert.equal(C.courseTools({ id: "autre-cours" }).terminal, false);
   const git = C.courseTools({ tools: { terminal: true, language: "shell", file: "" } });
   assert.deepEqual([git.terminal, git.language, git.file, git.runs], [true, "shell", "exercice.sh", false]);

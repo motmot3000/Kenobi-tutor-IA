@@ -6,7 +6,7 @@ Kenobi never types anything itself.
 
 A web page cannot open a terminal on its own: a small program, the **terminal bridge**, does it on your computer.
 
-## Plug it in (web version, or any computer other than the server's)
+## Connect this computer's shell to the integrated terminal
 
 1. Open the « Terminal » bar at the bottom of a lesson (or press Ctrl+J), then **« Brancher ce terminal »**.
 2. **Download** `kenobi-terminal.py`. The file carries the address of the Kenobi page you downloaded it from, so the
@@ -32,7 +32,7 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
 - The default shell of your computer: zsh or bash on Linux and macOS, PowerShell 7 or Windows PowerShell on Windows
   (cmd as a last resort, without command tracking).
 - Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course).
-- **Run** saves the editor's file and types the real command: `python3 exercice.py`, `node exercice.js`,
+- **Run local** (Ctrl+Enter) saves the editor's file and types the real command: `python3 exercice.py`, `node exercice.js`,
   `bash exercice.sh`, `ruby`, `php`, `go run`, `java`. A second Run is ignored until the shell says the command
   started, and a shell that has exited must be restarted first.
 - Saving keeps the file's permissions (an executable script stays executable). Each save carries the modification
@@ -41,19 +41,20 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
   fichier » instead of overwriting; Run waits for that choice.
 - While the bridge is unplugged, what you type stays in the page, tied to its file: changing lesson or file does
   not move it, and it is saved in its own file when the terminal is back.
-- What Kenobi sees, in the bar: **Coach** (each run of an open instruction, and errors), **Silencieux** (runs join
-  your next message), **Ne regarde pas** (nothing). Closed drawer = Kenobi sees nothing.
-- « Je passe sur mon terminal »: you code elsewhere (VS Code…) and paste your code and output, or attach files.
+- The editor and terminal each have copy, paste and clear controls. Clearing the terminal clears the display;
+  clearing the editor changes the file (Ctrl+Z to undo).
+- Trials stay local, even when they fail. **Montrer à Kenobi** sends the last run's file and output together.
+  If you change the code, run it again before sharing. On shells without output tracking, the page warns you
+  that only the file can be shared. Ordinary chat messages never include terminal activity automatically.
 
 ### Linux and Git
 
-With **Coach** or **Silencieux**, the tab keeps up to 12 recent completed commands for the open lesson session
-(30 minutes). Your next written message can include the new commands. **Vérifier** sends the recent sequence
-as an exercise attempt. Kenobi receives commands in order with their starting directories, outputs and exit codes,
+The tab keeps up to 12 completed commands from the last 30 minutes of the open lesson session.
+**Montrer à Kenobi** sends selected text, or the commands since the previous submission if nothing is selected.
+Kenobi receives commands in order with their starting directories, outputs and exit codes,
 including successful commands that print nothing. Long outputs are shortened. No reply is triggered by typing.
 
-Closing the terminal, restarting the shell, changing sessions or choosing **Ne regarde pas** clears the sequence.
-**Montrer à Kenobi** sends your selection if you have one, otherwise the recent sequence or the visible screen.
+Closing the terminal, restarting the shell or changing sessions clears the sequence.
 A shell without command tracking uses the visible screen for an explicit check instead. Keep secrets out of the
 terminal output you share; automatic masking only catches known patterns.
 
@@ -80,8 +81,8 @@ the Internet only if it is the page you downloaded the bridge from, or one you a
 explained in the page and in the bridge's window. See [SECURITY.md](../SECURITY.md).
 
 Only the commands you type are followed: the shell integration signs each of its marks with a key that only the
-bridge's shell knows, so text printed by a program or a file cannot pass for a command. A typed script
-(`python3 exercice.py`, also after `cd lecon &&`) is sent to Kenobi only when it lies in your `~/Kenobi` folders.
+bridge's shell knows, so text printed by a program or a file cannot pass for a command. Sharing shell activity
+includes commands and their output, not the contents of the scripts you invoked.
 
 ## Protocol
 

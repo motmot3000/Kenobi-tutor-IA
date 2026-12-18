@@ -26,7 +26,7 @@ back to a course shows the progress and lets the tutor pick up what was done, un
 ## Positioning
 
 The conversation belongs to a lasting course, not to an isolated chat. The tutor is not a code generator: it makes
-the learner practise, answers every attempt and gives the solution only when asked. The progress and memory of each
+the learner practise, answers each submission and gives the solution only when asked. The progress and memory of each
 course stay readable between sessions and exportable as Markdown.
 
 ## Operating context
@@ -50,7 +50,7 @@ course stay readable between sessions and exportable as Markdown.
   without simulating answers.
 - One active conversation at a time, organised in sessions within the course.
 - Kenobi is direct: the answer first, few words, the important information and the instruction in bold.
-- Each run of an instruction gets immediate feedback, with a sound: « Bravo, c'est réussi ! » (green), « La sortie
+- Each submitted attempt gets feedback, with a sound: « Bravo, c'est réussi ! » (green), « La sortie
   est juste, mais ce n'est pas encore la consigne » (orange: the output is right, the instruction is not quite
   followed; the right sound), or « Pas encore réussi » (red: what is wrong and a lead to fix it). A QCM answer sounds
   right or wrong too. No corrected line, no solution or big hint without an explicit request.
@@ -63,8 +63,8 @@ course stay readable between sessions and exportable as Markdown.
   key.
 - Memory of each course in Markdown: skills, points to review, next-lesson consolidation reviews (at most two), facts kept by the tutor, thread of
   sessions.
-- Integrated terminal: editor with Run, real terminal of the learner's computer, runs seen by Kenobi according to the
-  chosen mode. Kenobi reads, it never types.
+- Integrated terminal: local trials in an editor with output, or a full-width shell for command-line courses.
+  Only « Montrer à Kenobi » sends terminal work. Kenobi reads, it never types.
 - Guided tour on the first visit: courses, conversation, call, terminal, connecting an AI.
 - Clear, calm interface, usable on desktop and mobile (no terminal on phones).
 - Mascot: a small, kind robot tutor, good at programming, in the logo, the chat and the call.
@@ -79,7 +79,7 @@ typefaces Sora and Inter, JetBrains Mono for code.
 - Progress stays visible without leaving the conversation.
 - Coming back starts with the useful context, not with a history to read again.
 - Code is first-class learning content: readable, copyable and tied to the lesson.
-- The learner does, the tutor guides: feedback on every attempt, help only on request.
+- The learner does, the tutor guides: feedback on submitted attempts, help only on request.
 - The interface always says what is really plugged: model, voice, terminal.
 - Keys and data stay with the learner; what goes to a provider is said before it is sent.
 - The memory stays portable and readable outside the application.

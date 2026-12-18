@@ -46,7 +46,7 @@
   THESIS: Un carnet de progression vivant, pas un tableau de bord de statistiques ni une pile de conversations.
   OWN-WORLD: Rail ardoise, terminal bleu nuit, surface de travail crème, repères orange et bleu, contours fins et code en encre claire ; mascotte Kenobi (robot tuteur).
   STORY: La personne voit sa prochaine étape, comprend ce qui reste à retravailler, puis reprend sans reconstruire le contexte.
-  FIRST VIEWPORT: Cours à gauche, plan et reprise au centre, mémoire courte à droite ; la discussion remplace le plan au même endroit, le terminal s’ouvre dessous.
+  FIRST VIEWPORT: Cours à gauche, plan et reprise au centre, leçon et parcours à droite ; la discussion remplace le plan au même endroit, le terminal s’ouvre dessous.
   FORM: Carnet de progression, troisième piste structurelle, seed 14afdf3c.
   FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
   -->
@@ -160,7 +160,7 @@
           <div class="loading-state" aria-live="polite"><span class="loading-line"></span><span class="loading-line short"></span><p>Ouverture de ton espace…</p></div>
           <noscript><section class="error-state"><h1>Impossible d’ouvrir Kenobi</h1><p>Kenobi a besoin de JavaScript pour s’ouvrir. Active-le dans ton navigateur, puis recharge la page.</p></section></noscript>
         </main>
-        <aside class="context-panel" id="context-panel" aria-label="Contexte d’apprentissage"></aside>
+        <aside class="context-panel" id="context-panel" aria-label="Parcours du cours"></aside>
       </div>
 
       <section class="terminal-drawer" id="terminal-drawer" data-state="closed" data-status="idle" aria-label="Terminal et éditeur de code">
@@ -175,23 +175,24 @@
           <button class="terminal-plug" id="terminal-plug" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>Brancher ce terminal</span></button>
           <span class="terminal-last" id="terminal-last" role="status" aria-live="polite" hidden></span>
           <div class="terminal-bar-actions">
-            <button class="terminal-mode" id="terminal-mode-button" type="button" popovertarget="terminal-mode-popover" title="Choisir ce que Kenobi voit de ton terminal">
-              <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>Kenobi : <strong id="terminal-mode-label">Coach</strong></span><svg class="icon terminal-mode-caret" aria-hidden="true"><use href="#i-down"/></svg>
-            </button>
-            <button class="terminal-own" id="terminal-own" type="button" title="Fermer et désactiver ce terminal : tu codes dans le tien (VS Code…) et tu envoies ton code, ce qu’il affiche ou tes fichiers dans la discussion">
-              <svg class="icon" aria-hidden="true"><use href="#i-external"/></svg><span class="own-long">Je passe sur mon terminal</span><span class="own-short">Mon terminal</span>
-            </button>
             <button class="terminal-icon" id="terminal-maximize" type="button" aria-pressed="false" aria-label="Agrandir le terminal" title="Agrandir ou réduire" hidden><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
           </div>
         </div>
         <div class="terminal-body" id="terminal-body" hidden>
           <section class="editor-pane" id="editor-pane" aria-label="Éditeur">
-            <div class="pane-head">
-              <button class="file-button" id="file-button" type="button" popovertarget="file-popover" title="Fichiers de la leçon">
-                <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><span id="file-name">exercice.py</span><span class="file-dirty" id="file-dirty" title="Enregistrement en cours" hidden></span><svg class="icon file-caret" aria-hidden="true"><use href="#i-down"/></svg>
-              </button>
-              <span class="pane-path" id="file-path"></span>
-              <button class="run-button" id="run-button" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Run</span></button>
+            <div class="pane-head editor-head">
+              <div class="pane-actions edit-actions">
+                <button class="file-button" id="file-button" type="button" popovertarget="file-popover" title="Ouvrir ou créer un fichier">
+                  <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg><span id="file-name">exercice.py</span><span class="file-dirty" id="file-dirty" title="Enregistrement en cours" hidden></span><svg class="icon file-caret" aria-hidden="true"><use href="#i-down"/></svg>
+                </button>
+                <button class="pane-action" type="button" data-term="copy-code" aria-label="Copier le code" title="Copier la sélection ou tout le code"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copier</span></button>
+                <button class="pane-action" type="button" data-term="paste-code" aria-label="Coller dans l’éditeur" title="Coller dans l’éditeur"><svg class="icon" aria-hidden="true"><use href="#i-paste"/></svg><span>Coller</span></button>
+                <button class="pane-action" type="button" data-term="clear-code" aria-label="Effacer le code" title="Effacer le code (annuler avec Ctrl+Z)"><svg class="icon" aria-hidden="true"><use href="#i-eraser"/></svg><span>Effacer</span></button>
+              </div>
+              <div class="pane-actions run-actions">
+                <button class="run-button" id="run-button" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Run local</span></button>
+                <button class="pane-action is-kenobi" type="button" data-term="show" title="Envoyer le fichier et le résultat du dernier Run"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><span>Montrer à Kenobi</span></button>
+              </div>
             </div>
             <div class="file-conflict" id="file-conflict" role="alert" hidden>
               <span>Ce fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.</span>
@@ -205,12 +206,12 @@
             <div class="pane-head">
               <span class="pane-title" id="term-title">Terminal</span>
               <div class="pane-actions">
-                <button class="pane-action" type="button" data-term="copy" title="Copier la sélection, sinon la dernière sortie (Ctrl+C sur une sélection)"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copier</span></button>
-                <button class="pane-action" type="button" data-term="paste" title="Coller dans le terminal (Ctrl+V)"><svg class="icon" aria-hidden="true"><use href="#i-paste"/></svg><span>Coller</span></button>
-                <button class="pane-action" type="button" data-term="clear" title="Effacer l’écran du terminal"><svg class="icon" aria-hidden="true"><use href="#i-eraser"/></svg><span>Effacer</span></button>
-                <button class="pane-action is-kenobi" type="button" data-term="show" title="Envoyer à Kenobi la sélection, sinon l’écran du terminal"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><span>Montrer à Kenobi</span></button>
-                <button class="terminal-icon" type="button" popovertarget="terminal-menu" aria-label="Autres options du terminal" title="Options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+                <button class="pane-action" type="button" data-term="copy" aria-label="Copier dans le terminal" title="Copier la sélection ou la dernière sortie"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copier</span></button>
+                <button class="pane-action" type="button" data-term="paste" aria-label="Coller dans le terminal" title="Coller dans le terminal (Ctrl+V)"><svg class="icon" aria-hidden="true"><use href="#i-paste"/></svg><span>Coller</span></button>
+                <button class="pane-action" type="button" data-term="clear" aria-label="Effacer l’écran du terminal" title="Effacer l’écran du terminal"><svg class="icon" aria-hidden="true"><use href="#i-eraser"/></svg><span>Effacer</span></button>
+                <button class="pane-action is-kenobi" id="shell-show" type="button" data-term="show" title="Envoyer la sélection ou les commandes récentes avec leurs sorties" hidden><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg><span>Montrer à Kenobi</span></button>
               </div>
+              <button class="terminal-icon" type="button" popovertarget="terminal-menu" aria-label="Autres options du terminal" title="Options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
             </div>
             <div class="xterm-host" id="xterm-host"></div>
           </section>
@@ -220,18 +221,13 @@
     </section>
   </div>
 
-  <div class="terminal-popover" id="terminal-mode-popover" popover>
-    <div class="popover-head"><div><strong>Ce que Kenobi voit</strong><span id="terminal-mode-scope">Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. Fermé : il ne voit rien. Il ne tape jamais dans ton terminal.</span></div></div>
-    <div class="mode-options" id="mode-options" role="radiogroup" aria-label="Mode de Kenobi"></div>
-  </div>
-
   <div class="terminal-popover file-popover" id="file-popover" popover>
     <div class="popover-head"><div><strong>Fichiers de la leçon</strong><span id="file-popover-path"></span></div></div>
     <ul class="file-list" id="file-list"></ul>
     <form class="file-new" id="file-new-form">
       <label class="sr-only" for="file-new-name">Nom du nouveau fichier</label>
       <input id="file-new-name" type="text" placeholder="nouveau_fichier.py" autocomplete="off" spellcheck="false" maxlength="64">
-      <button class="button secondary" type="submit">Créer</button>
+      <button class="button secondary" type="submit">Créer un fichier</button>
     </form>
     <p class="file-error" id="file-error" role="alert" hidden></p>
   </div>
@@ -240,7 +236,6 @@
     <button type="button" data-term="font-down"><svg class="icon" aria-hidden="true"><use href="#i-shrink"/></svg><span>Texte plus petit</span></button>
     <button type="button" data-term="font-up"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><span>Texte plus grand</span></button>
     <button type="button" data-term="theme"><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg><span>Couleurs de Konsole</span></button>
-    <button type="button" data-term="editor"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><span>Masquer l’éditeur</span></button>
     <button type="button" data-term="interrupt"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>Arrêter le programme (Ctrl+C)</span></button>
     <button type="button" data-term="restart"><svg class="icon" aria-hidden="true"><use href="#i-repeat"/></svg><span>Relancer le terminal</span></button>
     <button type="button" data-term="keys"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg><span>Raccourcis clavier</span></button>
@@ -248,14 +243,14 @@
   </div>
 
   <div class="terminal-popover terminal-keys" id="terminal-keys" popover>
-    <div class="popover-head"><div><strong>Raccourcis clavier</strong><span>Dans l’éditeur et le terminal.</span></div></div>
+    <div class="popover-head"><div><strong>Raccourcis clavier</strong></div></div>
     <dl class="keys-list">
-      <div><dt><kbd>Ctrl</kbd><kbd>J</kbd></dt><dd>Ouvrir (activer) ou fermer (désactiver) le terminal</dd></div>
-      <div><dt><kbd>Ctrl</kbd><kbd>Entrée</kbd></dt><dd>Run, depuis l’éditeur ou le terminal</dd></div>
-      <div><dt><kbd>Ctrl</kbd><kbd>S</kbd></dt><dd>Enregistrer le fichier</dd></div>
-      <div><dt><kbd>Tab</kbd> · <kbd>Maj</kbd><kbd>Tab</kbd></dt><dd>Indenter · désindenter les lignes</dd></div>
-      <div><dt><kbd>Ctrl</kbd><kbd>/</kbd></dt><dd>Commenter ou décommenter</dd></div>
-      <div><dt><kbd>Échap</kbd> puis <kbd>Tab</kbd></dt><dd>Sortir de l’éditeur au clavier</dd></div>
+      <div><dt><kbd>Ctrl</kbd><kbd>J</kbd></dt><dd>Ouvrir ou fermer le terminal</dd></div>
+      <div class="editor-key"><dt><kbd>Ctrl</kbd><kbd>Entrée</kbd></dt><dd>Run local, sans envoi à Kenobi</dd></div>
+      <div class="editor-key"><dt><kbd>Ctrl</kbd><kbd>S</kbd></dt><dd>Enregistrer le fichier</dd></div>
+      <div class="editor-key"><dt><kbd>Tab</kbd> · <kbd>Maj</kbd><kbd>Tab</kbd></dt><dd>Indenter · désindenter les lignes</dd></div>
+      <div class="editor-key"><dt><kbd>Ctrl</kbd><kbd>/</kbd></dt><dd>Commenter ou décommenter</dd></div>
+      <div class="editor-key"><dt><kbd>Échap</kbd> puis <kbd>Tab</kbd></dt><dd>Sortir de l’éditeur au clavier</dd></div>
       <div><dt><kbd>Ctrl</kbd><kbd>C</kbd></dt><dd>Copier la sélection, sinon arrêter le programme</dd></div>
       <div><dt><kbd>Ctrl</kbd><kbd>V</kbd></dt><dd>Coller dans le terminal</dd></div>
     </dl>

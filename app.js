@@ -58,19 +58,11 @@ let chatPinned = true;
 // The reply being written: { controller, messageId, sessionId, stoppable }. One at a time, whatever the session.
 let streaming = null;
 let pendingFrame = 0;
-// Terminal: last run not yet seen by Kenobi, the run waiting for him to finish, and the editor code he last received.
-let pendingRun = null;
-let queuedRun = null;
-let droppedCode = null;
-const sharedCode = new Map();
-const ATTACH_MAX_AGE = 30 * 60 * 1000;
 const terminal = window.KenobiTerminal || null;
-// Files joined from the learner's computer (own terminal, VS Code…), sent with the next message of that session.
+// Files explicitly attached to the next message of this session.
 let draftFiles = [];
 let draftSessionId = null;
 let dragDepth = 0;
-const OWN_TERMINAL_MESSAGE = "[Terminal] Je passe sur mon propre terminal (VS Code). Tu ne vois plus mes exécutions : je t’enverrai mon code et ce qu’il affiche ici, en copier-coller ou en fichier joint.";
-
 const e = C.escapeHtml;
 const icon = (name, className = "") => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const newId = (prefix) => `${prefix}-${crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
@@ -415,7 +407,6 @@ function render() {
   }
   watchChatSize();
   terminal?.setLesson(currentLesson());
-  if (terminal?.language?.() === "shell") updateAttachments();
   callUi?.syncPlace();
 }
 
@@ -704,104 +695,45 @@ function renderModule(module, next) {
     </details>`;
 }
 
-// « aujourd’hui », « hier », « le 19 nov. » : a day in a sentence.
-function dayLabel(value) {
-  const day = C.formatDate(value);
-  return ["Aujourd’hui", "Hier"].includes(day) ? day.toLowerCase() : `le ${day}`;
-}
-
-function contextHead(title) {
-  return `<div class="context-head"><h2>${e(title)}</h2><button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le contexte">${icon("close")}</button>${icon("memory")}</div>`;
-}
-
+// The same course landmark on the plan, in the conversation and in the archives.
 function renderContext() {
   const currentCourse = course();
+  const { current, total } = C.getProgress(currentCourse);
+  const title = current ? "Leçon en cours" : total ? "Cours validé" : "Parcours";
+  const head = `<div class="context-head"><h2>${title}</h2>
+    <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le parcours">${icon("close")}</button></div>`;
+  if (!total) return `${head}<p class="context-empty">Aucune leçon dans ce cours.</p>`;
+
   const session = currentView === "chat" ? activeSession() : null;
-  return session ? renderLessonPanel(currentCourse, session) : renderResumePanel(currentCourse);
-}
-
-// In a lesson: what it is for, and where it sits in the course (before, now, next). Nothing else to read.
-function renderLessonPanel(currentCourse, session) {
-  const lesson = C.getLesson(currentCourse, session.lessonId);
-  const [before, after] = C.lessonNeighbours(currentCourse, session.lessonId);
-  const objectives = (lesson?.objectives || []).filter(Boolean);
-  const contract = session.contract;
-  const goals = objectives.length ? objectives : contract?.objective ? [contract.objective, ...(contract.criteria || [])] : [];
-  const theory = C.lessonTheory(currentCourse, session.lessonId, session.id);
-  const step = (kind, item, label) => {
-    if (!item) {
-      return `<li class="path-step is-${kind} is-edge"><span class="path-dot" aria-hidden="true"></span><div class="path-copy"><span class="path-label">${label}</span><strong>${kind === "before" ? "Début du cours" : "Fin du cours"}</strong></div></li>`;
-    }
-    const done = item.status === "done";
-    const otherModule = kind !== "now" && item.moduleId !== lesson?.moduleId;
-    return `
-      <li class="path-step is-${kind} ${done ? "is-done" : ""}" ${kind === "now" ? 'aria-current="step"' : ""}>
-        <span class="path-dot" aria-hidden="true">${kind === "now" ? "" : done ? icon("check") : ""}</span>
-        <div class="path-copy"><span class="path-label">${label}${kind !== "now" && done ? " · validée" : ""}</span><strong>${e(item.title)}</strong>${otherModule ? `<span class="path-module">${e(item.moduleTitle)}</span>` : ""}</div>
-      </li>`;
-  };
-  return `
-    ${contextHead(session.status === "active" ? "Leçon en cours" : "Leçon de la séance")}
-    <section class="context-lesson">
-      <span class="context-label">${e(lesson?.moduleTitle || C.courseShort(currentCourse))}</span>
-      <h3>${e(lesson?.title || session.title)}</h3>
-      ${lesson?.duration ? `<p class="context-meta">${icon("clock")}${lesson.duration} min environ${lesson.status === "done" ? " · leçon validée" : ""}</p>` : ""}
-    </section>
-    <section class="context-block" aria-labelledby="lesson-goals-title">
-      <h3 class="context-title" id="lesson-goals-title">${icon("target")}Objectifs de la leçon</h3>
-      ${goals.length ? `<ul class="goal-list">${goals.map((item) => `<li>${C.inlineMarkdown(capitalize(item))}</li>`).join("")}</ul>` : `<p class="context-hint">Kenobi annonce l’objectif à la fin du cours qui ouvre la leçon.</p>`}
-      ${theory ? `<button class="button secondary full theory-link" type="button" data-action="open-theory">${icon("book")}Revoir la théorie</button>` : ""}
-    </section>
-    <section class="context-block" aria-labelledby="lesson-path-title">
-      <h3 class="context-title" id="lesson-path-title">${icon("map")}Où tu en es</h3>
-      <ol class="path-track">${step("before", before, "Avant")}${step("now", lesson, "Maintenant")}${step("after", after, "Ensuite")}</ol>
-    </section>`;
-}
-
-// Outside a lesson: what was worked on lately (and acquired), the reviews coming up, and what comes next.
-function renderResumePanel(currentCourse) {
-  const memory = currentCourse.memory;
-  const next = C.getProgress(currentCourse).current;
-  const sessions = C.sortedSessions(currentCourse);
-  const ongoing = next ? sessions.find((item) => item.status === "active" && item.lessonId === next.id) : null;
-  const history = sessions.filter((item) => item.status === "completed").slice(0, 3);
-  const shown = C.dueReviews(memory);
-  const latest = history[0];
-  const acquired = latest ? (C.sessionBilan(latest)?.acquis || []).filter(Boolean).slice(0, 3) : [];
-  const nextGoals = (next?.objectives || []).filter(Boolean).slice(0, 2);
-  const historyItem = (session, index) => `
-    <li class="history-item ${index === 0 ? "is-latest" : ""} ${session.validatedAt ? "is-done" : ""}">
-      <span class="history-dot" aria-hidden="true">${session.validatedAt ? icon("check") : ""}</span>
-      <div class="history-copy">
-        <span class="history-date">${e(C.formatDate(session.updatedAt))}${session.validatedAt ? " · validée" : ""}</span>
-        ${index === 0 ? `<strong>${e(session.title)}</strong>` : `<button class="history-open" type="button" data-action="open-session" data-session-id="${e(session.id)}">${e(session.title)}</button>`}
-        ${index === 0 && session.summary ? `<p>${e(session.summary)}</p>` : ""}
-        ${index === 0 && acquired.length ? `<p class="history-label">Acquis</p><ul class="acquired-list">${acquired.map((item) => `<li>${icon("check")}<span>${C.inlineMarkdown(capitalize(item))}</span></li>`).join("")}</ul>` : ""}
-        ${index === 0 ? `<button class="text-button context-link" type="button" data-action="open-session" data-session-id="${e(session.id)}">Revoir la séance${icon("arrow")}</button>` : ""}
-      </div>
+  const opened = session?.status === "active" && C.getLesson(currentCourse, session.lessonId);
+  const focus = opened && opened.status !== "done" ? opened : current;
+  if (!focus) return `${head}<p class="path-complete">${icon("check")}Toutes les leçons sont validées.</p>`;
+  const [before, after] = C.lessonNeighbours(currentCourse, focus.id);
+  const previous = before && before.moduleId !== focus.moduleId
+    ? currentCourse.modules.find((item) => item.id === before.moduleId) : null;
+  const completed = previous?.lessons.every((item) => item.status === "done");
+  const step = (label, item, fallback) => {
+    const now = item === focus;
+    const done = item?.status === "done";
+    const moduleDone = item === before && completed;
+    const name = moduleDone ? `${previous.title.split(/\s+[—–-]\s+/)[0]} validé` : item?.title || fallback;
+    return `<li class="path-step${now ? " is-now" : done ? " is-done" : ""}"${now ? ' aria-current="step"' : ""}>
+      <span class="path-dot" aria-hidden="true">${done ? icon("check") : ""}</span>
+      <div class="path-copy"><span class="path-label">${label}${done && !moduleDone ? " · validée" : ""}</span><strong>${e(name)}</strong></div>
     </li>`;
-  return `
-    ${contextHead("Reprendre le fil")}
-    <section class="context-block is-first" aria-labelledby="resume-history-title">
-      <h3 class="context-title" id="resume-history-title">${icon("sessions")}Dernières séances</h3>
-      ${history.length ? `<ol class="history-list">${history.map(historyItem).join("")}</ol>` : `<p class="context-hint">Pas encore de séance terminée : le fil se remplit à chaque leçon.</p>`}
+  };
+  return `${head}
+    <section class="context-lesson">
+      <span>${e(focus.moduleTitle)}</span>
+      <h3>${e(focus.title)}</h3>
+      ${focus.duration ? `<p>${icon("clock")}${e(focus.duration)} min environ</p>` : ""}
     </section>
-    <section class="context-block" aria-labelledby="resume-reviews-title">
-      <h3 class="context-title" id="resume-reviews-title">${icon("repeat")}Révisions${shown.length ? `<span class="context-count">${shown.length}</span>` : ""}</h3>
-      ${shown.length ? `<ul class="review-list">${shown.map((review) => `<li class="is-due"><span>${C.inlineMarkdown(review.item)}</span><time>prochaine leçon</time></li>`).join("")}</ul><p class="context-hint">Points à consolider à la prochaine leçon.</p>` : `<p class="context-hint">Aucune révision prévue.</p>`}
-    </section>
-    <section class="context-block" aria-labelledby="resume-next-title">
-      <h3 class="context-title" id="resume-next-title">${icon("flag")}Prochaine leçon</h3>
-      ${next ? `
-        <div class="next-up">
-          <span class="context-label">${e(next.moduleTitle)}</span>
-          <strong>${e(next.title)}</strong>
-          ${nextGoals.length ? `<ul class="goal-list">${nextGoals.map((item) => `<li>${C.inlineMarkdown(capitalize(item))}</li>`).join("")}</ul>` : ""}
-          <p class="context-meta">${icon("clock")}${next.duration} min environ${ongoing ? ` · commencée ${e(dayLabel(ongoing.startedAt))}` : ""}</p>
-          <button class="button primary full" type="button" data-action="resume-course">${ongoing ? "Reprendre la séance" : "Commencer la leçon"}${icon("arrow")}</button>
-        </div>` : `<p class="context-hint">Toutes les leçons sont validées. Rouvre une leçon du plan pour réviser.</p>`}
-    </section>
-    <div class="context-footer"><button class="text-button context-link" type="button" data-view="memory">${icon("file")}Toute la mémoire du cours</button></div>`;
+    <h3 class="path-heading" id="path-heading">Où tu en es</h3>
+    <ol class="path-track" aria-labelledby="path-heading">
+      ${step("Avant", before, "Début du cours")}
+      ${step("Maintenant", focus)}
+      ${step("Ensuite", after, "Fin du cours")}
+    </ol>`;
 }
 
 function codeFence() {
@@ -922,7 +854,7 @@ function renderCodeBlock(content, language) {
   const output = C.isOutputLanguage(language);
   const code = ["python", "py", "python3", "javascript", "js", "bash", "sh", "shell"].includes(String(language).toLowerCase());
   const tools = C.courseTools(course());
-  const toEditor = !output && code && terminal && tools.terminal && tools.language !== "shell" ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
+  const toEditor = !output && code && terminal && tools.terminal && tools.runs ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
   const copy = output ? "" : `<button class="copy-code" type="button" data-action="copy-code" aria-label="Copier ce code">${icon("copy")}<span>Copier</span></button>`;
   return `<div class="code-block ${output ? "is-output" : ""}"><div class="code-head"><span class="code-language">${icon(output ? "terminal" : "code")}${e(C.languageLabel(language))}</span><span class="code-actions">${toEditor}${copy}</span></div><pre><code>${C.highlightCode(content, language)}</code></pre></div>`;
 }
@@ -968,15 +900,6 @@ function renderFilesCard(message) {
     </section>`;
 }
 
-// « Je passe sur mon terminal » : a line in the conversation, Kenobi's answer follows.
-function renderNotice(message, time) {
-  return `
-    <article class="message is-notice" data-message-id="${e(message.id)}">
-      <p class="notice-line">${icon("external")}<span>Tu passes sur ton propre terminal : Kenobi ne regarde plus le terminal intégré.</span>${time}</p>
-    </article>`;
-}
-
-// « Vérifier » : the evidence sent as an attempt, folded behind « Ce que Kenobi a reçu ».
 function renderCheckMessage(message, time) {
   const label = message.content.includes("\nCommandes terminées, dans l’ordre") ? "Activité du terminal" : "Écran du terminal";
   return `
@@ -1017,7 +940,7 @@ function renderAttachedMessage(message, time) {
     : message.reason === "exercise" && run.attempt ? `Run · tentative n° ${run.attempt}`
     : RUN_ORIGINS[message.reason] || (message.auto ? (run.status === "ok" ? RUN_ORIGINS.exercise : RUN_ORIGINS.error) : "Run · joint au message");
   const note = message.text ? `<div class="run-note"><div class="message-text">${renderRich(message.text)}</div></div>` : "";
-  const fileDetails = !run && message.file ? `<section class="run-card is-ok"><div class="run-card-head">${icon("file")}<code>${e(message.file)}</code><span class="run-pill">pas encore lancé</span></div>${receivedDetails(receivedPart(message))}</section>` : "";
+  const fileDetails = !run && message.file ? `<section class="run-card is-ok"><div class="run-card-head">${icon("file")}<code>${e(message.file)}</code><span class="run-pill">sans sortie jointe</span></div>${receivedDetails(receivedPart(message))}</section>` : "";
   // Joined files carry everything Kenobi received; a run sent along only shows its head.
   const cards = files.length ? `${renderFilesCard(message)}${run ? renderRunCard(message, { details: false }) : ""}` : run ? renderRunCard(message) : fileDetails;
   return `
@@ -1033,7 +956,6 @@ function renderMessage(message, session) {
   const time = `<time datetime="${e(message.createdAt)}">${C.formatTime(message.createdAt)}</time>`;
   const spoken = message.voice ? `<span class="meta-voice" title="Dit pendant l’appel">${icon("mic")}à voix haute</span>` : "";
   if (C.normalizeRole(message.role) !== "tutor") {
-    if (message.notice === "own-terminal") return renderNotice(message, time);
     if (message.qcm) return renderQuizAnswer(message, time);
     if (message.run || message.file || message.files?.length) return renderAttachedMessage(message, time);
     if (message.attempt) return renderCheckMessage(message, time);
@@ -1180,25 +1102,17 @@ function renderBlock(block, message, session) {
     const done = Boolean(task?.done);
     const attempts = task?.attempts || 0;
     const tools = C.courseTools(course());
-    const tone = done || (task && !task.open) ? "secondary" : "primary";
-    // The buttons below open the terminal drawer: a course without terminal has none, and phones hide it.
-    const drawer = Boolean(terminal) && tools.terminal && !noTerminalScreen.matches;
-    const elsewhere = !tools.terminal ? "Réponds ici, dans la discussion." : noTerminalScreen.matches ? "Cette consigne se fait sur ordinateur : il n’y a pas de terminal sur téléphone." : "";
-    let action = "";
-    let note;
-    if (tools.runs) {
-      // A language launched with Run: every run is an attempt.
-      if (drawer && !message.pending) action = `<button class="button ${tone}" type="button" data-action="open-editor" data-file="${e(file)}">${icon("terminal")}Ouvrir dans l’éditeur</button>`;
-      note = done ? `Réussie en ${plural(attempts, "lancement")}.`
-        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "lancement")} · Kenobi répond à chaque Run.` : "Écris ton code, puis Run : Kenobi répond à chaque lancement."))
-        : "Remplacée par la consigne suivante.";
-    } else {
-      // The command line: the learner works in the terminal and asks for the check.
-      if (drawer && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
-      note = done ? `Réussie en ${plural(attempts, "vérification")}.`
-        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : tools.language === "shell" ? "Tape tes commandes dans le terminal, puis clique sur « Vérifier »." : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran."))
-        : "Remplacée par la consigne suivante.";
-    }
+    const drawer = terminal && tools.terminal && !noTerminalScreen.matches;
+    const open = !done && (!task || task.open);
+    const action = !drawer || !open ? "" : tools.runs
+      ? `<button class="button primary" type="button" data-action="open-editor" data-file="${e(file)}">${icon("code")}Ouvrir dans l’éditeur</button>`
+      : `<button class="button primary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button>`;
+    const note = done ? `Réussie en ${plural(attempts, "envoi")}.`
+      : !open ? "Remplacée par la consigne suivante."
+      : !tools.terminal ? "Réponds ici, dans la discussion."
+      : !drawer ? "Cette consigne se fait sur ordinateur : il n’y a pas de terminal sur téléphone."
+      : tools.runs ? "Teste avec Run, puis clique sur « Montrer à Kenobi »."
+      : "Tape tes commandes, puis clique sur « Montrer à Kenobi ».";
     return `
       <section class="exercise-card ${done ? "is-done" : ""}" aria-label="Consigne">
         <div class="card-head">${icon(done ? "check" : "code")}<span>${done ? "Consigne réussie" : "Consigne"}</span>${tools.runs ? `<code>${e(file)}</code>` : ""}</div>
@@ -1380,8 +1294,6 @@ function toggleLesson(lessonId) {
 
 function leaveCourse() {
   activeSessionId = null;
-  pendingRun = null;
-  queuedRun = null;
   memoryText = "";
   memoryError = "";
   memoryRequest += 1;
@@ -1505,7 +1417,7 @@ async function streamReply(session, reply, text, controller) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // `today`: the learner's date, not the server's: the due reviews of the context depend on it.
-    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch(), today: C.localDate() }),
+    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed", today: C.localDate() }),
     signal: controller.signal
   });
   if (!response.ok || !response.body) {
@@ -1581,54 +1493,12 @@ function applyReplyBlocks(message, session) {
   return notes;
 }
 
-// What Kenobi sees of the terminal: coach or silent while it is open, nothing when it is closed.
-function terminalWatch() {
-  return terminal?.watchState?.() || "closed";
-}
-
-// The head of « Ce que Kenobi voit » says what applies now: it follows the mode and whether the terminal is open.
-function updateModeScope() {
-  const scope = document.getElementById("terminal-mode-scope");
-  const watch = terminalWatch();
-  if (!scope || !terminal) return;
-  const never = "Il ne tape jamais dans ton terminal.";
-  scope.textContent = watch === "closed" ? `Terminal fermé : Kenobi ne voit rien, quel que soit le mode. ${never}`
-    : watch === "off" ? `Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible. ${never}`
-    : terminal.language?.() === "shell" ? `Les commandes récentes sont jointes à ton prochain message ou envoyées avec « Vérifier ». Rien ne part pendant que tu tapes. ${never}`
-    : `Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. ${never}`;
-}
-
-// What would leave with the next message: the last run not yet seen and the editor file if it changed.
-function messageAttachments(session) {
-  if (!terminal || !session || !["coach", "silent"].includes(terminalWatch())) return {};
-  const result = {};
-  if (C.courseTools(course()).language === "shell") return { activity: terminal.shellActivity?.({ pending: true }) };
-  if (pendingRun && pendingRun.lesson === session.lessonId && Date.now() - pendingRun.at < ATTACH_MAX_AGE) result.run = pendingRun;
-  const current = terminal.currentFile();
-  if (current && current.lesson === session.lessonId && current.code.trim()
-    && current.code !== sharedCode.get(session.id) && current.code !== droppedCode && current.code !== result.run?.code) {
-    result.file = current;
-  }
-  return result;
-}
-
 function sessionDrafts(session) {
   return session && draftSessionId === session.id ? draftFiles : [];
 }
 
 function renderAttachments(session) {
-  const { run, file, activity } = messageAttachments(session);
   const chips = sessionDrafts(session).map((item) => `<span class="attachment-chip is-joined">${icon("file")}<span><strong>${e(item.name)}</strong> · ${e(plural(item.lines, "ligne"))}</span><button class="chip-remove" type="button" data-action="drop-attachment" data-file-id="${e(item.id)}" aria-label="Retirer ${e(item.name)}">${icon("close")}</button></span>`);
-  if (run) {
-    const summary = C.summarizeRun(run);
-    chips.push(`<span class="attachment-chip ${summary.status === "error" ? "is-error" : ""}">${icon("terminal")}<span>Dernière exécution · ${e(C.runLabel(summary, run.exit))}</span><button type="button" data-action="send-run">Envoyer seule</button><button class="chip-remove" type="button" data-action="drop-run" aria-label="Ne pas joindre cette exécution">${icon("close")}</button></span>`);
-  }
-  if (file) {
-    chips.push(`<span class="attachment-chip">${icon("file")}<span>${e(file.file)} sera joint</span><button class="chip-remove" type="button" data-action="drop-file" aria-label="Ne pas joindre ce fichier">${icon("close")}</button></span>`);
-  }
-  if (activity) {
-    chips.push(`<span class="attachment-chip">${icon("terminal")}<span>${e(plural(activity.commands.length, "commande"))} à joindre</span><button class="chip-remove" type="button" data-action="drop-shell-activity" aria-label="Ne pas joindre ces commandes">${icon("close")}</button></span>`);
-  }
   return chips.join("");
 }
 
@@ -1675,123 +1545,39 @@ function dropDraft(fileId) {
   updateAttachments();
 }
 
-// The drawer was closed with « Je passe sur mon terminal » : Kenobi hears it and answers in the conversation.
-function handleOwnTerminal() {
-  const session = currentView === "chat" ? activeSession() : null;
-  if (!session || isBusy()) {
-    showToast("Terminal désactivé : Kenobi ne regarde plus. Envoie-lui ton code et ce qu’il affiche ici, ou joins tes fichiers.");
-    return;
-  }
-  sendMessage(OWN_TERMINAL_MESSAGE, { attach: false, notice: "own-terminal" });
-}
-
-function handleTerminalActive(active) {
-  if (!active) {
-    pendingRun = null;
-    queuedRun = null;
-  }
-  updateAttachments();
-}
-
-// Called by the terminal for every command of the course. Coach: while an instruction is open, each run is
-// sent and gets a verdict (queued if Kenobi is still answering); otherwise errors are sent, the rest waits.
-function handleRun(run) {
-  const session = currentView === "chat" ? activeSession() : null;
-  const task = session ? C.openTask(session) : null;
-  const decision = C.runDelivery(run, {
-    mode: terminal.mode(),
-    busy: isBusy(),
-    hasSession: Boolean(session),
-    task,
-    fix: session ? C.awaitingFix(session) : false,
-    language: C.courseTools(course()).language
-  });
-  if (decision.action === "ignore") return "Kenobi ne regarde pas";
-  if (decision.action === "send") {
-    sendRun(run, decision.reason, task);
-    return "envoyé à Kenobi";
-  }
-  if (decision.action === "queue") {
-    queuedRun = { run, sessionId: session.id };
-    if (pendingRun) {
-      pendingRun = null;
-      updateAttachments();
-    }
-    return "Kenobi répond dès qu’il a fini";
-  }
-  pendingRun = run;
-  updateAttachments();
-  return session ? "joint à ton prochain message" : "visible dès que tu écris dans une séance";
-}
-
 function replyVerdict(reply) {
   if (!reply || reply.error) return "";
   return C.replyVerdict(reply.content) || "";
 }
 
-async function sendRun(run, reason, task) {
-  if (pendingRun?.id === run.id) pendingRun = null;
-  const attempt = reason === "exercise" && task ? task.attempts + 1 : 0;
-  const record = C.runRecord(run);
-  if (attempt) record.attempt = attempt;
-  const text = C.formatRunForKenobi(run, { reason, attempt, expected: task?.expected || "" });
-  const extra = { attach: false, background: true, run: record, auto: reason !== "manual", reason, code: run.code };
-  const reply = await sendMessage(text, extra);
-  if (!reply) return;
-  const verdict = replyVerdict(reply);
-  const label = reply.error ? "Kenobi n’a pas pu répondre" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "réponse interrompue" : "Kenobi a répondu";
-  terminal?.setDelivery(run.id, label, { reply: !reply.error, verdict });
-}
-
-// « Vérifier » sends the command sequence, independently of what is currently visible on screen.
-async function checkTask() {
+// Only an explicit click can submit work. A local Run never enters the conversation or its history.
+async function handleShow({ run, activity, text, selection, file }) {
   const session = currentView === "chat" ? activeSession() : null;
-  const task = session ? C.openTask(session) : null;
-  if (!session || !task || refuseWhileBusy()) return;
-  if (!terminal?.ready()) return showToast("Ouvre d’abord le terminal : Kenobi vérifie ce qui s’y affiche.");
-  const attempt = task.attempts + 1;
-  if (C.courseTools(course()).language === "shell") {
-    if (terminal.shellBusy?.()) return showToast("Attends le retour de l’invite. Si tu es dans le lecteur de « git log » ou « git diff », quitte-le avec q.");
-    if (terminalWatch() === "off") return showToast("Choisis Coach ou Silencieux et rejoue les étapes à vérifier, ou décris-les dans la discussion.");
-    const activity = terminal.shellActivity?.();
-    if (activity) {
-      const text = C.formatShellActivity(activity, { attempt, expected: task.expected });
-      terminal.acknowledgeShellActivity(activity);
-      await sendMessage(text, { attach: false, background: true, attempt, reason: "exercise", text: "" });
-      return;
-    }
-    if (terminal.shellTracked?.()) return showToast("Aucune commande enregistrée dans cette séance. Termine une commande, ou partage la sortie avec « Montrer à Kenobi ».");
-    // A shell with no integration can still be checked from its visible output.
-  }
-  const snapshot = terminal.screen();
-  if (!snapshot.text.trim()) return showToast("L’écran du terminal est vide : fais d’abord la consigne.");
-  const text = C.formatCheckForKenobi(snapshot.text, { attempt, expected: task.expected });
-  await sendMessage(text, { attach: false, background: true, attempt, reason: "exercise", text: "" });
-}
-
-// The run that arrived while Kenobi was answering: sent as soon as he is done, if the instruction is still open.
-function flushQueuedRun() {
-  if (!queuedRun || isBusy()) return;
-  const { run, sessionId } = queuedRun;
-  queuedRun = null;
-  const session = currentView === "chat" ? activeSession() : null;
-  const task = session && session.id === sessionId ? C.openTask(session) : null;
-  if (task) sendRun(run, "exercise", task);
-  else {
-    pendingRun = run;
-    updateAttachments();
-  }
-}
-
-function handleShow(snapshot) {
-  const session = currentView === "chat" ? activeSession() : null;
-  if (!session) return showToast("Ouvre une séance pour montrer ton terminal à Kenobi.");
+  if (!session) return showToast("Ouvre une leçon pour montrer ton travail à Kenobi.");
   if (refuseWhileBusy()) return;
-  if (snapshot.activity) {
-    terminal.acknowledgeShellActivity(snapshot.activity);
-    return sendMessage(C.formatShellActivity(snapshot.activity), { attach: false, background: true, text: "" });
+  const task = C.openTask(session);
+  const attempt = task ? task.attempts + 1 : 0;
+  const reason = task ? "exercise" : "manual";
+  const options = { reason, attempt, expected: task?.expected || "" };
+  const extra = { attach: false, background: true, reason };
+  if (file) {
+    return sendMessage(C.formatFileForKenobi(file), { ...extra, reason: "manual", file: file.file, text: "" });
   }
-  sendMessage(C.formatTerminalSnapshot(snapshot.text, { selection: snapshot.selection }), { attach: false, background: true });
+  if (run) {
+    const record = C.runRecord(run);
+    if (attempt) record.attempt = attempt;
+    terminal.setDelivery(run.id, "Envoi…");
+    const reply = await sendMessage(C.formatRunForKenobi(run, options), { ...extra, run: record });
+    const verdict = replyVerdict(reply);
+    const label = !reply ? "Modèle à brancher" : reply.error ? "Envoi à réessayer" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "Réponse interrompue" : "Kenobi a répondu";
+    terminal.setDelivery(run.id, label, { reply: Boolean(reply && !reply.error), verdict });
+    return;
+  }
+  const content = activity ? C.formatShellActivity(activity, options)
+    : task ? C.formatCheckForKenobi(text, { ...options, selection })
+    : C.formatTerminalSnapshot(text, { selection });
+  const reply = await sendMessage(content, { ...extra, attempt, text: "" });
+  if (activity && reply && !reply.error) terminal.acknowledgeShellActivity(activity);
 }
 
 // From the terminal bar: bring Kenobi's latest answer into view, with a short highlight.
@@ -1828,37 +1614,15 @@ async function sendMessage(override, extra = {}) {
   let text = typed;
   const stored = {};
   for (const key of ["run", "auto", "reason", "text", "file", "files", "notice", "voice", "attempt", "qcm"]) if (extra[key] !== undefined) stored[key] = extra[key];
-  let shared = extra.code;
   const parts = joined.map(C.formatAttachedFile);
   if (joined.length) {
     stored.files = joined.map(({ name, lines, chars }) => ({ name, lines, chars }));
     draftFiles = [];
   }
-  if (extra.attach !== false && typed.length < 10500) {
-    const { run, file, activity } = messageAttachments(session);
-    const terminalParts = [];
-    if (activity && typed.length < 8000) {
-      terminalParts.push(C.formatShellActivity(activity, { budget: Math.min(7000, 11500 - typed.length) }));
-      terminal.acknowledgeShellActivity(activity);
-    }
-    if (run) {
-      terminalParts.push(C.formatRunForKenobi(run, { reason: "attached", budget: 11500 - typed.length - (file ? 3200 : 0) }));
-      stored.run = C.runRecord(run);
-      shared = run.code || shared;
-      pendingRun = null;
-    }
-    if (file) {
-      terminalParts.push(C.formatFileForKenobi(file, { budget: 11500 - typed.length - terminalParts.join("").length }));
-      stored.file = file.file;
-      shared = file.code;
-    }
-    parts.push(...terminalParts);
-  }
   if (parts.length) {
     stored.text = typed;
     text = [typed, ...parts].filter(Boolean).join("\n\n");
   }
-  if (shared) sharedCode.set(session.id, shared);
   const now = new Date().toISOString();
   session.messages.push({ id: newId("message"), role: "user", createdAt: now, content: text, ...stored });
   session.updatedAt = now;
@@ -1911,7 +1675,6 @@ async function sendMessage(override, extra = {}) {
   // A run sent from the terminal leaves the focus where the learner is working.
   if (!extra.background) requestAnimationFrame(() => document.getElementById("message-input")?.focus({ preventScroll: true }));
   if (reply.error) refreshHealth();
-  flushQueuedRun();
   return reply;
 }
 
@@ -2080,21 +1843,8 @@ async function handleAction(button) {
     terminal?.loadCode(button.closest(".code-block")?.querySelector("pre code")?.textContent || "");
   } else if (action === "open-editor") terminal?.openFile(button.dataset.file);
   else if (action === "open-terminal") terminal?.open();
-  else if (action === "check-task") checkTask();
   else if (action === "goto-line") terminal?.goToLine(button.dataset.file, Number(button.dataset.line), button.dataset.lesson);
-  else if (action === "send-run") {
-    if (pendingRun && !refuseWhileBusy()) sendRun(pendingRun, "manual", null);
-  } else if (action === "drop-run") {
-    pendingRun = null;
-    updateAttachments();
-  } else if (action === "drop-shell-activity") {
-    const activity = terminal?.shellActivity?.({ pending: true });
-    if (activity) terminal.acknowledgeShellActivity(activity);
-    updateAttachments();
-  } else if (action === "drop-file") {
-    droppedCode = terminal?.currentFile()?.code ?? null;
-    updateAttachments();
-  } else if (action === "attach-file") document.getElementById("attach-input")?.click();
+  else if (action === "attach-file") document.getElementById("attach-input")?.click();
   else if (action === "drop-attachment") dropDraft(button.dataset.fileId);
   else if (action === "copy-memory") await copyText(memoryText, button);
   else if (action === "retry-memory") {
@@ -2282,21 +2032,9 @@ async function init() {
     });
     terminal?.init({
       lesson: currentLesson(),
-      onRun: handleRun,
       onShow: handleShow,
       toast: showToast,
-      onEditorChange: updateAttachments,
-      onShellActivity: updateAttachments,
-      onModeChange: () => {
-        updateAttachments();
-        updateModeScope();
-      },
-      onShowReply: showLatestReply,
-      onActiveChange: handleTerminalActive,
-      onOwnTerminal: handleOwnTerminal
-    });
-    document.getElementById("terminal-mode-popover")?.addEventListener("beforetoggle", (event) => {
-      if (event.newState === "open") updateModeScope();
+      onShowReply: showLatestReply
     });
     resumeLastPlace();
     render();

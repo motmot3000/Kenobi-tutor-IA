@@ -29,7 +29,7 @@ DEFAULT = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
 CAMILLE = {"name": "Camille", "about": "Débute en programmation."}
 LEARNERS = [None, {}, CAMILLE, {"name": "  ", "about": "  "}, {"name": "", "about": "Prof de maths"},
             {"name": " Léa ", "about": None}, {"name": None, "about": ""}, {"name": "A$&B {course} $1", "about": "x"}]
-TERMINALS = [None, "coach", "silent", "off", "closed", "nope", "", 3, True, "constructor"]
+TERMINALS = [None, "open", "coach", "silent", "off", "closed", "nope", "", 3, True, "constructor"]
 AI = {"provider": "custom", "label": "Service de test", "kind": "openai", "baseUrl": "http://127.0.0.1:9/v1",
       "model": "stub-model", "apiKey": "cle-de-test", "keySource": "saved", "reasoning": "none", "configured": True,
       "keyless": True}
