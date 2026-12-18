@@ -62,8 +62,8 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 ## Components
 
 - Buttons with an 8 px radius, blue main action, light outlined secondary action.
-- Plan modules are native disclosures, lessons are round checkboxes. A module's revision lesson carries a small pale
-  orange « Révision » pill (repeat icon) after its title.
+- Plan modules are native disclosures, lessons are round checkboxes. A module's revision lesson (« Révision : … ») carries a
+  small pale orange round chip with the repeat icon after its title.
 - Kenobi's messages span the full width with an avatar; the learner's messages are cream insets aligned right, to see
   at a glance who speaks.
 - Midnight-blue code blocks with language, highlighting and an explicit copy button; console output on cream,

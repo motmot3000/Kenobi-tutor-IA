@@ -264,8 +264,8 @@ textarea { caret-color: var(--blue); }
 .lesson-row.is-done .lesson-open { color: var(--muted); }
 .lesson-row.is-current .lesson-open { color: var(--ink); font-weight: 650; }
 .lesson-duration { color: var(--muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lesson-tag { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 99px; background: var(--accent-light); color: #8a4a12; font-size: var(--text-2xs); font-weight: 650; white-space: nowrap; }
-.lesson-tag .icon { width: 11px; height: 11px; }
+.lesson-tag { display: inline-grid; flex: 0 0 auto; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-light); color: #8a4a12; vertical-align: middle; }
+.lesson-tag .icon { width: 12px; height: 12px; }
 
 .context-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 21px; }
 .context-head h2 { font-size: var(--text-base); font-weight: 650; }

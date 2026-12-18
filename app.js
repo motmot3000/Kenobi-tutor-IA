@@ -682,7 +682,7 @@ function renderModule(module, next) {
       <ol class="lesson-list">${module.lessons.map((lesson) => `
         <li class="lesson-row is-${lesson.status}">
           <button class="lesson-check" type="button" data-action="toggle-lesson" data-lesson-id="${e(lesson.id)}" aria-label="${lesson.status === "done" ? `Rouvrir la leçon ${e(lesson.title)}` : `Marquer ${e(lesson.title)} comme validée`}">${icon("check")}</button>
-          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "revision" ? `<span class="lesson-tag">${icon("repeat")}Révision</span>` : ""}</button>
+          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "revision" ? `<span class="lesson-tag" title="Leçon de révision du module" aria-hidden="true">${icon("repeat")}</span>` : ""}</button>
           <span class="lesson-duration">${lesson.duration} min</span>
         </li>`).join("")}</ol>
     </details>`;
