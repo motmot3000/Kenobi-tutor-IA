@@ -20,7 +20,9 @@ test("shell uses the whole terminal without opening or running an editor file; P
   bench.$("run-button").dispatchEvent({ type: "click" });
   await command(bench, "git status", { exit: 128, output: "fatal: not a git repository" });
   for (const type of ["open", "save", "run"]) assert.equal(bench.of(type).length, 0);
-  assert.equal(bench.runs.length, 0, "no Python-style auto-reply");
+  assert.equal(bench.shares.length, 0);
+  await bench.action("show");
+  assert.equal(bench.shares[0].activity.commands[0].cmd, "git status");
   bench.terminal.setLesson(LESSON);
   await bench.settle();
   assert.equal(bench.$("editor-pane").hidden, false);
@@ -45,22 +47,15 @@ test("shell activity keeps silent successes, failures and recovery in order, and
   assert.equal(bench.terminal.shellActivity().commands.length, 4);
 });
 
-test("activity never follows a command into another session or survives privacy, restart or drawer closure", async () => {
+test("activity never follows a command into another session or survives restart or drawer closure", async () => {
   const bench = await boot({ lesson: GIT });
   await command(bench, "git init");
   await bench.emit({ t: "command-start", cmd: "git status" });
   bench.terminal.setLesson({ ...GIT, session: "git-2" });
   await bench.emit(done("git status"));
   assert.equal(bench.terminal.shellActivity(), null);
-  const mode = (value) => bench.$("mode-options").dispatchEvent({
-    type: "click", target: { closest: () => ({ dataset: { mode: value } }) }
-  });
-  await command(bench, "git branch");
-  mode("off");
-  await bench.emit({ t: "command-start", cmd: "git log" });
-  mode("coach");
-  await bench.emit(done("git log"));
-  assert.equal(bench.terminal.shellActivity(), null);
+  await bench.action("show");
+  assert.equal(bench.shares.length, 0);
   await command(bench, "git status");
   await bench.emit({ t: "restarted" });
   assert.equal(bench.terminal.shellActivity(), null);
