@@ -38,10 +38,10 @@ and your progress stay in your browser.
   bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
   your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
-  answer buttons), feedback on every attempt, hints only on request, a lesson contract with clear success criteria,
+  answer buttons), feedback on submitted work, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
-- **A real terminal**: an editor with a Run button next to your computer's own terminal. Kenobi sees what you run
-  (if you want it to) and answers each attempt. Python, JavaScript (Node.js), shell and Git, and more.
+- **An integrated terminal**: run Python and JavaScript locally as often as you like. « Montrer à Kenobi » sends
+  the latest run's code and output for feedback. In Linux and Git, share selected text or recent commands and results.
 - **A voice call**: call Kenobi from anywhere in the app to ask questions; it knows where you are (the plan, a
   lesson) and what you have learned, explains the notions and leaves the lesson itself to the conversation. An
   animated mascot listens, thinks and speaks. Free and private with Whisper on your computer, or with a Mistral

@@ -392,7 +392,7 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
   const head = "[Interface — la leçon « Écrire une fonction » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]";
   const tail = "Mets à jour la mémoire d'après cette leçon : un seul bloc kenobi-memoire.";
   assert.equal(C.lessonDigest(clone, session), [head,
-    "- Consignes : 1, réussies : 1. Lancements par consigne : 2.",
+    "- Consignes : 1, réussies : 1. Tentatives par consigne : 2.",
     "- Verdicts rendus : 1 réussi(s), 1 « pas encore », 0 « sortie juste ».",
     "- QCM : 2 réponses, 1 fausse (« Qu'affiche ce code ? » → a choisi « 26 »).",
     "- Aide demandée : 1 × « Un indice », 2 × « Explique autrement ».",
@@ -402,6 +402,25 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
     "- Messages de l'apprenant : 1.", tail].join("\n"));
   assert.equal(C.lessonDigest(clone, { lessonId: "inconnue", title: "Séance libre" }).split("\n")[0],
     "[Interface — la leçon « Séance libre » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]");
+});
+
+test("the review lines of a bilan schedule nothing: what it calls fragile waits in the notions", () => {
+  const clone = structuredClone(course);
+  const now = new Date("2026-11-08T12:00:00");
+  const session = C.createSession(clone, "functions-write", now, "s1");
+  clone.sessions.push(session);
+  C.applyBilan(clone, session, {
+    statut: "acquise",
+    a_revoir: ["point A"],
+    revision: ["point A | J+1", "point B", "point C"],
+    revu: ["point D | ok"]
+  }, { validate: false, now });
+  assert.equal(clone.memory.reviews, undefined);
+  const names = clone.memory.skills.map((skill) => skill.name);
+  assert.ok(names.includes("point A"));
+  for (const name of ["point B", "point C", "point D"]) assert.ok(!names.includes(name), name);
+  assert.deepEqual(C.weakSkills(clone.memory).map((skill) => skill.name),
+    ["Condition d’arrêt d’une boucle while", "point A", "Différence entre print et return", "Définition et appel d’une fonction"]);
 });
 
 test("progress normalization keeps one current lesson, the first incomplete", () => {
@@ -700,33 +719,6 @@ test("runs are kept in the conversation as a short record", () => {
   });
 });
 
-test("coach mode answers every run of an open instruction, and only errors outside one", () => {
-  const ok = { ...failingRun, exit: 0, output: "TOM" };
-  const task = { messageId: "m1", file: "exercice.py", expected: "TOM", attempts: 2 };
-  // Outside an instruction: an error is sent alone, a success waits for the next message.
-  assert.deepEqual(C.runDelivery(failingRun, { mode: "coach", hasSession: true }), { action: "send", reason: "error" });
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true }), { action: "attach", reason: "success" });
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, fix: true }), { action: "send", reason: "fixed" });
-  assert.equal(C.runDelivery(failingRun, { mode: "coach", hasSession: true, busy: true }).action, "attach");
-  // While an instruction is open: every run is an attempt, right or wrong, as many times as wanted.
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, task }), { action: "send", reason: "exercise" });
-  assert.deepEqual(C.runDelivery(failingRun, { mode: "coach", hasSession: true, task }), { action: "send", reason: "exercise" });
-  // Kenobi still answering: the run waits its turn instead of being lost.
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, task, busy: true }), { action: "queue", reason: "exercise" });
-  // A run typed by hand counts too; the console or an interrupted program does not.
-  assert.equal(C.runDelivery({ ...ok, source: "shell", cmd: "python3 exercice.py" }, { mode: "coach", hasSession: true, task }).action, "send");
-  assert.equal(C.runDelivery({ ...ok, source: "shell", cmd: "pip install rich" }, { mode: "coach", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery({ ...ok, cmd: "python3" }, { mode: "coach", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery({ ...failingRun, exit: 130 }, { mode: "coach", hasSession: true, task }).action, "attach");
-  // The learner's choices come first.
-  assert.equal(C.runDelivery(failingRun, { mode: "silent", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery(failingRun, { mode: "coach", hasSession: false }).action, "attach");
-  assert.equal(C.runDelivery(failingRun, { mode: "off", hasSession: true, task }).action, "ignore");
-  // On the command line nothing leaves by itself: the learner asks for the check.
-  const gitRun = { cmd: "git status", exit: 128, output: "fatal: not a git repository", source: "shell" };
-  assert.deepEqual(C.runDelivery(gitRun, { mode: "coach", hasSession: true, task, language: "shell" }), { action: "attach", reason: "shell" });
-});
-
 test("files from the learner's computer are checked, read and formatted for Kenobi", () => {
   assert.equal(C.cleanFileName("C:\\projets\\jeu`1`.py"), "jeu1.py");
   assert.equal(C.attachedFileLanguage("jeu.PY"), "python");
@@ -813,17 +805,6 @@ test("the bridge launch command runs the newest copy in the real downloads folde
   assert.equal(C.bridgeLaunch("linux").command,
     'python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"');
   for (const os of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(os).note, /dernière copie/);
-});
-
-test("after a hint on an automatic error, the next success is the fix", () => {
-  const session = { messages: [
-    { id: "a", role: "user", content: "[Exécution …]", run: { status: "error" }, auto: true },
-    { id: "b", role: "tutor", content: "Regarde la ligne 2." }
-  ] };
-  assert.equal(C.awaitingFix(session), true);
-  session.messages.push({ id: "c", role: "user", content: "Je ne vois pas." });
-  assert.equal(C.awaitingFix(session), false);
-  assert.equal(C.awaitingFix({ messages: [{ role: "user", content: "x", run: { status: "error" } }] }), false);
 });
 
 const exerciseMessage = { id: "m1", role: "tutor", content: "Écris un programme qui affiche ton prénom en majuscules.\n\n```kenobi-exercice\nfichier: prenom.py\nattendu: TOM\n```" };
@@ -1138,7 +1119,7 @@ test("answers in one click are offered when Kenobi asks a yes/no question withou
 });
 
 test("a course says what it works with: terminal, language, default file", () => {
-  assert.deepEqual(C.courseTools({ id: "python" }), { label: "Python", file: "exercice.py", watch: "tes commandes Python", runs: true, terminal: true, language: "python" });
+  assert.deepEqual(C.courseTools({ id: "python" }), { label: "Python", file: "exercice.py", runs: true, terminal: true, language: "python" });
   assert.equal(C.courseTools({ id: "autre-cours" }).terminal, false);
   const git = C.courseTools({ tools: { terminal: true, language: "shell", file: "" } });
   assert.deepEqual([git.terminal, git.language, git.file, git.runs], [true, "shell", "exercice.sh", false]);
@@ -1178,7 +1159,9 @@ test("a closed block of an unknown kind keeps the text around it, only a block n
 });
 
 test("the vocabulary of the blocks is the one of the tutor (shared.js, generated from tutor.py)", () => {
-  const tutor = require("../browser/shared.js").tutor;
+  const shared = require("../browser/shared.js");
+  const tutor = shared.tutor;
+  assert.deepEqual(C.SKILL_LEVELS, shared.memory.SKILL_LEVELS);
   assert.deepEqual(C.BLOCK_KINDS, tutor.BLOCK_KINDS);
   assert.deepEqual(C.FIELD_ALIASES, tutor.FIELD_ALIASES);
   assert.deepEqual([...C.MULTI_FIELDS].sort(), [...tutor.MULTI_FIELDS].sort());

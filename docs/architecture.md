@@ -27,7 +27,7 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
 
 ## The trip of a message
 
-1. The learner writes (or clicks an answer, or runs code). `app.js` adds the message to the session and **saves the
+1. The learner writes, clicks an answer or shares work. `app.js` adds the message to the session and **saves the
    whole state** (`POST api/state`).
 2. `app.js` calls `POST api/chat/stream` with the session id, the message and the terminal state.
 3. The backend rebuilds the context from the **saved state** (`tutor.py` / `browser/tutor.js`):
@@ -53,7 +53,7 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
    to stay under it.
 5. `app.js` shows the answer as it arrives, then reads the **blocks** at its end.
 6. When the learner validates a lesson, `app.js` sends one more turn, `purpose: "memory"`, whose message is what the
-   interface counted during the session (`lessonDigest`: instructions and runs, verdicts, QCM answers, help asked).
+   interface counted during the session (`lessonDigest`: instructions and attempts, verdicts, QCM answers, help asked).
    The backend answers it with its own prompt (`MEMORY_UPDATE`, `build_memory_system`: the memory, the lesson and the
    session history); the reply is never written into the session. The page files its `kenobi-memoire` block
    (`applyMemoryUpdate`). Without a model, or if it fails, the memory keeps what the bilan gave.
@@ -106,7 +106,8 @@ local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).
 
 `terminal_bridge.py` starts the computer's default shell in a pseudo-terminal and serves it over a WebSocket on
 `127.0.0.1`. Its shell integration marks each command (OSC 633), so the bridge knows the command, its output and its
-exit code. The Run button saves the editor's file and types the real command. See [terminal.md](terminal.md).
+exit code. Run saves the editor's file and types the real command locally. Only « Montrer à Kenobi » submits
+terminal work to the conversation. See [terminal.md](terminal.md).
 
 ## Memory and progress
 

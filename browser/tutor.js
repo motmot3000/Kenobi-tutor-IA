@@ -263,7 +263,7 @@
       return { terminal: python, language: python ? "python" : "", file: "exercice.py" };
     }
     let language = str(or(get(tools, "language"), "")).toLowerCase();
-    if (!hasOwn(T.WATCH_LABELS, language)) language = truthy(get(tools, "terminal")) ? "autre" : "";
+    if (!hasOwn(T.DEFAULT_FILES, language)) language = truthy(get(tools, "terminal")) ? "autre" : "";
     const file = str(or(get(tools, "file"), "")) || (hasOwn(T.DEFAULT_FILES, language) ? T.DEFAULT_FILES[language] : "exercice.txt");
     return { terminal: truthy(get(tools, "terminal")), language, file };
   }
@@ -627,10 +627,7 @@
     // Stable wording within a session: a context that changes at every turn breaks the prompt cache.
     lines.push(previous.length ? "Séance : en cours." : "Séance : début de séance.");
     if (tools.terminal && hasKey(T.TERMINAL_STATES, terminal)) {
-      const watch = hasOwn(T.WATCH_LABELS, tools.language) ? T.WATCH_LABELS[tools.language] : "ses commandes";
-      lines.push(tools.language === "shell" && ["coach", "silent"].includes(terminal)
-        ? "Terminal : ouvert — commandes récentes jointes à ses messages ou envoyées avec « Vérifier », jamais en direct."
-        : replaceAll(T.TERMINAL_STATES[terminal], "{watch}", watch));
+      lines.push(T.TERMINAL_STATES[terminal]);
     }
     const task = tools.terminal ? openTask(session) : null;
     if (task) {
@@ -663,9 +660,8 @@
     const name = strip(str(or(get(or(options.learner, {}), "name"), ""))) || "ton élève";
     const tools = courseTools(course);
     const persona = replaceAll(replaceAll(T.PERSONA, "{name}", name), "{course}", str(or(get(course, "title"), "cours")));
-    const delivery = T.DELIVERY[String(tools.language === "python" || tools.language === "javascript")];
     const protocol = replaceAll(T.PROTOCOL_BASE, "{name}", name) + "\n\n" + (tools.terminal
-      ? tools.language === "shell" ? T.PROTOCOL_SHELL : replaceAll(replaceAll(T.PROTOCOL_CODE, "{file}", tools.file), "{delivery}", delivery)
+      ? ["python", "javascript"].includes(tools.language) ? replaceAll(T.PROTOCOL_CODE, "{file}", tools.file) : T.PROTOCOL_SHELL
       : T.PROTOCOL_NO_CODE);
     const lesson = lessonPosition(course, get(session, "lessonId"))[2];
     const rules = truthy(lesson) && get(lesson, "kind") === "revision" ? [T.REVISION_RULES] : [];
@@ -877,12 +873,14 @@
         "puis la suite ; sortie juste : ce qui manque par rapport à la consigne ; pas encore : ce qui ne " +
         "va pas, précisément, et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne " +
         "répète pas l'attendu");
-      if (tools.language === "shell") {
-        notes.push("juge l'effet des commandes dans l'ordre et l'état démontré ; une sortie vide peut être normale " +
-          "et une erreur peut avoir été rattrapée. Si une preuve manque, demande-la");
+      if (!["python", "javascript"].includes(tools.language)) {
+        notes.push("ne sois pas pointilleux : juge la compréhension, l'effet des commandes dans l'ordre et l'état démontré " +
+          "(une sortie vide peut être normale, une erreur corrigée en chemin ou une variante valable " +
+          "ne pénalise pas) ; si une preuve manque vraiment, demande-la");
       } else {
-        notes.push("juge le fond : si ça marche, c'est réussi, même avec une faute d'orthographe, une majuscule, des " +
-          "espaces ou une autre façon valable de faire");
+        notes.push("ne sois pas pointilleux : juge la compréhension du concept et le fond ; si la logique est " +
+          "bonne et que ça marche, c'est réussi, même avec un détail de forme (point, orthographe, " +
+          "majuscule, espaces, autre nom ou autre façon valable)");
       }
       if (attempt[1] === "1") notes.push("c'est son premier essai : si c'est réussi, félicite-le franchement");
       if (quizDue) {

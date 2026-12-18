@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { boot } = require("./support/editor-bench.js");
+const { boot, LESSON } = require("./support/editor-bench.js");
 
 const COMMAND = "python3 exercice.py";
 
@@ -77,7 +77,33 @@ test("a refused Run lets the next one through", async () => {
   assert.equal(bench.of("run").length, 2);
 });
 
-test("« Kenobi ne verra pas cette sortie » is not said when the shell starts reporting right after", async () => {
+test("local trials never send, and only the latest matching Run can be shared", async () => {
+  const lesson = { ...LESSON, session: "s1" };
+  const bench = await boot({ lesson, settings: { mode: "coach", own: true, editor: false } });
+  assert.equal(bench.$("editor-pane").hidden, false);
+  for (const exit of [1, 0]) {
+    const code = exit ? "print(inconnu)" : "print(42)";
+    await bench.type(code);
+    await bench.ctrlEnter();
+    const request = bench.of("run").at(-1);
+    await bench.emit({ t: "command-start", cmd: COMMAND });
+    await bench.action("show");
+    await bench.emit(done(`run${request.id}`, { code, exit, output: exit ? "NameError" : "42" }));
+  }
+  assert.equal(bench.shares.length, 0);
+  await bench.action("show");
+  assert.equal(bench.shares.length, 1);
+  assert.equal(bench.shares[0].run.output, "42");
+  await bench.type("print(43)");
+  await bench.action("show");
+  assert.match(bench.toasts.at(-1), /Run/);
+  await bench.type("print(42)");
+  bench.terminal.setLesson({ ...lesson, session: "s2" });
+  await bench.action("show");
+  assert.equal(bench.shares.length, 1);
+});
+
+test("no capture warning when the shell starts reporting right after Run", async () => {
   const bench = await boot({ ready: { integration: false } });
   bench.bridge.captured = false;
   await bench.ctrlEnter();
@@ -86,19 +112,25 @@ test("« Kenobi ne verra pas cette sortie » is not said when the shell starts r
   await bench.emit({ t: "command-start", cmd: COMMAND });
   await bench.emit(done("run1", { output: "premier" }));
   await bench.advance(5000);
-  assert.doesNotMatch(bench.toasts.join("\n"), /ne verra pas/);
-  assert.equal(bench.runs.length, 1);
-  assert.equal(bench.runs[0].output, "premier");
+  assert.doesNotMatch(bench.toasts.join("\n"), /non capturée/);
+  assert.equal(bench.shares.length, 0);
 });
 
-test("« Kenobi ne verra pas cette sortie » is said once when nothing is ever reported", async () => {
-  const bench = await boot({ ready: { integration: false } });
+test("without capture, only the unmodified file can be shared after the warning", async () => {
+  const bench = await boot({ lesson: { ...LESSON, session: "s1" }, ready: { integration: false } });
   bench.bridge.captured = false;
+  await bench.type("print(10)");
   await bench.ctrlEnter();
   await bench.advance(1000);
-  assert.doesNotMatch(bench.toasts.join("\n"), /ne verra pas/);
+  assert.doesNotMatch(bench.toasts.join("\n"), /non capturée/);
   await bench.advance(3000);
-  assert.equal(bench.toasts.filter((message) => /ne verra pas/.test(message)).length, 1);
+  assert.equal(bench.toasts.filter((message) => /non capturée/.test(message)).length, 1);
+  assert.equal(bench.shares.length, 0);
+  await bench.action("show");
+  assert.equal(bench.shares[0].file.code, "print(10)");
+  await bench.type("print(20)");
+  await bench.action("show");
+  assert.equal(bench.shares.length, 1);
 });
 
 // ── The bar ────────────────────────────────────────────────────────────────

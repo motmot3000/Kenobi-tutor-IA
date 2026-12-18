@@ -448,10 +448,11 @@ test("a command-line exercise offers the terminal buttons where a terminal exist
   const desktop = await bootApp({ server, globals: { KenobiTerminal: terminalStub() } });
   const html = tutorMessage(desktop, EXERCISE, "ligne");
   assert.match(html, /data-action="open-terminal"/);
-  assert.match(html, /data-action="check-task"/);
+  assert.match(html, /Montrer à Kenobi/);
+  assert.doesNotMatch(html, /data-action="check-task"/);
 });
 
-test("Vérifier and the composer transmit command activity, not the visible screen or a script", async () => {
+test("only explicit sharing sends command activity, never an ordinary question", async () => {
   const server = createServer();
   addCourse(server, "git", { tools: { terminal: true, language: "shell" } });
   const activity = { cwd: "~/Kenobi/demo", commands: [
@@ -459,25 +460,25 @@ test("Vérifier and the composer transmit command activity, not the visible scre
     { cmd: "git status --short", exit: 0, output: "", cwd: "~/Kenobi/demo" }
   ] };
   let acknowledged = 0;
+  let share;
   const app = await bootApp({ server, globals: { KenobiTerminal: terminalStub({
-    language: () => "shell", shellActivity: ({ pending } = {}) => pending && acknowledged ? null : activity,
-    acknowledgeShellActivity: () => { acknowledged += 1; },
-    screen: () => ({ text: "old unrelated viewport" })
+    init({ onShow }) { share = onShow; },
+    acknowledgeShellActivity: () => { acknowledged += 1; }
   }) } });
   tutorMessage(app, EXERCISE, "git");
-  assert.match(app.run("renderAttachments(activeSession())"), /2 commandes à joindre/);
+  assert.equal(app.run("renderAttachments(activeSession())"), "");
   const question = app.run(`sendMessage("Pourquoi rien ne s’affiche ?")`);
   await answer(app, "C’est normal ici.");
   await question;
-  const check = app.run("checkTask()");
+  const check = share({ activity });
   await answer(app, "```kenobi-verdict\nresultat: reussi\n```\nBien joué.", { index: 1 });
   await check;
   const sent = app.json("activeSession().messages.filter(message => message.role === 'user')");
-  assert.match(sent.at(-2).content, /Pourquoi rien[\s\S]*git init[\s\S]*git status --short/);
+  assert.equal(sent.at(-2).content, "Pourquoi rien ne s’affiche ?");
   assert.match(sent.at(-1).content, /tentative n° 1[\s\S]*git init[\s\S]*git status --short/);
   assert.doesNotMatch(sent.at(-1).content, /old unrelated viewport|exercice\.sh/);
   assert.equal(sent.at(-1).attempt, 1);
-  assert.equal(acknowledged, 2);
+  assert.equal(acknowledged, 1);
 });
 
 test("no terminal buttons on a phone, where the drawer is hidden: the card says where to do it", async () => {
@@ -577,18 +578,62 @@ test("a memory that cannot be read again leaves the lesson validated and says wh
   assert.match(unplugged.toastText(), /Leçon validée/);
 });
 
-test("the head of « Ce que Kenobi voit » follows the mode and the state of the terminal", async () => {
-  let watch = "coach";
-  const app = await bootApp({ globals: { KenobiTerminal: terminalStub({ watchState: () => watch }) } });
-  const scope = () => app.node("terminal-mode-scope").textContent;
-  const open = () => app.node("terminal-mode-popover").dispatchEvent({ type: "beforetoggle", newState: "open" });
-  open();
-  assert.match(scope(), /Terminal ouvert/);
-  watch = "off";
-  open();
-  assert.match(scope(), /Rien ne part vers Kenobi/);
-  assert.doesNotMatch(scope(), /seules les commandes/);
-  watch = "closed";
-  open();
-  assert.match(scope(), /Terminal fermé : Kenobi ne voit rien/);
+test("any bilan card lets the learner validate the lesson, and no review is scheduled or shown", async () => {
+  const app = await bootApp();
+  const bilan = "Bien avancé.\n\n```kenobi-bilan\nstatut: a-consolider\nacquis: Naviguer avec cd et ls\na_revoir: Distinguer / et ~\n"
+    + "revision: Ce que liste ls sans argument | J+7\n```";
+  const html = tutorMessage(app, bilan);
+  app.run("applyReplyBlocks(activeSession().messages.at(-1), activeSession())");
+  const sessionId = app.run("activeSessionId");
+  assert.match(html, /data-action="validate-lesson"/, "a bilan never traps the learner without validation");
+  assert.match(html, /Distinguer \/ et ~/);
+  assert.doesNotMatch(html, /Ce que liste ls sans argument|dans \d+ j|J\+/, "the reviews an old bilan asks for are not shown");
+  assert.deepEqual(app.json("course().memory.skills.slice(0, 2).map((skill) => [skill.name, skill.level])"),
+    [["Distinguer / et ~", "fragile"], ["Naviguer avec cd et ls", "acquis"]]);
+  assert.equal(app.run("course().memory.reviews === undefined"), true, "nothing is scheduled for the next lesson");
+
+  app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
+  assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  const validatedHtml = app.run(`renderMessage(course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).messages.at(-1), course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}))`);
+  assert.match(validatedHtml, /Leçon validée/);
+
+  // The next lesson opens on its course: no review comes first.
+  const nextId = app.json("C.getProgress(course()).current.id");
+  app.run(`startLesson(${JSON.stringify(nextId)})`);
+  assert.doesNotMatch(app.node("main-content").innerHTML, /révisions? (de consolidation|due)/i);
+
+  // A reply saved with the review block of before shows nothing of it.
+  const old = tutorMessage(app, "On y reviendra.\n\n```kenobi-revision\nrevu: Distinguer / et ~ | a-revoir\n```");
+  assert.match(old, /On y reviendra/);
+  assert.doesNotMatch(old, /À revoir|Révision réussie|kenobi-revision/);
+});
+
+test("sharing a run submits the executed file and output as a single graded attempt", async () => {
+  const app = await bootApp({ globals: { KenobiTerminal: terminalStub() } });
+  tutorMessage(app, EXERCISE, "python");
+  const check = app.run(`handleShow({ run: { id: "r", cmd: "python3 test.py", file: "test.py",
+    code: "print('bonjour')", output: "bonjour", exit: 0, source: "run" } })`);
+  await answer(app, "```kenobi-verdict\nresultat: reussi\n```\nBien joué.");
+  await check;
+  const message = app.json("activeSession().messages.at(-2)");
+  assert.match(message.content, /tentative n° 1[\s\S]*test\.py[\s\S]*print\('bonjour'\)[\s\S]*Sortie du terminal[\s\S]*bonjour/);
+  assert.equal(message.run.attempt, 1);
+  assert.equal(app.run("C.openTask(activeSession())"), null);
+});
+
+test("the course panel follows validation across modules without past sessions or reviews", async () => {
+  const app = await bootApp();
+  const panel = () => app.run("renderContext()");
+  app.run(`currentView = "overview"; course().modules = [
+    { id: "a", title: "Module 0 — Début", lessons: [{id: "intro", title: "Introduction", duration: 20, status: "current"}] },
+    { id: "b", title: "Module 1 — Suite", lessons: [{id: "code", title: "Écrire"}, {id: "end", title: "Relire"}] }
+  ]`);
+  assert.match(panel(), /Leçon en cours[\s\S]*20 min environ[\s\S]*Avant[\s\S]*Début du cours[\s\S]*Maintenant[\s\S]*Introduction[\s\S]*Ensuite[\s\S]*Écrire/);
+  assert.doesNotMatch(panel(), /Relire|Reprendre le fil|Révisions|Dernières séances/);
+  app.run(`course().modules[0].lessons[0].status = "done"; C.normalizeCourseProgress(course())`);
+  assert.match(panel(), /Module 1 — Suite[\s\S]*Module 0 validé[\s\S]*Maintenant[\s\S]*Écrire[\s\S]*Ensuite[\s\S]*Relire/);
+  app.run(`course().modules[1].lessons[0].status = "done"; C.normalizeCourseProgress(course())`);
+  assert.match(panel(), /Avant · validée[\s\S]*Écrire[\s\S]*Fin du cours/);
+  app.run(`course().modules[1].lessons[1].status = "done"`);
+  assert.match(panel(), /Cours validé/);
 });

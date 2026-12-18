@@ -76,7 +76,7 @@ def imported_course():
 class ContextTests(unittest.TestCase):
     def test_context_carries_learner_lesson_memory_and_plan(self):
         context = tutor.build_context(real_state(), "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8),
-                                      terminal="coach")
+                                      terminal="open")
         for expected in (
             "dimanche 8 novembre 2026",
             "Apprenant : Camille — Débute en programmation.",
@@ -94,7 +94,7 @@ class ContextTests(unittest.TestCase):
             "veut créer des outils pour sa classe",
             "Module 0 — Les bases de Python",
             "Mini-projet — Le nombre mystère",
-            "mode Coach — tu reçois ce qu'il lance (commandes Python)",
+            "Terminal intégré : ouvert. Tu ne reçois que ce qu'il choisit de te montrer.",
             "Contrat de la leçon : pas encore posé",
             "Séance : en cours.",
         ):
@@ -114,7 +114,7 @@ class ContextTests(unittest.TestCase):
         self.assertNotIn(tutor.REVISION_RULES, tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA))
 
     def test_system_prompt_names_the_learner_the_course_and_the_blocks(self):
-        system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="coach")
+        system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="open")
         self.assertIn("le tuteur personnel de\nCamille", system)
         self.assertIn("spécialisé en informatique et en programmation", system)
         for block in ("kenobi-lecon", "kenobi-pret", "kenobi-qcm", "kenobi-boutons", "kenobi-bilan",
@@ -122,14 +122,17 @@ class ContextTests(unittest.TestCase):
             self.assertIn(block, system)
         for rule in ("LE COURS — chaque leçon commence par un vrai cours", "**À quoi ça sert**", "RÉPONDRE EN UN CLIC",
                      "Question fermée (oui ou non", "bouton: Non, on continue",
-                     "LE FOND AVANT LA FORME", "félicite-le vraiment", "question: <la question posée",
+                     "LE FOND AVANT LA FORME", "PAS pointilleux", "VALIDATION ET BILAN",
+                     "Une erreur corrigée compte comme acquise", "Afficher le bilan mène toujours à valider",
+                     "félicite-le vraiment", "question: <la question posée",
                      "LA MÉMOIRE — le contexte ci-dessous garde ce que tu sais de Camille",
                      "difficulte: <notion formulée comme un savoir-faire> | <ce qui a coincé",
                      "La révision a sa propre leçon, à la fin\n   du module."):
             self.assertIn(rule, system)
-        for gone in ("kenobi-revision", "revision: <notion", "J+7", "Révisions dues"):
+        for gone in ("kenobi-revision", "revision: <", "J+7", "Révisions dues", "consolidation pour la leçon suivante"):
             self.assertNotIn(gone, system, "plus de révision espacée")
-        self.assertIn("l'interface t'envoie chacun de ses\nlancements".replace("\n", " "), system.replace("\n", " "))
+        self.assertIn("Run exécute le fichier en local, sans rien t'envoyer", system)
+        self.assertIn("Seul « Montrer à Kenobi » transmet le fichier", system)
         self.assertNotIn("{name}", system)
         self.assertNotIn("{file}", system)
         self.assertNotIn("{delivery}", system)
@@ -137,10 +140,10 @@ class ContextTests(unittest.TestCase):
 
     def test_system_prompt_is_stable_between_two_turns_of_a_session(self):
         state = real_state()
-        first = tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8), terminal="coach")
+        first = tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8), terminal="open")
         state["courses"][0]["sessions"][0]["messages"].append(
             {"id": "m4", "role": "tutor", "createdAt": "2026-11-08T10:03:00Z", "content": "Bien."})
-        second = tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8), terminal="coach")
+        second = tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8), terminal="open")
         self.assertEqual(first, second)
 
     def test_an_imported_course_brings_its_goals_objectives_and_document(self):
@@ -152,9 +155,9 @@ class ContextTests(unittest.TestCase):
                 encoding="utf-8")
             state = {"version": 1, "activeCourseId": "git", "courses": [imported_course()]}
             system = tutor.build_system(state, "session-git", learner={"name": "", "about": ""}, runtime_dir=runtime,
-                                        terminal="coach")
+                                        terminal="open")
         for expected in ("Objectifs du cours", "créer un dépôt", "Dépôt, index, commit.", "initialiser un dépôt avec git init",
-                         "Les trois zones de Git.", "commandes récentes jointes", "il clique sur « Vérifier »", "ton élève"):
+                         "Les trois zones de Git.", "commandes récentes ne partent jamais", "il clique sur « Montrer à Kenobi »", "ton élève"):
             with self.subTest(expected=expected):
                 self.assertIn(expected, system)
         self.assertNotIn("Autre chose.", system)
@@ -195,9 +198,9 @@ class ContextTests(unittest.TestCase):
                 "startedAt": "2026-12-04T18:00:00Z", "updatedAt": "2026-12-04T18:05:00Z",
                 "duration": 0, "status": "active", "lessonId": first_lesson["id"], "summary": "", "messages": [],
             }]
-            system = tutor.build_system(state, f"session-{course_id}-0", learner=LEARNER, data_dir=DATA, terminal="coach")
-            self.assertIn("commandes récentes jointes", system)
-            self.assertIn("il clique sur « Vérifier »", system)
+            system = tutor.build_system(state, f"session-{course_id}-0", learner=LEARNER, data_dir=DATA, terminal="open")
+            self.assertIn("commandes récentes ne partent jamais", system)
+            self.assertIn("il clique sur « Montrer à Kenobi »", system)
             self.assertIn("sans éditeur ni bouton Run", system)
             self.assertIn(first_lesson["objectives"][0], system)
             self.assertIn(course["modules"][0]["title"], system)
@@ -327,24 +330,41 @@ class HistoryTests(unittest.TestCase):
         legacy = {"messages": [tutor_says(block), {"role": "user", "content": "…", "run": {"status": "ok"}, "reason": "exercise"}]}
         self.assertFalse(tutor.has_open_task(legacy))
 
+    def test_the_context_reads_no_review_even_in_a_memory_saved_before_the_profile(self):
+        state = real_state()
+        state["courses"][0]["memory"]["reviews"] = [
+            {"item": "noté ici", "step": 1, "due": "2026-11-08", "sessionId": "session-a"},
+            {"item": "point 1", "step": 1, "due": "2026-11-25", "sessionId": "session-prev"},
+            {"item": "point 2", "step": 7, "due": "2026-12-01"},
+        ]
+        context = tutor.build_context(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8))
+        for gone in ("noté ici", "point 1", "point 2", "(J+", "Révisions", "consolidation"):
+            self.assertNotIn(gone, context)
+
     def test_the_verdict_opens_the_reply_and_tells_what_is_wrong_and_how_to_fix_it(self):
-        system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="coach")
+        system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="open")
         for expected in ("Ce bloc OUVRE ta réponse", "(« reussi », « sortie-juste » ou « pas-encore ».)",
-                         "la sortie est bonne, mais sans la notion que la leçon fait travailler",
-                         "Jamais pour un détail de forme.", "dans le doute, « reussi »",
+                         "uniquement si la compétence clé de la leçon n'a pas du tout été utilisée",
+                         "Jamais pour un détail de forme", "dans le doute, « reussi »",
                          "**ce qui manque par rapport à la consigne**", "**une piste pour régler le problème**",
                          "ni la ligne corrigée, ni un morceau du code attendu", "sauf le verdict, qui l'ouvre"):
             with self.subTest(expected=expected):
-                self.assertIn(expected, system.replace("\n", " ").replace("  ", " "))
+                self.assertIn(expected, " ".join(system.split()))
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         note = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools)
         for expected in ("commence par le bloc ```kenobi-verdict", "sortie-juste", "une piste pour le régler",
-                         "ni la ligne corrigée", "félicite-le pour ce qu'il a bien fait", "juge le fond",
+                         "ni la ligne corrigée", "félicite-le pour ce qu'il a bien fait", "ne sois pas pointilleux",
                          "son premier essai"):
             self.assertIn(expected, note)
         later = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 3 pour la consigne en cours.]", tools)
         self.assertNotIn("son premier essai", later)
-        self.assertIn("juge le fond", later)
+        self.assertIn("ne sois pas pointilleux", later)
+        shell_note = tutor.turn_note({"contract": {"objective": "Naviguer"}}, "[Exécution — tentative n° 1 pour la consigne en cours.]",
+                                     {"terminal": True, "language": "shell", "file": "exercice.sh"})
+        self.assertIn("ne sois pas pointilleux", shell_note)
+        quiz_note = tutor.turn_note({"contract": {"objective": "Lire"}}, "[QCM — il a choisi « a » : c'est la bonne réponse.]", tools)
+        self.assertIn("un QCM proche pour vérifier", quiz_note)
+        self.assertNotIn("kenobi-revision", quiz_note)
         # La sortie est juste mais la consigne n'est pas respectée : la consigne reste ouverte.
         block = "```kenobi-exercice\nattendu: ['chat', 'rat']\n```"
         attempt = {"role": "user", "content": "[Exécution — tentative n° 1 …]", "run": {"status": "ok", "attempt": 1}, "reason": "exercise"}
@@ -695,7 +715,7 @@ class BlockReadingTests(unittest.TestCase):
         session["messages"].append({"id": "last", "role": "user", "content": "Je bloque"})
         sent = json.dumps(tutor.build_history(session, "Je bloque"), ensure_ascii=False)
         self.assertNotIn("Écris une boucle", sent, "l'énoncé est sorti de la fenêtre de l'historique")
-        context = tutor.build_context(state, "session-a", data_dir=DATA, today=date(2026, 11, 8), terminal="coach")
+        context = tutor.build_context(state, "session-a", data_dir=DATA, today=date(2026, 11, 8), terminal="open")
         for expected in ("Consigne en cours", "- Fichier : exercice.py", "- Attendu : 1, 2 et 3", "- Énoncé :", statement):
             self.assertIn(expected, context)
         self.assertNotIn("kenobi-exercice", context)

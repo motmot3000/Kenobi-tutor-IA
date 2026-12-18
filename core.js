@@ -784,7 +784,7 @@
     { id: "explain", label: "Explique autrement", prompt: "Je ne comprends pas encore. Explique autrement, avec un exemple très simple." },
     { id: "example", label: "Un exemple", prompt: "Montre-moi un exemple résolu proche, puis laisse-moi essayer." },
     { id: "solution", label: "La solution", prompt: "Donne-moi la solution, puis une variante à refaire seul." },
-    { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : qu’est-ce que je sais faire seul, et qu’est-ce qui reste fragile ?" }
+    { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : est-ce que j’ai acquis l’essentiel pour la valider, ou reste-t-il une compétence clé à retravailler ?" }
   ];
 
   // The question of a QCM as the learner read it: the block's, else the last line above the block that asks one.
@@ -805,7 +805,7 @@
     const lines = [`[Interface — la leçon « ${lesson ? lesson.title : session?.title || ""} » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]`];
     const tasks = sessionTasks(session);
     if (tasks.length) {
-      lines.push(`- Consignes : ${tasks.length}, réussies : ${tasks.filter((task) => task.done).length}. Lancements par consigne : ${tasks.map((task) => task.attempts).join(", ")}.`);
+      lines.push(`- Consignes : ${tasks.length}, réussies : ${tasks.filter((task) => task.done).length}. Tentatives par consigne : ${tasks.map((task) => task.attempts).join(", ")}.`);
     }
     const verdicts = { reussi: 0, "sortie-juste": 0, "pas-encore": 0 };
     for (const message of messages) {
@@ -981,10 +981,10 @@
   // ── Cours ──────────────────────────────────────────────────────────────────
 
   const COURSE_LANGUAGES = {
-    python: { label: "Python", file: "exercice.py", watch: "tes commandes Python", runs: true },
-    javascript: { label: "JavaScript", file: "exercice.js", watch: "tes commandes Node.js", runs: true },
-    shell: { label: "Ligne de commande", file: "exercice.sh", watch: "toutes tes commandes", runs: false },
-    autre: { label: "Code", file: "exercice.txt", watch: "toutes tes commandes", runs: false }
+    python: { label: "Python", file: "exercice.py", runs: true },
+    javascript: { label: "JavaScript", file: "exercice.js", runs: true },
+    shell: { label: "Ligne de commande", file: "exercice.sh", runs: false },
+    autre: { label: "Code", file: "exercice.txt", runs: false }
   };
 
   // What the course works with: a terminal or not, the language Kenobi follows, the default file of the editor.
@@ -996,7 +996,7 @@
     }
     let language = String(tools.language || "").toLowerCase();
     if (!COURSE_LANGUAGES[language]) language = tools.terminal ? "autre" : "";
-    const preset = COURSE_LANGUAGES[language] || { label: "", file: "", watch: "", runs: false };
+    const preset = COURSE_LANGUAGES[language] || { label: "", file: "", runs: false };
     return { terminal: Boolean(tools.terminal), language, ...preset, file: tools.file || preset.file };
   }
 
@@ -1055,7 +1055,7 @@
     return words;
   }
 
-  // Kenobi only sees Python: Run, python/python3/py, pip and scripts *.py.
+  // Recognise Python commands for local diagnostics.
   function isPythonCommand(command) {
     return commandSegments(command).some((segment) => {
       const words = segmentWords(segment);
@@ -1073,7 +1073,7 @@
     });
   }
 
-  // What Kenobi sees of the terminal depends on the course: Python, Node.js, or every command (shell, other code).
+  // Which commands get a local status in the terminal bar.
   function isCourseCommand(command, language) {
     if (language === "python") return isPythonCommand(command);
     if (language === "javascript") {
@@ -1086,19 +1086,10 @@
     return false;
   }
 
-  // A run counts as an attempt on the open instruction when it launches a file. In a course that follows every
-  // command (shell, other code) nothing is an attempt by itself: the learner asks for the check when done.
-  function isAttempt(run, language) {
-    if (language === "shell" || language === "autre") return false;
-    if (run?.source === "run") return true;
-    return /\.(?:py|js|mjs|cjs|ts|sh)(?:\s|$|["'])/i.test(String(run?.cmd || ""));
-  }
-
-  // The terminal screen sent as an attempt (« Vérifier ») in a course done on the command line.
-  function formatCheckForKenobi(text, { attempt = 1, expected = "" } = {}) {
+  function formatCheckForKenobi(text, { attempt = 1, expected = "", selection = false } = {}) {
     return [
       `[Exécution — tentative n° ${attempt} pour la consigne en cours.${expected ? ` Attendu : « ${clip(expected, 300)} ».` : ""}]`,
-      "Écran de son terminal, envoyé par lui pour vérification :",
+      selection ? "Sélection du terminal envoyée pour vérification :" : "Écran de son terminal, envoyé par lui pour vérification :",
       fence("text", truncateLines(maskScreen(text), { max: 7000 }) || "(écran vide)")
     ].join("\n");
   }
@@ -1283,7 +1274,7 @@
 
   function formatFileForKenobi({ file, code }, { budget = 6000 } = {}) {
     return [
-      `[Fichier ouvert dans l'éditeur, joint par l'interface : \`${file}\` — version pas encore lancée]`,
+      `[Fichier ouvert dans l'éditeur, joint par l'interface : \`${file}\` — sortie non capturée]`,
       fence(fileLanguage(file), truncateCode(maskSecrets(code), Math.max(400, Math.min(5000, budget - 200))))
     ].join("\n");
   }
@@ -1368,7 +1359,7 @@
     ].join("\n");
   }
 
-  // ── Brancher le terminal d'un autre ordinateur ─────────────────────────────
+  // ── Connect the integrated terminal to the local shell ────────────────────
 
   const BRIDGE_FILE = "kenobi-terminal.py";
 
@@ -1513,34 +1504,6 @@
     };
   }
 
-  // True when the learner's last message is an error run Kenobi has answered: the next success is the fix.
-  function awaitingFix(session) {
-    const messages = Array.isArray(session?.messages) ? session.messages : [];
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (normalizeRole(message.role) !== "user") continue;
-      return Boolean(message.run && message.auto && message.run.status === "error");
-    }
-    return false;
-  }
-
-  // Coach: while an instruction is open, every run is sent (queued if Kenobi is still answering) and gets a
-  // verdict. Without one, an error is sent alone (where to look), a success after a hint too; the rest waits.
-  function runDelivery(run, { mode = "coach", busy = false, hasSession = false, task = null, fix = false, language = "python" } = {}) {
-    if (mode === "off") return { action: "ignore", reason: "off" };
-    if (!hasSession) return { action: "attach", reason: "no-session" };
-    if (mode !== "coach") return { action: "attach", reason: "silent" };
-    const status = runStatus(run);
-    if (status === "interrupted" || isReplCommand(run.cmd)) return { action: "attach", reason: "interrupted" };
-    if (task && isAttempt(run, language)) return { action: busy ? "queue" : "send", reason: "exercise" };
-    // On the command line every command would be an interruption: Kenobi answers when asked (« Vérifier »).
-    if (language === "shell" || language === "autre") return { action: "attach", reason: "shell" };
-    if (busy) return { action: "attach", reason: "busy" };
-    if (status === "error") return { action: "send", reason: "error" };
-    if (fix) return { action: "send", reason: "fixed" };
-    return { action: "attach", reason: "success" };
-  }
-
   return {
     escapeHtml,
     inlineMarkdown,
@@ -1594,8 +1557,6 @@
     formatRunForKenobi,
     formatFileForKenobi,
     formatTerminalSnapshot,
-    awaitingFix,
-    runDelivery,
     VERDICTS,
     verdictOf,
     replyVerdict,
@@ -1625,7 +1586,6 @@
     courseShort,
     courseMonogram,
     isCourseCommand,
-    isAttempt,
     formatCheckForKenobi,
     formatShellActivity,
     stripAccents,

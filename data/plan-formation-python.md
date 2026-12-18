@@ -504,7 +504,7 @@ Chaque projet doit répondre à une question : **qu'ai-je réellement appris à 
 
 1. **Le cours :** ce qu'on va faire, à quoi ça sert, un exemple concret et sa sortie, ce qu'il faut retenir, l'objectif du jour. Une notion déjà connue a son cours express.
 2. **Questions :** je pose les miennes, puis « C'est parti ! ».
-3. **Pratique guidée :** des consignes dans l'éditeur, un retour à chaque lancement ; des QCM pour vérifier la compréhension.
+3. **Pratique guidée :** des consignes dans l'éditeur, un retour à chaque envoi ; des QCM pour vérifier la compréhension.
 4. **Pratique seule :** le même type de tâche, sans appui.
 5. **Transfert :** une tâche nouvelle qui mobilise la notion autrement.
 6. **Bilan :** ce que je sais faire seul, ce qui reste fragile ; je valide la leçon, et Kenobi met à jour ce qu'il sait de moi.

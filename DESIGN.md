@@ -47,12 +47,9 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   height, with no repeated title: the session is named in the bar. Column of 940 px at most (1,040 px when the lesson
   panel is hidden).
 - One-line input: tools as icons on the left, text, « Envoyer »; it grows with the text.
-- Right panel (284 px, can be hidden). Outside a lesson, « Reprendre le fil »: the last sessions (the latest one
-  open with its summary and the skills it brought, « Revoir la séance »), « Encore fragile » (the notions still fragile
-  or in difficulty, which the module's revision lesson takes up), the next lesson with
-  its goals and « Commencer la leçon » or « Reprendre la séance ». In a lesson, « Leçon en cours »: module and title,
-  the lesson's goals, « Revoir la théorie », and « Où tu en es »: three dots on a line, before (green check when
-  validated), now (orange, larger, with a halo), next.
+- Right panel (284 px, can be hidden): « Leçon en cours » with module, title and approximate duration, then
+  « Où tu en es » with three landmarks: « Avant », « Maintenant », « Ensuite ». A completed module replaces the
+  previous lesson at a module boundary. The plan and conversation use the same panel.
 - « Terminal » drawer at the bottom of the work area: a 38 px midnight-blue bar forming an L with the rail; open, it
   shares the space with the conversation (resizable, can be enlarged). A conversation read to the bottom stays there
   when the drawer opens or grows. A course without a terminal has no drawer.
@@ -73,7 +70,7 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   labelled « Sortie », with no copy button.
 - Lesson cards: goal (very pale blue background, light blue outline) and review (green outline and dot when the skill
   is acquired, orange dot otherwise), with the validation button inside the card. No thick side stripe.
-- Task and verdict: a white « Consigne » card with what is expected and the number of runs, green once done; Kenobi's
+- Task and verdict: a white « Consigne » card with what is expected and the number of submissions, green once done; Kenobi's
   answer to a run opens with a card in the verdict's tint (round mark, Sora title: « Bravo, c'est réussi ! », « La
   sortie est juste, mais ce n'est pas encore la consigne », « Pas encore réussi ») holding his explanation; after a
   success, only the first paragraph stays in the card and the next step follows below. The terminal bar repeats it
@@ -129,7 +126,7 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   orange line running along the terminal pane's header. Status chip of the last run in the bar: green done, red
   error, with what Kenobi received; once it has answered, an orange « Kenobi a répondu » chip scrolls the
   conversation to its answer, highlighted for a moment.
-- Plug another computer: an orange « Brancher ce terminal » button in the bar while the page has no terminal. In the
+- Connect the local shell: an orange « Brancher ce terminal » button in the bar while the page has no terminal. In the
   drawer, a midnight-blue panel in three steps numbered in orange (download, run, paste the code), Windows · macOS ·
   Linux tabs pre-selected from the browser, a command to copy on a darker background, a green padlock before the
   security note. « Pont pas lancé » and « Code à renouveler » keep only the useful steps.
@@ -140,9 +137,9 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   editor.
 - « ⋯ » menu of the terminal: keyboard shortcuts (drawn keys), unplug the computer. The drawer's menus open towards
   the side that has room.
-- Closed terminal = off: the bar says « Désactivé · Kenobi ne regarde pas », hollow dot; Kenobi's mode and « Je passe
-  sur mon terminal » (light outline, orange icon) appear only when the drawer is open. Switching to one's own
-  terminal leaves a dotted line in the middle of the conversation, then Kenobi's answer.
+- « Run local » executes without sending anything. « Montrer à Kenobi » shares the latest matching run. Both panes
+  have their own copy, paste and clear controls. Command-line courses have just the terminal, with one share button
+  for the selection or recent command activity.
 - Attached files: a « Fichier » tool (paper clip) in the input; while dragging, the input turns dashed blue with
   « Dépose tes fichiers : ils partent avec ton prochain message »; chips « name · N lines »; in the conversation, a
   white card listing the files (blue icon, monospaced name, number of lines) with « Ce que Kenobi a reçu ».

@@ -1,8 +1,5 @@
 // Terminal drawer: the default terminal of this computer (xterm.js + terminal_bridge.py), the lesson editor,
-// Run, and the runs handed to app.js so that Kenobi can see them. Kenobi never types in the terminal.
-// The course decides what is followed (Python, Node.js or every command) and where the files live.
-// Open, the drawer is on: the page is plugged into the bridge and Kenobi sees the runs (Coach or Silencieux).
-// Closed, it is off: the page leaves the bridge (the shell keeps running there) and Kenobi sees nothing.
+// Runs and command history stay in this tab until the learner explicitly shares them.
 // On the computer that runs server.py the server hands over the bridge token; on any other computer (and in the
 // web version) the page pairs once with the
 // bridge downloaded from Kenobi (code or link), then finds it again on 127.0.0.1.
@@ -18,13 +15,8 @@
   const SUBPROTOCOL = "kenobi-terminal.v1";
   const BRIDGE_PORTS = [8194, 8195, 8196, 8197, 8198, 8199];
   const DEFAULT_FILE = "exercice.py";
-  const DEFAULTS = { open: false, own: false, height: 360, split: 0.44, fontSize: 13, theme: "kenobi", mode: "coach", editor: true, maximized: false };
+  const DEFAULTS = { open: false, height: 360, split: 0.52, fontSize: 13, theme: "kenobi", maximized: false };
   const FONT_SIZES = [11, 12, 13, 14, 15, 16, 18];
-  const MODES = {
-    coach: { label: "Coach", icon: "eye", hint: "Tant qu’une consigne est en cours, Kenobi répond à chaque lancement (réussi, presque, pas encore). Hors consigne, seulement quand ton code plante." },
-    silent: { label: "Silencieux", icon: "eye", hint: "Kenobi voit tes exécutions et ton fichier, mais ne parle que quand tu lui écris." },
-    off: { label: "Ne regarde pas", icon: "eye-off", hint: "Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible." }
-  };
   const SCROLLBAR = {
     scrollbarSliderBackground: "rgba(255, 247, 240, 0.14)",
     scrollbarSliderHoverBackground: "rgba(255, 247, 240, 0.26)",
@@ -47,7 +39,7 @@
     }
   };
   const STATUS_TEXT = {
-    off: "Désactivé · Kenobi ne regarde pas",
+    off: "Ctrl+J",
     idle: "Prêt",
     connecting: "Connexion…",
     unpaired: "Non branché",
@@ -89,10 +81,11 @@
   const $ = (id) => document.getElementById(id);
   const e = (value) => C.escapeHtml(value);
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-  const settings = { ...DEFAULTS, ...readJson(STORAGE_KEY) };
+  const saved = readJson(STORAGE_KEY);
+  const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved?.[key] ?? value]));
   const pending = new Map();
 
-  let hooks = { onRun: () => "", onShow: () => {}, toast: () => {} };
+  let hooks = { onShow: () => {}, toast: () => {} };
   let drawer;
   let editor = null;
   let term = null;
@@ -104,8 +97,7 @@
   let info = {};
   let busy = false;
   let lesson = { id: "", title: "", course: "", language: "python", file: DEFAULT_FILE };
-  const shellOnly = () => lesson.language === "shell";
-  const editorVisible = () => !shellOnly() && settings.editor;
+  const shellOnly = () => !C.courseTools({ tools: lesson }).runs;
   let shellCommandStarted = false;
   let shellCommands = [];
   let sharedCommand = null;
@@ -117,7 +109,7 @@
   }
 
   function shellActivity({ pending = false } = {}) {
-    if (!shellOnly() || !settings.open || status !== "ready" || settings.mode === "off") return null;
+    if (!shellOnly() || !settings.open || status !== "ready") return null;
     const shared = pending ? shellCommands.indexOf(sharedCommand) + 1 : 0;
     const commands = shellCommands.slice(shared).filter((entry) => Date.now() - entry.at < 30 * 60 * 1000);
     return commands.length ? { commands, cwd: info.cwd || "" } : null;
@@ -132,12 +124,20 @@
   let fileMtime = null;
   let conflict = null;
   let saveTimer = 0;
-  let changeTimer = 0;
   let reconnectTimer = 0;
   let reconnectDelay = 1500;
   let requestCounter = 0;
   let fitFrame = 0;
   let lastRun = null;
+  // Only the Run requested for this document and session can be submitted.
+  let requestedRunId = null;
+  let untrackedCode = null;
+  function resetRun() {
+    requestedRunId = null;
+    untrackedCode = null;
+    lastRun = null;
+    hideLast();
+  }
   let barRunning = false;
   // Code of Kenobi waiting for the terminal: { key, text }, only for the file it was asked for.
   let queuedCode = null;
@@ -713,7 +713,6 @@
       updateTitle();
       updateMenu();
       if (!shellOnly()) resumeDocument();
-      hooks.onActiveChange?.(true);
     } else if (event.t === "state") {
       busy = Boolean(event.busy);
       if (event.integration) {
@@ -728,7 +727,7 @@
       markerCount += 1;
       endLaunch();
       busy = true;
-      shellCommandStarted = shellOnly() && Boolean(lesson.session) && settings.open && settings.mode !== "off";
+      shellCommandStarted = shellOnly() && Boolean(lesson.session) && settings.open;
       updateRunButton();
       editor?.setDiagnostic(null);
       if (C.isCourseCommand(event.cmd, lesson.language)) showLast({ running: true, cmd: event.cmd });
@@ -746,7 +745,7 @@
     } else if (event.t === "restarted") {
       endLaunch();
       resetShellActivity();
-      hooks.onShellActivity?.();
+      resetRun();
       term?.reset();
     }
   }
@@ -781,24 +780,25 @@
       at: Date.now()
     };
     if (shellOnly()) {
-      const captured = shellCommandStarted && settings.open && settings.mode !== "off" && run.source === "shell" && run.cmd.trim();
+      const captured = shellCommandStarted && settings.open && run.source === "shell" && run.cmd.trim();
       shellCommandStarted = false;
+      if (!captured) return;
       lastRun = { ...run, file: "", code: "" };
-      if (captured) {
-        shellCommands = [...shellCommands.slice(-11), {
-          cmd: run.cmd, cwd: run.cwd, output: run.output, exit: run.exit, truncated: run.truncated, at: run.at
-        }];
-        hooks.onShellActivity?.();
-      }
-      if (run.cmd.trim()) showLast({ run: lastRun, delivery: captured ? "dans l’activité à partager" : "" });
+      shellCommands = [...shellCommands.slice(-11), {
+        cmd: run.cmd, cwd: run.cwd, output: run.output, exit: run.exit, truncated: run.truncated, at: run.at
+      }];
+      showLast({ run: lastRun });
+      return;
+    }
+    if (run.source === "run" && (run.lesson !== lesson.id || run.file !== file || (event.course && event.course !== lesson.course))) {
+      hideLast();
       return;
     }
     if (!run.lesson && run.cwd.replace(/\\/g, "/").endsWith(`/${lesson.id}`)) run.lesson = lesson.id;
     if (run.source === "run" || C.isCourseCommand(run.cmd, lesson.language)) {
       lastRun = run;
       showDiagnostic(run);
-      const delivery = hooks.onRun({ ...run, lesson: run.lesson || lesson.id }) || "";
-      showLast({ run, delivery });
+      showLast({ run });
     }
     if (!dirty()) reloadFileIfChanged();
   }
@@ -848,7 +848,7 @@
       unpaired: ["Brancher le terminal de cet ordinateur", `Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. ${kept}`],
       absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
       foreign: ["Le pont lancé ne répond pas à cette page", `Sur le port ${port} tourne une ancienne copie du pont, réglée pour une autre adresse de Kenobi, ou un autre programme. Ferme la fenêtre de ce pont, puis lance celui que tu télécharges ici : il se branche tout seul.`],
-      rekey: ["Le pont a changé de code", "Ce navigateur garde un ancien code : pont relancé avec --nouveau-jeton, ou code d’un autre ordinateur. Colle celui qu’affiche la fenêtre du pont."],
+      rekey: ["Le pont a changé de code", "Le code enregistré n’est plus valable. Colle celui qu’affiche la fenêtre du pont local."],
       outdated: ["Le pont est trop ancien", `Télécharge la nouvelle version du pont${plugDetail.version ? ` (ton pont est en version ${plugDetail.version})` : ""}, ferme la fenêtre de l’ancien, puis lance le nouveau : il se branche tout seul.`],
       blocked: ["Le navigateur bloque la connexion au pont", plugDetail.chrome
         ? "Chrome et Edge interdisent à une page du réseau de joindre cet ordinateur. Ouvre Kenobi dans Firefox, à la même adresse, puis colle le code du pont : le pont, lui, peut rester lancé."
@@ -949,8 +949,8 @@
 
   function updateTitle() {
     const where = info.cwd || info.workspace || "";
-    $("term-title").textContent = where ? `${info.shellLabel || info.shell || "Terminal"} · ${where}` : info.shellLabel || "Terminal";
-    $("term-title").title = [info.python, info.osLabel, info.host].filter(Boolean).join(" · ");
+    $("term-title").textContent = shellOnly() ? where || "Terminal" : "Sortie";
+    $("term-title").title = [where, info.python, info.osLabel, info.host].filter(Boolean).join(" · ");
   }
 
   function showLast({ run, running, cmd, delivery, reply = false, verdict = "" }) {
@@ -994,29 +994,13 @@
     button.hidden = shellOnly();
     button.disabled = !usable;
     button.classList.toggle("is-stop", stop);
-    button.innerHTML = stop ? `${icon("stop")}<span>Arrêter</span>` : `${icon("play")}<span>Run</span>`;
-    button.title = !lesson.id ? "Ouvre une leçon pour lancer ton code" : stop ? "Arrêter le programme (Ctrl+C)" : "Enregistrer et lancer le fichier (Ctrl+Entrée)";
-  }
-
-  function updateModeButton() {
-    const mode = MODES[settings.mode] ? settings.mode : "coach";
-    $("terminal-mode-label").textContent = MODES[mode].label;
-    $("terminal-mode-button").dataset.mode = mode;
-    $("terminal-mode-button").querySelector("use").setAttribute("href", `#i-${MODES[mode].icon}`);
-    document.querySelectorAll("#terminal-mode-popover [data-mode]").forEach((option) => {
-      option.setAttribute("aria-checked", String(option.dataset.mode === mode));
-    });
+    button.innerHTML = stop ? `${icon("stop")}<span>Arrêter</span>` : `${icon("play")}<span>Run local</span>`;
+    button.title = !lesson.id ? "Ouvre une leçon pour lancer ton code" : stop ? "Arrêter le programme (Ctrl+C)" : "Exécuter sans envoyer à Kenobi (Ctrl+Entrée)";
   }
 
   function updateMenu() {
     const theme = document.querySelector('#terminal-menu [data-term="theme"] span');
     if (theme) theme.textContent = settings.theme === "konsole" ? "Couleurs de Kenobi" : "Couleurs de Konsole";
-    const toggle = document.querySelector('#terminal-menu [data-term="editor"] span');
-    if (toggle) toggle.textContent = settings.editor ? "Masquer l’éditeur" : "Afficher l’éditeur";
-    const editorItem = document.querySelector('#terminal-menu [data-term="editor"]');
-    if (editorItem) editorItem.hidden = shellOnly();
-    const show = drawer.querySelector('[data-term="show"]');
-    if (show) show.title = shellOnly() ? "Envoyer à Kenobi la sélection ou l’activité récente" : "Envoyer à Kenobi la sélection, sinon l’écran du terminal";
     const unplugItem = document.querySelector('#terminal-menu [data-term="unplug"]');
     if (unplugItem) unplugItem.hidden = config?.mode !== "paired" || !config?.available;
   }
@@ -1024,7 +1008,6 @@
   // ── Drawer layout ─────────────────────────────────────────────────────────
 
   function setOpen(open, { focus = false } = {}) {
-    const wasOpen = settings.open;
     settings.open = open;
     storeSettings();
     drawer.dataset.state = open ? "open" : "closed";
@@ -1042,15 +1025,10 @@
     updateEditable();
     ensureTerminal();
     scheduleFit();
-    if (!wasOpen && settings.own) {
-      settings.own = false;
-      storeSettings();
-      hooks.toast("Terminal intégré réactivé : Kenobi voit de nouveau ce que tu lances.");
-    }
     activate();
     if (focus) requestAnimationFrame(() => {
       if (NEEDS_PLUG.has(status)) $("term-overlay").querySelector("a, input, button")?.focus();
-      else if (editorVisible()) editor?.focus();
+      else if (!shellOnly()) editor?.focus();
       else term?.focus();
     });
   }
@@ -1068,7 +1046,7 @@
   // in the bridge and comes back as it was when the drawer opens again.
   async function deactivate() {
     resetShellActivity();
-    hooks.onShellActivity?.();
+    resetRun();
     clearTimeout(reconnectTimer);
     clearTimeout(saveTimer);
     connectSeq += 1;
@@ -1077,18 +1055,8 @@
     if (settings.open) return;
     dropSocket();
     busy = false;
-    lastRun = null;
-    hideLast();
     editor?.setReadOnly(true);
     setStatus("off");
-    hooks.onActiveChange?.(false);
-  }
-
-  // « Je passe sur mon terminal » : off until the learner opens it again, and Kenobi is told in the conversation.
-  function switchToOwnTerminal() {
-    settings.own = true;
-    setOpen(false);
-    hooks.onOwnTerminal?.();
   }
 
   function applyLayout() {
@@ -1097,9 +1065,13 @@
     $("terminal-maximize").setAttribute("aria-pressed", String(settings.maximized));
     $("terminal-maximize").setAttribute("aria-label", settings.maximized ? "Réduire le terminal" : "Agrandir le terminal");
     $("terminal-maximize").querySelector("use").setAttribute("href", settings.maximized ? "#i-shrink" : "#i-expand");
-    $("terminal-body").style.gridTemplateColumns = editorVisible() ? `minmax(0, ${settings.split}fr) 7px minmax(0, ${1 - settings.split}fr)` : "minmax(0, 1fr)";
-    $("editor-pane").hidden = !editorVisible();
-    $("pane-splitter").hidden = !editorVisible();
+    const shell = shellOnly();
+    $("terminal-body").style.gridTemplateColumns = shell ? "minmax(0, 1fr)" : `minmax(270px, ${settings.split}fr) 7px minmax(0, ${1 - settings.split}fr)`;
+    $("editor-pane").hidden = shell;
+    $("pane-splitter").hidden = shell;
+    $("shell-show").hidden = !shell;
+    $("terminal-keys").classList.toggle("shell-only", shell);
+    updateTitle();
     drawer.dataset.theme = settings.theme;
     drawer.style.setProperty("--editor-font-size", `${settings.fontSize}px`);
     scheduleFit();
@@ -1297,7 +1269,6 @@
         updateDirty();
         clearTimeout(saveTimer);
         saveTimer = setTimeout(save, 700);
-        notifyEditorChange();
       },
       onRun: run,
       onSave: () => save({ announce: true })
@@ -1321,11 +1292,6 @@
 
   function updateEditable() {
     editor?.setReadOnly(!loaded());
-  }
-
-  function notifyEditorChange() {
-    clearTimeout(changeTimer);
-    changeTimer = setTimeout(() => hooks.onEditorChange?.(), 400);
   }
 
   function updateDirty() {
@@ -1353,8 +1319,9 @@
     $("file-name").textContent = file;
     const sep = info.sep || "/";
     const folder = lessonFolder();
-    $("file-path").textContent = folder;
-    $("file-path").title = folder ? `${folder}${sep}${file}` : "";
+    $("file-button").title = `Ouvrir ou créer un fichier · ${folder ? folder + sep : ""}${file}`;
+    $("file-button").setAttribute("aria-label", `Fichiers de la leçon : ${file}`);
+    $("file-new-name").placeholder = `nouveau_fichier${lesson.file.match(/\.[a-z0-9]+$/i)?.[0] || ""}`;
     editor?.setLanguage(/\.py$/i.test(file) ? "python" : "text");
   }
 
@@ -1384,7 +1351,6 @@
       applyQueuedCode();
       updateDirty();
       updateFileLabels();
-      notifyEditorChange();
     } catch (error) {
       hooks.toast(C.userMessage(error));
     }
@@ -1621,6 +1587,7 @@
   async function switchFile(name) {
     if (name === file) return;
     leaveDocument();
+    resetRun();
     file = name;
     enterDocument();
     updateFileLabels();
@@ -1677,11 +1644,13 @@
 
   // The shell says nothing about its commands (no integration): Kenobi would not see the output. Said only when
   // no marker came since the Run, as the first prompt of a shell just started may still be on its way.
-  function watchUntracked() {
+  function watchUntracked(code) {
     const before = markerCount;
+    const id = requestedRunId;
     setTimeout(() => {
-      if (connected() && markerCount === before && !info.integration) {
-        hooks.toast("Ce terminal ne signale pas ses commandes : Kenobi ne verra pas cette sortie.");
+      if (connected() && requestedRunId === id && markerCount === before && !info.integration) {
+        untrackedCode = code;
+        hooks.toast("Sortie non capturée. « Montrer à Kenobi » enverra seulement le fichier.");
       }
     }, UNTRACKED_DELAY);
   }
@@ -1700,22 +1669,27 @@
     if (editor && !loaded()) return hooks.toast("Le fichier de la leçon n’est pas encore chargé : réessaie dans un instant.");
     if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis « Garder ma version » ou « Recharger le fichier » avant de lancer.");
     // One gesture, one launch: until the shell says the command started, another Run is ignored.
+    resetRun();
     launching = true;
     let started = false;
+    const session = lesson.session;
     const key = docKey();
     try {
       // The file goes through save, which refuses to replace a version changed on disk; the bridge then runs
       // what is in the file, and never writes the page's text over it.
       if (editor && !(await save({ create: true }))) return;
-      if (shellOnly() || docKey() !== key) return;
+      if (shellOnly() || docKey() !== key || session !== lesson.session || !settings.open) return;
+      const code = savedText;
       const result = await request({ t: "run", lesson: lesson.id, course: lesson.course, file });
       if (result.t === "run-refused") {
         hooks.toast(result.message);
         return;
       }
+      if (docKey() !== key || session !== lesson.session || !settings.open) return;
+      requestedRunId = result.runId;
       started = true;
       updateDirty();
-      if (!result.captured) watchUntracked();
+      if (!result.captured) watchUntracked(code);
       term?.focus();
     } catch (error) {
       hooks.toast(C.userMessage(error));
@@ -1741,23 +1715,15 @@
     else popover.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 300))}px`;
   }
 
-  function buildModeOptions() {
-    $("mode-options").innerHTML = Object.entries(MODES).map(([mode, item]) => `
-      <button class="mode-option" type="button" role="radio" data-mode="${mode}" aria-checked="false">
-        <span class="mode-icon">${icon(item.icon)}</span>
-        <span class="mode-copy"><strong>${e(item.label)}</strong><small>${e(shellOnly() && mode !== "off"
-          ? "Les commandes récentes accompagnent tes messages ou tes vérifications. Aucune réponse automatique."
-          : item.hint)}</small></span>
-        <svg class="icon selected-check" aria-hidden="true"><use href="#i-check"/></svg>
-      </button>`).join("");
-  }
-
   // ── Public API ────────────────────────────────────────────────────────────
 
   function setLesson(next) {
     const id = next?.id || "";
     const course = next?.course || "";
-    if ((next?.session || "") !== (lesson.session || "")) resetShellActivity();
+    if ((next?.session || "") !== (lesson.session || "")) {
+      resetShellActivity();
+      resetRun();
+    }
     const same = id === lesson.id && course === lesson.course && (next?.language || "python") === lesson.language;
     if (same) {
       lesson.title = next?.title || lesson.title;
@@ -1770,8 +1736,7 @@
       lesson = { id, title: next?.title || "", course, session: next?.session || "", language: next?.language || "python", file: next?.file || DEFAULT_FILE };
       file = lesson.file;
       currentFolder = "";
-      lastRun = null;
-      hideLast();
+      resetRun();
       if (!shellOnly()) {
         if (settings.open) ensureEditor();
         enterDocument();
@@ -1781,8 +1746,6 @@
     if (same) return;
     updateFileLabels();
     updateRunButton();
-    buildModeOptions();
-    updateModeButton();
     updateMenu();
     applyLayout();
     openDocument();
@@ -1799,9 +1762,7 @@
       connectSeq += 1;
       if (connected() && dirty()) save();
       busy = false;
-      lastRun = null;
-      hideLast();
-      hooks.onActiveChange?.(false);
+      resetRun();
       // The saves on their way are answered first: closing the socket now would report them as failed.
       if (!saves.size) dropSocket();
       else settleSaves().then(() => { if (!available) dropSocket(); });
@@ -1809,18 +1770,8 @@
     else setStatus("off");
   }
 
-  function showEditor() {
-    if (!settings.editor) {
-      settings.editor = true;
-      storeSettings();
-      applyLayout();
-      updateMenu();
-    }
-  }
-
   function loadCode(code) {
     if (shellOnly()) return;
-    showEditor();
     setOpen(true);
     if (!editor) return;
     const text = String(code || "").replace(/\n?$/, "\n");
@@ -1837,7 +1788,6 @@
 
   async function openFile(name) {
     if (shellOnly()) return;
-    showEditor();
     setOpen(true, { focus: true });
     if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
     if (status === "ready") editor?.focus();
@@ -1846,7 +1796,6 @@
   async function goToLine(name, line, lessonId) {
     if (shellOnly()) return;
     if (lessonId && lessonId !== lesson.id) return hooks.toast("Ce code appartient à une autre leçon que celle ouverte.");
-    showEditor();
     setOpen(true);
     if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
     if (status === "ready") editor?.goToLine(line);
@@ -1863,28 +1812,66 @@
     popover.showPopover();
   }
 
+  function shareWork() {
+    if (!lesson.session) return hooks.toast("Ouvre une leçon pour montrer ton travail à Kenobi.");
+    if (!settings.open || status !== "ready") return hooks.toast("Branche d’abord le terminal.");
+    if (shellOnly()) {
+      const snapshot = screenText();
+      if (snapshot.selection) return hooks.onShow(snapshot);
+      if (busy) return hooks.toast("Attends le retour de l’invite ou quitte le lecteur avec q.");
+      const activity = shellActivity({ pending: true });
+      if (activity) return hooks.onShow({ activity });
+      if (info.integration) return hooks.toast("Tape une nouvelle commande ou sélectionne le texte à montrer.");
+      if (!snapshot.text.trim()) return hooks.toast("L’écran du terminal est vide.");
+      return hooks.onShow(snapshot);
+    }
+    if (busy || launching) return hooks.toast("Attends la fin du programme.");
+    const current = currentFile();
+    if (!current) return hooks.toast("Attends le chargement du fichier.");
+    if (!lastRun && untrackedCode === current.code) return hooks.onShow({ file: current });
+    if (!lastRun || lastRun.source !== "run" || lastRun.id !== requestedRunId || lastRun.code !== current.code) {
+      return hooks.toast("Lance ce fichier avec Run avant de le montrer à Kenobi.");
+    }
+    return hooks.onShow({ run: lastRun });
+  }
+
+  async function editCode(action) {
+    if (!loaded()) return hooks.toast("Attends le chargement du fichier.");
+    const key = docKey();
+    const input = editor.element;
+    const selected = input.value.slice(input.selectionStart, input.selectionEnd);
+    if (action === "clear-code") {
+      if (!input.value) return;
+      editor.replaceAll("");
+      return hooks.toast("Code effacé. Ctrl+Z pour annuler.");
+    }
+    try {
+      if (action === "copy-code") {
+        if (!input.value) return hooks.toast("Aucun code à copier.");
+        await writeClipboard(selected || input.value);
+        hooks.toast(selected ? "Sélection copiée." : "Code copié.");
+      } else {
+        const text = await navigator.clipboard.readText();
+        if (text && loaded() && key === docKey()) editor.replaceSelection(text);
+      }
+    } catch {
+      hooks.toast(action === "copy-code" ? "Sélectionne le code, puis Ctrl+C." : "Clique dans l’éditeur, puis Ctrl+V.");
+    }
+  }
+
   function handleTerminalAction(action, button) {
-    if (action === "copy") copy();
+    if (["copy-code", "paste-code", "clear-code"].includes(action)) editCode(action);
+    else if (action === "copy") copy();
     else if (action === "paste") paste();
     else if (action === "clear") clearScreen();
     else if (action === "interrupt") send({ t: "interrupt" });
-    else if (action === "show") {
-      const snapshot = screenText();
-      const activity = !snapshot.selection && shellActivity();
-      if (activity) hooks.onShow({ activity });
-      else if (!snapshot.text.trim()) hooks.toast("L’écran du terminal est vide.");
-      else hooks.onShow(snapshot);
-    } else if (action === "show-reply") hooks.onShowReply?.();
+    else if (action === "show") shareWork();
+    else if (action === "show-reply") hooks.onShowReply?.();
     else if (action === "restart") restartTerminal();
     else if (action === "font-up") setFontSize(1);
     else if (action === "font-down") setFontSize(-1);
     else if (action === "theme") toggleTheme();
-    else if (action === "editor" && !shellOnly()) {
-      settings.editor = !settings.editor;
-      storeSettings();
-      applyLayout();
-      updateMenu();
-    } else if (action === "unplug") unplug();
+    else if (action === "unplug") unplug();
     else if (action === "keys") {
       $("terminal-menu").hidePopover?.();
       placeAndShow("terminal-keys", document.querySelector('[popovertarget="terminal-menu"]'), { alignEnd: true });
@@ -1915,8 +1902,6 @@
     drawer = $("terminal-drawer");
     if (!drawer) return;
     takePairingFromUrl();
-    buildModeOptions();
-    updateModeButton();
     updateMenu();
     applyLayout();
     setLesson(options.lesson);
@@ -1924,7 +1909,6 @@
     if (!settings.open) setStatus("off");
     $("terminal-toggle").addEventListener("click", () => setOpen(drawer.dataset.state !== "open", { focus: true }));
     $("terminal-plug").addEventListener("click", () => setOpen(true, { focus: true }));
-    $("terminal-own").addEventListener("click", switchToOwnTerminal);
     $("terminal-maximize").addEventListener("click", () => {
       settings.maximized = !settings.maximized;
       storeSettings();
@@ -1959,17 +1943,6 @@
       const button = event.target.closest("[data-term]");
       if (button) handleTerminalAction(button.dataset.term, button);
     });
-    $("mode-options").addEventListener("click", (event) => {
-      const option = event.target.closest("[data-mode]");
-      if (!option) return;
-      settings.mode = option.dataset.mode;
-      if (settings.mode === "off") resetShellActivity();
-      storeSettings();
-      updateModeButton();
-      $("terminal-mode-popover").hidePopover();
-      hooks.toast(`Kenobi : ${MODES[settings.mode].label.toLowerCase()}.`);
-      hooks.onModeChange?.(settings.mode);
-    });
     $("file-list").addEventListener("click", (event) => {
       const choice = event.target.closest("[data-file]");
       if (!choice) return;
@@ -1983,9 +1956,6 @@
       else if (action === "reload") takeDisk();
     });
 
-    $("terminal-mode-popover").addEventListener("beforetoggle", (event) => {
-      if (event.newState === "open") place(event.currentTarget, $("terminal-mode-button"), { alignEnd: true });
-    });
     $("terminal-menu").addEventListener("beforetoggle", (event) => {
       if (event.newState === "open") place(event.currentTarget, document.querySelector('[popovertarget="terminal-menu"]'), { alignEnd: true });
     });
@@ -2039,17 +2009,12 @@
     openFile,
     goToLine,
     currentFile,
-    mode: () => (MODES[settings.mode] ? settings.mode : "coach"),
-    // What Kenobi sees, sent with each message: coach, silent or off while the terminal is on, closed otherwise.
-    watchState: () => (available && settings.open && status === "ready" ? (MODES[settings.mode] ? settings.mode : "coach") : "closed"),
     ready: () => available && status === "ready",
-    language: () => lesson.language,
     shellActivity,
-    shellBusy: () => shellOnly() && busy,
-    shellTracked: () => Boolean(info.integration),
-    acknowledgeShellActivity: ({ commands }) => { sharedCommand = commands.at(-1); },
-    // For a course done on the command line: open on the terminal itself, and hand over what is on screen.
+    acknowledgeShellActivity: ({ commands }) => {
+      if (shellCommands.includes(commands.at(-1))) sharedCommand = commands.at(-1);
+    },
+    // Command-line courses open directly on the shell.
     open: () => { setOpen(true); requestAnimationFrame(() => term?.focus()); },
-    screen: () => (term ? screenText() : { text: "", selection: false })
   };
 })();
