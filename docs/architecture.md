@@ -63,7 +63,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-boutons` | one-click answers |
 | `kenobi-exercice` | an open instruction: file and expected result |
 | `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |
-| `kenobi-bilan` | the recap: proof, skills, what to review, spaced reviews, next step |
+| `kenobi-bilan` | the recap: proof, skills, what to review, next-lesson consolidation (1–2 max), next step |
 | `kenobi-revision` | a review done from memory |
 | `kenobi-memoire` | a fact to remember about the learner's learning |
 
@@ -105,7 +105,7 @@ terminal work to the conversation. See [terminal.md](terminal.md).
 ## Memory and progress
 
 The state holds the courses, their modules and lessons (with status), the sessions (messages, contract, summary) and
-each course's memory (acquired skills, points to review, spaced reviews J+1 → J+7 → J+21, facts, next focus).
+each course's memory (acquired skills, points to review, next-lesson consolidation reviews — capped at two, retired once passed, carried over if missed — facts, next focus).
 `memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git) with
 `data/default-state.json` (titles, durations, goals; renamed lessons keep their progress) and render the course memory
 as Markdown (the session times are written in UTC, « 2026-12-04 18:42 UTC »: the server does not know the learner's time

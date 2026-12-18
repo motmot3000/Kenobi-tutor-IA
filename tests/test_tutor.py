@@ -83,8 +83,8 @@ class ContextTests(unittest.TestCase):
             "Durée prévue : environ 20 min, cours compris",
             "Leçon suivante du plan : « Types et comparaisons ».",
             "affecte une variable",
-            "print et return (J+1)",
-            "indentation le 2026-11-20",
+            "print et return",
+            "indentation",
             "veut créer des outils pour sa classe",
             "Module 0 — Les bases de Python",
             "Mini-projet — Le nombre mystère",
@@ -104,8 +104,10 @@ class ContextTests(unittest.TestCase):
             self.assertIn(block, system)
         for rule in ("LE COURS — chaque leçon commence par un vrai cours", "**À quoi ça sert**", "RÉPONDRE EN UN CLIC",
                      "Question fermée (oui ou non", "bouton: Non, on continue",
-                     "Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours)",
-                     "LE FOND AVANT LA FORME", "félicite-le vraiment", "question: <la question posée"):
+                     "Révisions de consolidation pour cette leçon (1 à 2 max",
+                     "LE FOND AVANT LA FORME", "PAS pointilleux", "VALIDATION ET BILAN",
+                     "Une erreur corrigée compte comme acquise", "Afficher le bilan mène toujours à valider",
+                     "félicite-le vraiment", "question: <la question posée"):
             self.assertIn(rule, system)
         self.assertIn("Run exécute le fichier en local, sans rien t'envoyer", system)
         self.assertIn("Seul « Montrer à Kenobi » transmet le fichier", system)
@@ -306,24 +308,45 @@ class HistoryTests(unittest.TestCase):
         legacy = {"messages": [tutor_says(block), {"role": "user", "content": "…", "run": {"status": "ok"}, "reason": "exercise"}]}
         self.assertFalse(tutor.has_open_task(legacy))
 
+    def test_context_caps_reviews_at_two_and_hides_items_recorded_in_the_current_session(self):
+        state = real_state()
+        state["courses"][0]["memory"]["reviews"] = [
+            {"item": "noté ici", "step": 1, "due": "2026-11-08", "sessionId": "session-a"},
+            {"item": "point 1", "step": 1, "due": "2026-11-25", "sessionId": "session-prev"},
+            {"item": "point 2", "step": 7, "due": "2026-12-01"},
+            {"item": "point 3 en trop", "step": 1, "due": "2026-11-08"},
+        ]
+        context = tutor.build_context(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 11, 8))
+        self.assertNotIn("noté ici", context)
+        self.assertIn("  - point 1", context)
+        self.assertIn("  - point 2", context)
+        self.assertNotIn("point 3 en trop", context)
+        self.assertNotIn("(J+", context)
+        self.assertNotIn("Révisions à venir", context)
+
     def test_the_verdict_opens_the_reply_and_tells_what_is_wrong_and_how_to_fix_it(self):
         system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="open")
         for expected in ("Ce bloc OUVRE ta réponse", "(« reussi », « sortie-juste » ou « pas-encore ».)",
-                         "la sortie est bonne, mais sans la notion que la leçon fait travailler",
-                         "Jamais pour un détail de forme.", "dans le doute, « reussi »",
+                         "uniquement si la compétence clé de la leçon n'a pas du tout été utilisée",
+                         "Jamais pour un détail de forme", "dans le doute, « reussi »",
                          "**ce qui manque par rapport à la consigne**", "**une piste pour régler le problème**",
                          "ni la ligne corrigée, ni un morceau du code attendu", "sauf le verdict, qui l'ouvre"):
             with self.subTest(expected=expected):
-                self.assertIn(expected, system.replace("\n", " ").replace("  ", " "))
+                self.assertIn(expected, " ".join(system.split()))
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         note = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools)
         for expected in ("commence par le bloc ```kenobi-verdict", "sortie-juste", "une piste pour le régler",
-                         "ni la ligne corrigée", "félicite-le pour ce qu'il a bien fait", "juge le fond",
+                         "ni la ligne corrigée", "félicite-le pour ce qu'il a bien fait", "ne sois pas pointilleux",
                          "son premier essai"):
             self.assertIn(expected, note)
         later = tutor.turn_note({"contract": {"objective": "Lire"}}, "[Exécution — tentative n° 3 pour la consigne en cours.]", tools)
         self.assertNotIn("son premier essai", later)
-        self.assertIn("juge le fond", later)
+        self.assertIn("ne sois pas pointilleux", later)
+        shell_note = tutor.turn_note({"contract": {"objective": "Naviguer"}}, "[Exécution — tentative n° 1 pour la consigne en cours.]",
+                                     {"terminal": True, "language": "shell", "file": "exercice.sh"})
+        self.assertIn("ne sois pas pointilleux", shell_note)
+        quiz_note = tutor.turn_note({"contract": {"objective": "Lire"}}, "[QCM — il a choisi « a » : c'est la bonne réponse.]", tools)
+        self.assertIn("```kenobi-revision", quiz_note)
         # La sortie est juste mais la consigne n'est pas respectée : la consigne reste ouverte.
         block = "```kenobi-exercice\nattendu: ['chat', 'rat']\n```"
         attempt = {"role": "user", "content": "[Exécution — tentative n° 1 …]", "run": {"status": "ok", "attempt": 1}, "reason": "exercise"}
@@ -545,14 +568,14 @@ class ReplyTests(unittest.TestCase):
     def test_the_learner_date_comes_from_the_page_not_from_the_server_clock(self):
         self.stub.say("ok")
         state = real_state()
-        state["courses"][0]["memory"]["reviews"] = [{"item": "indentation", "step": 7, "due": "2026-11-20"}]
-        for today, day, due in (("2026-11-19", "jeudi 19 novembre 2026", False), ("2026-11-20", "vendredi 20 novembre 2026", True)):
+        state["courses"][0]["memory"]["reviews"] = [{"item": "indentation", "step": 1, "due": "2026-11-20"}]
+        for today, day in (("2026-11-19", "jeudi 19 novembre 2026"), ("2026-11-20", "vendredi 20 novembre 2026")):
             with self.subTest(today=today):
                 list(tutor.stream_reply(state, {"sessionId": "session-a", "message": "Salut", "today": today},
                                         settings=self.settings, data_dir=DATA))
                 system = self.stub.chat_requests()[-1]["body"]["messages"][0]["content"]
                 self.assertIn(f"Date : {day}.", system)
-                self.assertEqual("indentation (J+7)" in system, due)
+                self.assertIn("  - indentation", system)
         for unreadable in ("2026-02-30", "demain", 5, None, "0000-01-01", "2026-11-2", "2026-11-20\n"):
             with self.subTest(unreadable=unreadable):
                 self.assertIsNone(tutor._payload_day({"today": unreadable}))

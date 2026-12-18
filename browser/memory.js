@@ -8,7 +8,7 @@
   "use strict";
 
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
-  const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES } = Shared.memory;
+  const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES, MAX_REVIEWS } = Shared.memory;
   const LESSON_STATUSES = Shared.memory.LESSON_STATUSES;
   // memory.COURSE_ID_RE is used with fullmatch: anchored here.
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
@@ -582,11 +582,17 @@
     listSection(lines, item(memory, "acquired"), "Aucun point acquis enregistré.");
     lines.push("", "## Points à revoir", "");
     listSection(lines, item(memory, "toReview"), "Aucun point à revoir enregistré.");
-    const reviews = sortedBy(orList(get(memory, "reviews")), (review) => str(get(review, "due", "")));
-    lines.push("", "## Révisions prévues", "");
-    listSection(lines, reviews.map((review) =>
-      `${str(item(review, "due"))} — ${str(item(review, "item"))} (J+${str(get(review, "step", 1))})`),
-    "Aucune révision prévue.");
+    const reviews = [];
+    for (const review of iterate(orList(get(memory, "reviews")))) {
+      if (!isDict(review)) continue;
+      const value = strip(str(orText(get(review, "item"), "")));
+      if (value) {
+        reviews.push(value);
+        if (reviews.length >= MAX_REVIEWS) break;
+      }
+    }
+    lines.push("", "## Révisions pour la prochaine leçon", "");
+    listSection(lines, reviews, "Aucune révision prévue.");
     lines.push("", "## Ce que Kenobi a retenu", "");
     listSection(lines, orList(get(memory, "facts")), "Rien de noté pour l’instant.");
     lines.push("", "## Prochaine étape", "", str(orText(item(memory, "nextFocus"), "Aucune prochaine étape enregistrée.")),
@@ -609,6 +615,7 @@
     PLAN_MODULE_FIELDS,
     PLAN_LESSON_FIELDS,
     FIRST_BUILTIN_COURSES,
+    MAX_REVIEWS,
     StateValidationError,
     validateState,
     syncBuiltinPlan,

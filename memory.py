@@ -7,6 +7,7 @@ import re
 
 COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
 LESSON_STATUSES = {"done", "current", "todo", "review"}
+MAX_REVIEWS = 2
 
 # Anciens identifiants des leçons du parcours Python livré avec l'application (leçons renommées le 2026-11-14) :
 # une leçon renommée garde sa progression et ses séances.
@@ -413,13 +414,17 @@ def render_course_memory(state, course):
     _list_section(lines, memory["acquired"], "Aucun point acquis enregistré.")
     lines.extend(["", "## Points à revoir", ""])
     _list_section(lines, memory["toReview"], "Aucun point à revoir enregistré.")
-    reviews = sorted(memory.get("reviews") or [], key=lambda review: str(review.get("due", "")))
-    lines.extend(["", "## Révisions prévues", ""])
-    _list_section(
-        lines,
-        [f"{review['due']} — {review['item']} (J+{review.get('step', 1)})" for review in reviews],
-        "Aucune révision prévue.",
-    )
+    reviews = []
+    for review in memory.get("reviews") or []:
+        if not isinstance(review, dict):
+            continue
+        value = str(review.get("item") or "").strip()
+        if value:
+            reviews.append(value)
+            if len(reviews) >= MAX_REVIEWS:
+                break
+    lines.extend(["", "## Révisions pour la prochaine leçon", ""])
+    _list_section(lines, reviews, "Aucune révision prévue.")
     lines.extend(["", "## Ce que Kenobi a retenu", ""])
     _list_section(lines, memory.get("facts") or [], "Rien de noté pour l’instant.")
     lines.extend(

@@ -512,6 +512,23 @@
       .map((entry) => entry[2]);
   }
 
+  function activeReviews(memory, sessionId = null) {
+    const active = [];
+    const seen = new Set();
+    for (const review of iterate(get(memory, "reviews"))) {
+      if (!isDict(review)) continue;
+      const item = strip(str(or(get(review, "item"), "")));
+      if (!item) continue;
+      if (truthy(sessionId) && equal(get(review, "sessionId"), sessionId)) continue;
+      const key = taskKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      active.push(item);
+      if (active.length >= T.MAX_REVIEWS) break;
+    }
+    return active;
+  }
+
   function buildContext(state, sessionId, { learner = null, today = null, terminal = null, documentText = null } = {}) {
     const [course, session] = findSession(state, sessionId);
     if (!truthy(course) || !truthy(session)) {
@@ -529,9 +546,7 @@
     }
     const done = lessons.filter((item) => get(item, "status") === "done").length;
     const memory = or(get(course, "memory"), {});
-    const reviews = iterate(get(memory, "reviews")).filter(isDict);
-    const due = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) <= 0);
-    const upcoming = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) > 0);
+    const reviews = activeReviews(memory, sessionId);
     const messages = iterate(get(session, "messages")).filter((item) => !truthy(get(item, "pending")) && !truthy(get(item, "error")));
     const previous = messages.length && !isTutor(get(messages[messages.length - 1], "role")) ? messages.slice(0, -1) : messages;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
@@ -591,13 +606,10 @@
       bullets(get(memory, "acquired"), "aucun pour l'instant"),
       "- À revoir :",
       bullets(get(memory, "toReview"), "rien de noté"),
-      "- Révisions dues aujourd'hui (de mémoire, pendant la pratique, après le cours) :",
-      bullets(due.map((review) => `${str(get(review, "item"))} (J+${str(get(review, "step"))})`), "aucune"),
+      "- Révisions de consolidation pour cette leçon (1 à 2 max, issues de la leçon précédente ; à intégrer en " +
+        "format léger — QCM, courte question ou mini-exercice — pendant la pratique, après le cours) :",
+      bullets(reviews, "aucune", T.MAX_REVIEWS),
     );
-    if (upcoming.length) {
-      lines.push("- Révisions à venir : " +
-        upcoming.slice(0, 4).map((review) => `${str(get(review, "item"))} le ${str(get(review, "due"))}`).join(" ; "));
-    }
     const facts = iterate(get(memory, "facts")).map((fact) => strip(str(fact))).filter(Boolean);
     if (facts.length) lines.push("- Ce que tu as retenu de lui :", bullets(facts, "", 12));
     if (truthy(get(memory, "nextFocus"))) lines.push(`- Prochaine étape notée : ${str(get(memory, "nextFocus"))}`);
@@ -789,11 +801,13 @@
         "va pas, précisément, et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne " +
         "répète pas l'attendu");
       if (!["python", "javascript"].includes(tools.language)) {
-        notes.push("juge l'effet des commandes dans l'ordre et l'état démontré ; une sortie vide peut être normale " +
-          "et une erreur peut avoir été rattrapée. Si une preuve manque, demande-la");
+        notes.push("ne sois pas pointilleux : juge la compréhension, l'effet des commandes dans l'ordre et l'état démontré " +
+          "(une sortie vide peut être normale, une erreur corrigée en chemin ou une variante valable " +
+          "ne pénalise pas) ; si une preuve manque vraiment, demande-la");
       } else {
-        notes.push("juge le fond : si ça marche, c'est réussi, même avec une faute d'orthographe, une majuscule, des " +
-          "espaces ou une autre façon valable de faire");
+        notes.push("ne sois pas pointilleux : juge la compréhension du concept et le fond ; si la logique est " +
+          "bonne et que ça marche, c'est réussi, même avec un détail de forme (point, orthographe, " +
+          "majuscule, espaces, autre nom ou autre façon valable)");
       }
       if (attempt[1] === "1") notes.push("c'est son premier essai : si c'est réussi, félicite-le franchement");
       if (quizDue) {
@@ -804,7 +818,8 @@
       notes.push("c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et " +
         "l'explication, ne les répète pas ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, " +
         "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question " +
-        "sur la ligne question: du bloc)");
+        "sur la ligne question: du bloc) ; s'il s'agissait d'une révision de la leçon précédente, ajoute " +
+        "le bloc ```kenobi-revision");
     } else if (!(contract && truthy(get(contract, "objective")))) {
       const express = truthy(revision);
       length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code" : "10 à 20 lignes hors code";
@@ -1148,9 +1163,7 @@
       }
     }
     const memory = or(get(course, "memory"), {});
-    const reviews = iterate(get(memory, "reviews")).filter(isDict);
-    const due = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) <= 0);
-    const upcomingReviews = reviews.filter((review) => compare(str(get(review, "due", "")), day.iso) > 0);
+    const reviews = activeReviews(memory, where.sessionId || null);
     lines.push(
       "",
       "Mémoire du parcours :",
@@ -1158,13 +1171,9 @@
       bullets(get(memory, "acquired"), "aucun pour l'instant"),
       "- À revoir :",
       bullets(get(memory, "toReview"), "rien de noté"),
-      "- Révisions dues :",
-      bullets(due.map((review) => str(get(review, "item"))), "aucune"),
+      "- Révisions pour la prochaine leçon :",
+      bullets(reviews, "aucune", T.MAX_REVIEWS),
     );
-    if (upcomingReviews.length) {
-      lines.push("- Révisions à venir : " +
-        upcomingReviews.slice(0, 4).map((review) => `${str(get(review, "item"))} le ${str(get(review, "due"))}`).join(" ; "));
-    }
     const facts = iterate(get(memory, "facts")).map((fact) => strip(str(fact))).filter(Boolean);
     if (facts.length) lines.push("- Ce que tu as retenu de lui :", bullets(facts, "", 12));
     if (truthy(get(memory, "nextFocus"))) lines.push(`- Prochaine étape notée : ${str(get(memory, "nextFocus"))}`);

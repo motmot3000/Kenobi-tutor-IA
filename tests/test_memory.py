@@ -215,20 +215,20 @@ class MemoryTests(unittest.TestCase):
         state["courses"][0]["memory"]["acquired"] = ["Variables", 3]
         self.assertInvalid(state, "acquired")
 
-    def test_reviews_are_validated_and_listed_by_due_date(self):
+    def test_reviews_are_validated_and_capped_for_the_next_lesson(self):
         state = sample_state()
         memory = state["courses"][0]["memory"]
         memory["reviews"] = [
-            {"item": "Boucle while", "step": 7, "due": "2026-11-15"},
+            {"item": "Boucle while", "step": 1, "due": "2026-11-15"},
             {"item": "Indentation", "step": 1, "due": "2026-11-09"},
+            {"item": "Troisième en trop", "step": 7, "due": "2026-11-20"},
         ]
         self.assertIs(validate_state(state), state)
         markdown = render_course_memory(state, state["courses"][0])
-        self.assertIn("## Révisions prévues", markdown)
-        self.assertLess(
-            markdown.index("2026-11-09 — Indentation (J+1)"),
-            markdown.index("2026-11-15 — Boucle while (J+7)"),
-        )
+        self.assertIn("## Révisions pour la prochaine leçon", markdown)
+        self.assertIn("- Boucle while\n- Indentation\n", markdown)
+        self.assertNotIn("Troisième en trop", markdown)
+        self.assertNotIn("(J+", markdown)
 
         memory["reviews"] = [{"item": "", "due": "2026-11-09"}]
         self.assertInvalid(state, "reviews")

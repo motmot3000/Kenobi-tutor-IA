@@ -25,7 +25,7 @@ const QUICK_ACTIONS = [
   { id: "explain", label: "Explique autrement", prompt: "Je ne comprends pas encore. Explique autrement, avec un exemple très simple." },
   { id: "example", label: "Un exemple", prompt: "Montre-moi un exemple résolu proche, puis laisse-moi essayer." },
   { id: "solution", label: "La solution", prompt: "Donne-moi la solution, puis une variante à refaire seul." },
-  { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : qu’est-ce que je sais faire seul, et qu’est-ce qui reste fragile ?" }
+  { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : est-ce que j’ai acquis l’essentiel pour la valider, ou reste-t-il une compétence clé à retravailler ?" }
 ];
 
 let state = null;
@@ -639,7 +639,7 @@ function renderOverview() {
             <span class="lesson-position">${icon("play")}Prochaine étape · ${e(next.moduleTitle)}</span>
             <h2 id="next-lesson-title">${e(next.title)}</h2>
             <p class="next-lesson-description">${e(intro)}</p>
-            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}${due.length ? `<span class="due-pill">${icon("repeat")}${plural(due.length, "révision")} aujourd’hui</span>` : ""}</div>
+            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}${due.length ? `<span class="due-pill">${icon("repeat")}${plural(due.length, "révision")} de consolidation</span>` : ""}</div>
           </div>
           <div class="next-lesson-action">
             <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
@@ -827,7 +827,7 @@ function awaitsStart(session) {
 }
 
 function renderChatStart(lesson, session) {
-  const due = C.dueReviews(course().memory);
+  const due = C.dueReviews(course().memory, new Date(), { sessionId: session.id });
   const connected = !health || health.agent?.configured;
   // Even a known lesson starts with the course, in a shorter form.
   const knownPrompt = "Je pense déjà savoir faire : fais-moi le cours en version express, puis teste-moi.";
@@ -837,7 +837,7 @@ function renderChatStart(lesson, session) {
       <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
       <h2>${e(lesson?.title || session.title)}</h2>
       ${objectives.length ? `<ul class="chat-start-goals">${objectives.map((item) => `<li>${icon("target")}<span>${C.inlineMarkdown(capitalize(item))}</span></li>`).join("")}</ul>` : ""}
-      <p>Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques${due.length ? ` (avec ${plural(due.length, "révision")} due${due.length > 1 ? "s" : ""})` : ""} jusqu’à réussir seul.</p>
+      <p>Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques${due.length ? ` (avec ${plural(due.length, "révision")} de consolidation)` : ""} jusqu’à valider la leçon.</p>
       ${connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la leçon${icon("arrow")}</button>
       <div class="suggestion-list">
         <button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>
@@ -1128,7 +1128,7 @@ function renderBlock(block, message, session) {
     return `<div class="review-chips">${(fields.revu || []).map((line) => {
       const [item, result = ""] = line.split("|").map((part) => part.trim());
       const ok = /^(ok|r[ée]ussi|acquis|juste)/i.test(result);
-      return `<span class="review-chip ${ok ? "is-ok" : "is-miss"}">${icon(ok ? "check" : "repeat")}${ok ? "Révision réussie" : "À revoir demain"} · ${C.inlineMarkdown(item)}</span>`;
+      return `<span class="review-chip ${ok ? "is-ok" : "is-miss"}">${icon(ok ? "check" : "repeat")}${ok ? "Révision réussie" : "À revoir à la prochaine leçon"} · ${C.inlineMarkdown(item)}</span>`;
     }).join("")}</div>`;
   }
   if (block.type !== "bilan") return "";
@@ -1137,25 +1137,23 @@ function renderBlock(block, message, session) {
   const lesson = session ? C.getLesson(currentCourse, session.lessonId) : null;
   const next = C.getProgress(currentCourse).current;
   const row = (label, values) => values && values.length ? `<div><dt>${label}</dt><dd>${values.length > 1 ? `<ul>${values.map((value) => `<li>${C.inlineMarkdown(value)}</li>`).join("")}</ul>` : C.inlineMarkdown(values[0])}</dd></div>` : "";
-  const revisions = (fields.revision || []).map((line) => {
-    const parsed = C.parseRevision(line);
-    return parsed ? `${parsed.item} — dans ${parsed.step} j` : "";
-  }).filter(Boolean);
+  const revisions = (fields.revision || []).map((line) => C.parseRevision(line)?.item || "").filter(Boolean).slice(0, C.MAX_REVIEWS);
   let actions = "";
   if (message.pending) actions = "";
-  else if (acquired && lesson && lesson.status !== "done") {
-    // Still there once another session has been opened: it validates the lesson of the session that holds this bilan.
-    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">Kenobi juge la compétence acquise : à toi de confirmer.</span></div>`;
-  } else if (acquired && lesson?.status === "done") {
+  else if (lesson && lesson.status !== "done") {
+    // Still there once another session has been opened, and never locks the learner out even if a model writes a-consolider.
+    const note = acquired
+      ? "Kenobi juge la leçon acquise : confirme pour passer à la suivante."
+      : "Les points fragiles reviendront à la prochaine leçon : tu peux valider maintenant ou continuer ici.";
+    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
+  } else if (lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
-  } else if (!acquired) {
-    actions = `<p class="card-note">Bilan enregistré dans la mémoire du cours. La leçon reste ouverte.</p>`;
   }
   return `
     <section class="bilan-card ${acquired ? "is-acquired" : "is-consolidate"}" aria-label="Bilan de la leçon">
       <div class="card-head">${icon("flag")}<span>Bilan de la leçon</span><span class="bilan-status">${acquired ? "Compétence acquise" : "À consolider"}</span></div>
       ${(fields.preuve || []).length ? `<p class="bilan-proof">${C.inlineMarkdown(fields.preuve.join(" "))}</p>` : ""}
-      <dl class="bilan-grid">${row("Acquis", fields.acquis)}${row("À revoir", fields.a_revoir)}${row("Révisions", revisions)}${fields.prochaine_etape ? row("Ensuite", [fields.prochaine_etape]) : ""}</dl>
+      <dl class="bilan-grid">${row("Acquis", fields.acquis)}${row("À revoir", fields.a_revoir)}${row(revisions.length > 1 ? "Révisions" : "Révision", revisions)}${fields.prochaine_etape ? row("Ensuite", [fields.prochaine_etape]) : ""}</dl>
       ${actions}
     </section>`;
 }
@@ -1481,9 +1479,11 @@ function applyReplyBlocks(message, session) {
       session.contract = { objective: block.fields.objectif, criteria: block.fields.critere || [] };
     } else if (block.type === "bilan") {
       C.applyBilan(currentCourse, session, block.fields, { validate: false });
-      notes.push(C.isValidatedStatus(block.fields.statut) ? "Compétence acquise selon Kenobi : valide la leçon pour continuer." : "Bilan enregistré dans la mémoire du cours.");
+      notes.push(C.isValidatedStatus(block.fields.statut)
+        ? "Leçon prête à valider : confirme sur le bilan pour continuer."
+        : "Bilan enregistré : tu peux valider la leçon ou continuer ici.");
     } else if (block.type === "revision") {
-      for (const line of block.fields.revu || []) C.recordReview(currentCourse.memory, line);
+      for (const line of block.fields.revu || []) C.recordReview(currentCourse.memory, line, new Date(), { sessionId: session.id });
       notes.push("Révision enregistrée.");
     } else if (block.type === "memoire") {
       if (C.rememberFacts(currentCourse.memory, block.fields).length) notes.push("Noté dans la mémoire du cours.");

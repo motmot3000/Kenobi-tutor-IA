@@ -521,6 +521,35 @@ test("« Valider la leçon » stays on the bilan after another session is opened
   assert.match(app.toastText(), /Leçon validée/);
 });
 
+test("any bilan card lets the learner validate the lesson and shows at most 2 revisions without day delays", async () => {
+  const app = await bootApp();
+  const bilan = "Bien avancé.\n\n```kenobi-bilan\nstatut: a-consolider\nacquis: Naviguer avec cd et ls\na_revoir: Distinguer / et ~\nrevision: Distinguer / et ~ | J+1\nrevision: Ce que liste ls sans argument | J+7\nrevision: Troisième point en trop | J+21\n```";
+  const html = tutorMessage(app, bilan);
+  app.run("applyReplyBlocks(activeSession().messages.at(-1), activeSession())");
+  const sessionId = app.run("activeSessionId");
+  assert.match(html, /data-action="validate-lesson"/, "a bilan never traps the learner without validation");
+  assert.doesNotMatch(html, /dans \d+ j/, "no J+1 / J+7 day delays on the bilan card");
+  assert.match(html, /Distinguer \/ et ~/);
+  assert.match(html, /Ce que liste ls sans argument/);
+  assert.doesNotMatch(html, /Troisième point en trop/, "capped at 2 revisions");
+
+  app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
+  assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  const validatedHtml = app.run(`renderMessage(course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).messages.at(-1), course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}))`);
+  assert.match(validatedHtml, /Leçon validée/);
+
+  // Opening the next lesson right away shows consolidation on the start screen, not in the course panel.
+  const nextId = app.json("C.getProgress(course()).current.id");
+  app.run(`startLesson(${JSON.stringify(nextId)})`);
+  assert.match(app.node("main-content").innerHTML, /2 révisions de consolidation/);
+  assert.doesNotMatch(app.run("renderContext()"), /révisions|Distinguer \/ et ~/i);
+
+  // A missed review chip says « À revoir à la prochaine leçon », not « demain ».
+  const revHtml = tutorMessage(app, "On y reviendra.\n\n```kenobi-revision\nrevu: Distinguer / et ~ | a-revoir\n```");
+  assert.match(revHtml, /À revoir à la prochaine leçon/);
+  assert.doesNotMatch(revHtml, /À revoir demain/);
+});
+
 test("sharing a run submits the executed file and output as a single graded attempt", async () => {
   const app = await bootApp({ globals: { KenobiTerminal: terminalStub() } });
   tutorMessage(app, EXERCISE, "python");

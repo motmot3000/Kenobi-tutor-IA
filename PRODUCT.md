@@ -61,7 +61,7 @@ course stay readable between sessions and exportable as Markdown.
   lesson (no instruction, no correction). Animated head of Kenobi, listening, thinking, speaking, interruption by
   voice, a filler when the answer takes time. Local voice (Whisper + Piper) or Voxtral (Mistral) or ElevenLabs by API
   key.
-- Memory of each course in Markdown: skills, points to review, spaced reviews, facts kept by the tutor, thread of
+- Memory of each course in Markdown: skills, points to review, next-lesson consolidation reviews (at most two), facts kept by the tutor, thread of
   sessions.
 - Integrated terminal: local trials in an editor with output, or a full-width shell for command-line courses.
   Only « Montrer à Kenobi » sends terminal work. Kenobi reads, it never types.
