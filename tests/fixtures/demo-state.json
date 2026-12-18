@@ -127,8 +127,18 @@
       ],
       "memory": {
         "lastSessionId": "session-functions-1",
-        "acquired": ["Définir une fonction avec def", "Appeler une fonction avec des arguments", "Utiliser une boucle for sur une liste"],
-        "toReview": ["Différence entre print et return", "Définition et appel d’une fonction", "Condition d’arrêt d’une boucle while"],
+        "profile": ["Comprend mieux après un exemple très court qu’après une longue explication.", "Lit le message d’erreur avant de demander de l’aide."],
+        "skills": [
+          {"name": "Différence entre print et return", "level": "fragile", "note": "affiche le résultat au lieu de le renvoyer", "updatedAt": "2026-11-02", "lessonId": "functions-write"},
+          {"name": "Définition et appel d’une fonction", "level": "fragile"},
+          {"name": "Condition d’arrêt d’une boucle while", "level": "difficulte", "note": "deux boucles infinies de suite", "updatedAt": "2026-10-31", "lessonId": "loops"},
+          {"name": "Définir une fonction avec def", "level": "acquis"},
+          {"name": "Appeler une fonction avec des arguments", "level": "acquis"},
+          {"name": "Utiliser une boucle for sur une liste", "level": "solide", "updatedAt": "2026-10-31"}
+        ],
+        "journal": [
+          {"id": "loops", "title": "Boucles for et while", "date": "2026-10-31", "note": "Les boucles for sont comprises sur des listes simples."}
+        ],
         "nextFocus": "Écrire aire_rectangle, puis tester deux jeux de dimensions.",
         "notes": "Privilégier un exercice très court au début de la prochaine session pour vérifier la distinction entre définition et appel."
       }

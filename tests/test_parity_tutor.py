@@ -235,10 +235,13 @@ def synthetic():
                     session("session-git-3", "git-0301", [ask("Salut", pending=True)], status="completed",
                             updated="2026-11-19T10:00:00Z", summary="Conflits vus.", title="Conflits"),
                 ],
-                "memory": {"lastSessionId": None, "acquired": ["git init", "git add"], "toReview": ["git status"],
-                           "nextFocus": "Faire un premier commit.", "notes": "",
-                           "reviews": [{"item": "git init", "step": 1, "due": "2026-11-24"},
-                                       {"item": "git add", "step": 7, "due": "2026-12-01"}],
+                "memory": {"lastSessionId": None, "nextFocus": "Faire un premier commit.", "notes": "",
+                           "profile": ["La syntaxe lui coûte plus que la logique.", " "],
+                           "skills": [{"name": "git init", "level": "acquis"},
+                                      {"name": "git add", "level": "solide", "note": "du premier coup", "updatedAt": "2026-11-20"},
+                                      {"name": "git status", "level": "fragile", "note": "oublie l'index"},
+                                      {"name": "git commit", "level": "difficulte", "updatedAt": "2026-11-24"}],
+                           "journal": [{"id": "git-0101", "title": "Créer un dépôt", "date": "2026-11-18", "note": "Réussi seul."}],
                            "facts": ["prof de maths", " "]},
             },
             {
@@ -247,7 +250,7 @@ def synthetic():
                 "modules": [{"id": "graphes", "title": "Graphes", "description": "",
                              "lessons": [lesson("g-01", "Sommets et arêtes", duration="environ 45 minutes")]}],
                 "sessions": [session("session-theorie", "g-01", [ask("Qu'est-ce qu'un graphe ?")])],
-                "memory": {"lastSessionId": None, "acquired": [], "toReview": [], "nextFocus": "", "notes": ""},
+                "memory": {"lastSessionId": None, "profile": [], "skills": [], "journal": [], "nextFocus": "", "notes": ""},
             },
         ],
     }
@@ -335,11 +338,15 @@ def context_cases():
     # The built-in Python course with its plan: modules found by their module-N id, long sections cut.
     real = copy.deepcopy(DEFAULT)
     course = real["courses"][0]
-    picks = [(0, 0), (0, 3), (1, 0), (2, 1), (9, 0), (10, 0), (12, 0), (13, -1)]
+    picks = [(0, 0), (0, 3), (1, 0), (2, 1), (9, 0), (10, 0), (12, 0), (13, -1), (0, -2), (3, -2), (12, -2)]
     course["sessions"] = [session(f"session-{module}-{position}", course["modules"][module]["lessons"][position]["id"],
                                   [ask("On commence ?")]) for module, position in picks]
-    course["memory"]["reviews"] = [{"item": "print et return", "step": 1, "due": "2026-11-08"},
-                                   {"item": "indentation", "step": 7, "due": "2026-11-30"}]
+    course["sessions"][-1]["contract"] = CONTRACT
+    course["memory"].update(
+        profile=["Se décourage devant un long message d'erreur.", "Réussit mieux après un exemple court."],
+        skills=[{"name": "print et return", "level": "fragile", "note": "confond afficher et renvoyer", "updatedAt": "2026-11-08"},
+                {"name": "indentation", "level": "difficulte"}, {"name": "boucle for", "level": "solide"}],
+        journal=[{"id": "m0-types", "title": "Types et comparaisons", "date": "2026-11-07", "note": "Deux essais."}])
     for item in course["sessions"]:
         for today in (TODAY, date(2026, 11, 8)):
             cases.append((f"default {item['id']} {today}", real, item["id"],
@@ -438,21 +445,59 @@ def context_cases():
          lambda s: first_session(s).update(messages=[ask("a", pending=0, error={}), say("b", error=[], pending="")]), {}),
         ("one user message", lambda s: first_session(s).update(messages=[ask("Bonjour")]), {}),
         ("tutor message last", lambda s: first_session(s)["messages"].append(say("Vas-y.")), {}),
-        ("reviews with same sessionId, duplicates and odd values",
-         set_memory(reviews=[{"item": "same", "step": 1, "due": "2026-11-24", "sessionId": "session-git-1"},
-                             {"item": "a", "step": 1, "due": "2026-11-24", "sessionId": "other"},
-                             {"item": "À", "step": 21, "due": "2026-11-23"},
-                             {"item": "b", "due": "2026-11-25"}, {"item": "c", "step": 2.5},
-                             {"item": None, "step": None, "due": None}, {"item": "f", "due": 5},
-                             {"item": "g", "due": "2026-11-24T08:00"}, "pas un dict", ["liste"],
-                             {"item": "h", "due": "2027-01-01"}, {"item": "i", "due": "2026-12-24"},
-                             {"item": "j", "due": "2026-12-31"}, {"item": "k", "due": "\U0001F600"}]), {}),
-        ("reviews today 2026-11-08", None, {"today": date(2026, 11, 8)}),
-        ("reviews leap day", None, {"today": date(2024, 2, 29)}),
-        ("reviews not a list", set_memory(reviews=None), {}),
+        ("skills of every level and odd ones",
+         set_memory(skills=[{"name": "a", "level": "difficulte", "note": "fausse trois fois", "updatedAt": "2026-11-24"},
+                            {"name": " b ", "level": "fragile", "note": "  ", "updatedAt": "  "}, {"name": "c", "level": "acquis"},
+                            {"name": "d", "level": "solide", "note": 5, "updatedAt": 2026}, {"name": None, "level": "solide"},
+                            {"level": "acquis"}, {"name": "", "level": "solide"}, {"name": "e", "level": "Fragile"},
+                            {"name": "f", "level": None}, {"name": "g"}, {"name": ["liste"], "level": "fragile"},
+                            {"name": "h", "level": "fragile", "note": ["x"]}, {"name": "i", "level": "difficulte", "note": None},
+                            "pas un dict", ["liste"], None, 3, {"name": "j", "level": "solide", "updatedAt": "\U0001F600"},
+                            {"name": "k\u3000", "level": "acquis"}, {"name": "\x85", "level": "acquis"}]), {}),
+        ("skills over the limit",
+         set_memory(skills=[{"name": f"{level} {n}", "level": level} for level in ("acquis", "solide", "fragile", "difficulte")
+                            for n in range(70)]), {}),
+        ("skills not a list", set_memory(skills=None), {}),
+        ("skills a string", set_memory(skills="abc"), {}),
+        ("skills a dict", set_memory(skills={"a": 1}), {}),
+        ("skills a number", set_memory(skills=3), {}),
+        ("skills empty and profile empty", set_memory(skills=[], profile=[]), {}),
+        ("profile over the limit and odd", set_memory(profile=[f"constat {n}" for n in range(12)] + [None, 3, ["a"], "  ", ""]), {}),
+        ("profile a string", set_memory(profile="abc"), {}),
+        ("profile None", set_memory(profile=None), {}),
+        ("profile a number", set_memory(profile=3), {}),
+        ("journal of lessons done",
+         set_memory(journal=[{"id": f"l{n}", "title": f"Leçon {n}", "date": f"2026-11-{10 + n}", "note": "Bien." if n % 2 else ""}
+                             for n in range(12)] + ["pas un dict", None, 3, {"title": None}, {"date": 5, "note": ["x"]}]), {}),
+        ("journal not a list", set_memory(journal="abc"), {}),
+        ("journal a number", set_memory(journal=3), {}),
+        ("old lists are not read", set_memory(acquired=["a"], toReview=["b"], reviews=[{"item": "c", "step": 1, "due": "d"}]), {}),
         ("facts over the limit", set_memory(facts=[f"fait {n}" for n in range(15)] + [" ", None]), {}),
-        ("acquired over the limit and odd", set_memory(acquired=[f"acquis {n}" for n in range(8)], toReview=["", " "]), {}),
-        ("acquired as a string", set_memory(acquired="abc", toReview=None), {}),
+        ("revision lesson of the module",
+         lambda s: (course_of(s)["modules"][0]["lessons"].insert(1, {**lesson("git-0102r", "Révision : les bases", "todo", 30,
+                                                                              ["retrouver de mémoire", " ", "repérer le fragile"]),
+                                                                     "kind": "revision"}),
+                    first_session(s).update(lessonId="git-0102r", contract=CONTRACT)), {"document": GIT_DOC}),
+        ("revision lesson: lessons before it only",
+         lambda s: (course_of(s)["modules"][0]["lessons"].append({**lesson("git-0103r", "Révision", "todo", 30), "kind": "revision"}),
+                    course_of(s)["modules"][0]["lessons"].append(lesson("git-0104", "Projet")),
+                    first_session(s).update(lessonId="git-0103r")), {}),
+        ("revision lesson of odd shape",
+         lambda s: (course_of(s)["modules"][0]["lessons"].insert(0, {**lesson("git-0100r", "Révision ?", "todo"), "kind": "revision",
+                                                                    "objectives": None}),
+                    course_of(s)["modules"][0]["lessons"].insert(1, {"status": "todo", "title": 3}),
+                    course_of(s)["modules"][0]["lessons"].insert(2, {"title": None, "objectives": [None, "x"]}),
+                    course_of(s)["modules"][0].update(lessons=course_of(s)["modules"][0]["lessons"] + [{"id": "git-0105r", "kind": "revision"}]),
+                    first_session(s).update(lessonId="git-0105r")), {}),
+        ("revision lesson with many lessons before",
+         lambda s: (course_of(s)["modules"][0].update(lessons=[lesson(f"git-x{n}", f"Leçon {n}" + " y" * 300, "done", 20,
+                                                                   [f"objectif {n}" + " z" * 200 for _ in range(3)])
+                                                              for n in range(30)] + [{**lesson("git-xr", "Révision"), "kind": "revision"}]),
+                    first_session(s).update(lessonId="git-xr")), {}),
+        ("kind of a lesson that is not revision",
+         lambda s: course_of(s)["modules"][0]["lessons"][1].update(kind="autre"), {}),
+        ("kind not a string",
+         lambda s: course_of(s)["modules"][0]["lessons"][1].update(kind=["revision"]), {}),
         ("notes and next focus", set_memory(notes="Penser au café.", nextFocus="  "), {}),
         ("notes as a list, next focus 0", set_memory(notes=["x"], nextFocus=0), {}),
         ("memory missing", lambda s: course_of(s).pop("memory"), {}),
@@ -727,6 +772,16 @@ class PromptParityTests(ParityTest):
                 calls.append(call(name, state, session_id, js_options(options)))
         self.assertGreater(self.assertSame(labels, expected, calls), 300)
 
+    def test_the_prompt_that_updates_the_memory(self):
+        labels, expected, calls = [], [], []
+        for label, state, session_id, options in context_cases():
+            for learner in ([options.get("learner")] if options.get("learner") is not None else [None, CAMILLE]):
+                today = options.get("today", TODAY)
+                labels.append(f"buildMemorySystem: {label} | {learner}")
+                expected.append(outcome(tutor.build_memory_system, state, session_id, learner=learner, today=today))
+                calls.append(call("buildMemorySystem", state, session_id, {"learner": learner, "today": today.isoformat()}))
+        self.assertGreater(self.assertSame(labels, expected, calls), 250)
+
     def test_the_bundled_plan_is_read_like_the_data_file(self):
         state = copy.deepcopy(DEFAULT)
         course = state["courses"][0]
@@ -828,11 +883,13 @@ class NoteParityTests(ParityTest):
                 for tools in NOTE_TOOLS:
                     for voice in (False, True):
                         for revision in (False, True):
-                            labels.append(f"turnNote {session_label} | {message} | {tools['language']} | voice={voice} | "
-                                          f"revision={revision}")
-                            expected.append(outcome(tutor.turn_note, session_value, message, tools, voice, revision))
-                            calls.append(call("turnNote", session_value, message, tools, voice, revision))
-        self.assertGreater(self.assertSame(labels, expected, calls), 800)
+                            for module_review in (False, True):
+                                labels.append(f"turnNote {session_label} | {message} | {tools['language']} | voice={voice} | "
+                                              f"revision={revision} | moduleReview={module_review}")
+                                expected.append(outcome(tutor.turn_note, session_value, message, tools, voice, revision,
+                                                        module_review))
+                                calls.append(call("turnNote", session_value, message, tools, voice, revision, module_review))
+        self.assertGreater(self.assertSame(labels, expected, calls), 1600)
 
     def test_open_task_awaited_start_and_quiz_count(self):
         labels, expected, calls = [], [], []
@@ -1052,6 +1109,29 @@ def stream_cases():
         ("date from the page", real, {"sessionId": "session-a", "message": "Salut", "today": "2026-11-30"}, {"today": None}, reply),
         ("date from the page, leap day", real, {"sessionId": "session-a", "message": "Salut", "today": "2024-02-29"},
          {"today": None}, reply),
+        ("memory update", real, {"sessionId": "session-b", "message": "[Interface — leçon validée.]\n- QCM : 2 réponses.",
+                                 "purpose": "memory"}, {}, {"deltas": ["```kenobi-memoire\nprofil: x\n```"]}),
+        ("memory update, voice turns have none", real, {"sessionId": "session-a", "message": "[Appel vocal] salut",
+                                                        "purpose": "memory"}, {"voice": True}, reply),
+        ("memory update, phone turns have none", real, {"sessionId": "session-a", "message": "Salut", "purpose": "memory"},
+         {"phone": True}, reply),
+        ("memory update, long digest", real, {"sessionId": "session-b", "message": "d" * (tutor.MEMORY_DIGEST_LIMIT + 5),
+                                              "purpose": "memory"}, {}, reply),
+        ("memory update, emoji digest", real, {"sessionId": "session-b", "message": "😀" * (tutor.MEMORY_DIGEST_LIMIT + 5),
+                                               "purpose": "memory"}, {}, reply),
+        ("memory update, date from the page", real, {"sessionId": "session-b", "message": "Fait.", "purpose": "memory",
+                                                     "today": "2026-12-19"}, {"today": None}, reply),
+        ("memory update, git course", git, {"sessionId": "session-git-1", "message": "Fait.", "purpose": "memory"},
+         {"documentText": GIT_DOC}, reply),
+        ("memory update, validated lesson", revised, {"sessionId": "session-a", "message": "Fait.", "purpose": "memory"}, {}, reply),
+        ("memory update, other purpose", real, {"sessionId": "session-a", "message": "Salut", "purpose": "autre"}, {}, reply),
+        ("memory update, purpose as a list", real, {"sessionId": "session-a", "message": "Salut", "purpose": ["memory"]}, {}, reply),
+        ("memory update, unknown session", real, {"sessionId": "inconnue", "message": "Fait.", "purpose": "memory"}, {}, reply),
+        ("memory update, no model", real, {"sessionId": "session-a", "message": "Fait.", "purpose": "memory"},
+         {"ai": UNCONFIGURED}, reply),
+        ("memory update, model error", real, {"sessionId": "session-a", "message": "Fait.", "purpose": "memory"}, {},
+         {"error": [502, "Clé refusée par Service de test : vérifie-la dans les réglages.", "auth"]}),
+        ("memory update, empty message", real, {"sessionId": "session-a", "message": " ", "purpose": "memory"}, {}, reply),
     ]
     return [(label, state, payload, {**base, **options}, script) for label, state, payload, options, script in cases]
 
@@ -1066,7 +1146,7 @@ class ReplyParityTests(ParityTest):
         self.assertSame(labels, expected, calls)
         sent = [item for item in expected if item["calls"]]
         self.assertGreater(len(sent), 10)
-        self.assertEqual({item["calls"][0]["options"]["maxTokens"] for item in sent}, {1200, 4000})
+        self.assertEqual({item["calls"][0]["options"]["maxTokens"] for item in sent}, {1200, tutor.MEMORY_OUTPUT_TOKENS, 4000})
 
     def test_chat_returns_the_whole_reply(self):
         labels, expected, calls = [], [], []
@@ -1138,7 +1218,9 @@ def call_default_state():
     course["modules"][0]["lessons"][1]["status"] = "current"
     course["sessions"] = [session("session-a", "m0-types", [ask("Bonjour"), say("Cours 😀 `==`.\n\n```kenobi-lecon\nobjectif: Comparer\n```")],
                                   contract={"objective": "Comparer", "criteria": []})]
-    course["memory"]["reviews"] = [{"item": "print", "step": 1, "due": "2026-11-24"}, {"item": "if", "step": 7, "due": "2026-12-01"}]
+    course["memory"].update(profile=["Se décourage vite."], skills=[
+        {"name": "print", "level": "fragile", "note": "oublie les parenthèses", "updatedAt": "2026-11-24"},
+        {"name": "if", "level": "acquis"}], journal=[{"id": "m0-premiers-pas", "title": "Premiers pas", "date": "2026-11-20"}])
     return state
 
 

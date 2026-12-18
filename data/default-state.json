@@ -193,6 +193,18 @@
               "status": "todo"
             },
             {
+              "id": "m0-revision",
+              "title": "Révision : les bases de Python",
+              "duration": 40,
+              "objectives": [
+                "retrouver de mémoire les notions du module « les bases de Python » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m0-projet-nombre",
               "title": "Mini-projet : le nombre mystère",
               "duration": 45,
@@ -271,6 +283,18 @@
               "status": "todo"
             },
             {
+              "id": "m1-revision",
+              "title": "Révision : penser comme un programmeur",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « penser comme un programmeur » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m1-projet-duel",
               "title": "Mini-projet : simulateur de duel",
               "duration": 60,
@@ -337,6 +361,18 @@
                 "estimer le nombre d'opérations d'une boucle simple ou imbriquée",
                 "choisir un ensemble ou un dictionnaire pour une recherche rapide"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "m2-revision",
+              "title": "Révision : algorithmes et collections",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « algorithmes et collections » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -407,6 +443,18 @@
               "status": "todo"
             },
             {
+              "id": "m3-revision",
+              "title": "Révision : fonctions et conception",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « fonctions et conception » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m3-projet-quiz",
               "title": "Mini-projet : moteur de quiz pédagogique",
               "duration": 75,
@@ -471,6 +519,18 @@
                 "trouver un motif avec re.search et re.findall",
                 "préférer une méthode de chaîne quand elle suffit"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "m4-revision",
+              "title": "Révision : fichiers, erreurs et formats",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « fichiers, erreurs et formats » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -541,6 +601,18 @@
               "status": "todo"
             },
             {
+              "id": "m5-revision",
+              "title": "Révision : modules, tests et qualité",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « modules, tests et qualité » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m5-projet-refactor",
               "title": "Mini-projet : sauver un projet mal organisé",
               "duration": 75,
@@ -595,6 +667,18 @@
                 "écrire __str__, __repr__ et __eq__",
                 "surcharger un opérateur quand c'est naturel"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "m6-revision",
+              "title": "Révision : programmation orientée objet",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « programmation orientée objet » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -665,6 +749,18 @@
               "status": "todo"
             },
             {
+              "id": "m7-revision",
+              "title": "Révision : Python expressif et avancé",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « Python expressif et avancé » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m7-projet-defis",
               "title": "Mini-projet : générateur de défis logiques",
               "duration": 60,
@@ -721,6 +817,18 @@
                 "passer les valeurs en paramètres plutôt que dans la chaîne SQL",
                 "choisir entre JSON, CSV et base de données"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "m8-revision",
+              "title": "Révision : API, web et bases de données",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « API, web et bases de données » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -782,6 +890,18 @@
               "status": "todo"
             },
             {
+              "id": "m9-revision",
+              "title": "Révision : analyse et visualisation",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « analyse et visualisation » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m9-projet-dashboard",
               "title": "Mini-projet : observatoire des apprentissages",
               "duration": 75,
@@ -839,6 +959,18 @@
               "status": "todo"
             },
             {
+              "id": "m10-revision",
+              "title": "Révision : interfaces et architecture",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « interfaces et architecture » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m10-projet-app",
               "title": "Mini-projet : atelier pédagogique utilisable",
               "duration": 90,
@@ -886,6 +1018,18 @@
               "status": "todo"
             },
             {
+              "id": "m11-revision",
+              "title": "Révision : réseau et concurrence",
+              "duration": 20,
+              "objectives": [
+                "retrouver de mémoire les notions du module « réseau et concurrence » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "m11-projet-reseau",
               "title": "Mini-projet : jeu de devinettes en réseau local",
               "duration": 75,
@@ -930,6 +1074,18 @@
                 "échanger avec un autre programme par fichier, API ou sous-processus",
                 "expliquer le principe d'une extension C avec ctypes"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "m12-revision",
+              "title": "Révision : finalisation et distribution",
+              "duration": 20,
+              "objectives": [
+                "retrouver de mémoire les notions du module « finalisation et distribution » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1005,11 +1161,11 @@
       "sessions": [],
       "memory": {
         "lastSessionId": null,
-        "acquired": [],
-        "toReview": [],
+        "profile": [],
+        "skills": [],
+        "journal": [],
         "nextFocus": "Commencer la leçon « Premiers pas » du module 0.",
-        "notes": "",
-        "reviews": []
+        "notes": ""
       }
     },
     {
@@ -1105,6 +1261,18 @@
               "status": "todo"
             },
             {
+              "id": "l0-revision",
+              "title": "Révision : les bases du terminal Linux",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « les bases du terminal Linux » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "l0-projet-tri",
               "title": "Mini-projet : trier et auditer un dossier en désordre",
               "duration": 45,
@@ -1175,6 +1343,18 @@
                 "inspecter un paquet installé avec apt show ou dpkg -L",
                 "comparer dépôt officiel, Flatpak, AppImage et binaire téléchargé sur le plan de la maintenance"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "l1-revision",
+              "title": "Révision : architecture Linux, droits et utilisateurs",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « architecture Linux, droits et utilisateurs » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1250,6 +1430,18 @@
               "status": "todo"
             },
             {
+              "id": "l2-revision",
+              "title": "Révision : le shell et le traitement de texte",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « le shell et le traitement de texte » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "l2-projet-logs",
               "title": "Mini-projet : analyser un fichier de logs",
               "duration": 50,
@@ -1319,6 +1511,18 @@
                 "vérifier la sortie et l'environnement réduit d'une tâche cron",
                 "expliquer quand préférer un timer systemd à crontab"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "l3-revision",
+              "title": "Révision : processus, disques, archives et tâches planifiées",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « processus, disques, archives et tâches planifiées » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1394,6 +1598,18 @@
               "status": "todo"
             },
             {
+              "id": "l4-revision",
+              "title": "Révision : scripting Bash",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « scripting Bash » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "l4-projet-sauvegarde",
               "title": "Mini-projet : script de sauvegarde avec mode simulation",
               "duration": 60,
@@ -1463,6 +1679,18 @@
                 "distinguer une écoute sur 127.0.0.1 d'une exposition sur 0.0.0.0",
                 "interroger un service avec curl -I / -sS et expliquer le rôle d'un reverse proxy"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "l5-revision",
+              "title": "Révision : administration serveur, systemd et réseau",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « administration serveur, systemd et réseau » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1538,6 +1766,18 @@
               "status": "todo"
             },
             {
+              "id": "l6-revision",
+              "title": "Révision : SSH, sécurité et durcissement",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « SSH, sécurité et durcissement » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "l6-projet-audit",
               "title": "Mini-projet : auditer une configuration serveur fictive",
               "duration": 55,
@@ -1583,6 +1823,18 @@
                 "expliquer pourquoi un conteneur en root, --privileged ou avec docker.sock menace l'hôte",
                 "identifier les bonnes pratiques : utilisateur non-root, tags précis, ports locaux, secrets hors image"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "l7-revision",
+              "title": "Révision : conteneurs Docker",
+              "duration": 20,
+              "objectives": [
+                "retrouver de mémoire les notions du module « conteneurs Docker » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1644,6 +1896,18 @@
               "status": "todo"
             },
             {
+              "id": "l8-revision",
+              "title": "Révision : Linux à l'ère de l'IA",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « Linux à l'ère de l'IA » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "l8-projet-final",
               "title": "Projet final : audit, automatisation et remise en état complète",
               "duration": 75,
@@ -1659,11 +1923,11 @@
       "sessions": [],
       "memory": {
         "lastSessionId": null,
-        "acquired": [],
-        "toReview": [],
+        "profile": [],
+        "skills": [],
+        "journal": [],
         "nextFocus": "Commencer la leçon « Se repérer dans l'arborescence » du module 0.",
-        "notes": "",
-        "reviews": []
+        "notes": ""
       }
     },
     {
@@ -1747,6 +2011,18 @@
               "status": "todo"
             },
             {
+              "id": "g0-revision",
+              "title": "Révision : premiers pas avec Git",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « premiers pas avec Git » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "g0-projet-historique",
               "title": "Mini-projet : construire un historique propre de cinq commits",
               "duration": 45,
@@ -1801,6 +2077,18 @@
                 "sauvegarder et retrouver un brouillon avec git stash push -m, list, pop, apply et drop",
                 "choisir entre un stash rapide et un commit temporaire sur une branche dédiée"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "g1-revision",
+              "title": "Révision : des commits propres et un historique lisible",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « des commits propres et un historique lisible » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1869,6 +2157,18 @@
                 "créer un tag annoté avec git tag -a et le consulter avec git show",
                 "expliquer le sens de MAJEUR.MINEUR.CORRECTIF en versionnement sémantique"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "g2-revision",
+              "title": "Révision : branches, fusions et conflits",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « branches, fusions et conflits » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -1942,6 +2242,18 @@
               "status": "todo"
             },
             {
+              "id": "g3-revision",
+              "title": "Révision : dépôts distants et collaboration",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « dépôts distants et collaboration » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "g3-projet-collab",
               "title": "Mini-projet : cycle complet entre deux clones et un dépôt bare",
               "duration": 50,
@@ -2011,6 +2323,18 @@
               "status": "todo"
             },
             {
+              "id": "g4-revision",
+              "title": "Révision : réécrire l'historique, annuler et sauver",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « réécrire l'historique, annuler et sauver » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "g4-projet-sauvetage",
               "title": "Mini-projet : réparer un dépôt accidenté",
               "duration": 55,
@@ -2069,6 +2393,18 @@
               "status": "todo"
             },
             {
+              "id": "g5-revision",
+              "title": "Révision : enquêter dans l'historique",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « enquêter dans l'historique » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "g5-projet-enquete",
               "title": "Mini-projet : traquer une régression cachée",
               "duration": 45,
@@ -2114,6 +2450,18 @@
                 "expliquer pourquoi éviter les gros binaires dans Git et situer le rôle de Git LFS",
                 "expliquer ce que garantissent la signature de commits (SSH/GPG) et la protection de branche"
               ],
+              "status": "todo"
+            },
+            {
+              "id": "g6-revision",
+              "title": "Révision : hygiène, sécurité et secrets",
+              "duration": 20,
+              "objectives": [
+                "retrouver de mémoire les notions du module « hygiène, sécurité et secrets » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
               "status": "todo"
             },
             {
@@ -2174,6 +2522,18 @@
               "status": "todo"
             },
             {
+              "id": "g7-revision",
+              "title": "Révision : Git à l'ère de l'IA",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « Git à l'ère de l'IA » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "revision",
+              "status": "todo"
+            },
+            {
               "id": "g7-projet-final",
               "title": "Projet final : piloter un dépôt multi-branches avec revue de changements tiers",
               "duration": 75,
@@ -2189,11 +2549,11 @@
       "sessions": [],
       "memory": {
         "lastSessionId": null,
-        "acquired": [],
-        "toReview": [],
+        "profile": [],
+        "skills": [],
+        "journal": [],
         "nextFocus": "Commencer la leçon « Les trois zones de Git et la configuration initiale » du module 0.",
-        "notes": "",
-        "reviews": []
+        "notes": ""
       }
     }
   ]

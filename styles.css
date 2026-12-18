@@ -264,6 +264,8 @@ textarea { caret-color: var(--blue); }
 .lesson-row.is-done .lesson-open { color: var(--muted); }
 .lesson-row.is-current .lesson-open { color: var(--ink); font-weight: 650; }
 .lesson-duration { color: var(--muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lesson-tag { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 99px; background: var(--accent-light); color: #8a4a12; font-size: var(--text-2xs); font-weight: 650; white-space: nowrap; }
+.lesson-tag .icon { width: 11px; height: 11px; }
 
 .context-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 21px; }
 .context-head h2 { font-size: var(--text-base); font-weight: 650; }
@@ -393,8 +395,6 @@ textarea { caret-color: var(--blue); }
 .review-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .review-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; font-size: var(--text-xs); }
 .review-chip .icon { width: 13px; height: 13px; }
-.review-chip.is-ok { background: #e3f3e6; color: #2f6b3c; }
-.review-chip.is-miss { background: var(--accent-light); color: #8a4a12; }
 
 .chat-start { margin: 26px auto; max-width: 560px; padding: 26px 24px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); text-align: center; }
 .chat-start-mascot { display: block; width: 136px; height: 136px; margin: -8px auto -4px; }
@@ -572,7 +572,6 @@ textarea { caret-color: var(--blue); }
 }
 /* Refonte du 2026-11-08 : contexte de leçon, révisions, mémoire lisible, état dégradé. */
 .context-empty { margin-top: 8px; color: var(--muted); font-size: var(--text-xs); line-height: 1.55; }
-.due-pill { padding: 1px 8px; border-radius: 99px; background: var(--accent-light); color: #8a4a12; font-weight: 600; }
 .model-button.is-degraded .model-dot { background: var(--accent); }
 .session-state.validated { background: #e3f3e6; color: #2f6b3c; }
 .memory-rendered { color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.6; }

@@ -521,33 +521,91 @@ test("« Valider la leçon » stays on the bilan after another session is opened
   assert.match(app.toastText(), /Leçon validée/);
 });
 
-test("any bilan card lets the learner validate the lesson and shows at most 2 revisions without day delays", async () => {
+test("a validated lesson is read again by Kenobi, and his reading goes to the memory, not to the session", async () => {
   const app = await bootApp();
-  const bilan = "Bien avancé.\n\n```kenobi-bilan\nstatut: a-consolider\nacquis: Naviguer avec cd et ls\na_revoir: Distinguer / et ~\nrevision: Distinguer / et ~ | J+1\nrevision: Ce que liste ls sans argument | J+7\nrevision: Troisième point en trop | J+21\n```";
+  tutorMessage(app, "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\nacquis: Écrire une fonction\n```");
+  const sessionId = app.run("activeSessionId");
+  const session = `course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)})`;
+  const count = app.json(`${session}.messages.length`);
+  app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
+  await settle();
+  assert.equal(app.control.chatStreams.length, 1);
+  const stream = app.control.chatStreams[0];
+  assert.equal(stream.body.purpose, "memory");
+  assert.equal(stream.body.sessionId, sessionId);
+  assert.match(stream.body.message, /la leçon « Écrire une fonction » vient d'être validée/);
+  assert.match(stream.body.message, /un seul bloc kenobi-memoire/);
+  stream.event("delta", { text: "```kenobi-memoire\njournal: Fonction écrite seul.\nprofil: Avance par petits pas.\n"
+    + "competence: écrire une fonction qui renvoie | solide | du premier coup\ncompetence: return | fragile | l'oublie\n```" });
+  stream.event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  stream.end();
+  await settle();
+  const memory = app.json("course().memory");
+  assert.deepEqual(memory.profile, ["Avance par petits pas."]);
+  assert.deepEqual(memory.skills.slice(0, 2).map((skill) => [skill.name, skill.level, skill.note]),
+    [["return", "fragile", "l'oublie"], ["écrire une fonction qui renvoie", "solide", "du premier coup"]]);
+  assert.deepEqual(memory.journal.at(-1), { id: "functions-write", title: "Écrire une fonction", date: app.run("C.localDate()"), note: "Fonction écrite seul." });
+  assert.equal(app.json(`${session}.messages.length`), count, "the reading is not a message of the session");
+  assert.match(app.toastText(), /Mémoire mise à jour.*2 notions à jour, profil refait/);
+  assert.deepEqual(app.server.state.courses[0].memory.profile, ["Avance par petits pas."], "and it is saved");
+});
+
+test("a memory that cannot be read again leaves the lesson validated and says why", async () => {
+  const app = await bootApp({ control: { chatStatus: 500 } });
+  tutorMessage(app, "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\n```");
+  const sessionId = app.run("activeSessionId");
+  const before = app.json("course().memory.skills || []");
+  app.run(`validateLesson(${JSON.stringify(sessionId)})`);
+  await settle();
+  assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  assert.match(app.toastText(), /Leçon validée. La mémoire n’a pas pu être mise à jour.*Modèle indisponible/);
+  assert.deepEqual(app.json("course().memory.skills || []"), before);
+
+  const silent = await bootApp();
+  tutorMessage(silent, "Bien joué.");
+  silent.run(`validateLesson(${JSON.stringify(silent.run("activeSessionId"))})`);
+  await settle();
+  silent.control.chatStreams[0].event("delta", { text: "Je n'ai rien à ajouter." });
+  silent.control.chatStreams[0].end();
+  await settle();
+  assert.match(silent.toastText(), /pas pu être mise à jour.*pas lisible/, "a reply without its block changes nothing");
+
+  const unplugged = await bootApp({ control: { healthAnswer: { mode: "server", agent: { configured: false, detail: "Aucun modèle." } } } });
+  tutorMessage(unplugged, "Bien joué.");
+  unplugged.run(`validateLesson(${JSON.stringify(unplugged.run("activeSessionId"))})`);
+  await settle();
+  assert.equal(unplugged.control.chatStreams.length, 0, "no model, no reading: the bilan is what the memory keeps");
+  assert.match(unplugged.toastText(), /Leçon validée/);
+});
+
+test("any bilan card lets the learner validate the lesson, and no review is scheduled or shown", async () => {
+  const app = await bootApp();
+  const bilan = "Bien avancé.\n\n```kenobi-bilan\nstatut: a-consolider\nacquis: Naviguer avec cd et ls\na_revoir: Distinguer / et ~\n"
+    + "revision: Ce que liste ls sans argument | J+7\n```";
   const html = tutorMessage(app, bilan);
   app.run("applyReplyBlocks(activeSession().messages.at(-1), activeSession())");
   const sessionId = app.run("activeSessionId");
   assert.match(html, /data-action="validate-lesson"/, "a bilan never traps the learner without validation");
-  assert.doesNotMatch(html, /dans \d+ j/, "no J+1 / J+7 day delays on the bilan card");
   assert.match(html, /Distinguer \/ et ~/);
-  assert.match(html, /Ce que liste ls sans argument/);
-  assert.doesNotMatch(html, /Troisième point en trop/, "capped at 2 revisions");
+  assert.doesNotMatch(html, /Ce que liste ls sans argument|dans \d+ j|J\+/, "the reviews an old bilan asks for are not shown");
+  assert.deepEqual(app.json("course().memory.skills.slice(0, 2).map((skill) => [skill.name, skill.level])"),
+    [["Distinguer / et ~", "fragile"], ["Naviguer avec cd et ls", "acquis"]]);
+  assert.equal(app.run("course().memory.reviews === undefined"), true, "nothing is scheduled for the next lesson");
 
   app.run(`handleAction({ dataset: { action: 'validate-lesson', messageId: 'message-test', sessionId: ${JSON.stringify(sessionId)} } })`);
   assert.equal(app.json("C.getLesson(course(), 'functions-write').status"), "done");
   const validatedHtml = app.run(`renderMessage(course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}).messages.at(-1), course().sessions.find((item) => item.id === ${JSON.stringify(sessionId)}))`);
   assert.match(validatedHtml, /Leçon validée/);
 
-  // Opening the next lesson right away shows consolidation on the start screen, not in the course panel.
+  // The next lesson opens on its course: no review comes first.
   const nextId = app.json("C.getProgress(course()).current.id");
   app.run(`startLesson(${JSON.stringify(nextId)})`);
-  assert.match(app.node("main-content").innerHTML, /2 révisions de consolidation/);
-  assert.doesNotMatch(app.run("renderContext()"), /révisions|Distinguer \/ et ~/i);
+  assert.doesNotMatch(app.node("main-content").innerHTML, /révisions? (de consolidation|due)/i);
 
-  // A missed review chip says « À revoir à la prochaine leçon », not « demain ».
-  const revHtml = tutorMessage(app, "On y reviendra.\n\n```kenobi-revision\nrevu: Distinguer / et ~ | a-revoir\n```");
-  assert.match(revHtml, /À revoir à la prochaine leçon/);
-  assert.doesNotMatch(revHtml, /À revoir demain/);
+  // A reply saved with the review block of before shows nothing of it.
+  const old = tutorMessage(app, "On y reviendra.\n\n```kenobi-revision\nrevu: Distinguer / et ~ | a-revoir\n```");
+  assert.match(old, /On y reviendra/);
+  assert.doesNotMatch(old, /À revoir|Révision réussie|kenobi-revision/);
 });
 
 test("sharing a run submits the executed file and output as a single graded attempt", async () => {
