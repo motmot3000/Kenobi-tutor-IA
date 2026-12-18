@@ -911,6 +911,81 @@
     return text[0].toUpperCase() + text.slice(1).toLowerCase();
   }
 
+  // ── Accueil ────────────────────────────────────────────────────────────────
+
+  // The mark of a course on the home page: the prompt of its language, a drawn mark (Git, a course without a
+  // terminal), otherwise its monogram.
+  function courseEmblem(course) {
+    const tools = courseTools(course);
+    if (!tools.terminal) return { kind: "icon", value: "book" };
+    if (tools.language === "python") return { kind: "text", value: ">>>" };
+    if (tools.language === "javascript") return { kind: "text", value: "JS" };
+    if (tools.language === "shell") {
+      const git = /\bgit\b/.test(stripAccents(`${course?.id || ""} ${courseShort(course)}`).toLowerCase());
+      return git ? { kind: "icon", value: "branch" } : { kind: "text", value: "$_" };
+    }
+    return { kind: "text", value: courseMonogram(course) };
+  }
+
+  // The modules of a course as the home page draws them: the lessons validated in each one, and the module that
+  // holds the next lesson. A module without a lesson is left out.
+  function courseOutline(course) {
+    const next = getProgress(course).current;
+    return (Array.isArray(course?.modules) ? course.modules : []).map((module) => {
+      const lessons = Array.isArray(module.lessons) ? module.lessons : [];
+      return {
+        id: module.id,
+        title: module.title,
+        done: lessons.filter((lesson) => lesson.status === "done").length,
+        total: lessons.length,
+        current: Boolean(next) && lessons.some((lesson) => lesson.id === next.id)
+      };
+    }).filter((module) => module.total);
+  }
+
+  // The lessons that come after one in the plan and are not validated yet.
+  function upcomingLessons(course, lessonId, count = 1) {
+    const lessons = getLessons(course);
+    const at = lessons.findIndex((lesson) => lesson.id === lessonId);
+    return at === -1 ? [] : lessons.slice(at + 1).filter((lesson) => lesson.status !== "done").slice(0, count);
+  }
+
+  // Where « Reprendre » leads from the home page: the session in progress the learner touched last, whatever its
+  // course; without one, the next lesson of the course on screen, then of the first course that still has one.
+  function resumePoint(state) {
+    const courses = Array.isArray(state?.courses) ? state.courses : [];
+    let running = null;
+    for (const course of courses) {
+      for (const session of course.sessions || []) {
+        if (session.status === "active" && (!running || String(session.updatedAt) > String(running.session.updatedAt))) running = { course, session };
+      }
+    }
+    if (running) return { ...running, lesson: getLesson(running.course, running.session.lessonId) };
+    const active = getCourse(state);
+    const course = [active, ...courses].find((item) => item && getProgress(item).current);
+    return course ? { course, session: null, lesson: getProgress(course).current } : null;
+  }
+
+  // The learning as a whole: lessons validated, and the session touched last.
+  function learningSummary(state) {
+    const courses = Array.isArray(state?.courses) ? state.courses : [];
+    const summary = { courses: courses.length, done: 0, total: 0, sessions: 0, last: null };
+    for (const course of courses) {
+      const progress = getProgress(course);
+      summary.done += progress.done;
+      summary.total += progress.total;
+      summary.sessions += (course.sessions || []).length;
+      const latest = sortedSessions(course)[0];
+      if (latest && (!summary.last || String(latest.updatedAt) > String(summary.last.session.updatedAt))) summary.last = { course, session: latest };
+    }
+    return summary;
+  }
+
+  function greeting(now = new Date()) {
+    const hour = now.getHours();
+    return hour >= 18 || hour < 5 ? "Bonsoir" : "Bonjour";
+  }
+
   // ── Exécutions du terminal intégré ─────────────────────────────────────────
 
   const PYTHON_TOOL = /^(?:python(?:3(?:\.\d+)?)?|py|pip3?|ipython3?)(?:\.exe)?$/i;
@@ -1478,6 +1553,12 @@
     courseTools,
     courseShort,
     courseMonogram,
+    courseEmblem,
+    courseOutline,
+    upcomingLessons,
+    resumePoint,
+    learningSummary,
+    greeting,
     isCourseCommand,
     formatCheckForKenobi,
     formatShellActivity,

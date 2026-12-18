@@ -38,7 +38,9 @@ let health = null;
 // about whether a model is plugged.
 let serverDown = false;
 let settingsInfo = null;
-let currentView = "overview";
+// The page opens on the home page. « home » belongs to no course: it shows them all, without the lesson panel.
+let currentView = "home";
+const GLOBAL_VIEWS = new Set(["home"]);
 let activeSessionId = null;
 let renderedChatSessionId = null;
 let memoryText = "";
@@ -240,7 +242,7 @@ function mergeRemoteState(remote) {
       removed += 1;
       if (onScreen) {
         leaveCourse();
-        currentView = "overview";
+        if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
         state.activeCourseId = state.courses[0]?.id || "";
       }
     }
@@ -378,16 +380,19 @@ function render() {
     content = renderChat(session);
     renderedChatSessionId = session ? session.id : null;
   } else {
-    if (currentView === "sessions") content = renderSessions();
+    if (currentView === "home") content = renderHome();
+    else if (currentView === "sessions") content = renderSessions();
     else if (currentView === "memory") content = renderMemory();
     else content = renderOverview();
     renderedChatSessionId = null;
   }
+  const global = Boolean(currentCourse) && GLOBAL_VIEWS.has(currentView);
   mainContent.innerHTML = content;
   // Not « data-view » : that attribute marks the navigation buttons, and a click anywhere in the conversation
   // would then reopen the view and scroll it back to the top.
   mainContent.dataset.screen = currentCourse ? currentView : "empty";
-  contextPanel.innerHTML = currentCourse ? renderContext() : "";
+  document.body.classList.toggle("view-global", global);
+  contextPanel.innerHTML = currentCourse && !global ? renderContext() : "";
 
   const nextInput = document.getElementById("message-input");
   if (draft && nextInput) {
@@ -424,7 +429,8 @@ function renderSidebar(currentCourse) {
       </button>`;
   }).join("");
   document.querySelectorAll("[data-view]").forEach((button) => {
-    const active = Boolean(currentCourse) && button.dataset.view === (currentView === "chat" ? "overview" : currentView);
+    const view = button.dataset.view;
+    const active = (Boolean(currentCourse) || GLOBAL_VIEWS.has(view)) && view === (currentView === "chat" ? "overview" : currentView);
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -432,17 +438,22 @@ function renderSidebar(currentCourse) {
 }
 
 function renderTopbar(currentCourse) {
-  const titles = { overview: "Plan du cours", sessions: "Séances de travail", memory: "Mémoire du cours" };
+  const titles = { home: "Accueil", overview: "Plan du cours", sessions: "Séances de travail", memory: "Mémoire du cours" };
   const session = currentCourse && currentView === "chat" ? activeSession() : null;
+  const global = !currentCourse || GLOBAL_VIEWS.has(currentView);
   let sub = "";
   if (session) {
     const validated = C.getLesson(currentCourse, session.lessonId)?.status === "done";
     sub = `${session.status === "active" ? "Séance en cours" : validated ? "Leçon validée" : "Séance close"} · ${C.formatDate(session.updatedAt)}`;
   }
-  document.getElementById("topbar-course").textContent = currentCourse ? C.courseShort(currentCourse) : "Kenobi";
+  // The first crumb leads one level up: the home page from a view of all the courses, the plan from a course.
+  const crumb = document.getElementById("topbar-course");
+  crumb.textContent = global ? "Kenobi" : C.courseShort(currentCourse);
+  crumb.dataset.action = global ? "go-home" : "go-overview";
+  crumb.title = global ? "Accueil" : "Plan du cours";
   document.getElementById("topbar-title").textContent = !currentCourse ? "Bienvenue" : session ? session.title : titles[currentView] || titles.overview;
   document.getElementById("topbar-sub").textContent = sub;
-  document.title = currentCourse ? `Kenobi · ${C.courseShort(currentCourse)}` : "Kenobi · Tuteur de code";
+  document.title = !currentCourse ? "Kenobi · Tuteur de code" : global ? `Kenobi · ${titles[currentView]}` : `Kenobi · ${C.courseShort(currentCourse)}`;
   // « Théorie » : in a lesson whose opening course has been given.
   const theoryButton = document.getElementById("theory-button");
   if (theoryButton) theoryButton.hidden = !(session && C.lessonTheory(currentCourse, session.lessonId, session.id));
@@ -539,6 +550,121 @@ theoryDialog?.addEventListener("click", (event) => {
 theoryDialog?.addEventListener("close", () => {
   if (theoryFrom?.isConnected) theoryFrom.focus({ preventScroll: true });
 });
+
+// ── Accueil : où tu en es, reprendre, tes cours ─────────────────────────────
+
+function renderEmblem(item) {
+  const emblem = C.courseEmblem(item);
+  return `<span class="course-emblem" aria-hidden="true">${emblem.kind === "icon" ? icon(emblem.value) : e(emblem.value)}</span>`;
+}
+
+// « hier », « aujourd’hui », « le 12 déc. » : a day inside a sentence.
+function dayInSentence(value) {
+  const day = C.formatDate(value);
+  return /^\d/.test(day) ? `le ${day}` : day.toLowerCase();
+}
+
+// Where the learning stands, in words: the lesson to take up and its place in its course, then the last session.
+function homeSentence(point, summary) {
+  if (!summary.sessions && !summary.done) return "Tout est prêt pour ta première leçon : Kenobi commence par un cours court, puis te fait pratiquer.";
+  const last = summary.last && !Number.isNaN(new Date(summary.last.session.updatedAt).getTime()) ? ` Dernière séance ${dayInSentence(summary.last.session.updatedAt)}.` : "";
+  if (!point) return `Toutes tes leçons sont validées.${last}`;
+  const lessons = C.getLessons(point.course);
+  const rank = point.lesson ? lessons.findIndex((entry) => entry.id === point.lesson.id) + 1 : 0;
+  const short = e(C.courseShort(point.course));
+  const place = rank ? `leçon ${rank} sur ${lessons.length} du cours ${short}` : `dans le cours ${short}`;
+  return `${point.session ? "Tu en es à" : "Ta prochaine leçon :"} « ${e(point.lesson?.title || point.session?.title || "")} », ${place}.${last}`;
+}
+
+// The lesson to take up: the session in progress, otherwise the next lesson of the plan.
+function renderHomeResume(point) {
+  if (!point) {
+    return `
+      <section class="home-resume" aria-labelledby="home-resume-title">
+        <h2 id="home-resume-title">Tous tes cours sont validés</h2>
+        <p class="home-resume-text">Rouvre une leçon depuis le plan d’un cours pour la retravailler, ou ajoute un nouveau cours.</p>
+        <div class="home-resume-actions"><button class="button primary" type="button" data-action="import-course">${icon("plus")}Ajouter un cours</button></div>
+      </section>`;
+  }
+  const { course: item, session, lesson } = point;
+  const objectives = (lesson?.objectives || []).filter(Boolean);
+  const text = objectives.length ? objectives.map((entry) => capitalize(entry)).join(" · ")
+    : session ? "Ta séance t’attend là où tu l’as laissée." : "Kenobi commence par le cours et l’objectif du jour, puis te fait pratiquer.";
+  const next = lesson ? C.upcomingLessons(item, lesson.id)[0] : null;
+  return `
+    <section class="home-resume" aria-labelledby="home-resume-title">
+      <div class="home-resume-head">
+        ${renderEmblem(item)}
+        <div class="home-resume-course"><strong>${e(C.courseShort(item))}</strong>${lesson?.moduleTitle ? `<span>${e(lesson.moduleTitle)}</span>` : ""}</div>
+        <span class="session-state${session ? "" : " completed"}">${session ? "En cours" : "À commencer"}</span>
+      </div>
+      <h2 id="home-resume-title">${e(lesson?.title || session?.title || "")}</h2>
+      <p class="home-resume-text">${e(text)}</p>
+      <div class="lesson-meta">${lesson?.duration ? `<span>${icon("clock")}${e(lesson.duration)} min environ</span>` : ""}${next ? `<span>${icon("arrow")}Ensuite : ${e(next.title)}</span>` : ""}</div>
+      <div class="home-resume-actions">
+        <button class="button primary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${session ? "Reprendre la leçon" : "Commencer la leçon"}${icon("arrow")}</button>
+        <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+      </div>
+    </section>`;
+}
+
+// The progress of a course drawn module by module: a segment per module, as wide as it has lessons, filled with
+// what is validated.
+function renderCourseTrack(item) {
+  const progress = C.getProgress(item);
+  const segments = C.courseOutline(item).map((module) => {
+    const state = module.done === module.total ? " is-done" : module.current ? " is-current" : "";
+    return `<span class="track-module${state}" style="flex-grow:${module.total}" title="${e(module.title)} · ${module.done}/${module.total}"><span style="width:${Math.round((module.done * 100) / module.total)}%"></span></span>`;
+  }).join("");
+  return `<div class="course-track" role="img" aria-label="${plural(progress.done, "leçon")} validée${progress.done > 1 ? "s" : ""} sur ${progress.total}">${segments}</div>`;
+}
+
+function renderHomeCourse(item) {
+  const progress = C.getProgress(item);
+  const next = progress.current;
+  const after = next ? C.upcomingLessons(item, next.id)[0] : null;
+  const running = Boolean(next) && item.sessions.some((session) => session.status === "active" && session.lessonId === next.id);
+  const tools = C.courseTools(item);
+  const facts = [item.level ? capitalize(item.level) : "", tools.terminal ? tools.label : ""].filter(Boolean);
+  const row = (label, lesson) => lesson ? `<div><dt>${label}</dt><dd>${e(lesson.title)}</dd></div>` : "";
+  return `
+    <article class="home-course">
+      <div class="home-course-head">
+        ${renderEmblem(item)}
+        <div class="home-course-name"><h3>${e(C.courseShort(item))}</h3>${facts.length ? `<span>${e(facts.join(" · "))}</span>` : ""}</div>
+        <strong class="home-course-percent">${progress.percent} %</strong>
+      </div>
+      ${renderCourseTrack(item)}
+      <p class="home-course-where"><span>${e(next ? next.moduleTitle : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
+      ${next ? `<dl class="home-course-lessons">${row(running ? "En cours" : "À suivre", next)}${row("Ensuite", after)}</dl>` : ""}
+      <div class="home-course-actions">
+        ${next ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${running ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
+        <button class="text-button" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+      </div>
+    </article>`;
+}
+
+function renderHome() {
+  const point = C.resumePoint(state);
+  const summary = C.learningSummary(state);
+  const name = settingsInfo?.learner?.name?.trim();
+  return `
+    <section class="home-view" aria-labelledby="home-title">
+      <header class="home-hello">
+        <img class="home-mascot" src="assets/kenobi-mascotte.svg" alt="" width="84" height="84">
+        <div><h1 id="home-title">${C.greeting()}${name ? ` ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
+      </header>
+      ${renderGetStarted(course())}
+      <div class="home-now">${renderHomeResume(point)}</div>
+      <section class="home-courses" aria-labelledby="home-courses-title">
+        <div class="section-heading"><h2 id="home-courses-title">Mes cours</h2><span>${state.courses.length} cours</span></div>
+        <div class="home-course-grid">
+          ${state.courses.map(renderHomeCourse).join("")}
+          <button class="home-add-course" type="button" data-action="import-course">${icon("plus")}<span><strong>Ajouter un cours</strong><span>Depuis un document Markdown, ou écrit par ton IA à partir de ce que tu veux apprendre.</span></span></button>
+        </div>
+      </section>
+    </section>`;
+}
 
 // No course yet: the first step is to add one (and to plug a model).
 function renderNoCourse() {
@@ -1225,19 +1351,6 @@ function openChat(session) {
   setView("chat");
 }
 
-// Coming back: the session the learner had open last, if it is still running, otherwise the session in progress of
-// the course; with no session in progress, the plan. The conversation then opens at its bottom.
-function resumeLastPlace() {
-  const currentCourse = course();
-  if (!currentCourse) return;
-  const last = currentCourse.sessions.find((item) => item.id === currentCourse.memory?.lastSessionId);
-  const session = last?.status === "active" ? last : C.sortedSessions(currentCourse).find((item) => item.status === "active");
-  if (!session) return;
-  activeSessionId = session.id;
-  currentView = "chat";
-  scrollChatAfterRender = true;
-}
-
 function startLesson(lessonId) {
   const currentCourse = course();
   let session = C.sortedSessions(currentCourse).find((item) => item.status === "active" && item.lessonId === lessonId);
@@ -1251,7 +1364,10 @@ function startLesson(lessonId) {
   if (created) persist();
 }
 
-function resumeCourse() {
+// The session in progress of a course, otherwise its next lesson. From the home page the course is named: it comes
+// on screen first.
+function resumeCourse(courseId) {
+  if (courseId && !showCourse(courseId)) return;
   const currentCourse = course();
   const next = C.getProgress(currentCourse).current;
   if (!next) return setView("sessions");
@@ -1299,14 +1415,19 @@ function leaveCourse() {
   memoryRequest += 1;
 }
 
-function switchCourse(courseId) {
-  if (!state.courses.some((item) => item.id === courseId)) return;
+// Puts a course on screen; false when it is not in the state any more.
+function showCourse(courseId) {
+  if (!state.courses.some((item) => item.id === courseId)) return false;
   if (state.activeCourseId !== courseId) {
     leaveCourse();
     state.activeCourseId = courseId;
     persist({ silent: true });
   }
-  setView("overview");
+  return true;
+}
+
+function switchCourse(courseId) {
+  if (showCourse(courseId)) setView("overview");
 }
 
 // A course imported from a Markdown document: it joins the state with its own memory, and opens.
@@ -1683,7 +1804,7 @@ async function sendMessage(override, extra = {}) {
 // Where the learner is, sent with each call turn: the main menu (no course), a course screen, or a lesson open.
 function callPlace() {
   const currentCourse = course();
-  if (!currentCourse) return { view: "home" };
+  if (!currentCourse || GLOBAL_VIEWS.has(currentView)) return { view: "home" };
   const session = currentView === "chat" ? activeSession() : null;
   if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
   return { view: ["sessions", "memory"].includes(currentView) ? currentView : "course", courseId: currentCourse.id };
@@ -1692,6 +1813,7 @@ function callPlace() {
 function callPlaceLabel() {
   const currentCourse = course();
   if (!currentCourse) return "Menu général";
+  if (GLOBAL_VIEWS.has(currentView)) return "Accueil";
   const place = callPlace();
   const short = C.courseShort(currentCourse);
   if (place.view === "lesson") return `${C.getLesson(currentCourse, place.lessonId)?.title || "Leçon"} · ${short}`;
@@ -1805,6 +1927,7 @@ async function copyText(text, button) {
 async function handleAction(button) {
   const action = button.dataset.action;
   if (action === "go-overview") setView("overview");
+  else if (action === "go-home") setView("home");
   else if (action === "switch-course") switchCourse(button.dataset.courseId);
   else if (action === "import-course") settingsUi?.openImport();
   else if (action === "delete-course") deleteCourse(button.dataset.courseId);
@@ -1818,7 +1941,7 @@ async function handleAction(button) {
       layout.context = !layout.context;
       applyLayout({ store: true });
     }
-  } else if (action === "resume-course") resumeCourse();
+  } else if (action === "resume-course") resumeCourse(button.dataset.courseId);
   else if (action === "start-lesson") startLesson(button.dataset.lessonId);
   else if (action === "open-session") openSession(button.dataset.sessionId);
   else if (action === "new-session") newSession();
@@ -2036,7 +2159,6 @@ async function init() {
       toast: showToast,
       onShowReply: showLatestReply
     });
-    resumeLastPlace();
     render();
     persist({ silent: true });
     setInterval(async () => { if (await refreshHealth()) render(); }, 60000);
@@ -2062,6 +2184,11 @@ async function init() {
       openSettings: (tab) => settingsUi?.open(tab),
       beforeStart: () => {
         closePanels();
+        // The tour shows the workspace of a course: its plan, the terminal bar. The home page has neither.
+        if (GLOBAL_VIEWS.has(currentView) && course()) {
+          currentView = "overview";
+          render();
+        }
         if (narrowScreen.matches) return;
         if (layout.sidebar === "rail") {
           layout.sidebar = "open";
