@@ -37,13 +37,16 @@ n'est pas encore la consigne »), pale red (« Pas encore réussi »).
 
 Room goes to the work: the conversation, the input and the terminal take the centre; both side panels stay but fold.
 
-- Slate rail on the left (226 px): the course (plan, sessions, memory), the list of courses with their progress,
-  « Ajouter un cours », then the plugged model and the settings. It folds into a 60 px column of icons (course
-  monograms), set apart from the terminal by its tint and a dark rule.
+- Slate rail on the left (226 px): « Accueil » and « Révisions » (with the number of reviews ready), a rule, the
+  course (plan, sessions, memory), the list of courses with their progress, « Ajouter un cours », then the plugged
+  model and the settings. It folds into a 60 px column of icons (course monograms), set apart from the terminal by its
+  tint and a dark rule.
 - Top bar, 50 px: course › view or session, save state, plugged model (green dot, monospaced name; orange
   « Brancher un modèle » when there is none), « Théorie » in a lesson whose opening course was given, call, lesson
   panel toggle.
-- Centre: the plan by default, the conversation in its place during a session. The conversation takes the full
+- Centre: the home page when the app opens (and behind the brand), the plan of a course, the conversation in its
+  place during a session. The home page and « Révisions » cover every course: no lesson panel, no terminal drawer, the
+  breadcrumb reads « Kenobi › Accueil ». The conversation takes the full
   height, with no repeated title: the session is named in the bar. Column of 940 px at most (1,040 px when the lesson
   panel is hidden).
 - One-line input: tools as icons on the left, text, « Envoyer »; it grows with the text.
@@ -62,7 +65,28 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 ## Components
 
 - Buttons with an 8 px radius, blue main action, light outlined secondary action.
-- Plan modules are native disclosures, lessons are round checkboxes.
+- Home page, one 1,040 px column: the mascot and « Bonjour, <prénom> » (« Bonsoir » from 18 h) with one sentence on where
+  the learning stands (the lesson to take up, its rank in its course, the last session); the lesson to take up in a
+  white card (course emblem, module, « En cours » or « À commencer », title, objectives, duration, next lesson, blue
+  « Reprendre la leçon » and « Plan du cours ») beside the « Révisions » card (a third of the row; pale orange with a
+  count when a review is ready and, for a single one, its notions; white otherwise; midnight-blue « Voir les révisions »
+  button); then « Mes cours », two
+  cards per row: the emblem, name, level and tools, percentage, the module track, the module in progress, « En cours »
+  or « À suivre » and « Ensuite », then « Reprendre » / « Continuer » / « Commencer » and « Plan du cours »; last, a
+  dashed « Ajouter un cours » card. Under 980 px the two top cards stack.
+- Course emblem: a 44 px midnight-blue square with the prompt of the course's language in orange monospace (`>>>`
+  Python, `JS`, `$_` command line), a branch for Git, a book for a course without terminal, otherwise the monogram.
+- Module track: one segment per module, as wide as its lessons, filled in blue with what is validated; the module of the
+  next lesson in pale orange, filled in orange.
+- « Révisions » page, the same 1,040 px column and grid as « Mes cours »: each review in a white card (emblem,
+  « Révision 1 », course, notions, minutes, last try; « En cours » or « À retenter »), the modules it comes from, its
+  notions with an orange dot, « Commencer », « Reprendre » or « Réessayer »; an empty state with the mascot; a note on
+  the notions waiting for the next review. A review in progress has its own start card (its notions, « Commencer la
+  révision ») and its panel « Révision en cours ». Its end takes the shape of a verdict: « Révision réussie » (green)
+  or « À refaire un autre jour » (orange, a ⟳ mark), notion by notion, with « Révisions » and « Accueil »; the notice
+  above the input and the toast take the same tone.
+- Plan modules are native disclosures, lessons are round checkboxes. A module's revision lesson (« Révision : … ») carries a
+  small pale orange round chip with the repeat icon after its title.
 - Kenobi's messages span the full width with an avatar; the learner's messages are cream insets aligned right, to see
   at a glance who speaks.
 - Midnight-blue code blocks with language, highlighting and an explicit copy button; console output on cream,
@@ -116,7 +140,7 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   reopens it.
 - Guided tour (TourGuide JS): white dialogs with a highlighted target, step dots and « Suivant » / « Retour »; its
   last step points at the model button and ends on « Brancher mon IA » when no model is plugged.
-- « Bien démarrer » card at the top of the plan: pale orange background, numbered steps (plug your AI, start the first
+- « Bien démarrer » card at the top of the plan and of the home page: pale orange background, numbered steps (plug your AI, start the first
   lesson, then optional: add a course, talk aloud), each with its action on the right; a done step turns into a green
   check. It goes away once a model is plugged and a first lesson is open, or with « Masquer ».
 - Terminal: midnight-blue surfaces (`#171c2e`, pane headers `#20283f`), JetBrains Mono (DejaVu Sans Mono as

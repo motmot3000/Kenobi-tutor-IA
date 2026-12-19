@@ -52,6 +52,8 @@
   -->
   <svg class="icon-sprite" aria-hidden="true">
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8.5a1.5 1.5 0 0 1-1.5 1.5H15v-6H9v6H5.5A1.5 1.5 0 0 1 4 19.5z"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2.2"/><circle cx="7" cy="18.5" r="2.2"/><circle cx="17" cy="9" r="2.2"/><path d="M7 7.7v8.6M17 11.2c0 3.3-4.6 3.2-8.2 4.6"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5zM20 5.5A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5z"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/></symbol>
     <symbol id="i-sessions" viewBox="0 0 24 24"><path d="M4 5h16v12H9l-5 4z"/><path d="M8 9h8M8 13h5"/></symbol>
@@ -110,7 +112,7 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Navigation principale">
       <div class="brand-row">
-        <button class="brand" type="button" data-action="go-overview" aria-label="Kenobi, plan du cours">
+        <button class="brand" type="button" data-action="go-home" aria-label="Kenobi, accueil">
           <img class="brand-mark" src="assets/kenobi.svg" alt="" width="36" height="36">
           <span class="brand-name">kenobi<span>.</span></span>
         </button>
@@ -118,7 +120,12 @@
         <button class="icon-button sidebar-close" type="button" data-action="close-sidebar" aria-label="Fermer la navigation"><svg class="icon"><use href="#i-close"/></svg></button>
       </div>
 
-      <nav class="main-nav" aria-label="Le cours">
+      <nav class="main-nav" aria-label="Kenobi">
+        <button class="nav-item" type="button" data-view="home" title="Accueil"><svg class="icon"><use href="#i-home"/></svg><span>Accueil</span></button>
+        <button class="nav-item" type="button" data-view="recalls" title="Révisions à la demande"><svg class="icon"><use href="#i-repeat"/></svg><span>Révisions</span><span class="nav-count" id="recall-count" hidden>0</span></button>
+      </nav>
+
+      <nav class="main-nav course-nav" aria-label="Le cours">
         <button class="nav-item" type="button" data-view="overview" title="Plan du cours"><svg class="icon"><use href="#i-map"/></svg><span>Plan du cours</span></button>
         <button class="nav-item" type="button" data-view="sessions" title="Séances de travail"><svg class="icon"><use href="#i-sessions"/></svg><span>Séances</span><span class="nav-count" id="session-count">0</span></button>
         <button class="nav-item" type="button" data-view="memory" title="Mémoire du cours"><svg class="icon"><use href="#i-memory"/></svg><span>Mémoire</span></button>

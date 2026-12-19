@@ -14,7 +14,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from memory import offer_builtin_courses, render_course_memory, sync_builtin_plan, validate_state
+from memory import migrate_memory, offer_builtin_courses, render_course_memory, sync_builtin_plan, validate_state
 
 COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
 
@@ -136,6 +136,7 @@ class StateStore:
             except (KeyError, TypeError, AttributeError):
                 pass  # état écrit à la main et incomplet : il est servi tel quel, la validation le dira
             offer_builtin_courses(state, self.default_state())
+            migrate_memory(state)
         return state, state_tag(raw)
 
     def current_tag(self):
@@ -165,6 +166,7 @@ class StateStore:
                 state["builtinCourses"] = stored
         sync_builtin_plan(state, self.default_state())
         offer_builtin_courses(state, self.default_state())
+        migrate_memory(state)
         validate_state(state)
         return (json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
 

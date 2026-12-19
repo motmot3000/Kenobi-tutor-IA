@@ -33,8 +33,9 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
 3. The backend rebuilds the context from the **saved state** (`tutor.py` / `browser/tutor.js`):
    - a **system prompt**, stable during a session (good for prompt caching): Kenobi's persona and method
      (`PERSONA`), the session context (date, learner, course, module, lesson and its goals, lesson contract, terminal,
-     memory of the course, reviews due, last sessions, excerpt of the course document for the module), and the
-     protocol of the interface blocks (`PROTOCOL_*`). Texts that are only data (the excerpt, the lesson read, the
+     memory of the course — profile, notions by level, lessons done —, last sessions, excerpt of the course document
+     for the module), and the protocol of the interface blocks (`PROTOCOL_*`). A module's revision lesson
+     (`"kind": "revision"`) adds its rules (`REVISION_RULES`) and the lessons of the module to go over. Texts that are only data (the excerpt, the lesson read, the
      statement of the open instruction) sit between two lines of quotes longer than any run of quotes they hold, so
      they cannot close their frame. A list cut at its limit says how many entries are left. The date is the learner's
      (`today`, sent by the page), not the server's;
@@ -43,13 +44,19 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
    - the **history** of the session, bounded (60 messages, 90 000 characters; the new message counts for at most half
      of the budget, so a very big attached file never empties the history);
    - the **message**, followed by a reminder for this turn only (`turn_note`): open the lesson with a course (a short
-     one when the lesson is already validated), judge an attempt without correcting it — with or without a lesson
-     contract —, ask a multiple-choice question after two replies without one, etc.
+     one when the lesson is already validated; a condensed sheet of the module for a revision lesson, then one quick
+     question at a time), judge an attempt without correcting it — with or without a lesson contract —, ask a
+     multiple-choice question after two replies without one, etc.
 4. The provider client (`providers.py` / `browser/providers.js`) streams the answer (OpenAI-compatible
    `/chat/completions` or Anthropic `/messages`), and learns which optional parameters a model refuses
    (`reasoning_effort`, `temperature`, `max_tokens`) to stop sending them, and which `max_tokens` ceiling it announces
    to stay under it.
 5. `app.js` shows the answer as it arrives, then reads the **blocks** at its end.
+6. When the learner validates a lesson, `app.js` sends one more turn, `purpose: "memory"`, whose message is what the
+   interface counted during the session (`lessonDigest`: instructions and attempts, verdicts, QCM answers, help asked).
+   The backend answers it with its own prompt (`MEMORY_UPDATE`, `build_memory_system`: the memory, the lesson and the
+   session history); the reply is never written into the session. The page files its `kenobi-memoire` block
+   (`applyMemoryUpdate`). Without a model, or if it fails, the memory keeps what the bilan gave.
 
 ## The blocks
 
@@ -63,9 +70,10 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-boutons` | one-click answers |
 | `kenobi-exercice` | an open instruction: file and expected result |
 | `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |
-| `kenobi-bilan` | the recap: proof, skills, what to review, next-lesson consolidation (1–2 max), next step |
-| `kenobi-revision` | a review done from memory |
-| `kenobi-memoire` | a fact to remember about the learner's learning |
+| `kenobi-bilan` | the recap: proof, skills acquired (`acquis`), fragile ones (`a_revoir`), next step |
+| `kenobi-memoire` | a fact to remember (`retenir`, `oublier`) and what gave trouble during an exercise (`difficulte: notion \| what happened`); after a validated lesson, Kenobi's reading of it: notions with their level (`competence: notion \| level \| what showed it`), the profile (`profil`, the whole list again), a line for the journal (`journal`), the next step |
+| `kenobi-revision` | spaced reviews of the sessions from before the revision lessons: still read and hidden, filed nowhere |
+| `kenobi-rappel` | the end of an on-demand review (see below): `resultat` (`reussie` or `a-refaire`), one `revu: notion \| ok` or `\| a-revoir` line per notion, `resume` |
 
 An instruction stays open until a « réussi » verdict given in answer to an attempt. `tutor.has_open_task` and
 `core.js` (`sessionTasks`) read a session the same way: the same block names and fields (`BLOCK_KINDS`,
@@ -105,7 +113,11 @@ terminal work to the conversation. See [terminal.md](terminal.md).
 ## Memory and progress
 
 The state holds the courses, their modules and lessons (with status), the sessions (messages, contract, summary) and
-each course's memory (acquired skills, points to review, next-lesson consolidation reviews — capped at two, retired once passed, carried over if missed — facts, next focus).
+each course's memory: the learner's profile (`profile`, eight lines at most), the notions (`skills`: name, level —
+`difficulte` < `fragile` < `acquis` < `solide` —, what showed it, the day and the lesson), the journal of validated
+lessons (`journal`), facts, next focus. A bilan moves a notion one way only (« acquis » never lowers it, « à revoir »
+never raises it); Kenobi's reading of a validated lesson sets the level it sees. Memories saved before the profile (lists of acquired skills and
+points to review, spaced reviews J+N) are filed into notions when the state is read (`migrate_memory`).
 `memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git) with
 `data/default-state.json` (titles, durations, goals; renamed lessons keep their progress) and render the course memory
 as Markdown (the session times are written in UTC, « 2026-12-04 18:42 UTC »: the server does not know the learner's time
@@ -115,6 +127,26 @@ zone; the percentage rounds halves up like the course list). A refused state is 
 Several pages can share a state (two tabs, or a call through the voice gateway): each save carries the version it
 started from; a page that saved on an old version gets a conflict, merges the messages it did not have, and saves
 again.
+
+## The home page and the on-demand reviews
+
+The page opens on the home page (`home` view, also behind the brand and the rail's « Accueil »): a greeting, where the
+learning stands, the lesson to take up (`resumePoint`: the session in progress touched last, whatever its course,
+otherwise the next lesson of the course on screen) and every course with its progress drawn module by module
+(`courseOutline`). « Reprendre » opens that course and its session or next lesson.
+
+The on-demand reviews (« Révisions », `recalls` view) are short optional sessions on what the memory marks as weak
+(`skills` of level `difficulte` or `fragile`). In each course's memory, `recalls` keeps packs
+`{id, number, items, attempts, status: todo | done, madeAt, triedAt, doneAt}`: `syncRecalls` (`core.js`) packs the weak
+notions in no pack yet once three of them wait (four at most, the ones in difficulty first, three packs waiting at
+most), drops a pack whose notions all got better, and runs when the page opens, after each reply and after the memory
+update of a validated lesson. A review is a session with `recallId` and no lesson (`lessonId: ""`); it never becomes the
+course to resume, and the voice gateway answers in lesson sessions only. The tutor gets `RECALL_RULES` and
+`RECALL_PROTOCOL` instead of the lesson's course and contract, the notions of the pack with what the memory says of them
+(`session_recall`, `_recall_lines`), and `recall_note` instead of `turn_note`: one quick question at a time, then the
+`kenobi-rappel` block, asked for after `min(8, 2 × notions + 1)` replies. `applyRecall` closes the session once: about
+80 % of the notions back (or Kenobi's `reussie`) marks the pack done and raises the notions that came back to `acquis`
+(`upsertSkill`, never lowering one); otherwise the pack stays as it is, to be tried again another day.
 
 ## Keeping the two versions identical
 

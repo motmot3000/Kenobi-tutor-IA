@@ -20,9 +20,13 @@
   const BLOCK_KINDS = {
     lecon: "lecon", "leçon": "lecon", bilan: "bilan", revision: "revision", "révision": "revision",
     exercice: "exercice", exercise: "exercice", verdict: "verdict", memoire: "memoire", "mémoire": "memoire", memory: "memoire",
-    pret: "pret", "prêt": "pret", ready: "pret", qcm: "qcm", quiz: "qcm", boutons: "boutons", bouton: "boutons", buttons: "boutons"
+    pret: "pret", "prêt": "pret", ready: "pret", qcm: "qcm", quiz: "qcm", boutons: "boutons", bouton: "boutons", buttons: "boutons",
+    rappel: "rappel", recall: "rappel"
   };
-  const MULTI_FIELDS = new Set(["critere", "acquis", "a_revoir", "revision", "revu", "preuve", "retenir", "oublier", "choix", "bouton"]);
+  // « revision » and « revu »: the spaced reviews from before the revision lessons. Replies already saved still carry
+  // them; they are read, and nothing files them in the memory any more.
+  const MULTI_FIELDS = new Set(["critere", "acquis", "a_revoir", "revision", "revu", "preuve", "retenir", "oublier", "choix", "bouton",
+    "profil", "competence", "difficulte"]);
   // The verdict on a run: the title of its card in the conversation, the chip in the terminal bar, its tone and its
   // sound. « sortie-juste » : the output is right but the instruction is not quite followed (the right sound, the
   // instruction stays open). « presque » only exists in sessions from before 2026-12-02.
@@ -38,6 +42,9 @@
     a_revoir: "a_revoir", arevoir: "a_revoir", fragile: "a_revoir",
     revision: "revision", revisions: "revision",
     revu: "revu", revue: "revu",
+    profil: "profil", profils: "profil", profile: "profil",
+    competence: "competence", competences: "competence",
+    difficulte: "difficulte", difficultes: "difficulte",
     preuve: "preuve", preuves: "preuve",
     objectif: "objectif", but: "objectif",
     statut: "statut", status: "statut",
@@ -327,71 +334,8 @@
     return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
   }
 
-  function addDays(date, days) {
-    const value = new Date(date instanceof Date ? date.getTime() : date);
-    value.setDate(value.getDate() + days);
-    return localDate(value);
-  }
-
-  const MAX_REVIEWS = 2;
-
-  function parseRevision(line) {
-    const [itemPart, delayPart = ""] = String(line ?? "").split("|");
-    const item = itemPart.trim();
-    const match = delayPart.match(/(\d+)/);
-    const step = match ? Math.max(1, Math.min(60, parseInt(match[1], 10))) : 1;
-    return item ? { item, step } : null;
-  }
-
   function sameItem(a, b) {
     return stripAccents(a).toLowerCase().replace(/\s+/g, " ").trim() === stripAccents(b).toLowerCase().replace(/\s+/g, " ").trim();
-  }
-
-  // Consolidation for the next lesson: kept at the front, deduplicated, and capped at MAX_REVIEWS (never piles up).
-  function scheduleReview(memory, item, step = 1, now = new Date(), { sessionId = null, retry = false } = {}) {
-    const label = String(item || "").trim();
-    if (!label) return;
-    const list = (Array.isArray(memory.reviews) ? memory.reviews : []).filter((review) => review?.item && !sameItem(review.item, label));
-    const entry = { item: label, step: 1, due: localDate(now) };
-    if (sessionId) entry.sessionId = sessionId;
-    if (retry) entry.retry = true;
-    list.unshift(entry);
-    memory.reviews = list.slice(0, MAX_REVIEWS);
-  }
-
-  // A consolidation review passed once is retired (and cleared from toReview); missed, it stays for the next lesson.
-  function recordReview(memory, line, now = new Date(), { sessionId = null } = {}) {
-    const [itemPart, resultPart = ""] = String(line ?? "").split("|");
-    const item = itemPart.trim();
-    if (!item) return null;
-    const success = /\b(ok|reussi|réussi|acquis|juste)\b/i.test(resultPart) && !/(a[-_ ]?revoir|rate|raté|ko|echec|échec)/i.test(stripAccents(resultPart));
-    memory.reviews = Array.isArray(memory.reviews) ? memory.reviews : [];
-    const existing = memory.reviews.find((review) => review?.item && sameItem(review.item, item));
-    const label = existing ? existing.item : item;
-    if (success) {
-      memory.reviews = memory.reviews.filter((review) => review?.item && !sameItem(review.item, label)).slice(0, MAX_REVIEWS);
-      if (Array.isArray(memory.toReview)) {
-        memory.toReview = memory.toReview.filter((entry) => !sameItem(entry, label));
-      }
-      return { item: label, result: "ok", next: null };
-    }
-    scheduleReview(memory, label, 1, now, { sessionId, retry: true });
-    return { item: label, result: "a-revoir", next: 1 };
-  }
-
-  // Active consolidation reviews for the next lesson (at most MAX_REVIEWS, excluding items just recorded in `sessionId`).
-  function dueReviews(memory, now = new Date(), { sessionId = null } = {}) {
-    const list = Array.isArray(memory?.reviews) ? memory.reviews : [];
-    const active = [];
-    for (const review of list) {
-      const item = String(review?.item || "").trim();
-      if (!item) continue;
-      if (sessionId && review.sessionId === sessionId) continue;
-      if (active.some((entry) => sameItem(entry.item, item))) continue;
-      active.push(review);
-      if (active.length >= MAX_REVIEWS) break;
-    }
-    return active;
   }
 
   function prependUnique(list, values) {
@@ -410,41 +354,143 @@
     return /^acquise?$/i.test(stripAccents(String(status || "")).trim());
   }
 
+  // ── Memory: the skills with their level, the profile, the lessons done ─────
+
+  // The levels of a skill, the most fragile first (memory.SKILL_LEVELS: the position is the rank).
+  const SKILL_LEVELS = ["difficulte", "fragile", "acquis", "solide"];
+  const SKILL_LIMIT = 200;
+  const PROFILE_LIMIT = 8;
+  const JOURNAL_LIMIT = 120;
+  // What Kenobi writes for a level, whatever the accents or the wording.
+  const LEVEL_WORDS = [
+    ["difficulte", /^(?:en )?(?:difficult|difficile|bloqu)/], ["fragile", /^(?:fragile|a revoir|incertain)/],
+    ["acquis", /^acquis/], ["solide", /^(?:solide|nickel|maitris)/]
+  ];
+  const levelRank = (level) => SKILL_LEVELS.indexOf(level);
+
+  function skillLevelOf(text) {
+    const value = stripAccents(String(text ?? "")).toLowerCase().replace(/[\s_-]+/g, " ").trim();
+    const found = LEVEL_WORDS.find(([, pattern]) => pattern.test(value));
+    return found ? found[0] : null;
+  }
+
+  // A skill of the memory: its name (a know-how), its level, what showed it, the day and the lesson where it was last
+  // noted (`lessonId`; a day or a lesson not given keeps the previous one). `keep` « stronger » never lowers a
+  // skill and « weaker » never raises one (a bilan says « acquis » or « à revoir » without knowing better); without it the
+  // level is the one given (Kenobi's reading of a validated lesson). The newest skill comes first, and when the list is
+  // over its limit the oldest acquired or solid ones go first.
+  function upsertSkill(memory, { name, level, note = "" }, { today = "", keep = null, lessonId = "" } = {}) {
+    const label = clip(String(name ?? "").replace(/\s+/g, " ").trim(), 160);
+    if (!label || !SKILL_LEVELS.includes(level)) return null;
+    const skills = Array.isArray(memory.skills) ? memory.skills : [];
+    const at = skills.findIndex((skill) => sameItem(skill.name, label));
+    const previous = at === -1 ? null : skills[at];
+    let next = level;
+    if (previous && keep && levelRank(previous.level) !== -1) {
+      const before = levelRank(previous.level);
+      const now = levelRank(level);
+      if ((keep === "stronger" && before > now) || (keep === "weaker" && before < now)) next = previous.level;
+    }
+    if (at !== -1) skills.splice(at, 1);
+    const entry = { name: label, level: next };
+    const text = clip(String(note ?? "").trim(), 240) || (previous && previous.level === next ? previous.note || "" : "");
+    if (text) entry.note = text;
+    const day = today || previous?.updatedAt;
+    if (day) entry.updatedAt = day;
+    const lesson = (typeof lessonId === "string" && lessonId) || previous?.lessonId;
+    if (lesson) entry.lessonId = lesson;
+    skills.unshift(entry);
+    while (skills.length > SKILL_LIMIT) {
+      let oldest = skills.length - 1;
+      for (let index = skills.length - 1; index >= 0; index -= 1) {
+        if (levelRank(skills[index].level) >= 2) {
+          oldest = index;
+          break;
+        }
+      }
+      skills.splice(oldest, 1);
+    }
+    memory.skills = skills;
+    return entry;
+  }
+
+  function removeSkill(memory, name) {
+    if (!Array.isArray(memory.skills)) return false;
+    const count = memory.skills.length;
+    memory.skills = memory.skills.filter((skill) => !sameItem(skill.name, name));
+    return memory.skills.length !== count;
+  }
+
+  // « notion | niveau | ce qui l'a montré » (a `competence` line of Kenobi): {name, level, note}, or null when the name or
+  // the level cannot be read.
+  function parseSkillLine(line) {
+    const [name = "", levelPart = "", ...rest] = String(line ?? "").split("|");
+    const level = skillLevelOf(levelPart);
+    return name.trim() && level ? { name: name.trim(), level, note: rest.join("|").trim() } : null;
+  }
+
+  // What gave the learner trouble, noted during the lesson (`difficulte: notion | ce qui a coincé`): the notion becomes
+  // fragile, unless it was already in more trouble.
+  function noteDifficulties(memory, fields, { today = "", lessonId = "" } = {}) {
+    const noted = [];
+    for (const line of fields?.difficulte || []) {
+      const [name = "", ...rest] = String(line ?? "").split("|");
+      const entry = upsertSkill(memory, { name, level: "fragile", note: rest.join("|").trim() }, { today, keep: "weaker", lessonId });
+      if (entry) noted.push(entry);
+    }
+    return noted;
+  }
+
+  // The skills that still cost something, the ones in difficulty first.
+  function weakSkills(memory, limit = 4) {
+    const skills = Array.isArray(memory?.skills) ? memory.skills : [];
+    return [...skills.filter((skill) => skill.level === "difficulte"), ...skills.filter((skill) => skill.level === "fragile")].slice(0, limit);
+  }
+
+  // The lesson of a session, validated: one line of the journal (day, title, how it went). A lesson validated again keeps
+  // its latest line only.
+  function recordJournal(course, session, { now = new Date() } = {}) {
+    const memory = course.memory;
+    const lesson = getLesson(course, session.lessonId);
+    const summary = String(session.summary || "").trim();
+    const entry = { id: session.lessonId, title: lesson ? lesson.title : session.title, date: localDate(now) };
+    // The summary a session starts with (createSession) says nothing about how it went.
+    if (summary && !summary.startsWith("Séance consacrée à")) entry.note = clip(summary, 240);
+    const journal = (Array.isArray(memory.journal) ? memory.journal : []).filter((item) => item.id !== entry.id);
+    journal.push(entry);
+    memory.journal = journal.slice(-JOURNAL_LIMIT);
+    return entry;
+  }
+
+  // What Kenobi wrote in his reading of a validated lesson (a kenobi-memoire block): the skills with their level, the whole
+  // profile (it replaces the previous one), the line of the journal for this lesson, the facts and the next step. The
+  // skills he asks to forget go first, so that a skill he writes again under the same name stays.
+  function applyMemoryUpdate(course, session, fields, { now = new Date() } = {}) {
+    const memory = course.memory;
+    const today = localDate(now);
+    for (const name of fields?.oublier || []) removeSkill(memory, name);
+    let skills = 0;
+    for (const line of fields?.competence || []) {
+      const parsed = parseSkillLine(line);
+      if (parsed && upsertSkill(memory, parsed, { today, lessonId: session.lessonId })) skills += 1;
+    }
+    rememberFacts(memory, fields);
+    const profile = (fields?.profil || []).map((line) => clip(String(line).trim(), 240)).filter(Boolean).slice(0, PROFILE_LIMIT);
+    if (profile.length) memory.profile = profile;
+    const note = clip(String(fields?.resume || "").trim(), 240);
+    const entry = Array.isArray(memory.journal) ? memory.journal.find((item) => item.id === session.lessonId) : null;
+    if (note && entry) entry.note = note;
+    if (fields?.prochaine_etape) memory.nextFocus = clip(String(fields.prochaine_etape).trim(), 300);
+    return { skills, profile: profile.length > 0, journal: Boolean(note && entry) };
+  }
+
   // Applies a bilan to the course memory; `validate` also closes the lesson and the session.
-  // Keeps at most MAX_REVIEWS (2) consolidation items for the next lesson: any review missed during this session
-  // carries over first, then the consolidation point(s) of this bilan. Stale reviews never accumulate.
   function applyBilan(course, session, bilan, { validate = false, now = new Date() } = {}) {
     const memory = course.memory;
-    const acquired = bilan.acquis || [];
-    const toReview = bilan.a_revoir || [];
-    memory.acquired = prependUnique(memory.acquired, acquired);
-    memory.toReview = prependUnique((memory.toReview || []).filter((item) => !acquired.some((done) => sameItem(done, item))), toReview);
-    for (const line of bilan.revu || []) recordReview(memory, line, now, { sessionId: session.id });
-    const planned = (bilan.revision || []).map(parseRevision).filter(Boolean).map((entry) => entry.item);
-    const fresh = [];
-    for (const item of [...planned, ...toReview]) {
-      const label = String(item || "").trim();
-      if (!label || fresh.some((entry) => sameItem(entry, label))) continue;
-      fresh.push(label);
-      if (fresh.length >= MAX_REVIEWS) break;
-    }
-    const existing = (Array.isArray(memory.reviews) ? memory.reviews : [])
-      .filter((review) => review?.item && !acquired.some((done) => sameItem(done, review.item)));
-    const failedNow = existing.filter((review) => review.sessionId === session.id && review.retry);
-    const nextReviews = [];
-    const add = (entry) => {
-      if (!entry?.item || nextReviews.length >= MAX_REVIEWS) return;
-      if (nextReviews.some((kept) => sameItem(kept.item, entry.item))) return;
-      nextReviews.push(entry);
-    };
     const today = localDate(now);
-    if (failedNow.length || fresh.length) {
-      for (const review of failedNow) add({ item: review.item, step: 1, due: today, sessionId: session.id, retry: true });
-      for (const item of fresh) add({ item, step: 1, due: today, sessionId: session.id });
-    } else {
-      for (const review of existing) add(review);
-    }
-    memory.reviews = nextReviews;
+    const lessonId = session.lessonId;
+    for (const name of bilan.acquis || []) upsertSkill(memory, { name, level: "acquis" }, { today, keep: "stronger", lessonId });
+    for (const name of bilan.a_revoir || []) upsertSkill(memory, { name, level: "fragile" }, { today, keep: "weaker", lessonId });
     if (bilan.prochaine_etape) memory.nextFocus = bilan.prochaine_etape;
     if (bilan.resume) session.summary = bilan.resume;
     memory.lastSessionId = session.id;
@@ -505,8 +551,9 @@
     return [...(course?.sessions || [])].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
+  // A recall in progress is not the course: « Reprendre » never lands in it.
   function getResumeSession(course, lessonId) {
-    const sessions = sortedSessions(course);
+    const sessions = sortedSessions(course).filter((session) => !session.recallId);
     return sessions.find((session) => session.status === "active" && session.lessonId === lessonId)
       || sessions.find((session) => session.status === "active")
       || null;
@@ -733,6 +780,62 @@
     return kept;
   }
 
+  // Help the learner can ask for in one click (help-seeking stays their decision).
+  const QUICK_ACTIONS = [
+    { id: "hint", label: "Un indice", prompt: "Donne-moi un indice, sans la solution." },
+    { id: "explain", label: "Explique autrement", prompt: "Je ne comprends pas encore. Explique autrement, avec un exemple très simple." },
+    { id: "example", label: "Un exemple", prompt: "Montre-moi un exemple résolu proche, puis laisse-moi essayer." },
+    { id: "solution", label: "La solution", prompt: "Donne-moi la solution, puis une variante à refaire seul." },
+    { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : est-ce que j’ai acquis l’essentiel pour la valider, ou reste-t-il une compétence clé à retravailler ?" }
+  ];
+
+  // The question of a QCM as the learner read it: the block's, else the last line above the block that asks one.
+  function quizQuestion(message) {
+    const quiz = messageQuiz(message);
+    if (!quiz) return "";
+    if (quiz.question) return quiz.question;
+    const lines = extractKenobiBlocks(message.content).text.split("\n").map((line) => line.trim());
+    return lines.reverse().find((line) => line.endsWith("?")) || "";
+  }
+
+  // What the interface counted during a session, sent to Kenobi when the lesson is validated so that he updates the memory
+  // from facts rather than from his impression: instructions and their attempts, verdicts, QCM answers, help asked.
+  function lessonDigest(course, session) {
+    const lesson = getLesson(course, session?.lessonId);
+    const messages = Array.isArray(session?.messages) ? session.messages : [];
+    const learner = messages.filter((message) => normalizeRole(message.role) === "user");
+    const lines = [`[Interface — la leçon « ${lesson ? lesson.title : session?.title || ""} » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]`];
+    const tasks = sessionTasks(session);
+    if (tasks.length) {
+      lines.push(`- Consignes : ${tasks.length}, réussies : ${tasks.filter((task) => task.done).length}. Tentatives par consigne : ${tasks.map((task) => task.attempts).join(", ")}.`);
+    }
+    const verdicts = { reussi: 0, "sortie-juste": 0, "pas-encore": 0 };
+    for (const message of messages) {
+      if (normalizeRole(message.role) !== "tutor" || !answersAttempt(session, message.id)) continue;
+      const verdict = replyVerdict(message.content);
+      if (verdict && hasOwn(verdicts, verdict)) verdicts[verdict] += 1;
+    }
+    if (verdicts.reussi + verdicts["sortie-juste"] + verdicts["pas-encore"]) {
+      lines.push(`- Verdicts rendus : ${verdicts.reussi} réussi(s), ${verdicts["pas-encore"]} « pas encore », ${verdicts["sortie-juste"]} « sortie juste ».`);
+    }
+    const answers = learner.filter((message) => message.qcm && typeof message.qcm === "object");
+    if (answers.length) {
+      const missed = answers.filter((message) => message.qcm.correct === false);
+      const detail = missed.slice(0, 4).map((message) => {
+        const question = quizQuestion(messages.find((item) => item.id === message.qcm.messageId)) || "question";
+        return `« ${clip(question, 120)} » → a choisi « ${clip(String(message.qcm.choice ?? ""), 80)} »`;
+      });
+      lines.push(`- QCM : ${plural(answers.length, "réponse")}, ${missed.length ? `${plural(missed.length, "fausse")} (${detail.join(" ; ")})` : "toutes justes"}.`);
+    }
+    const asked = QUICK_ACTIONS.filter((action) => action.id !== "bilan")
+      .map((action) => [action, learner.filter((message) => message.content === action.prompt).length])
+      .filter(([, count]) => count);
+    lines.push(asked.length ? `- Aide demandée : ${asked.map(([action, count]) => `${count} × « ${action.label} »`).join(", ")}.` : "- Aide demandée : aucune.");
+    lines.push(`- Messages de l'apprenant : ${learner.length}.`);
+    lines.push("Mets à jour la mémoire d'après cette leçon : un seul bloc kenobi-memoire.");
+    return lines.join("\n");
+  }
+
   // ── QCM et boutons de réponse ──────────────────────────────────────────────
 
   // A small seeded generator (FNV-1a hash, then mulberry32): the same message always shows its options the same way.
@@ -909,6 +1012,234 @@
     if (!words.length) return "··";
     const text = words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2);
     return text[0].toUpperCase() + text.slice(1).toLowerCase();
+  }
+
+  // ── Accueil ────────────────────────────────────────────────────────────────
+
+  // The mark of a course on the home page: the prompt of its language, a drawn mark (Git, a course without a
+  // terminal), otherwise its monogram.
+  function courseEmblem(course) {
+    const tools = courseTools(course);
+    if (!tools.terminal) return { kind: "icon", value: "book" };
+    if (tools.language === "python") return { kind: "text", value: ">>>" };
+    if (tools.language === "javascript") return { kind: "text", value: "JS" };
+    if (tools.language === "shell") {
+      const git = /\bgit\b/.test(stripAccents(`${course?.id || ""} ${courseShort(course)}`).toLowerCase());
+      return git ? { kind: "icon", value: "branch" } : { kind: "text", value: "$_" };
+    }
+    return { kind: "text", value: courseMonogram(course) };
+  }
+
+  // The modules of a course as the home page draws them: the lessons validated in each one, and the module that
+  // holds the next lesson. A module without a lesson is left out.
+  function courseOutline(course) {
+    const next = getProgress(course).current;
+    return (Array.isArray(course?.modules) ? course.modules : []).map((module) => {
+      const lessons = Array.isArray(module.lessons) ? module.lessons : [];
+      return {
+        id: module.id,
+        title: module.title,
+        done: lessons.filter((lesson) => lesson.status === "done").length,
+        total: lessons.length,
+        current: Boolean(next) && lessons.some((lesson) => lesson.id === next.id)
+      };
+    }).filter((module) => module.total);
+  }
+
+  // The lessons that come after one in the plan and are not validated yet.
+  function upcomingLessons(course, lessonId, count = 1) {
+    const lessons = getLessons(course);
+    const at = lessons.findIndex((lesson) => lesson.id === lessonId);
+    return at === -1 ? [] : lessons.slice(at + 1).filter((lesson) => lesson.status !== "done").slice(0, count);
+  }
+
+  // Where « Reprendre » leads from the home page: the session in progress the learner touched last, whatever its
+  // course; without one, the next lesson of the course on screen, then of the first course that still has one.
+  function resumePoint(state) {
+    const courses = Array.isArray(state?.courses) ? state.courses : [];
+    let running = null;
+    for (const course of courses) {
+      for (const session of course.sessions || []) {
+        if (session.status !== "active" || session.recallId) continue;
+        if (!running || String(session.updatedAt) > String(running.session.updatedAt)) running = { course, session };
+      }
+    }
+    if (running) return { ...running, lesson: getLesson(running.course, running.session.lessonId) };
+    const active = getCourse(state);
+    const course = [active, ...courses].find((item) => item && getProgress(item).current);
+    return course ? { course, session: null, lesson: getProgress(course).current } : null;
+  }
+
+  // The learning as a whole: lessons validated, and the session touched last.
+  function learningSummary(state) {
+    const courses = Array.isArray(state?.courses) ? state.courses : [];
+    const summary = { courses: courses.length, done: 0, total: 0, sessions: 0, last: null };
+    for (const course of courses) {
+      const progress = getProgress(course);
+      summary.done += progress.done;
+      summary.total += progress.total;
+      summary.sessions += (course.sessions || []).length;
+      const latest = sortedSessions(course)[0];
+      if (latest && (!summary.last || String(latest.updatedAt) > String(summary.last.session.updatedAt))) summary.last = { course, session: latest };
+    }
+    return summary;
+  }
+
+  function greeting(now = new Date()) {
+    const hour = now.getHours();
+    return hour >= 18 || hour < 5 ? "Bonsoir" : "Bonjour";
+  }
+
+  // ── Révisions à la demande (« rappels ») ───────────────────────────────────
+  // A recall is a short session the learner may open from the home page, on a few notions the memory marks as weak
+  // (memory.skills, levels « difficulte » and « fragile »). The notions are packed as they pile up; a pack is done
+  // once, or kept as it is to be tried again another day. In the state: memory.recalls, and session.recallId.
+
+  const RECALL_MIN = 3; // weak notions waiting before a pack is made: about five to ten minutes of questions
+  const RECALL_SIZE = 4; // notions in a pack, at most
+  const RECALL_OPEN = 3; // packs waiting in a course, at most: the rest waits in the memory
+  const RECALL_KEPT = 40; // packs a course remembers, the ones done included
+  const RECALL_PASS = 0.8;
+  const RECALL_OK = /^(?:ok|oui|reussi|juste|acquis|bien|solide|valide)/;
+  const RECALL_MISSED = /^(?:a revoir|a refaire|refaire|rate|ko|non|faux|echec|pas|insuffisant|fragile)/;
+  const recallWord = (value) => stripAccents(String(value ?? "")).toLowerCase().replace(/[\s_-]+/g, " ").trim();
+
+  function recallList(memory) {
+    return (Array.isArray(memory?.recalls) ? memory.recalls : []).filter((recall) => recall && typeof recall === "object" && Array.isArray(recall.items));
+  }
+
+  // The packs still to do, each with the notions that are still weak: one that got better in a lesson, or that Kenobi
+  // renamed or dropped when he reread the memory, leaves its pack.
+  function pendingRecalls(course) {
+    const weak = weakSkills(course?.memory, Infinity);
+    return recallList(course?.memory).filter((recall) => recall.status !== "done")
+      .map((recall) => ({ ...recall, items: recall.items.filter((name) => weak.some((skill) => sameItem(skill.name, name))) }))
+      .filter((recall) => recall.items.length);
+  }
+
+  // Makes the packs the memory calls for. A pack with nothing left to review goes; the weak notions that are in no
+  // pack are packed, RECALL_MIN at least and RECALL_SIZE at most, the ones in difficulty first, while fewer than
+  // RECALL_OPEN packs wait. Returns the packs just made.
+  function syncRecalls(course, { now = new Date() } = {}) {
+    const memory = course?.memory;
+    if (!memory || typeof memory !== "object") return [];
+    const weak = weakSkills(memory, Infinity);
+    const isWeak = (name) => weak.some((skill) => sameItem(skill.name, name));
+    const before = recallList(memory);
+    const kept = before.filter((recall) => recall.status === "done" || recall.items.some(isWeak));
+    const open = () => kept.filter((recall) => recall.status !== "done");
+    const waiting = weak.filter((skill) => !open().some((recall) => recall.items.some((name) => sameItem(name, skill.name))));
+    const made = [];
+    let number = kept.reduce((highest, recall) => Math.max(highest, Number(recall.number) || 0), 0);
+    while (waiting.length >= RECALL_MIN && open().length < RECALL_OPEN) {
+      number += 1;
+      const recall = { id: `recall-${number}-${now.getTime()}`, number, madeAt: localDate(now), items: waiting.splice(0, RECALL_SIZE).map((skill) => skill.name), attempts: 0, status: "todo" };
+      kept.push(recall);
+      made.push(recall);
+    }
+    // The oldest packs done go first once the list is over its limit.
+    while (kept.length > RECALL_KEPT && kept.some((recall) => recall.status === "done")) kept.splice(kept.findIndex((recall) => recall.status === "done"), 1);
+    if (made.length || kept.length !== before.length) memory.recalls = kept;
+    return made;
+  }
+
+  function sessionRecall(course, session) {
+    return session?.recallId ? recallList(course?.memory).find((recall) => recall.id === session.recallId) || null : null;
+  }
+
+  // What a pack shows: its notions with what the memory says of them, the modules they come from, and about how long
+  // it takes.
+  function recallDetails(course, recall) {
+    const skills = Array.isArray(course?.memory?.skills) ? course.memory.skills : [];
+    const items = (recall?.items || []).map((name) => {
+      const skill = skills.find((entry) => sameItem(entry.name, name));
+      const lesson = skill?.lessonId ? getLesson(course, skill.lessonId) : null;
+      return { name: skill?.name || name, level: skill?.level || "", note: skill?.note || "", lesson };
+    });
+    return {
+      items,
+      modules: [...new Set(items.map((item) => item.lesson?.moduleTitle).filter(Boolean))],
+      minutes: Math.max(5, Math.min(10, 2 * items.length + 1)),
+      session: sortedSessions(course).find((session) => session.recallId === recall?.id && session.status === "active") || null
+    };
+  }
+
+  function createRecallSession(course, recall, now = new Date(), id) {
+    const timestamp = now.toISOString();
+    const count = pendingRecalls(course).find((item) => item.id === recall.id)?.items.length || recall.items.length;
+    return {
+      id: id || `session-${now.getTime()}`,
+      title: `Révision ${recall.number}`,
+      startedAt: timestamp,
+      updatedAt: timestamp,
+      duration: 0,
+      status: "active",
+      lessonId: "",
+      recallId: recall.id,
+      summary: `Révision à la demande : ${plural(count, "notion")}.`,
+      messages: []
+    };
+  }
+
+  // What Kenobi says at the end of a recall (kenobi-rappel): the result as a whole and notion by notion. Without a
+  // readable result, the notions decide: about 80 % of them right is a pass. A model that closes with a bilan instead
+  // is read the same way.
+  function recallFields(block) {
+    if (block?.type === "rappel") return block.fields;
+    if (block?.type !== "bilan") return null;
+    const fields = block.fields;
+    return {
+      resultat: isValidatedStatus(fields.statut) ? "reussie" : "a-refaire",
+      revu: [...(fields.acquis || []).map((name) => `${name} | ok`), ...(fields.a_revoir || []).map((name) => `${name} | a-revoir`)],
+      resume: fields.resume
+    };
+  }
+
+  function recallOutcome(recall, fields) {
+    const lines = (fields?.revu || []).map((line) => {
+      const [name = "", ...rest] = String(line ?? "").split("|");
+      const word = recallWord(rest.join("|"));
+      return { name: name.trim(), ok: RECALL_OK.test(word) && !RECALL_MISSED.test(word) };
+    }).filter((line) => line.name);
+    const items = (recall?.items || []).map((name) => {
+      const line = lines.find((entry) => sameItem(entry.name, name));
+      return { name, ok: line ? line.ok : null };
+    });
+    const judged = items.filter((item) => item.ok !== null);
+    const word = recallWord(fields?.resultat);
+    const passed = RECALL_MISSED.test(word) ? false
+      : RECALL_OK.test(word) ? true
+      : judged.length > 0 && judged.filter((item) => item.ok).length / judged.length >= RECALL_PASS;
+    return { passed, items };
+  }
+
+  // The end of a recall session, once. Passed: the pack is done, and each notion that came back goes up to « acquis »
+  // (one that did not stays as the memory has it, and will join a later pack). Not passed: the pack stays as it is, to
+  // be tried again another day. The session closes either way, even when its pack has left the memory meanwhile.
+  // Returns { passed, items, recall }, or null when the session is not a recall in progress.
+  function applyRecall(course, session, fields, { now = new Date() } = {}) {
+    if (!session?.recallId || session.status !== "active") return null;
+    const found = sessionRecall(course, session);
+    const recall = found && found.status !== "done" ? found : null;
+    const memory = course.memory;
+    const today = localDate(now);
+    const outcome = recallOutcome(recall || { items: [] }, fields);
+    if (recall) {
+      recall.attempts = (Number(recall.attempts) || 0) + 1;
+      recall.triedAt = today;
+    }
+    if (recall && outcome.passed) {
+      recall.status = "done";
+      recall.doneAt = today;
+      for (const item of outcome.items) {
+        const known = (Array.isArray(memory.skills) ? memory.skills : []).some((skill) => sameItem(skill.name, item.name));
+        if (known && item.ok !== false) upsertSkill(memory, { name: item.name, level: "acquis", note: "retrouvée en révision" }, { today, keep: "stronger" });
+      }
+    }
+    session.status = "completed";
+    session.updatedAt = now.toISOString();
+    session.summary = clip(String(fields?.resume || "").trim(), 300) || (outcome.passed ? "Révision réussie." : "Révision à refaire un autre jour.");
+    return { ...outcome, recall };
   }
 
   // ── Exécutions du terminal intégré ─────────────────────────────────────────
@@ -1417,13 +1748,19 @@
     FIELD_ALIASES,
     MULTI_FIELDS,
     localDate,
-    addDays,
-    MAX_REVIEWS,
-    parseRevision,
-    scheduleReview,
-    recordReview,
-    dueReviews,
     isValidatedStatus,
+    SKILL_LEVELS,
+    sameItem,
+    skillLevelOf,
+    upsertSkill,
+    removeSkill,
+    parseSkillLine,
+    noteDifficulties,
+    weakSkills,
+    recordJournal,
+    applyMemoryUpdate,
+    lessonDigest,
+    QUICK_ACTIONS,
     applyBilan,
     completeLesson,
     getCourse,
@@ -1478,6 +1815,23 @@
     courseTools,
     courseShort,
     courseMonogram,
+    courseEmblem,
+    courseOutline,
+    upcomingLessons,
+    resumePoint,
+    learningSummary,
+    greeting,
+    RECALL_MIN,
+    RECALL_SIZE,
+    RECALL_OPEN,
+    pendingRecalls,
+    syncRecalls,
+    sessionRecall,
+    recallDetails,
+    createRecallSession,
+    recallFields,
+    recallOutcome,
+    applyRecall,
     isCourseCommand,
     formatCheckForKenobi,
     formatShellActivity,

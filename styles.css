@@ -264,6 +264,8 @@ textarea { caret-color: var(--blue); }
 .lesson-row.is-done .lesson-open { color: var(--muted); }
 .lesson-row.is-current .lesson-open { color: var(--ink); font-weight: 650; }
 .lesson-duration { color: var(--muted); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lesson-tag { display: inline-grid; flex: 0 0 auto; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-light); color: #8a4a12; vertical-align: middle; }
+.lesson-tag .icon { width: 12px; height: 12px; }
 
 .context-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 21px; }
 .context-head h2 { font-size: var(--text-base); font-weight: 650; }
@@ -393,8 +395,6 @@ textarea { caret-color: var(--blue); }
 .review-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .review-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; font-size: var(--text-xs); }
 .review-chip .icon { width: 13px; height: 13px; }
-.review-chip.is-ok { background: #e3f3e6; color: #2f6b3c; }
-.review-chip.is-miss { background: var(--accent-light); color: #8a4a12; }
 
 .chat-start { margin: 26px auto; max-width: 560px; padding: 26px 24px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); text-align: center; }
 .chat-start-mascot { display: block; width: 136px; height: 136px; margin: -8px auto -4px; }
@@ -572,7 +572,6 @@ textarea { caret-color: var(--blue); }
 }
 /* Refonte du 2026-11-08 : contexte de leçon, révisions, mémoire lisible, état dégradé. */
 .context-empty { margin-top: 8px; color: var(--muted); font-size: var(--text-xs); line-height: 1.55; }
-.due-pill { padding: 1px 8px; border-radius: 99px; background: var(--accent-light); color: #8a4a12; font-weight: 600; }
 .model-button.is-degraded .model-dot { background: var(--accent); }
 .session-state.validated { background: #e3f3e6; color: #2f6b3c; }
 .memory-rendered { color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.6; }
@@ -1311,3 +1310,139 @@ button.drop-zone { width: 100%; }
 }
 .import-dialog .sheet-body > .field { margin-top: 14px; }
 .format-help .prompt-text { width: 100%; margin-top: 4px; }
+
+/* Accueil (2026-12-18) : bonjour, reprendre, puis les cours avec leur parcours dessiné module par module. */
+body.view-global .workspace { grid-template-columns: minmax(0, 1fr); }
+/* A page about all the courses is not a workspace: neither the lesson panel nor the terminal (it stays plugged). */
+body.view-global .context-panel, body.view-global .context-button, body.view-global .terminal-drawer { display: none; }
+.course-nav { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rail-line); }
+.home-view { max-width: 1040px; margin: 0 auto; }
+.home-hello { display: flex; align-items: center; gap: 18px; margin-bottom: 26px; }
+.home-mascot { flex: none; width: 84px; height: 84px; }
+.home-hello h1 { font-size: var(--text-3xl); font-weight: 650; line-height: 1.18; letter-spacing: -0.03em; }
+.home-hello p { max-width: 68ch; margin-top: 6px; color: var(--ink-soft); font-size: var(--text-md); line-height: 1.55; }
+.home-view > .get-started, .home-view > .setup-banner { margin-bottom: 16px; }
+/* The mark of a course: the prompt of its language, as on the screen of Kenobi's laptop. */
+.course-emblem { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: var(--rail); color: var(--accent); font: 700 var(--text-sm)/1 var(--mono); letter-spacing: -0.02em; }
+.course-emblem .icon { width: 21px; height: 21px; stroke-width: 1.8; }
+.home-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.home-resume { display: flex; flex-direction: column; min-width: 0; padding: 22px 24px; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); }
+.home-resume-head { display: flex; align-items: center; gap: 12px; }
+.home-resume-course { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.home-resume-course strong { font-family: var(--heading); font-size: var(--text-base); font-weight: 650; }
+.home-resume-course span { overflow: hidden; color: var(--muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.session-state.is-idle { background: var(--surface-soft); color: var(--muted); }
+.home-resume h2 { margin-top: 16px; font-size: var(--text-2xl); font-weight: 650; line-height: 1.25; letter-spacing: -0.02em; }
+.home-resume-head + h2 { max-width: 30ch; }
+.home-resume-text { max-width: 68ch; margin-top: 7px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.6; }
+.home-resume-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 18px; }
+.home-courses { margin-top: 34px; }
+.home-course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 16px; }
+.home-course { display: flex; flex-direction: column; min-width: 0; padding: 18px 20px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.home-course-head { display: flex; align-items: center; gap: 12px; }
+.home-course-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.home-course-name h3 { overflow: hidden; font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
+.home-course-name span { overflow: hidden; color: var(--muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.home-course-percent { flex: none; font: 650 var(--text-lg)/1 var(--heading); font-variant-numeric: tabular-nums; }
+.course-track { display: flex; gap: 3px; margin-top: 16px; }
+.track-module { flex: 1 1 0; min-width: 5px; height: 10px; overflow: hidden; border-radius: 3px; background: var(--surface-hover); }
+.track-module > span { display: block; height: 100%; background: var(--blue); }
+.track-module.is-current { background: var(--accent-light); box-shadow: inset 0 0 0 1px #f0c890; }
+.track-module.is-current > span { background: var(--accent); }
+.home-course-where { display: flex; justify-content: space-between; gap: 12px; margin-top: 9px; color: var(--muted); font-size: var(--text-xs); }
+.home-course-where span:first-child { overflow: hidden; color: var(--ink-soft); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.home-course-where span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+.home-course-lessons { display: grid; gap: 6px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.home-course-lessons > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.home-course-lessons dt { color: var(--muted); font-size: var(--text-2xs); font-weight: 600; }
+.home-course-lessons dd { margin: 0; overflow: hidden; color: var(--ink); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.home-course-lessons > div + div dd { color: var(--ink-soft); }
+.home-course-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 14px; }
+.home-course-actions .button { min-height: 38px; }
+.home-course-actions .button.ghost { padding-inline: 10px; }
+.home-add-course { display: flex; align-items: center; gap: 14px; min-height: 120px; padding: 18px 20px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); background: transparent; color: var(--ink-soft); text-align: left; transition: border-color 160ms var(--ease), background 160ms var(--ease), color 160ms var(--ease); }
+.home-add-course:hover { border-color: var(--blue); background: var(--surface); color: var(--ink); }
+.home-add-course > .icon { width: 22px; height: 22px; color: var(--blue); }
+.home-add-course strong { display: block; font-family: var(--heading); font-size: var(--text-base); font-weight: 650; }
+.home-add-course span span { display: block; max-width: 40ch; margin-top: 3px; color: var(--muted); font-size: var(--text-xs); line-height: 1.5; }
+@media (max-width: 760px) {
+  .home-hello { gap: 12px; margin-bottom: 20px; }
+  .home-mascot { width: 60px; height: 60px; }
+  .home-hello h1 { font-size: var(--text-2xl); }
+  .home-hello p { font-size: var(--text-sm); }
+  .home-resume { padding: 18px; }
+  .home-resume h2 { font-size: var(--text-xl); }
+  .home-courses { margin-top: 28px; }
+}
+@media (max-width: 480px) {
+  .home-resume-actions .button.primary { flex: 1 1 auto; }
+}
+
+/* Révisions à la demande (2026-12-18) : la carte de l'accueil, la page des paquets, la fin d'une révision. */
+.home-now { grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); }
+.home-recalls { display: flex; flex-direction: column; min-width: 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.home-recalls.is-ready { border-color: #f0c890; background: var(--accent-light); }
+.home-recalls h2 { display: flex; align-items: center; gap: 9px; font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; }
+.home-recalls h2 .icon { width: 18px; height: 18px; color: var(--muted); }
+.home-recalls.is-ready h2 .icon { color: #8a4a12; }
+.home-recalls-count { min-width: 26px; margin-left: auto; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font: 700 var(--text-xs)/1.5 var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+.home-recalls-body { flex: 1; margin-bottom: 18px; }
+.home-recalls p { margin-top: 8px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.55; }
+.home-recall-list { display: grid; margin: 12px 0 0; padding: 0; list-style: none; }
+.home-recall-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid rgba(23, 28, 46, 0.10); font-size: var(--text-xs); }
+.home-recall-list strong { font-weight: 650; }
+.home-recall-list span { overflow: hidden; color: var(--ink-soft); text-overflow: ellipsis; white-space: nowrap; }
+.home-recalls .button { align-self: flex-start; }
+.button.dark { background: var(--rail); color: var(--rail-text); }
+.button.dark:hover { background: var(--blue-dark); }
+.button.dark .icon:first-child { color: var(--accent); }
+.home-recall-notions { display: -webkit-box; margin-top: 8px !important; overflow: hidden; color: var(--ink-soft); font-size: var(--text-xs) !important; line-height: 1.5 !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.recalls-view { max-width: 1040px; margin: 0 auto; }
+.recall-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); align-items: start; gap: 16px; }
+.recall-pack { padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.recall-pack-head { display: flex; align-items: center; gap: 12px; }
+.recall-pack-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.recall-pack-name h3 { font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; }
+.recall-pack-name span { color: var(--muted); font-size: var(--text-xs); }
+.session-state.is-retry { background: var(--accent-light); color: #8a4a12; }
+.recall-pack-modules { display: flex; align-items: flex-start; gap: 7px; margin-top: 14px; color: var(--muted); font-size: var(--text-xs); line-height: 1.5; }
+.recall-pack-modules .icon { width: 14px; height: 14px; margin-top: 2px; }
+.recall-notions { display: grid; gap: 7px; margin: 12px 0 0; padding: 0; list-style: none; }
+.recall-notions li { position: relative; padding-left: 18px; color: var(--ink); font-size: var(--text-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.recall-notions li::before { content: ""; position: absolute; top: 0.5em; left: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.recall-notions li:is(.is-acquis, .is-solide)::before { background: var(--success); }
+.recall-pack-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 16px; }
+.recall-pack-actions .button { min-height: 38px; }
+.recall-pack-actions .card-note { margin-top: 0 !important; }
+.recall-empty { max-width: 480px; margin: 40px auto; text-align: center; }
+.recall-empty img { display: block; margin: 0 auto 6px; }
+.recall-empty h2 { font-size: var(--text-xl); font-weight: 650; }
+.recall-empty p { margin: 8px 0 18px; color: var(--muted); font-size: var(--text-sm); line-height: 1.6; }
+.recall-foot { display: flex; align-items: flex-start; gap: 8px; max-width: 62ch; margin-top: 16px; color: var(--muted); font-size: var(--text-xs); line-height: 1.6; }
+.recall-foot .icon { width: 14px; height: 14px; margin-top: 2px; }
+.verdict-card.recall-result { margin: 12px 0 0; }
+.recall-result .card-actions { margin-top: 10px; }
+.recall-result .recall-marks { margin-top: 2px !important; }
+.chat-start .recall-notions { max-width: 46ch; margin: 12px auto 18px; text-align: left; }
+.recall-marks { display: grid; gap: 5px; margin: 10px 0 0 !important; padding: 0 !important; list-style: none; }
+.recall-marks li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; margin: 0 !important; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.5; }
+.recall-marks .icon { width: 14px; height: 14px; margin-top: 3px; color: #8a4a12; }
+.recall-marks li.is-ok .icon { color: #2f6b3c; }
+.context-panel .recall-notions li { font-size: var(--text-xs); }
+@media (max-width: 980px) {
+  .home-now { grid-template-columns: minmax(0, 1fr); }
+}
+/* On a phone the cards keep their words: lines wrap instead of ending on « … », and a state chip goes under the name. */
+@media (max-width: 560px) {
+  .home-course-lessons dd, .home-course-where span:first-child, .home-course-name span, .home-resume-course span { white-space: normal; }
+  .home-course-where { flex-wrap: wrap; }
+  .home-resume-head, .recall-pack-head { flex-wrap: wrap; align-items: flex-start; }
+  /* The name takes the row beside the emblem (44 px and a 12 px gap): the chip goes under it. */
+  .home-resume-course, .recall-pack-name { flex-basis: calc(100% - 56px); }
+  :is(.home-resume-head, .recall-pack-head) .session-state { order: 3; margin-left: 56px; }
+}
+@media (min-width: 981px) and (max-width: 1200px) {
+  .home-recall-notions { -webkit-line-clamp: 4; }
+}
+.closed-notice.is-retry { background: var(--accent-light); color: #8a4a12; }
+.closed-notice.is-retry .text-button { color: #8a4a12; }
