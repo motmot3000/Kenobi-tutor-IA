@@ -68,7 +68,7 @@ course stay readable between sessions and exportable as Markdown.
   facts kept by the tutor, thread of sessions. When a lesson is validated, Kenobi reads it again with what the
   interface counted (attempts, verdicts, QCM answers, help asked) and updates the memory; a difficulty seen during an
   exercise is noted at once.
-- A revision lesson at the end of each module, just before its project: a condensed sheet of the module, then quick
+- A recap (« Récapitulatif ») at the end of each module, just before its project: a condensed sheet of the module, then quick
   questions on every lesson (QCM, short questions, small programs), starting with what the memory notes as fragile.
   No review ever interrupts a lesson.
 - On-demand reviews (« Révisions »), never compulsory: once three notions of a course are fragile or in difficulty,

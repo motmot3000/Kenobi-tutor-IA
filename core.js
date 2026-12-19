@@ -23,7 +23,7 @@
     pret: "pret", "prêt": "pret", ready: "pret", qcm: "qcm", quiz: "qcm", boutons: "boutons", bouton: "boutons", buttons: "boutons",
     rappel: "rappel", recall: "rappel"
   };
-  // « revision » and « revu »: the spaced reviews from before the revision lessons. Replies already saved still carry
+  // « revision » and « revu »: the spaced reviews from before the module recaps. Replies already saved still carry
   // them; they are read, and nothing files them in the memory any more.
   const MULTI_FIELDS = new Set(["critere", "acquis", "a_revoir", "revision", "revu", "preuve", "retenir", "oublier", "choix", "bouton",
     "profil", "competence", "difficulte"]);

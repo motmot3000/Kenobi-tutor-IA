@@ -85,8 +85,8 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   révision ») and its panel « Révision en cours ». Its end takes the shape of a verdict: « Révision réussie » (green)
   or « À refaire un autre jour » (orange, a ⟳ mark), notion by notion, with « Révisions » and « Accueil »; the notice
   above the input and the toast take the same tone.
-- Plan modules are native disclosures, lessons are round checkboxes. A module's revision lesson (« Révision : … ») carries a
-  small pale orange round chip with the repeat icon after its title.
+- Plan modules are native disclosures, lessons are round checkboxes. A module's recap (« Récapitulatif : … ») carries a small
+  pale orange round chip with the flag icon after its title.
 - Kenobi's messages span the full width with an avatar; the learner's messages are cream insets aligned right, to see
   at a glance who speaks.
 - Midnight-blue code blocks with language, highlighting and an explicit copy button; console output on cream,

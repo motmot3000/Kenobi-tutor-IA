@@ -196,6 +196,9 @@ def build_cases():
          {"title": "Même titre", "lessons": ["Même leçon"]}],
         [{"title": "Texte long " * 30, "description": "D " * 400, "brief": "B " * 500, "source": "S " * 150,
           "lessons": [{"title": "T " * 100, "objectives": ["O " * 200, "a", "a", "b", "c", "d"]}]}],
+        [{"title": f"Module {index} — Recap {index}", "lessons": ["Un", "Deux", "Trois", title, "Mini-projet : x"]}
+         for index, title in enumerate(("Récapitulatif du module", "RÉCAP : tout", "Leçon 4 — Révisions",
+                                        "Récapituler une liste", "Recapitulation", "révision", "Projet final"))],
     ]
     for modules in module_variants:
         cases.append(({"title": "Variantes", "modules": modules}, opts))

@@ -529,9 +529,9 @@
           entry.status = done.has(hashKey(item(lesson, "id"))) ? "done" : "todo";
           lessons.push(entry);
         }
-        // A revision lesson that arrived later, in a module whose project is already validated: the module is behind.
+        // A recap that arrived later, in a module whose project is already validated: the module is behind.
         lessons.forEach((lesson, position) => {
-          if (lesson.kind === "revision" && !currentIds.some((id) => equal(id, lesson.id)) &&
+          if (lesson.kind === "recap" && !currentIds.some((id) => equal(id, lesson.id)) &&
               lessons.slice(position + 1).some((later) => later.status === "done")) {
             lesson.status = "done";
           }

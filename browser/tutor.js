@@ -547,18 +547,18 @@
     return lines;
   }
 
-  // The lessons that the revision lesson takes up: the ones before it in the module, with what they teach.
-  function reviewLines(module, index) {
+  // The lessons that the recap takes up: the ones before it in the module, with what they teach.
+  function recapLines(module, index) {
     const entries = [];
     for (const item of iterate(get(module, "lessons")).slice(0, index)) {
       if (!isDict(item)) continue;
       const goals = iterate(get(item, "objectives")).map((goal) => strip(str(goal))).filter(Boolean);
       const text = `« ${str(get(item, "title"))} »` + (goals.length ? " : " + goals.join(" ; ") : "");
-      entries.push(slice(text, 0, T.REVIEW_ENTRY_LIMIT));
+      entries.push(slice(text, 0, T.RECAP_ENTRY_LIMIT));
     }
-    return ["Leçon de révision : elle ne fait rien apprendre de nouveau, elle remet en place les leçons ci-dessous, " +
+    return ["Récapitulatif du module : il ne fait rien apprendre de nouveau, il remet en place les leçons ci-dessous, " +
       "sur lesquelles tu poses au moins une question chacune.",
-    "Leçons du module à passer en revue :", bullets(entries, "aucune", T.REVIEW_LESSONS_SHOWN)];
+    "Leçons du module à reprendre :", bullets(entries, "aucune", T.RECAP_LESSONS_SHOWN)];
   }
 
   // The pack of a recall session (memory.recalls), or null for a lesson session (tutor.session_recall). A session that
@@ -604,7 +604,7 @@
       if (note) text += ` — ${note}`;
       const lesson = lessonPosition(course, get(skill, "lessonId"))[2];
       if (truthy(lesson)) text += ` ; vue dans « ${str(get(lesson, "title"))} »`;
-      entries.push(slice(text, 0, T.REVIEW_ENTRY_LIMIT));
+      entries.push(slice(text, 0, T.RECAP_ENTRY_LIMIT));
     }
     const lines = [`Révision à la demande : « ${str(get(session, "title"))} ». Ni leçon, ni cours, ni contrat : des questions ` +
       "vives sur les notions ci-dessous, puis le bloc kenobi-rappel.",
@@ -664,7 +664,7 @@
       lines.push(`Module : ${str(get(module, "title"))}.${brief ? " " + brief : ""}`);
       lines.push(
         `Leçon en cours : « ${str(get(lesson, "title"))} » (${index + 1}/${iterate(get(module, "lessons")).length} du module` +
-        `${get(lesson, "status") === "done" ? ", déjà validée : séance de révision" : ""}).`
+        `${get(lesson, "status") === "done" ? ", déjà validée : il la refait" : ""}).`
       );
       const objectives = iterate(get(lesson, "objectives")).map((item) => strip(str(item))).filter(Boolean);
       if (objectives.length) lines.push("Ce que la leçon doit lui apprendre :", bullets(objectives, "", 5));
@@ -674,7 +674,7 @@
           "pratique, pas une limite.");
       }
       if (truthy(following)) lines.push(`Leçon suivante du plan : « ${str(get(following, "title"))} ».`);
-      if (get(lesson, "kind") === "revision") lines.push(...reviewLines(module, index));
+      if (get(lesson, "kind") === "recap") lines.push(...recapLines(module, index));
     }
     if (recall !== null) {
       // A recall has neither course nor contract.
@@ -725,7 +725,7 @@
       ? ["python", "javascript"].includes(tools.language) ? replaceAll(T.PROTOCOL_CODE, "{file}", tools.file) : T.PROTOCOL_SHELL
       : T.PROTOCOL_NO_CODE);
     const lesson = lessonPosition(course, get(session, "lessonId"))[2];
-    let rules = truthy(lesson) && get(lesson, "kind") === "revision" ? [T.REVISION_RULES] : [];
+    let rules = truthy(lesson) && get(lesson, "kind") === "recap" ? [T.RECAP_RULES] : [];
     if (sessionRecall(course, session) !== null) {
       rules = [replaceAll(T.RECALL_RULES, "{name}", name)];
       protocol += "\n\n" + T.RECALL_PROTOCOL;
@@ -758,9 +758,9 @@
       lines.push(`Leçon validée : « ${str(get(lesson, "title"))} » (${index + 1}/${iterate(get(module, "lessons")).length} du module).`);
       const objectives = iterate(get(lesson, "objectives")).map((item) => strip(str(item))).filter(Boolean);
       if (objectives.length) lines.push("Ce que la leçon devait lui apprendre :", bullets(objectives, "", 5));
-      if (get(lesson, "kind") === "revision") {
-        lines.push("C'était la leçon de révision du module : une réponse fausse ici est une erreur faite pendant " +
-          "les révisions, dis-le dans la note de la notion.");
+      if (get(lesson, "kind") === "recap") {
+        lines.push("C'était le récapitulatif du module : une réponse fausse ici est une erreur faite pendant le " +
+          "récapitulatif, dis-le dans la note de la notion.");
       }
     }
     if (contract && truthy(get(contract, "objective"))) {
@@ -919,9 +919,9 @@
   }
 
   // Reminders appended to the current message, where the model follows them best. Never saved. `revision`: the lesson
-  // is already validated, its course is an express course. `moduleReview`: the revision lesson of the module, which
-  // opens with a revision sheet and goes on with quick exercises.
-  function turnNote(session, message, tools, voice = false, revision = false, moduleReview = false) {
+  // is already validated, its course is an express course. `moduleRecap`: the recap of the module, which opens with a
+  // recap sheet and goes on with quick exercises.
+  function turnNote(session, message, tools, voice = false, revision = false, moduleRecap = false) {
     const notes = [];
     let started = true;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
@@ -962,8 +962,8 @@
       const express = truthy(revision);
       length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code" : "10 à 20 lignes hors code";
       const expressText = express ? " express, la leçon est déjà validée" : "";
-      if (truthy(moduleReview)) {
-        notes.push(`début de la leçon de révision du module : à la place du cours${expressText}, la fiche de révision ` +
+      if (truthy(moduleRecap)) {
+        notes.push(`début du récapitulatif du module : à la place du cours${expressText}, la fiche récapitulative ` +
           "(une ligne par leçon du module : la notion et son exemple minimal), puis l'objectif du jour ; " +
           "ni exercice ni question dans la fiche ; s'il a posé une question, réponds-y d'abord en une phrase");
       } else {
@@ -997,8 +997,8 @@
       notes.push("une explication terminée ou sa question répondue : des boutons pour la suite (bloc " +
         "```kenobi-boutons)");
     }
-    if (truthy(moduleReview) && started) {
-      notes.push("leçon de révision : une question vive à la fois (QCM, question courte ou mini-programme), au moins " +
+    if (truthy(moduleRecap) && started) {
+      notes.push("récapitulatif : une question vive à la fois (QCM, question courte ou mini-programme), au moins " +
         "une par leçon du module, rien de nouveau ; réussi : un mot et la suite ; raté : une phrase sur ce " +
         "qui a trompé, puis une question proche");
     }
@@ -1129,7 +1129,7 @@
     const note = byPhone ? phoneNote(session)
       : recall !== null ? recallNote(session, message, courseTools(course), recall, spoken)
       : turnNote(session, message, courseTools(course), spoken, truthy(lesson) && get(lesson, "status") === "done",
-        truthy(lesson) && get(lesson, "kind") === "revision");
+        truthy(lesson) && get(lesson, "kind") === "recap");
     const current = history[history.length - 1];
     if (spoken) {
       const name = strip(str(or(get(learner, "name"), ""))) || "ton élève";

@@ -937,7 +937,7 @@ function renderOverview() {
       ${next ? `
         <section class="next-lesson" aria-labelledby="next-lesson-title">
           <div class="next-lesson-copy">
-            <span class="lesson-position">${icon("play")}${next.kind === "revision" ? "Révision du module" : "Prochaine étape"} · ${e(next.moduleTitle)}</span>
+            <span class="lesson-position">${icon("play")}${next.kind === "recap" ? "Récapitulatif du module" : "Prochaine étape"} · ${e(next.moduleTitle)}</span>
             <h2 id="next-lesson-title">${e(next.title)}</h2>
             <p class="next-lesson-description">${e(intro)}</p>
             <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
@@ -990,7 +990,7 @@ function renderModule(module, next) {
       <ol class="lesson-list">${module.lessons.map((lesson) => `
         <li class="lesson-row is-${lesson.status}">
           <button class="lesson-check" type="button" data-action="toggle-lesson" data-lesson-id="${e(lesson.id)}" aria-label="${lesson.status === "done" ? `Rouvrir la leçon ${e(lesson.title)}` : `Marquer ${e(lesson.title)} comme validée`}">${icon("check")}</button>
-          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "revision" ? `<span class="lesson-tag" title="Leçon de révision du module" aria-hidden="true">${icon("repeat")}</span>` : ""}</button>
+          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "recap" ? `<span class="lesson-tag" title="Récapitulatif du module, avant son projet" aria-hidden="true">${icon("flag")}</span>` : ""}</button>
           <span class="lesson-duration">${lesson.duration} min</span>
         </li>`).join("")}</ol>
     </details>`;
@@ -1131,7 +1131,7 @@ function awaitsStart(session) {
 
 function renderChatStart(lesson, session) {
   const connected = !health || health.agent?.configured;
-  const review = lesson?.kind === "revision";
+  const recap = lesson?.kind === "recap";
   // Even a known lesson starts with the course, in a shorter form.
   const knownPrompt = "Je pense déjà savoir faire : fais-moi le cours en version express, puis teste-moi.";
   const objectives = (lesson?.objectives || []).filter(Boolean);
@@ -1140,12 +1140,12 @@ function renderChatStart(lesson, session) {
       <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
       <h2>${e(lesson?.title || session.title)}</h2>
       ${objectives.length ? `<ul class="chat-start-goals">${objectives.map((item) => `<li>${icon("target")}<span>${C.inlineMarkdown(capitalize(item))}</span></li>`).join("")}</ul>` : ""}
-      <p>${review
-        ? "Rien de nouveau ici : Kenobi commence par une fiche de révision de tout le module, puis te pose des questions vives (QCM, questions courtes, petits programmes). Le projet qui suit dira si tout est en place."
+      <p>${recap
+        ? "Rien de nouveau ici : Kenobi commence par une fiche récapitulative de tout le module, puis te pose des questions vives (QCM, questions courtes, petits programmes). Le projet qui suit dira si tout est en place."
         : "Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques jusqu’à valider la leçon."}</p>
       ${connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la leçon${icon("arrow")}</button>
       <div class="suggestion-list">
-        ${review ? "" : `<button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>`}
+        ${recap ? "" : `<button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>`}
         <button class="suggestion" type="button" data-action="suggestion" data-prompt="J’ai une question sur cette leçon : ">Poser une question</button>
       </div>` : ""}
     </div>`;
@@ -1431,7 +1431,7 @@ function renderBlock(block, message, session) {
     const chips = [...kept, ...trouble];
     return chips.length ? `<div class="review-chips">${chips.map((item) => `<span class="review-chip is-note">${icon("memory")}${item.label} · ${C.inlineMarkdown(item.text)}</span>`).join("")}</div>` : "";
   }
-  // The spaced reviews of before the revision lessons: a reply saved at that time still carries the block, which says nothing now.
+  // The spaced reviews of before the module recaps: a reply saved at that time still carries the block, which says nothing now.
   if (block.type === "revision") return "";
   // The end of a recall; a model that closes one with a bilan is read the same way.
   if (block.type === "rappel" || (block.type === "bilan" && session?.recallId)) return session?.recallId ? renderRecallResult(C.recallFields(block), message, session) : "";
@@ -1447,7 +1447,7 @@ function renderBlock(block, message, session) {
     // Still there once another session has been opened, and never locks the learner out even if a model writes a-consolider.
     const note = acquired
       ? "Kenobi juge la leçon acquise : confirme pour passer à la suivante."
-      : "Les points fragiles restent notés dans la mémoire, la révision du module les reprendra : tu peux valider maintenant ou continuer ici.";
+      : "Les points fragiles restent notés dans la mémoire, le récapitulatif du module les reprendra : tu peux valider maintenant ou continuer ici.";
     actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
   } else if (lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
