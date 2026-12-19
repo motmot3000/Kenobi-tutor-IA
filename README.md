@@ -51,6 +51,9 @@ and your progress stay in your browser.
 - **A memory per course**: your profile as a learner, every notion with its level and what showed it, the lessons
   done, the thread of your sessions. Kenobi updates it each time you validate a lesson.
   Exportable as Markdown, never locked in.
+- **A home page and short reviews**: Kenobi opens on where you stand, the lesson to take up and your courses. Once a
+  few notions have resisted you, « Révisions » offers an optional review of 5 to 10 minutes on them (QCM, short
+  questions, tiny programs): about 80 % right and it leaves the list, otherwise it waits for another day.
 - **Your data stays yours**: in the web version everything lives in your browser (IndexedDB); keys are encrypted
   with Web Crypto and only sent to the provider you chose. Export a backup whenever you like.
 
@@ -60,8 +63,8 @@ and your progress stay in your browser.
    starts a short guided tour.
 2. **Connect your AI**: the tour ends there (or click « Brancher un modèle », top right): choose a provider, paste
    your API key, pick a model, « Enregistrer et tester ». A fast, inexpensive model is enough.
-3. The « Bien démarrer » card leads you to the first lesson of the Python course: Kenobi starts with a short lesson,
-   then makes you practise.
+3. The home page and its « Bien démarrer » card lead you to the first lesson of the Python course: Kenobi starts
+   with a short lesson, then makes you practise.
 
 <p align="center">
   <img src="docs/images/kenobi-welcome.png" alt="Kenobi's welcome screen: what the tutor does, a picture of a lesson, the three steps to start and the « C'est parti » button" width="720">
