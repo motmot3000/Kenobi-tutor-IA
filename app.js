@@ -32,7 +32,10 @@ let health = null;
 // about whether a model is plugged.
 let serverDown = false;
 let settingsInfo = null;
-let currentView = "overview";
+// The page opens on the home page. « home » and « recalls » belong to no course: they show them all, without the
+// lesson panel.
+let currentView = "home";
+const GLOBAL_VIEWS = new Set(["home", "recalls"]);
 let activeSessionId = null;
 let renderedChatSessionId = null;
 let memoryText = "";
@@ -143,9 +146,11 @@ function courseOf(session) {
   return state.courses.find((item) => item.sessions.includes(session)) || null;
 }
 
-function showToast(message) {
+// `iconId`: the mark before the message, a check by default (« repeat » for something to try again).
+function showToast(message, iconId = "check") {
   clearTimeout(toastTimer);
   toast.querySelector("span").textContent = message;
+  toast.querySelector("use")?.setAttribute("href", `#i-${iconId}`);
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5200);
 }
@@ -234,7 +239,7 @@ function mergeRemoteState(remote) {
       removed += 1;
       if (onScreen) {
         leaveCourse();
-        currentView = "overview";
+        if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
         state.activeCourseId = state.courses[0]?.id || "";
       }
     }
@@ -372,16 +377,20 @@ function render() {
     content = renderChat(session);
     renderedChatSessionId = session ? session.id : null;
   } else {
-    if (currentView === "sessions") content = renderSessions();
+    if (currentView === "home") content = renderHome();
+    else if (currentView === "recalls") content = renderRecalls();
+    else if (currentView === "sessions") content = renderSessions();
     else if (currentView === "memory") content = renderMemory();
     else content = renderOverview();
     renderedChatSessionId = null;
   }
+  const global = Boolean(currentCourse) && GLOBAL_VIEWS.has(currentView);
   mainContent.innerHTML = content;
   // Not « data-view » : that attribute marks the navigation buttons, and a click anywhere in the conversation
   // would then reopen the view and scroll it back to the top.
   mainContent.dataset.screen = currentCourse ? currentView : "empty";
-  contextPanel.innerHTML = currentCourse ? renderContext() : "";
+  document.body.classList.toggle("view-global", global);
+  contextPanel.innerHTML = currentCourse && !global ? renderContext() : "";
 
   const nextInput = document.getElementById("message-input");
   if (draft && nextInput) {
@@ -417,8 +426,17 @@ function renderSidebar(currentCourse) {
         <span class="course-progress" aria-hidden="true"><span style="width:${progress.percent}%"></span></span>
       </button>`;
   }).join("");
+  const waiting = allRecalls().length;
+  const recallCount = document.getElementById("recall-count");
+  if (recallCount) {
+    recallCount.textContent = String(waiting);
+    recallCount.hidden = !waiting;
+  }
+  // A conversation is shown under the entry it belongs to: the plan for a lesson, the recalls for a recall.
+  const shown = currentView !== "chat" ? currentView : activeSession()?.recallId ? "recalls" : "overview";
   document.querySelectorAll("[data-view]").forEach((button) => {
-    const active = Boolean(currentCourse) && button.dataset.view === (currentView === "chat" ? "overview" : currentView);
+    const view = button.dataset.view;
+    const active = (Boolean(currentCourse) || GLOBAL_VIEWS.has(view)) && view === shown;
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -426,20 +444,27 @@ function renderSidebar(currentCourse) {
 }
 
 function renderTopbar(currentCourse) {
-  const titles = { overview: "Plan du cours", sessions: "Séances de travail", memory: "Mémoire du cours" };
+  const titles = { home: "Accueil", recalls: "Révisions", overview: "Plan du cours", sessions: "Séances de travail", memory: "Mémoire du cours" };
   const session = currentCourse && currentView === "chat" ? activeSession() : null;
+  const global = !currentCourse || GLOBAL_VIEWS.has(currentView);
   let sub = "";
   if (session) {
     const validated = C.getLesson(currentCourse, session.lessonId)?.status === "done";
-    sub = `${session.status === "active" ? "Séance en cours" : validated ? "Leçon validée" : "Séance close"} · ${C.formatDate(session.updatedAt)}`;
+    const label = session.recallId ? (session.status === "active" ? "Révision en cours" : "Révision terminée")
+      : session.status === "active" ? "Séance en cours" : validated ? "Leçon validée" : "Séance close";
+    sub = `${label} · ${C.formatDate(session.updatedAt)}`;
   }
-  document.getElementById("topbar-course").textContent = currentCourse ? C.courseShort(currentCourse) : "Kenobi";
+  // The first crumb leads one level up: the home page from a view of all the courses, the plan from a course.
+  const crumb = document.getElementById("topbar-course");
+  crumb.textContent = global ? "Kenobi" : C.courseShort(currentCourse);
+  crumb.dataset.action = global ? "go-home" : "go-overview";
+  crumb.title = global ? "Accueil" : "Plan du cours";
   document.getElementById("topbar-title").textContent = !currentCourse ? "Bienvenue" : session ? session.title : titles[currentView] || titles.overview;
   document.getElementById("topbar-sub").textContent = sub;
-  document.title = currentCourse ? `Kenobi · ${C.courseShort(currentCourse)}` : "Kenobi · Tuteur de code";
+  document.title = !currentCourse ? "Kenobi · Tuteur de code" : global ? `Kenobi · ${titles[currentView]}` : `Kenobi · ${C.courseShort(currentCourse)}`;
   // « Théorie » : in a lesson whose opening course has been given.
   const theoryButton = document.getElementById("theory-button");
-  if (theoryButton) theoryButton.hidden = !(session && C.lessonTheory(currentCourse, session.lessonId, session.id));
+  if (theoryButton) theoryButton.hidden = !(session && !session.recallId && C.lessonTheory(currentCourse, session.lessonId, session.id));
 }
 
 // ── Théorie de la leçon : une fiche par-dessus l'interface, qu'on relit puis qu'on ferme ──
@@ -534,6 +559,287 @@ theoryDialog?.addEventListener("close", () => {
   if (theoryFrom?.isConnected) theoryFrom.focus({ preventScroll: true });
 });
 
+// ── Accueil : où tu en es, reprendre, tes cours ─────────────────────────────
+
+function renderEmblem(item) {
+  const emblem = C.courseEmblem(item);
+  return `<span class="course-emblem" aria-hidden="true">${emblem.kind === "icon" ? icon(emblem.value) : e(emblem.value)}</span>`;
+}
+
+// « hier », « aujourd’hui », « le 12 déc. » : a day inside a sentence.
+function dayInSentence(value) {
+  const day = C.formatDate(value);
+  return /^\d/.test(day) ? `le ${day}` : day.toLowerCase();
+}
+
+// Where the learning stands, in words: the lesson to take up and its place in its course, then the last session.
+function homeSentence(point, summary) {
+  if (!summary.sessions && !summary.done) return "Tout est prêt pour ta première leçon : Kenobi commence par un cours court, puis te fait pratiquer.";
+  const day = summary.last && !Number.isNaN(new Date(summary.last.session.updatedAt).getTime()) ? dayInSentence(summary.last.session.updatedAt) : "";
+  // « le 17 déc. » already ends its sentence.
+  const last = day ? ` Dernière séance ${day}${day.endsWith(".") ? "" : "."}` : "";
+  if (!point) return `Toutes tes leçons sont validées.${last}`;
+  const lessons = C.getLessons(point.course);
+  const rank = point.lesson ? lessons.findIndex((entry) => entry.id === point.lesson.id) + 1 : 0;
+  const short = e(C.courseShort(point.course));
+  const place = rank ? `leçon ${rank} sur ${lessons.length} du cours ${short}` : `dans le cours ${short}`;
+  return `${point.session ? "Tu en es à" : "Ta prochaine leçon :"} « ${e(point.lesson?.title || point.session?.title || "")} », ${place}.${last}`;
+}
+
+// The lesson to take up: the session in progress, otherwise the next lesson of the plan.
+function renderHomeResume(point) {
+  if (!point) {
+    return `
+      <section class="home-resume" aria-labelledby="home-resume-title">
+        <h2 id="home-resume-title">Tous tes cours sont validés</h2>
+        <p class="home-resume-text">Rouvre une leçon depuis le plan d’un cours pour la retravailler, ou ajoute un nouveau cours.</p>
+        <div class="home-resume-actions"><button class="button primary" type="button" data-action="import-course">${icon("plus")}Ajouter un cours</button></div>
+      </section>`;
+  }
+  const { course: item, session, lesson } = point;
+  const objectives = (lesson?.objectives || []).filter(Boolean);
+  const text = objectives.length ? objectives.map((entry) => capitalize(entry)).join("\u00a0· ")
+    : session ? "Ta séance t’attend là où tu l’as laissée." : "Kenobi commence par le cours et l’objectif du jour, puis te fait pratiquer.";
+  const next = lesson ? C.upcomingLessons(item, lesson.id)[0] : null;
+  return `
+    <section class="home-resume" aria-labelledby="home-resume-title">
+      <div class="home-resume-head">
+        ${renderEmblem(item)}
+        <div class="home-resume-course"><strong>${e(C.courseShort(item))}</strong>${lesson?.moduleTitle ? `<span>${e(lesson.moduleTitle)}</span>` : ""}</div>
+        <span class="session-state${session ? "" : " completed"}">${session ? "En cours" : "À commencer"}</span>
+      </div>
+      <h2 id="home-resume-title">${e(lesson?.title || session?.title || "")}</h2>
+      <p class="home-resume-text">${e(text)}</p>
+      <div class="lesson-meta">${lesson?.duration ? `<span>${icon("clock")}${e(lesson.duration)} min environ</span>` : ""}${next ? `<span>${icon("arrow")}Ensuite : « ${e(next.title)} »</span>` : ""}</div>
+      <div class="home-resume-actions">
+        <button class="button primary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${session ? "Reprendre la leçon" : "Commencer la leçon"}${icon("arrow")}</button>
+        <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+      </div>
+    </section>`;
+}
+
+// The progress of a course drawn module by module: a segment per module, as wide as it has lessons, filled with
+// what is validated.
+function renderCourseTrack(item) {
+  const progress = C.getProgress(item);
+  const segments = C.courseOutline(item).map((module) => {
+    const state = module.done === module.total ? " is-done" : module.current ? " is-current" : "";
+    return `<span class="track-module${state}" style="flex-grow:${module.total}" title="${e(module.title)} · ${module.done}/${module.total}"><span style="width:${Math.round((module.done * 100) / module.total)}%"></span></span>`;
+  }).join("");
+  return `<div class="course-track" role="img" aria-label="${plural(progress.done, "leçon")} validée${progress.done > 1 ? "s" : ""} sur ${progress.total}">${segments}</div>`;
+}
+
+function renderHomeCourse(item) {
+  const progress = C.getProgress(item);
+  const next = progress.current;
+  const after = next ? C.upcomingLessons(item, next.id)[0] : null;
+  const running = Boolean(next) && item.sessions.some((session) => session.status === "active" && session.lessonId === next.id);
+  const tools = C.courseTools(item);
+  const facts = [item.level ? capitalize(item.level) : "", tools.terminal ? tools.label : ""].filter(Boolean);
+  const row = (label, lesson) => lesson ? `<div><dt>${label}</dt><dd>${e(lesson.title)}</dd></div>` : "";
+  return `
+    <article class="home-course">
+      <div class="home-course-head">
+        ${renderEmblem(item)}
+        <div class="home-course-name"><h3>${e(C.courseShort(item))}</h3>${facts.length ? `<span>${e(facts.join(" · "))}</span>` : ""}</div>
+        <strong class="home-course-percent">${progress.percent} %</strong>
+      </div>
+      ${renderCourseTrack(item)}
+      <p class="home-course-where"><span>${e(next ? next.moduleTitle : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
+      ${next ? `<dl class="home-course-lessons">${row(running ? "En cours" : "À suivre", next)}${row("Ensuite", after)}</dl>` : ""}
+      <div class="home-course-actions">
+        ${next ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${running ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
+        <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+      </div>
+    </article>`;
+}
+
+function renderHome() {
+  const point = C.resumePoint(state);
+  const summary = C.learningSummary(state);
+  const name = settingsInfo?.learner?.name?.trim();
+  return `
+    <section class="home-view" aria-labelledby="home-title">
+      <header class="home-hello">
+        <img class="home-mascot" src="assets/kenobi-mascotte.svg" alt="" width="84" height="84">
+        <div><h1 id="home-title">${C.greeting()}${name ? `, ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
+      </header>
+      ${renderGetStarted(course())}
+      <div class="home-now">${renderHomeResume(point)}${renderHomeRecalls()}</div>
+      <section class="home-courses" aria-labelledby="home-courses-title">
+        <div class="section-heading"><h2 id="home-courses-title">Mes cours</h2><span>${state.courses.length} cours</span></div>
+        <div class="home-course-grid">
+          ${state.courses.map(renderHomeCourse).join("")}
+          <button class="home-add-course" type="button" data-action="import-course">${icon("plus")}<span><strong>Ajouter un cours</strong><span>Depuis un document Markdown, ou écrit par ton IA à partir de ce que tu veux apprendre.</span></span></button>
+        </div>
+      </section>
+    </section>`;
+}
+
+// ── Révisions à la demande : de courtes séances facultatives sur ce que la mémoire note fragile ──
+
+// The packs still to do, course by course, each with what it shows.
+function allRecalls() {
+  return (state?.courses || []).flatMap((item) => C.pendingRecalls(item).map((recall) => ({ course: item, recall, details: C.recallDetails(item, recall) })));
+}
+
+// The weak notions that are in no pack yet, course by course: a course gets its next recall once it has enough.
+function waitingNotions() {
+  return (state?.courses || []).map((item) => {
+    const packed = C.pendingRecalls(item).reduce((sum, recall) => sum + recall.items.length, 0);
+    return { course: item, count: Math.max(0, C.weakSkills(item.memory, Infinity).length - packed) };
+  }).filter((entry) => entry.count);
+}
+
+// On the home page: the way to the recalls, tinted when one is ready.
+function renderHomeRecalls() {
+  const recalls = allRecalls();
+  if (!recalls.length) {
+    return `
+      <section class="home-recalls" aria-labelledby="home-recalls-title">
+        <h2 id="home-recalls-title">${icon("repeat")}Révisions</h2>
+        <div class="home-recalls-body"><p>Rien à revoir pour l’instant. Quand quelques notions t’auront résisté, Kenobi en fera une révision de 5 à 10 minutes.</p></div>
+        <button class="button secondary" type="button" data-view="recalls">Voir les révisions${icon("arrow")}</button>
+      </section>`;
+  }
+  const several = recalls.length > 1;
+  return `
+    <section class="home-recalls is-ready" aria-labelledby="home-recalls-title">
+      <h2 id="home-recalls-title">${icon("repeat")}Révisions<span class="home-recalls-count">${recalls.length}</span></h2>
+      <div class="home-recalls-body">
+        <p>${several ? `${recalls.length} révisions prêtes` : "Une révision prête"}, de 5 à 10 minutes${several ? " chacune" : ""}, pour réactiver ce qui t’a résisté. Rien d’obligatoire.</p>
+        <ul class="home-recall-list">${recalls.slice(0, 3).map(({ course: item, recall, details }) => `<li><strong>Révision ${e(recall.number)}</strong><span>${e(C.courseShort(item))} · ${plural(details.items.length, "notion")}</span></li>`).join("")}</ul>
+        ${several ? "" : `<p class="home-recall-notions">${recalls[0].details.items.map((entry) => C.inlineMarkdown(capitalize(entry.name))).join("\u00a0· ")}</p>`}
+      </div>
+      <button class="button dark" type="button" data-view="recalls">${icon("repeat")}Voir les révisions${icon("arrow")}</button>
+    </section>`;
+}
+
+function renderRecallCard({ course: item, recall, details }) {
+  const tried = Number(recall.attempts) > 0;
+  const running = Boolean(details.session);
+  const pill = running ? `<span class="session-state">En cours</span>` : tried ? `<span class="session-state is-retry">À retenter</span>` : "";
+  const facts = [plural(details.items.length, "notion"), `${details.minutes} min environ`];
+  if (tried && recall.triedAt) facts.push(`dernier essai ${dayInSentence(`${recall.triedAt}T12:00:00`)}`);
+  return `
+    <article class="recall-pack">
+      <div class="recall-pack-head">
+        ${renderEmblem(item)}
+        <div class="recall-pack-name"><h3>Révision ${e(recall.number)}</h3><span>${e(C.courseShort(item))} · ${e(facts.join(" · "))}</span></div>
+        ${pill}
+      </div>
+      ${details.modules.length ? `<p class="recall-pack-modules">${icon("map")}<span>${details.modules.map((title) => e(title)).join(" · ")}</span></p>` : ""}
+      <ul class="recall-notions">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>
+      <div class="recall-pack-actions">
+        <button class="button ${running ? "secondary" : "primary"}" type="button" data-action="start-recall" data-course-id="${e(item.id)}" data-recall-id="${e(recall.id)}">${running ? "Reprendre" : tried ? "Réessayer" : "Commencer"}${icon("arrow")}</button>
+        ${tried && !running ? `<span class="card-note">Elle est restée telle quelle : mêmes notions, d’autres questions.</span>` : ""}
+      </div>
+    </article>`;
+}
+
+function renderRecalls() {
+  const recalls = allRecalls();
+  const waiting = waitingNotions();
+  const done = state.courses.reduce((count, item) => count + (item.memory?.recalls || []).filter((recall) => recall?.status === "done").length, 0);
+  const notes = [];
+  if (waiting.length) {
+    const list = waiting.map((entry) => `${plural(entry.count, "notion")} en ${e(C.courseShort(entry.course))}`).join(", ");
+    notes.push(`En attente : ${list}. Une révision se prépare dès qu’un cours en compte ${C.RECALL_MIN}.`);
+  }
+  if (done) notes.push(`${plural(done, "révision")} déjà ${done > 1 ? "faites" : "faite"}.`);
+  return `
+    <section class="recalls-view" aria-labelledby="recalls-title">
+      <header class="view-heading"><div><h1 id="recalls-title">Révisions</h1><p>De courtes séances facultatives, de 5 à 10 minutes, sur ce qui t’a résisté pendant tes leçons : des QCM, des questions courtes, de tout petits exercices. Une révision réussie quitte la liste ; ratée, elle reste telle quelle pour un autre jour.</p></div></header>
+      ${recalls.length ? `<div class="recall-list">${recalls.map(renderRecallCard).join("")}</div>` : `
+        <div class="recall-empty">
+          <img src="assets/kenobi-mascotte.svg" alt="" width="96" height="96">
+          <h2>Rien à réviser pour l’instant</h2>
+          <p>Kenobi note dans sa mémoire ce qui te coûte encore. Dès que ${C.RECALL_MIN} notions fragiles se sont accumulées dans un cours, il en fait une révision ici.</p>
+          <button class="button secondary" type="button" data-action="go-home">${icon("back")}Retour à l’accueil</button>
+        </div>`}
+      ${notes.length ? `<p class="recall-foot">${icon("info")}<span>${notes.join(" ")}</span></p>` : ""}
+    </section>`;
+}
+
+// Opens a recall: its session in progress, otherwise a new one. The lesson in progress keeps its own session.
+function startRecall(courseId, recallId) {
+  if (refuseWhileBusy() || !showCourse(courseId)) return;
+  const currentCourse = course();
+  const recall = C.pendingRecalls(currentCourse).find((item) => item.id === recallId);
+  if (!recall) {
+    setView("recalls");
+    return showToast("Cette révision n’est plus à faire.");
+  }
+  let session = C.sortedSessions(currentCourse).find((item) => item.recallId === recallId && item.status === "active");
+  const created = !session;
+  if (!session) {
+    session = C.createRecallSession(currentCourse, recall);
+    currentCourse.sessions.push(session);
+  }
+  openChat(session);
+  if (created) persist();
+}
+
+// The start of a recall session, before the first message.
+function renderRecallStart(session) {
+  const currentCourse = course();
+  const recall = C.pendingRecalls(currentCourse).find((item) => item.id === session.recallId);
+  const details = recall ? C.recallDetails(currentCourse, recall) : null;
+  const connected = !health || health.agent?.configured;
+  return `
+    <div class="chat-start">
+      <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
+      <h2>${e(session.title)}</h2>
+      ${details ? `<ul class="recall-notions">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}
+      <p>${details ? `Rien de nouveau ici : ${details.minutes} minutes environ de questions vives sur ces notions. À la fin, Kenobi dit si la révision est réussie ou s’il vaut mieux la refaire un autre jour.` : "Cette révision n’est plus à faire : ses notions ont progressé depuis."}</p>
+      ${details && connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la révision${icon("arrow")}</button>` : ""}
+      ${details ? "" : `<button class="button secondary" type="button" data-view="recalls">Voir les révisions</button>`}
+    </div>`;
+}
+
+// The end of a recall in the conversation: passed, or to be tried again another day, notion by notion.
+function renderRecallResult(fields, message, session) {
+  const recall = C.sessionRecall(courseOf(session) || course(), session);
+  const outcome = C.recallOutcome(recall || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
+  const mark = (item) => item.ok === true ? `<li class="is-ok">${icon("check")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`
+    : `<li class="${item.ok === false ? "is-miss" : ""}">${icon("repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`;
+  const title = outcome.passed ? "Révision réussie" : "À refaire un autre jour";
+  return `
+    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
+      <p class="verdict-title"><span class="verdict-mark" aria-hidden="true">${icon(outcome.passed ? "check" : "repeat")}</span><strong>${title}</strong></p>
+      <div class="verdict-text">
+        ${outcome.items.length ? `<ul class="recall-marks">${outcome.items.map(mark).join("")}</ul>` : ""}
+        <p class="card-note">${outcome.passed
+          ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
+          : "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."}</p>
+        ${message.pending ? "" : `<div class="card-actions"><button class="button secondary" type="button" data-view="recalls">${icon("repeat")}Révisions</button><button class="button ghost" type="button" data-action="go-home">Accueil</button></div>`}
+      </div>
+    </section>`;
+}
+
+// Under a closed recall, above the input: how it ended, and the way back to the list.
+function renderRecallNotice(currentCourse, session) {
+  const passed = C.sessionRecall(currentCourse, session)?.status === "done";
+  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${passed ? "Révision réussie." : "Révision à refaire un autre jour."} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
+}
+
+// The lesson panel during a recall: what is being reviewed.
+function renderRecallContext(session) {
+  const currentCourse = course();
+  const recall = C.sessionRecall(currentCourse, session);
+  const details = recall ? C.recallDetails(currentCourse, C.pendingRecalls(currentCourse).find((item) => item.id === recall.id) || recall) : null;
+  const done = recall?.status === "done";
+  return `<div class="context-head"><h2>${session.status === "active" ? "Révision en cours" : "Révision terminée"}</h2>
+    <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le panneau">${icon("close")}</button></div>
+    <section class="context-lesson">
+      <span>${e(C.courseShort(currentCourse))}</span>
+      <h3>${e(session.title)}</h3>
+      ${details && !done ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
+    </section>
+    ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">${done ? "Revu" : "À revoir"}</h3>
+    <ul class="recall-notions" aria-labelledby="recall-heading">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}`;
+}
+
 // No course yet: the first step is to add one (and to plug a model).
 function renderNoCourse() {
   return `
@@ -597,7 +903,9 @@ function currentLesson() {
   if (!currentCourse) return null;
   const tools = C.courseTools(currentCourse);
   const session = currentView === "chat" ? activeSession() : null;
-  const lesson = session ? C.getLesson(currentCourse, session.lessonId) : C.getProgress(currentCourse).current;
+  // A recall has no lesson: its small exercises share one folder of the course.
+  const lesson = session?.recallId ? { id: "revisions", title: session.title }
+    : session ? C.getLesson(currentCourse, session.lessonId) : C.getProgress(currentCourse).current;
   return {
     id: lesson?.id || "", title: lesson?.title || "", course: currentCourse.id,
     session: session?.id || "",
@@ -698,6 +1006,7 @@ function renderContext() {
   if (!total) return `${head}<p class="context-empty">Aucune leçon dans ce cours.</p>`;
 
   const session = currentView === "chat" ? activeSession() : null;
+  if (session?.recallId) return renderRecallContext(session);
   const opened = session?.status === "active" && C.getLesson(currentCourse, session.lessonId);
   const focus = opened && opened.status !== "done" ? opened : current;
   if (!focus) return `${head}<p class="path-complete">${icon("check")}Toutes les leçons sont validées.</p>`;
@@ -802,11 +1111,12 @@ function renderChat(session) {
   return `
     <section class="chat-view" aria-label="Séance : ${e(session.title)}">
       <div class="message-list" aria-label="Messages de la séance">
-        ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : renderChatStart(lesson, session)}
+        ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : session.recallId ? renderRecallStart(session) : renderChatStart(lesson, session)}
       </div>
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
-        ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
+        ${session.recallId && session.status !== "active" ? renderRecallNotice(currentCourse, session) : ""}
+        ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.filter((action) => !session.recallId || action.id !== "bilan").map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
         ${renderComposer(session, tools)}
       </div>
     </section>`;
@@ -1123,6 +1433,8 @@ function renderBlock(block, message, session) {
   }
   // The spaced reviews of before the module recaps: a reply saved at that time still carries the block, which says nothing now.
   if (block.type === "revision") return "";
+  // The end of a recall; a model that closes one with a bilan is read the same way.
+  if (block.type === "rappel" || (block.type === "bilan" && session?.recallId)) return session?.recallId ? renderRecallResult(C.recallFields(block), message, session) : "";
   if (block.type !== "bilan") return "";
   const acquired = C.isValidatedStatus(fields.statut);
   const currentCourse = course();
@@ -1216,25 +1528,12 @@ function openChat(session) {
   setView("chat");
 }
 
-// Coming back: the session the learner had open last, if it is still running, otherwise the session in progress of
-// the course; with no session in progress, the plan. The conversation then opens at its bottom.
-function resumeLastPlace() {
-  const currentCourse = course();
-  if (!currentCourse) return;
-  const last = currentCourse.sessions.find((item) => item.id === currentCourse.memory?.lastSessionId);
-  const session = last?.status === "active" ? last : C.sortedSessions(currentCourse).find((item) => item.status === "active");
-  if (!session) return;
-  activeSessionId = session.id;
-  currentView = "chat";
-  scrollChatAfterRender = true;
-}
-
 function startLesson(lessonId) {
   const currentCourse = course();
   let session = C.sortedSessions(currentCourse).find((item) => item.status === "active" && item.lessonId === lessonId);
   const created = !session;
   if (!session) {
-    currentCourse.sessions.forEach((item) => { if (item.status === "active") item.status = "completed"; });
+    currentCourse.sessions.forEach((item) => { if (item.status === "active" && !item.recallId) item.status = "completed"; });
     session = C.createSession(currentCourse, lessonId);
     currentCourse.sessions.push(session);
   }
@@ -1242,7 +1541,10 @@ function startLesson(lessonId) {
   if (created) persist();
 }
 
-function resumeCourse() {
+// The session in progress of a course, otherwise its next lesson. From the home page the course is named: it comes
+// on screen first.
+function resumeCourse(courseId) {
+  if (courseId && !showCourse(courseId)) return;
   const currentCourse = course();
   const next = C.getProgress(currentCourse).current;
   if (!next) return setView("sessions");
@@ -1260,7 +1562,7 @@ function newSession() {
   const next = C.getProgress(course()).current;
   if (!next) return showToast("Toutes les leçons sont validées. Ouvre une leçon du plan pour réviser.");
   const currentCourse = course();
-  currentCourse.sessions.forEach((item) => { if (item.status === "active") item.status = "completed"; });
+  currentCourse.sessions.forEach((item) => { if (item.status === "active" && !item.recallId) item.status = "completed"; });
   const session = C.createSession(currentCourse, next.id);
   currentCourse.sessions.push(session);
   openChat(session);
@@ -1290,14 +1592,19 @@ function leaveCourse() {
   memoryRequest += 1;
 }
 
-function switchCourse(courseId) {
-  if (!state.courses.some((item) => item.id === courseId)) return;
+// Puts a course on screen; false when it is not in the state any more.
+function showCourse(courseId) {
+  if (!state.courses.some((item) => item.id === courseId)) return false;
   if (state.activeCourseId !== courseId) {
     leaveCourse();
     state.activeCourseId = courseId;
     persist({ silent: true });
   }
-  setView("overview");
+  return true;
+}
+
+function switchCourse(courseId) {
+  if (showCourse(courseId)) setView("overview");
 }
 
 // A course imported from a Markdown document: it joins the state with its own memory, and opens.
@@ -1466,7 +1773,12 @@ function applyReplyBlocks(message, session) {
   if (!currentCourse) return [];
   const notes = [];
   for (const block of C.extractKenobiBlocks(message.content).blocks) {
-    if (block.type === "lecon" && block.fields.objectif) {
+    if (session.recallId && ["rappel", "bilan", "lecon"].includes(block.type)) {
+      // A recall has no contract and no bilan: its end closes its pack, or leaves it as it is.
+      const result = block.type === "lecon" ? null : C.applyRecall(currentCourse, session, C.recallFields(block));
+      if (result) notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
+      if (result && !result.passed) notes.icon = "repeat";
+    } else if (block.type === "lecon" && block.fields.objectif) {
       session.contract = { objective: block.fields.objectif, criteria: block.fields.critere || [] };
     } else if (block.type === "bilan") {
       C.applyBilan(currentCourse, session, block.fields, { validate: false });
@@ -1481,6 +1793,8 @@ function applyReplyBlocks(message, session) {
     }
   }
   message.blocksApplied = true;
+  // What the reply changed in the memory may call for a new recall.
+  C.syncRecalls(currentCourse);
   return notes;
 }
 
@@ -1662,7 +1976,7 @@ async function sendMessage(override, extra = {}) {
   session.updatedAt = new Date().toISOString();
   render();
   await persist();
-  if (notes.length) showToast(notes.join(" "));
+  if (notes.length) showToast(notes.join(" "), notes.icon);
   // A run sent from the terminal leaves the focus where the learner is working.
   if (!extra.background) requestAnimationFrame(() => document.getElementById("message-input")?.focus({ preventScroll: true }));
   if (reply.error) refreshHealth();
@@ -1674,17 +1988,19 @@ async function sendMessage(override, extra = {}) {
 // Where the learner is, sent with each call turn: the main menu (no course), a course screen, or a lesson open.
 function callPlace() {
   const currentCourse = course();
-  if (!currentCourse) return { view: "home" };
+  if (!currentCourse || GLOBAL_VIEWS.has(currentView)) return { view: "home" };
   const session = currentView === "chat" ? activeSession() : null;
-  if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
+  if (session && !session.recallId) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
   return { view: ["sessions", "memory"].includes(currentView) ? currentView : "course", courseId: currentCourse.id };
 }
 
 function callPlaceLabel() {
   const currentCourse = course();
   if (!currentCourse) return "Menu général";
+  if (GLOBAL_VIEWS.has(currentView)) return "Accueil";
   const place = callPlace();
   const short = C.courseShort(currentCourse);
+  if (currentView === "chat" && activeSession()?.recallId) return `${activeSession().title} · ${short}`;
   if (place.view === "lesson") return `${C.getLesson(currentCourse, place.lessonId)?.title || "Leçon"} · ${short}`;
   return `${{ sessions: "Séances", memory: "Mémoire du cours" }[place.view] || "Plan du cours"} · ${short}`;
 }
@@ -1789,6 +2105,7 @@ async function updateMemoryAfterLesson(courseId, sessionId) {
     const { owner, session } = lookup();
     if (!fields || !session) throw new Error("la réponse de Kenobi n’était pas lisible.");
     const done = C.applyMemoryUpdate(owner, session, fields);
+    C.syncRecalls(owner);
     render();
     await persist();
     if (currentView === "memory") loadMemory();
@@ -1861,6 +2178,7 @@ async function copyText(text, button) {
 async function handleAction(button) {
   const action = button.dataset.action;
   if (action === "go-overview") setView("overview");
+  else if (action === "go-home") setView("home");
   else if (action === "switch-course") switchCourse(button.dataset.courseId);
   else if (action === "import-course") settingsUi?.openImport();
   else if (action === "delete-course") deleteCourse(button.dataset.courseId);
@@ -1874,14 +2192,15 @@ async function handleAction(button) {
       layout.context = !layout.context;
       applyLayout({ store: true });
     }
-  } else if (action === "resume-course") resumeCourse();
+  } else if (action === "resume-course") resumeCourse(button.dataset.courseId);
   else if (action === "start-lesson") startLesson(button.dataset.lessonId);
   else if (action === "open-session") openSession(button.dataset.sessionId);
   else if (action === "new-session") newSession();
   else if (action === "toggle-lesson") toggleLesson(button.dataset.lessonId);
+  else if (action === "start-recall") startRecall(button.dataset.courseId, button.dataset.recallId);
   else if (action === "start-session") {
     const lesson = C.getLesson(course(), activeSession()?.lessonId);
-    sendMessage(`Commençons la leçon « ${lesson?.title || activeSession()?.title || ""} ».`);
+    sendMessage(activeSession()?.recallId ? "Commençons la révision." : `Commençons la leçon « ${lesson?.title || activeSession()?.title || ""} ».`);
   } else if (action === "quick") {
     const quick = QUICK_ACTIONS.find((item) => item.id === button.dataset.quick);
     if (quick) sendMessage(quick.prompt);
@@ -2074,6 +2393,8 @@ async function init() {
       requestJson("api/settings").catch(() => null)
     ]);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
+    // A memory that already holds enough weak notions (an older course, a backup) gets its recalls at once.
+    for (const item of state.courses) C.syncRecalls(item);
     syncedCourses = new Set(state.courses.map((item) => item.id));
     saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
@@ -2092,7 +2413,6 @@ async function init() {
       toast: showToast,
       onShowReply: showLatestReply
     });
-    resumeLastPlace();
     render();
     persist({ silent: true });
     setInterval(async () => { if (await refreshHealth()) render(); }, 60000);
@@ -2118,6 +2438,11 @@ async function init() {
       openSettings: (tab) => settingsUi?.open(tab),
       beforeStart: () => {
         closePanels();
+        // The tour shows the workspace of a course: its plan, the terminal bar. The home page has neither.
+        if (GLOBAL_VIEWS.has(currentView) && course()) {
+          currentView = "overview";
+          render();
+        }
         if (narrowScreen.matches) return;
         if (layout.sidebar === "rail") {
           layout.sidebar = "open";

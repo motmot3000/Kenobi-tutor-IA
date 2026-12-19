@@ -39,7 +39,9 @@ course stay readable between sessions and exportable as Markdown.
 
 ## Capabilities and constraints
 
-- At the opening of a course, the plan and the way back in are shown before the conversation.
+- The app opens on a home page: a greeting, where the learning stands, the lesson to take up in one click, every
+  course with its progress drawn module by module, and the way to the reviews. At the opening of a course, the plan and
+  the way back in are shown before the conversation.
 - Several courses, each with its plan, sessions and memory. A course is added from a Markdown document: the plugged
   model extracts modules, lessons, goals and tools; without a model, the headings are enough.
 - The domain is computer science and code: Python, JavaScript, command line, other languages, or theory without
@@ -69,6 +71,10 @@ course stay readable between sessions and exportable as Markdown.
 - A recap (« Récapitulatif ») at the end of each module, just before its project: a condensed sheet of the module, then quick
   questions on every lesson (QCM, short questions, small programs), starting with what the memory notes as fragile.
   No review ever interrupts a lesson.
+- On-demand reviews (« Révisions »), never compulsory: once three notions of a course are fragile or in difficulty,
+  they make a review of 5 to 10 minutes, listed with its modules and notions. Quick questions only (QCM, short
+  questions, tiny programs); about 80 % right closes it and the notions come back as acquired, otherwise it stays as it
+  is for another day.
 - Integrated terminal: local trials in an editor with output, or a full-width shell for command-line courses.
   Only « Montrer à Kenobi » sends terminal work. Kenobi reads, it never types.
 - Guided tour on the first visit: courses, conversation, call, terminal, connecting an AI.

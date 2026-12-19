@@ -43,7 +43,20 @@ const quietInterval = (fn, ms, ...args) => {
   return timer;
 };
 
-async function bootApp({ backend = "server", server = createServer(), matches, globals = {}, control: start = {} } = {}) {
+// The page opens on the home page. Most tests are about a course: they start where « Reprendre » leads, in the
+// session in progress, or on the plan when there is none. `landing: "home"` keeps the page as it opened.
+const OPEN_COURSE = `(() => {
+  const item = course();
+  if (!item) return;
+  const last = item.sessions.find((session) => session.id === item.memory?.lastSessionId);
+  const session = last?.status === "active" ? last : C.sortedSessions(item).find((entry) => entry.status === "active");
+  activeSessionId = session ? session.id : null;
+  currentView = session ? "chat" : "overview";
+  scrollChatAfterRender = Boolean(session);
+  render();
+})()`;
+
+async function bootApp({ backend = "server", server = createServer(), matches, globals = {}, control: start = {}, landing = "course" } = {}) {
   const log = [];
   const control = {
     healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], failPosts: false, chatStreams: [], chatStatus: 200,
@@ -100,6 +113,7 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
   if (!status || status.textContent === "Serveur indisponible") {
     throw new Error(`app.js failed to start: ${status && status.textContent}`);
   }
+  if (landing !== "home") evaluate(realm, OPEN_COURSE);
   return {
     realm,
     log,

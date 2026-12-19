@@ -138,7 +138,9 @@ def current_session(state):
     course = tutor.course_of(state)
     if not course:
         return None, None
-    sessions = [item for item in course.get("sessions") or [] if isinstance(item, dict) and item.get("id")]
+    # Une révision à la demande se fait à l'écran : la ligne vocale reste dans les séances de leçon.
+    sessions = [item for item in course.get("sessions") or []
+                if isinstance(item, dict) and item.get("id") and not item.get("recallId")]
     if not sessions:
         return course, None
     active = [item for item in sessions if item.get("status") == "active"] or sessions

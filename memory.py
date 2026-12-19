@@ -13,6 +13,8 @@ SKILL_LEVELS = ("difficulte", "fragile", "acquis", "solide")
 SKILL_TITLES = {"difficulte": "En difficulté", "fragile": "Fragiles", "acquis": "Acquises", "solide": "Solides"}
 # Ce que la mémoire gardait avant le profil : listes « acquis » et « à revoir », révisions espacées J+N.
 LEGACY_MEMORY_KEYS = ("acquired", "toReview", "reviews")
+# Une révision à la demande (memory.recalls) : à faire, ou faite (elle reste alors pour le numéro des suivantes).
+RECALL_STATUSES = ("todo", "done")
 
 # Anciens identifiants des leçons du parcours Python livré avec l'application (leçons renommées le 2026-11-14) :
 # une leçon renommée garde sa progression et ses séances.
@@ -68,11 +70,16 @@ _KEY_NAMES = {
     "due": "la date d’une révision", "kind": "le type de la leçon", "profile": "le profil de l’apprenant",
     "skills": "les notions suivies", "name": "le nom d’une notion", "level": "le niveau d’une notion",
     "journal": "les leçons faites", "date": "la date d’une leçon faite", "note": "la note",
+    "recallId": "la révision à la demande d’une séance", "recalls": "les révisions à la demande",
+    "items": "les notions d’une révision à la demande", "number": "le numéro d’une révision à la demande",
+    "attempts": "le nombre d’essais d’une révision à la demande", "madeAt": "la date d’une révision à la demande",
+    "triedAt": "la date du dernier essai d’une révision à la demande",
+    "doneAt": "la date de fin d’une révision à la demande",
 }
 _CONTAINER_NAMES = {
     "state": "de la sauvegarde", "courses": "d’un cours", "modules": "d’un module", "lessons": "d’une leçon",
     "sessions": "d’une séance", "messages": "d’un message", "reviews": "d’une révision", "skills": "d’une notion",
-    "journal": "d’une leçon faite",
+    "journal": "d’une leçon faite", "recalls": "d’une révision à la demande",
 }
 _AT_SEVERAL_LEVELS = {"id", "title", "description", "updatedAt", "status", "duration", "summary", "note", "lessonId"}
 _PATH_PART = re.compile(r"([A-Za-z]+)(?:\[[0-9]+\])?")
@@ -131,6 +138,12 @@ def _string(value, path, *, nonempty=False):
 def _duration(value, path):
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise _invalid("type", path, f"{path} doit être une chaîne ou un nombre.")
+    return value
+
+
+def _number(value, path):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _invalid("type", path, f"{path} doit être un nombre.")
     return value
 
 
@@ -233,6 +246,8 @@ def validate_state(state):
             if "duration" not in session:
                 raise _invalid("missing", f"{session_path}.duration", f"{session_path}.duration est requis.")
             _duration(session["duration"], f"{session_path}.duration")
+            if "recallId" in session:
+                _string(session["recallId"], f"{session_path}.recallId")
             messages = session.get("messages")
             if not isinstance(messages, list):
                 raise _invalid("type", f"{session_path}.messages", f"{session_path}.messages doit être un tableau.")
@@ -294,6 +309,26 @@ def validate_state(state):
                 _required_string(entry, "date", entry_path, nonempty=True)
                 if "note" in entry:
                     _string(entry["note"], f"{entry_path}.note")
+        if "recalls" in memory:
+            recalls = memory["recalls"]
+            if not isinstance(recalls, list):
+                raise _invalid("type", f"{path}.memory.recalls", f"{path}.memory.recalls doit être un tableau.")
+            for recall_index, recall in enumerate(recalls):
+                recall_path = f"{path}.memory.recalls[{recall_index}]"
+                _mapping(recall, recall_path)
+                _required_string(recall, "id", recall_path, nonempty=True)
+                if "items" not in recall:
+                    raise _invalid("missing", f"{recall_path}.items", f"{recall_path}.items est requis.")
+                _string_list(recall["items"], f"{recall_path}.items")
+                if "status" in recall and _string(recall["status"], f"{recall_path}.status") not in RECALL_STATUSES:
+                    allowed = ", ".join(RECALL_STATUSES)
+                    raise _invalid("value", f"{recall_path}.status", f"{recall_path}.status doit valoir : {allowed}.")
+                for key in ("number", "attempts"):
+                    if key in recall:
+                        _number(recall[key], f"{recall_path}.{key}")
+                for key in ("madeAt", "triedAt", "doneAt"):
+                    if key in recall:
+                        _string(recall[key], f"{recall_path}.{key}")
 
     if len(course_ids) != len(set(course_ids)):
         raise _invalid("unique", "state.courses", "Les identifiants de cours doivent être uniques.")

@@ -9,7 +9,7 @@
 
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
   const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES,
-    SKILL_LEVELS, SKILL_TITLES, LEGACY_MEMORY_KEYS } = Shared.memory;
+    SKILL_LEVELS, SKILL_TITLES, LEGACY_MEMORY_KEYS, RECALL_STATUSES } = Shared.memory;
   const LESSON_STATUSES = Shared.memory.LESSON_STATUSES;
   // memory.COURSE_ID_RE is used with fullmatch: anchored here.
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
@@ -250,11 +250,16 @@
     due: "la date d’une révision", kind: "le type de la leçon", profile: "le profil de l’apprenant",
     skills: "les notions suivies", name: "le nom d’une notion", level: "le niveau d’une notion",
     journal: "les leçons faites", date: "la date d’une leçon faite", note: "la note",
+    recallId: "la révision à la demande d’une séance", recalls: "les révisions à la demande",
+    items: "les notions d’une révision à la demande", number: "le numéro d’une révision à la demande",
+    attempts: "le nombre d’essais d’une révision à la demande", madeAt: "la date d’une révision à la demande",
+    triedAt: "la date du dernier essai d’une révision à la demande",
+    doneAt: "la date de fin d’une révision à la demande",
   };
   const CONTAINER_NAMES = {
     state: "de la sauvegarde", courses: "d’un cours", modules: "d’un module", lessons: "d’une leçon",
     sessions: "d’une séance", messages: "d’un message", reviews: "d’une révision", skills: "d’une notion",
-    journal: "d’une leçon faite",
+    journal: "d’une leçon faite", recalls: "d’une révision à la demande",
   };
   const AT_SEVERAL_LEVELS = new Set(["id", "title", "description", "updatedAt", "status", "duration", "summary", "note", "lessonId"]);
   const PATH_PART = /^([A-Za-z]+)(?:\[[0-9]+\])?$/;
@@ -304,6 +309,11 @@
 
   function duration(value, path) {
     if (typeof value !== "string" && typeof value !== "number") fail("type", path, `${path} doit être une chaîne ou un nombre.`);
+    return value;
+  }
+
+  function number(value, path) {
+    if (typeof value !== "number") fail("type", path, `${path} doit être un nombre.`);
     return value;
   }
 
@@ -383,6 +393,7 @@
         }
         if (!hasOwn(session, "duration")) fail("missing", `${sessionPath}.duration`, `${sessionPath}.duration est requis.`);
         duration(session.duration, `${sessionPath}.duration`);
+        if (hasOwn(session, "recallId")) string(session.recallId, `${sessionPath}.recallId`);
         const messages = get(session, "messages");
         if (!Array.isArray(messages)) fail("type", `${sessionPath}.messages`, `${sessionPath}.messages doit être un tableau.`);
         messages.forEach((message, messageIndex) => {
@@ -440,6 +451,26 @@
           requiredString(entry, "title", entryPath);
           requiredString(entry, "date", entryPath, true);
           if (hasOwn(entry, "note")) string(entry.note, `${entryPath}.note`);
+        });
+      }
+      if (hasOwn(memory, "recalls")) {
+        const recalls = memory.recalls;
+        if (!Array.isArray(recalls)) fail("type", `${path}.memory.recalls`, `${path}.memory.recalls doit être un tableau.`);
+        recalls.forEach((recall, recallIndex) => {
+          const recallPath = `${path}.memory.recalls[${recallIndex}]`;
+          mapping(recall, recallPath);
+          requiredString(recall, "id", recallPath, true);
+          if (!hasOwn(recall, "items")) fail("missing", `${recallPath}.items`, `${recallPath}.items est requis.`);
+          stringList(recall.items, `${recallPath}.items`);
+          if (hasOwn(recall, "status") && !RECALL_STATUSES.includes(string(recall.status, `${recallPath}.status`))) {
+            fail("value", `${recallPath}.status`, `${recallPath}.status doit valoir : ${RECALL_STATUSES.join(", ")}.`);
+          }
+          for (const key of ["number", "attempts"]) {
+            if (hasOwn(recall, key)) number(recall[key], `${recallPath}.${key}`);
+          }
+          for (const key of ["madeAt", "triedAt", "doneAt"]) {
+            if (hasOwn(recall, key)) string(recall[key], `${recallPath}.${key}`);
+          }
         });
       }
     });

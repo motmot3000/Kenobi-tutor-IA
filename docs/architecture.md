@@ -73,6 +73,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-bilan` | the recap: proof, skills acquired (`acquis`), fragile ones (`a_revoir`), next step |
 | `kenobi-memoire` | a fact to remember (`retenir`, `oublier`) and what gave trouble during an exercise (`difficulte: notion \| what happened`); after a validated lesson, Kenobi's reading of it: notions with their level (`competence: notion \| level \| what showed it`), the profile (`profil`, the whole list again), a line for the journal (`journal`), the next step |
 | `kenobi-revision` | spaced reviews of the sessions from before the module recaps: still read and hidden, filed nowhere |
+| `kenobi-rappel` | the end of an on-demand review (see below): `resultat` (`reussie` or `a-refaire`), one `revu: notion \| ok` or `\| a-revoir` line per notion, `resume` |
 
 An instruction stays open until a « réussi » verdict given in answer to an attempt. `tutor.has_open_task` and
 `core.js` (`sessionTasks`) read a session the same way: the same block names and fields (`BLOCK_KINDS`,
@@ -126,6 +127,26 @@ zone; the percentage rounds halves up like the course list). A refused state is 
 Several pages can share a state (two tabs, or a call through the voice gateway): each save carries the version it
 started from; a page that saved on an old version gets a conflict, merges the messages it did not have, and saves
 again.
+
+## The home page and the on-demand reviews
+
+The page opens on the home page (`home` view, also behind the brand and the rail's « Accueil »): a greeting, where the
+learning stands, the lesson to take up (`resumePoint`: the session in progress touched last, whatever its course,
+otherwise the next lesson of the course on screen) and every course with its progress drawn module by module
+(`courseOutline`). « Reprendre » opens that course and its session or next lesson.
+
+The on-demand reviews (« Révisions », `recalls` view) are short optional sessions on what the memory marks as weak
+(`skills` of level `difficulte` or `fragile`). In each course's memory, `recalls` keeps packs
+`{id, number, items, attempts, status: todo | done, madeAt, triedAt, doneAt}`: `syncRecalls` (`core.js`) packs the weak
+notions in no pack yet once three of them wait (four at most, the ones in difficulty first, three packs waiting at
+most), drops a pack whose notions all got better, and runs when the page opens, after each reply and after the memory
+update of a validated lesson. A review is a session with `recallId` and no lesson (`lessonId: ""`); it never becomes the
+course to resume, and the voice gateway answers in lesson sessions only. The tutor gets `RECALL_RULES` and
+`RECALL_PROTOCOL` instead of the lesson's course and contract, the notions of the pack with what the memory says of them
+(`session_recall`, `_recall_lines`), and `recall_note` instead of `turn_note`: one quick question at a time, then the
+`kenobi-rappel` block, asked for after `min(8, 2 × notions + 1)` replies. `applyRecall` closes the session once: about
+80 % of the notions back (or Kenobi's `reussie`) marks the pack done and raises the notions that came back to `acquis`
+(`upsertSkill`, never lowering one); otherwise the pack stays as it is, to be tried again another day.
 
 ## Keeping the two versions identical
 

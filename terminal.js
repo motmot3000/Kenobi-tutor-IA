@@ -1969,7 +1969,8 @@
       if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey) return;
       const key = event.key.toLowerCase();
       if (key === "j" && !event.shiftKey) {
-        if (!available) return;
+        // Not shown (the home page, a phone): the shortcut must not open a drawer nobody sees.
+        if (!available || drawer.getClientRects?.().length === 0) return;
         event.preventDefault();
         setOpen(drawer.dataset.state !== "open", { focus: true });
       } else if (!shellOnly() && key === "enter" && drawer.contains(event.target) && !event.target.closest("#term-overlay")) {

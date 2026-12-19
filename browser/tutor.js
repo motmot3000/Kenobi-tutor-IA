@@ -561,6 +561,62 @@
     "Leçons du module à reprendre :", bullets(entries, "aucune", T.RECAP_LESSONS_SHOWN)];
   }
 
+  // The pack of a recall session (memory.recalls), or null for a lesson session (tutor.session_recall). A session that
+  // is marked but whose pack left the memory stays a recall, with no notion.
+  function sessionRecall(course, session) {
+    const recallId = get(session, "recallId");
+    if (typeof recallId !== "string" || !recallId) return null;
+    const memory = isDict(get(course, "memory")) ? get(course, "memory") : {};
+    const recalls = Array.isArray(get(memory, "recalls")) ? get(memory, "recalls") : [];
+    for (const recall of recalls) {
+      if (isDict(recall) && get(recall, "id") === recallId) return recall;
+    }
+    return { id: recallId, items: [] };
+  }
+
+  // The notions of the pack that are still weak in the memory, with their record (tutor._recall_items).
+  function recallItems(course, recall) {
+    const memory = isDict(get(course, "memory")) ? get(course, "memory") : {};
+    const skills = (Array.isArray(get(memory, "skills")) ? get(memory, "skills") : [])
+      .filter((skill) => isDict(skill) && typeof get(skill, "name") === "string" &&
+        typeof get(skill, "level") === "string" && hasOwn(T.RECALL_LEVELS, get(skill, "level")));
+    const found = [];
+    const seen = new Set();
+    for (const name of Array.isArray(get(recall, "items")) ? get(recall, "items") : []) {
+      if (typeof name !== "string") continue;
+      const key = taskKey(name);
+      if (seen.has(key)) continue;
+      const skill = skills.find((item) => taskKey(get(item, "name")) === key);
+      if (skill) {
+        seen.add(key);
+        found.push(skill);
+      }
+    }
+    return found;
+  }
+
+  // What a recall takes up: the notions of the pack, what the memory says of them and their lesson.
+  function recallLines(course, session, recall) {
+    const entries = [];
+    for (const skill of recallItems(course, recall)) {
+      let text = `${strip(get(skill, "name"))} (${T.RECALL_LEVELS[get(skill, "level")]})`;
+      const note = strip(str(or(get(skill, "note"), "")));
+      if (note) text += ` — ${note}`;
+      const lesson = lessonPosition(course, get(skill, "lessonId"))[2];
+      if (truthy(lesson)) text += ` ; vue dans « ${str(get(lesson, "title"))} »`;
+      entries.push(slice(text, 0, T.RECAP_ENTRY_LIMIT));
+    }
+    const lines = [`Révision à la demande : « ${str(get(session, "title"))} ». Ni leçon, ni cours, ni contrat : des questions ` +
+      "vives sur les notions ci-dessous, puis le bloc kenobi-rappel.",
+    "Notions à revoir, une ou deux questions chacune :", bullets(entries, "aucune", T.RECALL_ITEMS_SHOWN)];
+    const attempts = get(recall, "attempts");
+    if (typeof attempts === "number" && attempts >= 1) {
+      lines.push(`Cette révision a déjà été tentée (${Math.trunc(attempts)} fois) sans être réussie : mêmes notions, ` +
+        "d'autres questions.");
+    }
+    return lines;
+  }
+
   function sortedByDescendingKey(items, key) {
     return items.map((item, index) => [key(item), index, item])
       .sort((a, b) => compare(b[0], a[0]) || a[1] - b[1])
@@ -587,6 +643,7 @@
     const messages = iterate(get(session, "messages")).filter((item) => !truthy(get(item, "pending")) && !truthy(get(item, "error")));
     const previous = messages.length && !isTutor(get(messages[messages.length - 1], "role")) ? messages.slice(0, -1) : messages;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
+    const recall = sessionRecall(course, session);
 
     const lines = [
       "CONTEXTE DE L'INTERFACE — reconstruit à chaque message, il fait foi.",
@@ -600,7 +657,9 @@
     lines.push(`Cours : ${str(get(course, "title", ""))} — ${done} leçon(s) validée(s) sur ${lessons.length}.`);
     const goals = iterate(get(course, "goals")).map((goal) => strip(str(goal))).filter(Boolean);
     if (goals.length) lines.push("Objectifs du cours :", bullets(goals, "", 8));
-    if (truthy(module) && truthy(lesson)) {
+    if (recall !== null) {
+      lines.push(...recallLines(course, session, recall));
+    } else if (truthy(module) && truthy(lesson)) {
       const brief = strip(str(or(get(module, "brief"), "")));
       lines.push(`Module : ${str(get(module, "title"))}.${brief ? " " + brief : ""}`);
       lines.push(
@@ -617,7 +676,9 @@
       if (truthy(following)) lines.push(`Leçon suivante du plan : « ${str(get(following, "title"))} ».`);
       if (get(lesson, "kind") === "recap") lines.push(...recapLines(module, index));
     }
-    if (contract && truthy(get(contract, "objective"))) {
+    if (recall !== null) {
+      // A recall has neither course nor contract.
+    } else if (contract && truthy(get(contract, "objective"))) {
       lines.push(`Contrat de la leçon (déjà annoncé) : ${str(get(contract, "objective"))}`);
       lines.push(bullets(get(contract, "criteria"), "(aucun critère noté)"));
     } else {
@@ -660,11 +721,15 @@
     const name = strip(str(or(get(or(options.learner, {}), "name"), ""))) || "ton élève";
     const tools = courseTools(course);
     const persona = replaceAll(replaceAll(T.PERSONA, "{name}", name), "{course}", str(or(get(course, "title"), "cours")));
-    const protocol = replaceAll(T.PROTOCOL_BASE, "{name}", name) + "\n\n" + (tools.terminal
+    let protocol = replaceAll(T.PROTOCOL_BASE, "{name}", name) + "\n\n" + (tools.terminal
       ? ["python", "javascript"].includes(tools.language) ? replaceAll(T.PROTOCOL_CODE, "{file}", tools.file) : T.PROTOCOL_SHELL
       : T.PROTOCOL_NO_CODE);
     const lesson = lessonPosition(course, get(session, "lessonId"))[2];
-    const rules = truthy(lesson) && get(lesson, "kind") === "recap" ? [T.RECAP_RULES] : [];
+    let rules = truthy(lesson) && get(lesson, "kind") === "recap" ? [T.RECAP_RULES] : [];
+    if (sessionRecall(course, session) !== null) {
+      rules = [replaceAll(T.RECALL_RULES, "{name}", name)];
+      protocol += "\n\n" + T.RECALL_PROTOCOL;
+    }
     return [persona, ...rules, context, protocol].join("\n\n");
   }
 
@@ -940,6 +1005,33 @@
     return `[Interface — rappels pour cette réponse (${length}) : ` + notes.join(" ; ") + ".]";
   }
 
+  // Reminders of a recall turn, in place of turnNote (tutor.recall_note): neither course nor contract, one quick
+  // question at a time, then the conclusion and the kenobi-rappel block. After a number of replies that depends on
+  // the number of notions, Kenobi is asked to conclude: a recall stays short.
+  function recallNote(session, message, tools, recall, voice = false) {
+    const answers = replies(session);
+    const names = (Array.isArray(get(recall, "items")) ? get(recall, "items") : [])
+      .filter((name) => typeof name === "string" && strip(name));
+    const length = truthy(voice) ? "une à trois phrases" : "1 à 3 lignes hors code";
+    const notes = [];
+    if (answers.some((reply) => blocksOf(reply).some((block) => block.type === "rappel"))) {
+      notes.push(T.RECALL_NOTES.closed);
+    } else {
+      const practice = truthy(get(tools, "terminal"));
+      if (/^\[Exécution — tentative/.test(message)) notes.push(T.RECALL_NOTES.attempt);
+      else if (message.startsWith("[QCM")) notes.push(T.RECALL_NOTES.quiz);
+      else if (!answers.length) notes.push(T.RECALL_NOTES.start);
+      else if (practice && hasOpenTask(session)) notes.push(T.RECALL_NOTES.task);
+      else {
+        notes.push(T.RECALL_NOTES.next);
+        if (practice) notes.push(T.RECALL_NOTES.practice);
+      }
+      if (answers.length >= Math.min(T.RECALL_QUESTIONS, 2 * names.length + 1)) notes.push(T.RECALL_NOTES.finish);
+      else if (answers.length) notes.push(T.RECALL_NOTES.end);
+    }
+    return `[Interface — rappels pour cette réponse (${length}) : ` + notes.join(" ; ") + ".]";
+  }
+
   // ── Model call ──────────────────────────────────────────────────────────────
 
   const last = { ok: null, message: "", at: 0 };
@@ -1033,7 +1125,9 @@
     const history = buildHistory(session, message);
     const lesson = lessonPosition(course, get(session, "lessonId"))[2];
     // What follows holds for this turn only: the saved history keeps the message as it was written.
+    const recall = sessionRecall(course, session);
     const note = byPhone ? phoneNote(session)
+      : recall !== null ? recallNote(session, message, courseTools(course), recall, spoken)
       : turnNote(session, message, courseTools(course), spoken, truthy(lesson) && get(lesson, "status") === "done",
         truthy(lesson) && get(lesson, "kind") === "recap");
     const current = history[history.length - 1];
@@ -1362,6 +1456,8 @@
     normalizeMessages,
     turnNote,
     phoneNote,
+    sessionRecall,
+    recallNote,
     readBlocks,
     verdictOf,
     openTask,
