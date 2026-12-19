@@ -199,6 +199,7 @@ test("the home page shows the recalls ready, and the rail counts them", async ()
   assert.match(html, /class="home-recalls is-ready"/);
   assert.match(html, /Une révision prête, de 5 à 10 minutes, pour réactiver ce qui t’a résisté\. Rien d’obligatoire\./);
   assert.match(html, /<strong>Révision 1<\/strong><span>Python · 4 notions<\/span>/);
+  assert.match(html, /<p class="home-recall-notions">Écrire une boucle for\u00a0· Comparer avec ==/, "a single review shows its notions");
   assert.match(html, /data-view="recalls">.*Voir les révisions/);
   assert.equal(app.node("recall-count").textContent, "1");
   assert.equal(app.node("recall-count").hidden, false);
@@ -238,7 +239,7 @@ test("the recalls page lists each pack with its modules and notions, and what wa
   assert.match(html, /<li class="is-difficulte"><span>Écrire une boucle for<\/span><\/li>/);
   assert.match(html, /À retenter/);
   assert.match(html, /data-action="start-recall" data-course-id="python" data-recall-id="recall-1-1">Réessayer/);
-  assert.match(html, /En attente d’une prochaine révision : Python : 1 notion\. Une révision se prépare dès qu’un cours en a 3\./);
+  assert.match(html, /En attente : 1 notion en Python\. Une révision se prépare dès qu’un cours en compte 3\./);
 });
 
 test("a recall opens its own session, beside the lesson in progress, and closes with its result", async () => {
@@ -262,7 +263,7 @@ test("a recall opens its own session, beside the lesson in progress, and closes 
   await answer(app, "Bien.\n\n```kenobi-rappel\nresultat: reussie\nrevu: Écrire une boucle for | ok\nrevu: Comparer avec == | ok\n"
     + "revu: Lire une trace d'erreur | ok\nrevu: Découper une chaîne | a-revoir\nresume: Revu en cinq minutes.\n```", 1);
   const html = app.html();
-  assert.match(html, /class="recall-result is-passed"/);
+  assert.match(html, /class="verdict-card recall-result is-ok"/);
   assert.match(html, /Révision réussie/);
   assert.match(html, /Elle quitte ta liste/);
   assert.match(app.toastText(), /Révision réussie : elle quitte ta liste\./);
@@ -281,9 +282,11 @@ test("a recall missed tells to try again another day and stays in the list", asy
   app.run("sendMessage('Commençons la révision.')");
   await answer(app, "Ce n'est pas encore revenu, on la refait un autre jour.\n\n```kenobi-rappel\nresultat: a-refaire\n"
     + "revu: Écrire une boucle for | a-revoir\n```", 0);
-  assert.match(app.html(), /class="recall-result is-retry"/);
+  assert.match(app.html(), /class="verdict-card recall-result is-near"/);
   assert.match(app.html(), /Réessaie demain, ou quand tu veux : rien d’obligatoire\./);
   assert.match(app.toastText(), /Révision à refaire : elle reste dans ta liste, telle quelle\./);
+  assert.equal(app.node("toast").querySelector("use").getAttribute("href"), "#i-repeat", "no check mark for a review to do again");
+  assert.match(app.html(), /class="closed-notice is-retry"/);
   app.run("setView('recalls')");
   assert.match(app.html(), /Réessayer/);
   app.run("startRecall('python', 'recall-1-1')");

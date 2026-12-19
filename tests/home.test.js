@@ -98,10 +98,11 @@ test("the page opens on the home page: a greeting, the lesson to take up, every 
   assert.equal(app.node("main-content").dataset.screen, "home");
   const html = app.html();
   assert.match(html, /<h1 id="home-title">Bon(jour|soir)<\/h1>/);
-  assert.match(html, /Tu en es à « Écrire une fonction », leçon 7 sur 18 du cours Python\./);
+  assert.match(html, /Tu en es à « Écrire une fonction », leçon 7 sur 18 du cours Python\. Dernière séance le 2 nov\./);
+  assert.doesNotMatch(html, /\.\.<\/p>/, "an abbreviated month ends the sentence once");
   assert.match(html, /<h2 id="home-resume-title">Écrire une fonction<\/h2>/);
   assert.match(html, /data-action="resume-course" data-course-id="python">Reprendre la leçon/);
-  assert.match(html, /Ensuite : Arguments et valeurs de retour/);
+  assert.match(html, /Ensuite : « Arguments et valeurs de retour »/);
   assert.match(html, /class="course-track" role="img" aria-label="6 leçons validées sur 18"/);
   assert.equal(app.node("topbar-title").textContent, "Accueil");
   assert.equal(app.node("topbar-course").textContent, "Kenobi");
@@ -114,7 +115,7 @@ test("the page opens on the home page: a greeting, the lesson to take up, every 
 test("the home page greets by first name once the learner gave one", async () => {
   const app = await bootApp({ landing: "home" });
   app.run("settingsInfo = { learner: { name: ' Ada <b> ' } }; render()");
-  assert.match(app.html(), /<h1 id="home-title">Bon(jour|soir) Ada &lt;b&gt;<\/h1>/);
+  assert.match(app.html(), /<h1 id="home-title">Bon(jour|soir), Ada &lt;b&gt;<\/h1>/);
 });
 
 test("« Reprendre » on the home page opens the session, in its course", async () => {

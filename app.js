@@ -146,9 +146,11 @@ function courseOf(session) {
   return state.courses.find((item) => item.sessions.includes(session)) || null;
 }
 
-function showToast(message) {
+// `iconId`: the mark before the message, a check by default (« repeat » for something to try again).
+function showToast(message, iconId = "check") {
   clearTimeout(toastTimer);
   toast.querySelector("span").textContent = message;
+  toast.querySelector("use")?.setAttribute("href", `#i-${iconId}`);
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5200);
 }
@@ -573,7 +575,9 @@ function dayInSentence(value) {
 // Where the learning stands, in words: the lesson to take up and its place in its course, then the last session.
 function homeSentence(point, summary) {
   if (!summary.sessions && !summary.done) return "Tout est prêt pour ta première leçon : Kenobi commence par un cours court, puis te fait pratiquer.";
-  const last = summary.last && !Number.isNaN(new Date(summary.last.session.updatedAt).getTime()) ? ` Dernière séance ${dayInSentence(summary.last.session.updatedAt)}.` : "";
+  const day = summary.last && !Number.isNaN(new Date(summary.last.session.updatedAt).getTime()) ? dayInSentence(summary.last.session.updatedAt) : "";
+  // « le 17 déc. » already ends its sentence.
+  const last = day ? ` Dernière séance ${day}${day.endsWith(".") ? "" : "."}` : "";
   if (!point) return `Toutes tes leçons sont validées.${last}`;
   const lessons = C.getLessons(point.course);
   const rank = point.lesson ? lessons.findIndex((entry) => entry.id === point.lesson.id) + 1 : 0;
@@ -594,7 +598,7 @@ function renderHomeResume(point) {
   }
   const { course: item, session, lesson } = point;
   const objectives = (lesson?.objectives || []).filter(Boolean);
-  const text = objectives.length ? objectives.map((entry) => capitalize(entry)).join(" · ")
+  const text = objectives.length ? objectives.map((entry) => capitalize(entry)).join("\u00a0· ")
     : session ? "Ta séance t’attend là où tu l’as laissée." : "Kenobi commence par le cours et l’objectif du jour, puis te fait pratiquer.";
   const next = lesson ? C.upcomingLessons(item, lesson.id)[0] : null;
   return `
@@ -606,7 +610,7 @@ function renderHomeResume(point) {
       </div>
       <h2 id="home-resume-title">${e(lesson?.title || session?.title || "")}</h2>
       <p class="home-resume-text">${e(text)}</p>
-      <div class="lesson-meta">${lesson?.duration ? `<span>${icon("clock")}${e(lesson.duration)} min environ</span>` : ""}${next ? `<span>${icon("arrow")}Ensuite : ${e(next.title)}</span>` : ""}</div>
+      <div class="lesson-meta">${lesson?.duration ? `<span>${icon("clock")}${e(lesson.duration)} min environ</span>` : ""}${next ? `<span>${icon("arrow")}Ensuite : « ${e(next.title)} »</span>` : ""}</div>
       <div class="home-resume-actions">
         <button class="button primary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${session ? "Reprendre la leçon" : "Commencer la leçon"}${icon("arrow")}</button>
         <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
@@ -645,7 +649,7 @@ function renderHomeCourse(item) {
       ${next ? `<dl class="home-course-lessons">${row(running ? "En cours" : "À suivre", next)}${row("Ensuite", after)}</dl>` : ""}
       <div class="home-course-actions">
         ${next ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${running ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
-        <button class="text-button" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+        <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
       </div>
     </article>`;
 }
@@ -658,7 +662,7 @@ function renderHome() {
     <section class="home-view" aria-labelledby="home-title">
       <header class="home-hello">
         <img class="home-mascot" src="assets/kenobi-mascotte.svg" alt="" width="84" height="84">
-        <div><h1 id="home-title">${C.greeting()}${name ? ` ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
+        <div><h1 id="home-title">${C.greeting()}${name ? `, ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
       </header>
       ${renderGetStarted(course())}
       <div class="home-now">${renderHomeResume(point)}${renderHomeRecalls()}</div>
@@ -705,6 +709,7 @@ function renderHomeRecalls() {
       <div class="home-recalls-body">
         <p>${several ? `${recalls.length} révisions prêtes` : "Une révision prête"}, de 5 à 10 minutes${several ? " chacune" : ""}, pour réactiver ce qui t’a résisté. Rien d’obligatoire.</p>
         <ul class="home-recall-list">${recalls.slice(0, 3).map(({ course: item, recall, details }) => `<li><strong>Révision ${e(recall.number)}</strong><span>${e(C.courseShort(item))} · ${plural(details.items.length, "notion")}</span></li>`).join("")}</ul>
+        ${several ? "" : `<p class="home-recall-notions">${recalls[0].details.items.map((entry) => C.inlineMarkdown(capitalize(entry.name))).join("\u00a0· ")}</p>`}
       </div>
       <button class="button dark" type="button" data-view="recalls">${icon("repeat")}Voir les révisions${icon("arrow")}</button>
     </section>`;
@@ -738,8 +743,8 @@ function renderRecalls() {
   const done = state.courses.reduce((count, item) => count + (item.memory?.recalls || []).filter((recall) => recall?.status === "done").length, 0);
   const notes = [];
   if (waiting.length) {
-    const list = waiting.map((entry) => `${e(C.courseShort(entry.course))} : ${plural(entry.count, "notion")}`).join(", ");
-    notes.push(`En attente d’une prochaine révision : ${list}. Une révision se prépare dès qu’un cours en a ${C.RECALL_MIN}.`);
+    const list = waiting.map((entry) => `${plural(entry.count, "notion")} en ${e(C.courseShort(entry.course))}`).join(", ");
+    notes.push(`En attente : ${list}. Une révision se prépare dès qu’un cours en compte ${C.RECALL_MIN}.`);
   }
   if (done) notes.push(`${plural(done, "révision")} déjà ${done > 1 ? "faites" : "faite"}.`);
   return `
@@ -785,7 +790,7 @@ function renderRecallStart(session) {
     <div class="chat-start">
       <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
       <h2>${e(session.title)}</h2>
-      ${details ? `<ul class="chat-start-goals">${details.items.map((entry) => `<li>${icon("repeat")}<span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}
+      ${details ? `<ul class="recall-notions">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}
       <p>${details ? `Rien de nouveau ici : ${details.minutes} minutes environ de questions vives sur ces notions. À la fin, Kenobi dit si la révision est réussie ou s’il vaut mieux la refaire un autre jour.` : "Cette révision n’est plus à faire : ses notions ont progressé depuis."}</p>
       ${details && connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la révision${icon("arrow")}</button>` : ""}
       ${details ? "" : `<button class="button secondary" type="button" data-view="recalls">Voir les révisions</button>`}
@@ -798,15 +803,24 @@ function renderRecallResult(fields, message, session) {
   const outcome = C.recallOutcome(recall || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
   const mark = (item) => item.ok === true ? `<li class="is-ok">${icon("check")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`
     : `<li class="${item.ok === false ? "is-miss" : ""}">${icon("repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`;
+  const title = outcome.passed ? "Révision réussie" : "À refaire un autre jour";
   return `
-    <section class="recall-result ${outcome.passed ? "is-passed" : "is-retry"}" aria-label="Résultat de la révision">
-      <div class="card-head">${icon(outcome.passed ? "check" : "repeat")}<span>${outcome.passed ? "Révision réussie" : "À refaire un autre jour"}</span></div>
-      ${outcome.items.length ? `<ul class="recall-marks">${outcome.items.map(mark).join("")}</ul>` : ""}
-      <p class="card-note">${outcome.passed
-        ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
-        : "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."}</p>
-      ${message.pending ? "" : `<div class="card-actions"><button class="button secondary" type="button" data-view="recalls">${icon("repeat")}Révisions</button><button class="button ghost" type="button" data-action="go-home">Accueil</button></div>`}
+    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
+      <p class="verdict-title"><span class="verdict-mark" aria-hidden="true">${icon(outcome.passed ? "check" : "repeat")}</span><strong>${title}</strong></p>
+      <div class="verdict-text">
+        ${outcome.items.length ? `<ul class="recall-marks">${outcome.items.map(mark).join("")}</ul>` : ""}
+        <p class="card-note">${outcome.passed
+          ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
+          : "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."}</p>
+        ${message.pending ? "" : `<div class="card-actions"><button class="button secondary" type="button" data-view="recalls">${icon("repeat")}Révisions</button><button class="button ghost" type="button" data-action="go-home">Accueil</button></div>`}
+      </div>
     </section>`;
+}
+
+// Under a closed recall, above the input: how it ended, and the way back to the list.
+function renderRecallNotice(currentCourse, session) {
+  const passed = C.sessionRecall(currentCourse, session)?.status === "done";
+  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${passed ? "Révision réussie." : "Révision à refaire un autre jour."} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
 }
 
 // The lesson panel during a recall: what is being reviewed.
@@ -1101,7 +1115,7 @@ function renderChat(session) {
       </div>
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
-        ${session.recallId && session.status !== "active" ? `<div class="closed-notice">${icon("check")}<span>Révision terminée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>` : ""}
+        ${session.recallId && session.status !== "active" ? renderRecallNotice(currentCourse, session) : ""}
         ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.filter((action) => !session.recallId || action.id !== "bilan").map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
         ${renderComposer(session, tools)}
       </div>
@@ -1763,6 +1777,7 @@ function applyReplyBlocks(message, session) {
       // A recall has no contract and no bilan: its end closes its pack, or leaves it as it is.
       const result = block.type === "lecon" ? null : C.applyRecall(currentCourse, session, C.recallFields(block));
       if (result) notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
+      if (result && !result.passed) notes.icon = "repeat";
     } else if (block.type === "lecon" && block.fields.objectif) {
       session.contract = { objective: block.fields.objectif, criteria: block.fields.critere || [] };
     } else if (block.type === "bilan") {
@@ -1961,7 +1976,7 @@ async function sendMessage(override, extra = {}) {
   session.updatedAt = new Date().toISOString();
   render();
   await persist();
-  if (notes.length) showToast(notes.join(" "));
+  if (notes.length) showToast(notes.join(" "), notes.icon);
   // A run sent from the terminal leaves the focus where the learner is working.
   if (!extra.background) requestAnimationFrame(() => document.getElementById("message-input")?.focus({ preventScroll: true }));
   if (reply.error) refreshHealth();

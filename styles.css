@@ -1326,7 +1326,7 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
 .course-emblem { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: var(--rail); color: var(--accent); font: 700 var(--text-sm)/1 var(--mono); letter-spacing: -0.02em; }
 .course-emblem .icon { width: 21px; height: 21px; stroke-width: 1.8; }
 .home-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.home-resume { min-width: 0; padding: 22px 24px; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); }
+.home-resume { display: flex; flex-direction: column; min-width: 0; padding: 22px 24px; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); }
 .home-resume-head { display: flex; align-items: center; gap: 12px; }
 .home-resume-course { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .home-resume-course strong { font-family: var(--heading); font-size: var(--text-base); font-weight: 650; }
@@ -1335,7 +1335,7 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
 .home-resume h2 { margin-top: 16px; font-size: var(--text-2xl); font-weight: 650; line-height: 1.25; letter-spacing: -0.02em; }
 .home-resume-head + h2 { max-width: 30ch; }
 .home-resume-text { max-width: 68ch; margin-top: 7px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.6; }
-.home-resume-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.home-resume-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; padding-top: 18px; }
 .home-courses { margin-top: 34px; }
 .home-course-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 16px; }
 .home-course { display: flex; flex-direction: column; min-width: 0; padding: 18px 20px 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
@@ -1359,6 +1359,7 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
 .home-course-lessons > div + div dd { color: var(--ink-soft); }
 .home-course-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 14px; }
 .home-course-actions .button { min-height: 38px; }
+.home-course-actions .button.ghost { padding-inline: 10px; }
 .home-add-course { display: flex; align-items: center; gap: 14px; min-height: 120px; padding: 18px 20px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); background: transparent; color: var(--ink-soft); text-align: left; transition: border-color 160ms var(--ease), background 160ms var(--ease), color 160ms var(--ease); }
 .home-add-course:hover { border-color: var(--blue); background: var(--surface); color: var(--ink); }
 .home-add-course > .icon { width: 22px; height: 22px; color: var(--blue); }
@@ -1374,7 +1375,7 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
   .home-courses { margin-top: 28px; }
 }
 @media (max-width: 480px) {
-  .home-resume-actions .button { flex: 1; }
+  .home-resume-actions .button.primary { flex: 1 1 auto; }
 }
 
 /* Révisions à la demande (2026-12-18) : la carte de l'accueil, la page des paquets, la fin d'une révision. */
@@ -1395,8 +1396,9 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
 .button.dark { background: var(--rail); color: var(--rail-text); }
 .button.dark:hover { background: var(--blue-dark); }
 .button.dark .icon:first-child { color: var(--accent); }
-.recalls-view { max-width: 900px; margin: 0 auto; }
-.recall-list { display: grid; gap: 14px; }
+.home-recall-notions { display: -webkit-box; margin-top: 8px !important; overflow: hidden; color: var(--ink-soft); font-size: var(--text-xs) !important; line-height: 1.5 !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.recalls-view { max-width: 1040px; margin: 0 auto; }
+.recall-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); align-items: start; gap: 16px; }
 .recall-pack { padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .recall-pack-head { display: flex; align-items: center; gap: 12px; }
 .recall-pack-name { display: flex; flex: 1; flex-direction: column; min-width: 0; }
@@ -1416,19 +1418,26 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
 .recall-empty img { display: block; margin: 0 auto 6px; }
 .recall-empty h2 { font-size: var(--text-xl); font-weight: 650; }
 .recall-empty p { margin: 8px 0 18px; color: var(--muted); font-size: var(--text-sm); line-height: 1.6; }
-.recall-foot { display: flex; align-items: flex-start; gap: 8px; margin-top: 16px; color: var(--muted); font-size: var(--text-xs); line-height: 1.6; }
+.recall-foot { display: flex; align-items: flex-start; gap: 8px; max-width: 62ch; margin-top: 16px; color: var(--muted); font-size: var(--text-xs); line-height: 1.6; }
 .recall-foot .icon { width: 14px; height: 14px; margin-top: 2px; }
-.recall-result { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface); }
-.recall-result.is-passed { border-color: #a9d3b2; background: #f6fbf7; }
-.recall-result.is-passed .card-head { color: #2f6b3c; }
-.recall-result.is-retry { border-color: #f0c890; background: var(--accent-light); }
-.recall-result.is-retry .card-head { color: #8a4a12; }
-.recall-result .card-head { font-size: var(--text-sm); }
+.verdict-card.recall-result { margin: 12px 0 0; }
+.recall-result .card-actions { margin-top: 10px; }
+.recall-result .recall-marks { margin-top: 2px !important; }
+.chat-start .recall-notions { max-width: 46ch; margin: 12px auto 18px; text-align: left; }
 .recall-marks { display: grid; gap: 5px; margin: 10px 0 0 !important; padding: 0 !important; list-style: none; }
 .recall-marks li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; margin: 0 !important; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.5; }
 .recall-marks .icon { width: 14px; height: 14px; margin-top: 3px; color: #8a4a12; }
-.recall-marks li.is-ok .icon { color: var(--success); }
+.recall-marks li.is-ok .icon { color: #2f6b3c; }
 .context-panel .recall-notions li { font-size: var(--text-xs); }
 @media (max-width: 980px) {
   .home-now { grid-template-columns: minmax(0, 1fr); }
 }
+/* On a phone the cards keep their words: lines wrap instead of ending on « … », and a state chip goes under the name. */
+@media (max-width: 560px) {
+  .home-course-lessons dd, .home-course-where span:first-child, .home-course-name span, .home-resume-course span { white-space: normal; }
+  .home-course-where { flex-wrap: wrap; }
+  .home-resume-head, .recall-pack-head { flex-wrap: wrap; align-items: flex-start; }
+  :is(.home-resume-head, .recall-pack-head) .session-state { order: 3; margin-left: 56px; }
+}
+.closed-notice.is-retry { background: var(--accent-light); color: #8a4a12; }
+.closed-notice.is-retry .text-button { color: #8a4a12; }
