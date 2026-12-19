@@ -375,7 +375,7 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(courses._tools({"terminal": value, "language": "python"}),
                                  {"terminal": True, "language": "python", "file": "exercice.py"})
 
-    def test_each_module_with_enough_lessons_gets_its_revision_just_before_its_project(self):
+    def test_each_module_with_enough_lessons_gets_its_recap_just_before_its_project(self):
         raw = {"title": "T", "modules": [
             {"title": "Module 1 — Les listes", "lessons": ["Créer", "Lire", "Modifier", "Mini-projet : le carnet"]},
             {"title": "Module 2 — Les dictionnaires", "lessons": ["Clés", "Valeurs", "Parcourir"]},
@@ -383,34 +383,34 @@ class BuildTests(unittest.TestCase):
             {"title": "Module 4 — Déjà fait", "lessons": ["A", "B", "Révision du module", "C", "Projet final"]}]}
         course = courses.build_course(raw)
         titles = [[lesson["title"] for lesson in module["lessons"]] for module in course["modules"]]
-        self.assertEqual(titles[0], ["Créer", "Lire", "Modifier", "Révision : Les listes", "Mini-projet : le carnet"])
-        self.assertEqual(titles[1], ["Clés", "Valeurs", "Parcourir", "Révision : Les dictionnaires"])  # no project: at the end
+        self.assertEqual(titles[0], ["Créer", "Lire", "Modifier", "Récapitulatif : Les listes", "Mini-projet : le carnet"])
+        self.assertEqual(titles[1], ["Clés", "Valeurs", "Parcourir", "Récapitulatif : Les dictionnaires"])  # no project: at the end
         self.assertEqual(titles[2], ["Un", "Deux", "Mini-projet : fin"])  # two lessons to revise: not worth a lesson
         self.assertEqual(titles[3], ["A", "B", "Révision du module", "C", "Projet final"])  # the document has its own
-        review = course["modules"][0]["lessons"][3]
-        self.assertEqual((review["kind"], review["status"], review["duration"]), ("revision", "todo", 20))
-        self.assertEqual(review["objectives"], [
+        recap = course["modules"][0]["lessons"][3]
+        self.assertEqual((recap["kind"], recap["status"], recap["duration"]), ("recap", "todo", 20))
+        self.assertEqual(recap["objectives"], [
             "retrouver de mémoire les notions du module « Les listes » sur des questions courtes",
             "appliquer seul plusieurs notions du module sur de petits exercices vifs",
             "repérer ce qui reste fragile avant le mini-projet du module"])
         self.assertEqual(course["modules"][1]["lessons"][3]["objectives"][2], "repérer ce qui reste fragile avant de passer au module suivant")
-        self.assertEqual(course["modules"][3]["lessons"][2]["kind"], "revision")  # the document's own revision is marked
+        self.assertEqual(course["modules"][3]["lessons"][2]["kind"], "recap")  # the document's own « Révision » is its recap
         self.assertNotIn("kind", course["modules"][3]["lessons"][3])
         ids = [lesson["id"] for module in course["modules"] for lesson in module["lessons"]]
         self.assertEqual(len(set(ids)), len(ids))
         self.assertTrue(all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", item) for item in ids))
-        self.assertEqual(course["modules"][0]["lessons"][3]["id"], "t-0105-revision")
+        self.assertEqual(course["modules"][0]["lessons"][3]["id"], "t-0105-recap")
         import memory
         memory.validate_state({"version": 1, "activeCourseId": course["id"], "courses": [course]})
         self.assertEqual(course["modules"][0]["lessons"][0]["status"], "current")
 
-    def test_a_revision_lesson_is_longer_when_the_module_is_longer_and_stays_within_the_limits(self):
+    def test_a_recap_is_longer_when_the_module_is_longer_and_stays_within_the_limits(self):
         for count, expected in ((3, 20), (4, 25), (5, 25), (6, 25), (7, 30), (10, 35), (14, 40), (28, 40)):
             with self.subTest(lessons=count):
                 module = {"title": "M", "lessons": [f"Leçon {index}" for index in range(count)] + ["Mini-projet : x"]}
                 course = courses.build_course({"title": "T", "modules": [module]})
-                review = course["modules"][0]["lessons"][-2]
-                self.assertEqual((review["kind"], review["duration"]), ("revision", expected))
+                recap = course["modules"][0]["lessons"][-2]
+                self.assertEqual((recap["kind"], recap["duration"]), ("recap", expected))
         full = {"title": "M", "lessons": [f"Leçon {index}" for index in range(courses.MAX_LESSONS_PER_MODULE)]}
         course = courses.build_course({"title": "T", "modules": [full]})
         self.assertEqual(len(course["modules"][0]["lessons"]), courses.MAX_LESSONS_PER_MODULE)  # no room: none added
@@ -418,12 +418,23 @@ class BuildTests(unittest.TestCase):
         course = courses.build_course({"title": "T", "modules": crowded})
         self.assertLessEqual(sum(len(module["lessons"]) for module in course["modules"]), courses.MAX_LESSONS)
 
-    def test_the_headings_of_a_document_give_the_revision_too(self):
+    def test_a_lesson_the_document_already_calls_a_recap_is_the_recap_of_its_module(self):
+        for title in ("Récapitulatif du module", "Récap : les listes", "Leçon 4 — Récapitulatif", "Révisions"):
+            with self.subTest(title=title):
+                module = {"title": "M", "lessons": ["Un", "Deux", "Trois", title, "Mini-projet : x"]}
+                lessons = courses.build_course({"title": "T", "modules": [module]})["modules"][0]["lessons"]
+                self.assertEqual([lesson["title"] for lesson in lessons], ["Un", "Deux", "Trois", title, "Mini-projet : x"])
+                self.assertEqual([lesson.get("kind") for lesson in lessons], [None, None, None, "recap", None])
+        module = {"title": "M", "lessons": ["Un", "Deux", "Récapituler une liste", "Mini-projet : x"]}
+        lessons = courses.build_course({"title": "T", "modules": [module]})["modules"][0]["lessons"]
+        self.assertEqual(lessons[3]["title"], "Récapitulatif : M", "a lesson about another word is not a recap")
+
+    def test_the_headings_of_a_document_give_the_recap_too(self):
         document = ("# Cours\n\nUn cours de test, assez long pour être lu.\n\n## Module 1 — Bases\n\n### Leçon 1 — A\n\n### Leçon 2 — B\n\n"
                     "### Leçon 3 — C\n\n### Projet — D\n")
         course, _notice = courses.import_course(document, "cours.md")
         self.assertEqual([lesson["title"] for lesson in course["modules"][0]["lessons"]],
-                         ["Leçon 1 — A", "Leçon 2 — B", "Leçon 3 — C", "Révision : Bases", "Projet — D"])
+                         ["Leçon 1 — A", "Leçon 2 — B", "Leçon 3 — C", "Récapitulatif : Bases", "Projet — D"])
 
     def test_the_short_name_ends_on_a_whole_word(self):
         for title, expected in (("La ligne de commande et Git : premiers pas", "La ligne de commande"),

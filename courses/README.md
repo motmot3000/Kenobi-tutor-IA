@@ -29,5 +29,5 @@ same plan).
 - Computer science or programming; one document, Markdown, following the format of [docs/courses.md](../docs/courses.md).
 - Your own work, or under a free license that allows sharing and adaptation (say which at the end of the document).
 - Lessons of 15 to 30 minutes, one notion each, with observable goals.
-- No revision lesson to write: Kenobi adds one to each module when it imports the document.
+- No recap to write: Kenobi adds one to each module when it imports the document.
 - Tested in Kenobi: it imports, and the first lessons work with the tutor.

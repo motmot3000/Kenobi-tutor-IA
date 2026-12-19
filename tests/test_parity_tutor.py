@@ -473,31 +473,33 @@ def context_cases():
         ("journal a number", set_memory(journal=3), {}),
         ("old lists are not read", set_memory(acquired=["a"], toReview=["b"], reviews=[{"item": "c", "step": 1, "due": "d"}]), {}),
         ("facts over the limit", set_memory(facts=[f"fait {n}" for n in range(15)] + [" ", None]), {}),
-        ("revision lesson of the module",
-         lambda s: (course_of(s)["modules"][0]["lessons"].insert(1, {**lesson("git-0102r", "Révision : les bases", "todo", 30,
+        ("recap of the module",
+         lambda s: (course_of(s)["modules"][0]["lessons"].insert(1, {**lesson("git-0102r", "Récapitulatif : les bases", "todo", 30,
                                                                               ["retrouver de mémoire", " ", "repérer le fragile"]),
-                                                                     "kind": "revision"}),
+                                                                     "kind": "recap"}),
                     first_session(s).update(lessonId="git-0102r", contract=CONTRACT)), {"document": GIT_DOC}),
-        ("revision lesson: lessons before it only",
-         lambda s: (course_of(s)["modules"][0]["lessons"].append({**lesson("git-0103r", "Révision", "todo", 30), "kind": "revision"}),
+        ("recap: lessons before it only",
+         lambda s: (course_of(s)["modules"][0]["lessons"].append({**lesson("git-0103r", "Récapitulatif", "todo", 30), "kind": "recap"}),
                     course_of(s)["modules"][0]["lessons"].append(lesson("git-0104", "Projet")),
                     first_session(s).update(lessonId="git-0103r")), {}),
-        ("revision lesson of odd shape",
-         lambda s: (course_of(s)["modules"][0]["lessons"].insert(0, {**lesson("git-0100r", "Révision ?", "todo"), "kind": "revision",
+        ("recap of odd shape",
+         lambda s: (course_of(s)["modules"][0]["lessons"].insert(0, {**lesson("git-0100r", "Récapitulatif ?", "todo"), "kind": "recap",
                                                                     "objectives": None}),
                     course_of(s)["modules"][0]["lessons"].insert(1, {"status": "todo", "title": 3}),
                     course_of(s)["modules"][0]["lessons"].insert(2, {"title": None, "objectives": [None, "x"]}),
-                    course_of(s)["modules"][0].update(lessons=course_of(s)["modules"][0]["lessons"] + [{"id": "git-0105r", "kind": "revision"}]),
+                    course_of(s)["modules"][0].update(lessons=course_of(s)["modules"][0]["lessons"] + [{"id": "git-0105r", "kind": "recap"}]),
                     first_session(s).update(lessonId="git-0105r")), {}),
-        ("revision lesson with many lessons before",
+        ("recap with many lessons before",
          lambda s: (course_of(s)["modules"][0].update(lessons=[lesson(f"git-x{n}", f"Leçon {n}" + " y" * 300, "done", 20,
                                                                    [f"objectif {n}" + " z" * 200 for _ in range(3)])
-                                                              for n in range(30)] + [{**lesson("git-xr", "Révision"), "kind": "revision"}]),
+                                                              for n in range(30)] + [{**lesson("git-xr", "Récapitulatif"), "kind": "recap"}]),
                     first_session(s).update(lessonId="git-xr")), {}),
-        ("kind of a lesson that is not revision",
+        ("kind of a lesson that is not recap",
          lambda s: course_of(s)["modules"][0]["lessons"][1].update(kind="autre"), {}),
+        ("the former kind of the module lesson is not a recap",
+         lambda s: course_of(s)["modules"][0]["lessons"][1].update(kind="revision"), {}),
         ("kind not a string",
-         lambda s: course_of(s)["modules"][0]["lessons"][1].update(kind=["revision"]), {}),
+         lambda s: course_of(s)["modules"][0]["lessons"][1].update(kind=["recap"]), {}),
         ("notes and next focus", set_memory(notes="Penser au café.", nextFocus="  "), {}),
         ("notes as a list, next focus 0", set_memory(notes=["x"], nextFocus=0), {}),
         ("memory missing", lambda s: course_of(s).pop("memory"), {}),
@@ -883,12 +885,12 @@ class NoteParityTests(ParityTest):
                 for tools in NOTE_TOOLS:
                     for voice in (False, True):
                         for revision in (False, True):
-                            for module_review in (False, True):
+                            for module_recap in (False, True):
                                 labels.append(f"turnNote {session_label} | {message} | {tools['language']} | voice={voice} | "
-                                              f"revision={revision} | moduleReview={module_review}")
+                                              f"revision={revision} | moduleRecap={module_recap}")
                                 expected.append(outcome(tutor.turn_note, session_value, message, tools, voice, revision,
-                                                        module_review))
-                                calls.append(call("turnNote", session_value, message, tools, voice, revision, module_review))
+                                                        module_recap))
+                                calls.append(call("turnNote", session_value, message, tools, voice, revision, module_recap))
         self.assertGreater(self.assertSame(labels, expected, calls), 1600)
 
     def test_open_task_awaited_start_and_quiz_count(self):

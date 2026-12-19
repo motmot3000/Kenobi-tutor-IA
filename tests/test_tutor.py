@@ -110,8 +110,8 @@ class ContextTests(unittest.TestCase):
         self.assertIn("- Profil de l'apprenant (ton analyse, refaite à chaque leçon validée) :\n  pas encore d'analyse", context)
         self.assertIn("- Notions en difficulté :\n  aucune\n- Notions fragiles :\n  aucune\n", context)
         self.assertNotIn("Notions acquises", context)
-        self.assertNotIn("Leçon de révision", context)
-        self.assertNotIn(tutor.REVISION_RULES, tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA))
+        self.assertNotIn("Récapitulatif du module", context)
+        self.assertNotIn(tutor.RECAP_RULES, tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA))
 
     def test_system_prompt_names_the_learner_the_course_and_the_blocks(self):
         system = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="open")
@@ -127,7 +127,7 @@ class ContextTests(unittest.TestCase):
                      "félicite-le vraiment", "question: <la question posée",
                      "LA MÉMOIRE — le contexte ci-dessous garde ce que tu sais de Camille",
                      "difficulte: <notion formulée comme un savoir-faire> | <ce qui a coincé",
-                     "La révision a sa propre leçon, à la fin\n   du module."):
+                     "Le module entier se reprend dans son\n   récapitulatif, la leçon qui précède son projet."):
             self.assertIn(rule, system)
         for gone in ("kenobi-revision", "revision: <", "J+7", "Révisions dues", "consolidation pour la leçon suivante"):
             self.assertNotIn(gone, system, "plus de révision espacée")
@@ -798,77 +798,77 @@ class BlockReadingTests(unittest.TestCase):
         self.assertIn("Comparer avec `==`.", context)
 
 
-def revision_state(contract=True):
-    """Python, with the revision lesson of module 0 open (module 0 finished but for its revision and its project)."""
+def recap_state(contract=True):
+    """Python, with the recap of module 0 open (module 0 finished but for its recap and its project)."""
     state = real_state()
     course = state["courses"][0]
     for lesson in course["modules"][0]["lessons"][:15]:
         lesson["status"] = "done"
     session = course["sessions"][0]
-    session.update(lessonId="m0-revision", title="Révision : les bases de Python", messages=[])
+    session.update(lessonId="m0-recap", title="Récapitulatif : les bases de Python", messages=[])
     if contract:
         session["contract"] = {"objective": "Retrouver seul les notions du module", "criteria": ["Réussir une question par leçon"]}
     return state
 
 
-class RevisionLessonTests(unittest.TestCase):
-    def test_the_revision_lesson_knows_the_lessons_it_takes_up_and_how_to_run_them(self):
-        state = revision_state(contract=False)
+class RecapLessonTests(unittest.TestCase):
+    def test_the_recap_knows_the_lessons_it_takes_up_and_how_to_run_them(self):
+        state = recap_state(contract=False)
         context = tutor.build_context(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 12, 19))
-        self.assertIn("Leçon en cours : « Révision : les bases de Python » (16/17 du module)", context)
-        self.assertIn("Leçon de révision : elle ne fait rien apprendre de nouveau, elle remet en place les leçons ci-dessous",
+        self.assertIn("Leçon en cours : « Récapitulatif : les bases de Python » (16/17 du module)", context)
+        self.assertIn("Récapitulatif du module : il ne fait rien apprendre de nouveau, il remet en place les leçons ci-dessous",
                       context)
-        listed = context.split("Leçons du module à passer en revue :\n")[1].split("\nContrat de la leçon")[0]
+        listed = context.split("Leçons du module à reprendre :\n")[1].split("\nContrat de la leçon")[0]
         self.assertIn("« Premiers pas : afficher, variables, lancer un script » : afficher du texte et des valeurs avec print()",
                       listed)
         self.assertIn("« Types et comparaisons »", listed)
-        self.assertNotIn("Révision : les bases", listed)  # it does not revise itself
+        self.assertNotIn("Récapitulatif : les bases", listed)  # it does not take itself up
         self.assertNotIn("nombre mystère", listed)  # nor the project that follows it
         system = tutor.build_system(state, "session-a", learner=LEARNER, data_dir=DATA)
-        self.assertIn(tutor.REVISION_RULES, system)
-        self.assertLess(system.index("LA LEÇON DE RÉVISION DU MODULE"), system.index("CONTEXTE DE L'INTERFACE"))
+        self.assertIn(tutor.RECAP_RULES, system)
+        self.assertLess(system.index("LE RÉCAPITULATIF DU MODULE"), system.index("CONTEXTE DE L'INTERFACE"))
         flat = " ".join(system.split())  # the rules wrap over lines
-        for rule in ("fiche de révision condensée", "kenobi-lecon, kenobi-pret", "Rien d'étranger au module",
+        for rule in ("fiche récapitulative condensée", "kenobi-lecon, kenobi-pret", "Rien d'étranger au module", "jamais « révision »",
                      "ce que la mémoire note fragile ou en difficulté"):
             self.assertIn(rule, flat)
         # An ordinary lesson of the same course has none of it.
         ordinary = tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA)
-        self.assertNotIn("LA LEÇON DE RÉVISION DU MODULE", ordinary)
-        self.assertNotIn("Leçons du module à passer en revue", ordinary)
+        self.assertNotIn("LE RÉCAPITULATIF DU MODULE", ordinary)
+        self.assertNotIn("Leçons du module à reprendre", ordinary)
 
-    def test_the_reminders_of_a_revision_lesson_ask_for_a_sheet_then_for_quick_exercises(self):
+    def test_the_reminders_of_a_recap_ask_for_a_sheet_then_for_quick_exercises(self):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
-        started = tutor.turn_note({"messages": []}, "On commence", tools, module_review=True)
-        self.assertIn("début de la leçon de révision du module : à la place du cours, la fiche de révision", started)
+        started = tutor.turn_note({"messages": []}, "On commence", tools, module_recap=True)
+        self.assertIn("début du récapitulatif du module : à la place du cours, la fiche récapitulative", started)
         self.assertIn("termine par les blocs ```kenobi-lecon puis ```kenobi-pret", started)
         self.assertNotIn("c'est le cours", started)
         self.assertNotIn("une question vive", started)  # the quick exercises come after the sheet
         self.assertIn("(10 à 20 lignes hors code)", started)
-        express = tutor.turn_note({"messages": []}, "On commence", tools, revision=True, module_review=True)
+        express = tutor.turn_note({"messages": []}, "On commence", tools, revision=True, module_recap=True)
         self.assertIn("(5 à 8 lignes hors code)", express)
         self.assertIn("à la place du cours express, la leçon est déjà validée,", express)
         session = {"contract": {"objective": "Retrouver seul"}, "messages": []}
         for message in ("Je suis prêt", "[QCM — il a choisi « a » : c'est la bonne réponse.]"):
             with self.subTest(message=message):
-                note = tutor.turn_note(session, message, tools, module_review=True)
-                self.assertIn("leçon de révision : une question vive à la fois (QCM, question courte ou mini-programme)", note)
+                note = tutor.turn_note(session, message, tools, module_recap=True)
+                self.assertIn("récapitulatif : une question vive à la fois (QCM, question courte ou mini-programme)", note)
         self.assertNotIn("une question vive", tutor.turn_note(session, "Je suis prêt", tools))
         self.assertNotIn("une question vive", tutor.turn_note({"messages": []}, "Salut", tools))
 
-    def test_a_reply_in_a_revision_lesson_carries_its_reminder(self):
+    def test_a_reply_in_a_recap_carries_its_reminder(self):
         stub = StubLLM()
         try:
             with tempfile.TemporaryDirectory() as folder:
                 settings = Settings(Path(folder))
                 settings.update({"learner": LEARNER, "ai": {"provider": "custom", "baseUrl": stub.base_url,
                                                             "apiKey": "clef-de-test", "model": "stub-fast"}})
-                list(tutor.stream_reply(revision_state(contract=False), {"sessionId": "session-a", "message": "On commence"},
+                list(tutor.stream_reply(recap_state(contract=False), {"sessionId": "session-a", "message": "On commence"},
                                         settings=settings, data_dir=DATA))
                 body = stub.chat_requests()[-1]["body"]
         finally:
             stub.close()
-        self.assertIn("LA LEÇON DE RÉVISION DU MODULE", body["messages"][0]["content"])
-        self.assertIn("la fiche de révision", body["messages"][-1]["content"])
+        self.assertIn("LE RÉCAPITULATIF DU MODULE", body["messages"][0]["content"])
+        self.assertIn("la fiche récapitulative", body["messages"][-1]["content"])
 
 
 class MemoryUpdateTests(unittest.TestCase):
@@ -914,11 +914,11 @@ class MemoryUpdateTests(unittest.TestCase):
                 self.assertIn(expected, system)
         self.assertNotIn("{name}", system)
         self.assertNotIn("{lesson}", system)
-        self.assertNotIn("C'était la leçon de révision", system)
-        review = tutor.build_memory_system(revision_state(), "session-a", learner=LEARNER)
-        self.assertIn("C'était la leçon de révision du module : une réponse fausse ici est une erreur faite pendant les révisions",
-                      review)
-        self.assertIn("Contrat de la leçon : Retrouver seul les notions du module\n  - Réussir une question par leçon", review)
+        self.assertNotIn("C'était le récapitulatif", system)
+        recap = tutor.build_memory_system(recap_state(), "session-a", learner=LEARNER)
+        self.assertIn("C'était le récapitulatif du module : une réponse fausse ici est une erreur faite pendant le récapitulatif",
+                      recap)
+        self.assertIn("Contrat de la leçon : Retrouver seul les notions du module\n  - Réussir une question par leçon", recap)
         with self.assertRaises(tutor.ChatError) as caught:
             tutor.build_memory_system(real_state(), "inconnue")
         self.assertEqual(caught.exception.status, 404)

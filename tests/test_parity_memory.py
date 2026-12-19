@@ -30,7 +30,7 @@ def rich_state():
     module["brief"] = "Dépôt, index, commit."
     module["source"] = "Module 1"
     module["lessons"][0]["objectives"] = ["initialiser un dépôt", "lire l'état"]
-    module["lessons"][1]["kind"] = "revision"
+    module["lessons"][1]["kind"] = "recap"
     course["memory"]["facts"] = ["veut versionner ses cours"]
     course["memory"]["profile"] = ["La syntaxe lui coûte plus que la logique.", "Se décourage devant un long message d'erreur."]
     course["memory"]["skills"] = [{"name": "Indentation", "level": "difficulte", "note": "fausse trois fois", "updatedAt": "2026-11-09"},
@@ -119,9 +119,9 @@ def targeted_states():
                   [{**entry, "id": " "}], [{**entry, "title": ""}], [{**entry, "date": ""}], [{**entry, "date": "\x1c"}],
                   [{"id": "a", "date": "2026-11-01"}], [{"id": "a", "title": "A"}], [{"title": "A", "date": "2026-11-01"}], {"id": "a"}):
         states.append(mutated(sample_state(), ("courses", 0, "memory", "journal"), value))
-    revision = mutated(sample_state(), ("courses", 0, "modules", 0, "lessons", 0, "kind"), "revision")
-    for value in (DELETE, "revision", "", None, 1, [], "Révision"):
-        states.append(mutated(revision, ("courses", 0, "modules", 0, "lessons", 0, "kind"), value))
+    recap = mutated(sample_state(), ("courses", 0, "modules", 0, "lessons", 0, "kind"), "recap")
+    for value in (DELETE, "recap", "revision", "", None, 1, [], "Récapitulatif"):
+        states.append(mutated(recap, ("courses", 0, "modules", 0, "lessons", 0, "kind"), value))
     for key in ("acquired", "toReview", "facts", "profile", "goals", "objectives"):
         for value in ([], ["a", "b"], ["a", 1], "a", None, [""], [["a"]]):
             if key in ("facts", "profile"):

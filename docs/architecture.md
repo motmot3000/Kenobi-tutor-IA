@@ -34,17 +34,17 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
    - a **system prompt**, stable during a session (good for prompt caching): Kenobi's persona and method
      (`PERSONA`), the session context (date, learner, course, module, lesson and its goals, lesson contract, terminal,
      memory of the course — profile, notions by level, lessons done —, last sessions, excerpt of the course document
-     for the module), and the protocol of the interface blocks (`PROTOCOL_*`). A module's revision lesson
-     (`"kind": "revision"`) adds its rules (`REVISION_RULES`) and the lessons of the module to go over. Texts that are only data (the excerpt, the lesson read, the
-     statement of the open instruction) sit between two lines of quotes longer than any run of quotes they hold, so
-     they cannot close their frame. A list cut at its limit says how many entries are left. The date is the learner's
-     (`today`, sent by the page), not the server's;
+     for the module), and the protocol of the interface blocks (`PROTOCOL_*`). A module's recap (`"kind": "recap"`,
+     « Récapitulatif » on screen) adds its rules (`RECAP_RULES`) and the lessons of the module to take up. Texts that
+     are only data (the excerpt, the lesson read, the statement of the open instruction) sit between two lines of
+     quotes longer than any run of quotes they hold, so they cannot close their frame. A list cut at its limit says
+     how many entries are left. The date is the learner's (`today`, sent by the page), not the server's;
    - while an instruction is open, its statement, file and expected result are in this context too, outside the history
      window like the contract (the reminder forbids repeating its block);
    - the **history** of the session, bounded (60 messages, 90 000 characters; the new message counts for at most half
      of the budget, so a very big attached file never empties the history);
    - the **message**, followed by a reminder for this turn only (`turn_note`): open the lesson with a course (a short
-     one when the lesson is already validated; a condensed sheet of the module for a revision lesson, then one quick
+     one when the lesson is already validated; a condensed sheet of the module for a recap, then one quick
      question at a time), judge an attempt without correcting it — with or without a lesson contract —, ask a
      multiple-choice question after two replies without one, etc.
 4. The provider client (`providers.py` / `browser/providers.js`) streams the answer (OpenAI-compatible
@@ -72,7 +72,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |
 | `kenobi-bilan` | the recap: proof, skills acquired (`acquis`), fragile ones (`a_revoir`), next step |
 | `kenobi-memoire` | a fact to remember (`retenir`, `oublier`) and what gave trouble during an exercise (`difficulte: notion \| what happened`); after a validated lesson, Kenobi's reading of it: notions with their level (`competence: notion \| level \| what showed it`), the profile (`profil`, the whole list again), a line for the journal (`journal`), the next step |
-| `kenobi-revision` | spaced reviews of the sessions from before the revision lessons: still read and hidden, filed nowhere |
+| `kenobi-revision` | spaced reviews of the sessions from before the module recaps: still read and hidden, filed nowhere |
 
 An instruction stays open until a « réussi » verdict given in answer to an attempt. `tutor.has_open_task` and
 `core.js` (`sessionTasks`) read a session the same way: the same block names and fields (`BLOCK_KINDS`,

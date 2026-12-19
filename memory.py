@@ -324,9 +324,9 @@ def sync_builtin_plan(state, default_state):
         for module in reference.get("modules") or []:
             lessons = [{**{key: lesson[key] for key in PLAN_LESSON_FIELDS if key in lesson},
                         "status": "done" if lesson["id"] in done else "todo"} for lesson in module.get("lessons") or []]
-            # Une leçon de révision arrivée après coup dans un module dont le projet est déjà validé : il est passé.
+            # Un récapitulatif arrivé après coup dans un module dont le projet est déjà validé : il est passé.
             for position, lesson in enumerate(lessons):
-                if lesson.get("kind") == "revision" and lesson["id"] not in current_ids \
+                if lesson.get("kind") == "recap" and lesson["id"] not in current_ids \
                         and any(later["status"] == "done" for later in lessons[position + 1:]):
                     lesson["status"] = "done"
             modules.append({**{key: module[key] for key in PLAN_MODULE_FIELDS if key in module}, "lessons": lessons})

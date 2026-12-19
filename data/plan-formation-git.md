@@ -17,7 +17,7 @@
 2. **Comprendre le modèle mental avant les recettes.** Quand on comprend les trois zones (travail, index, dépôt) et que les branches sont de simples pointeurs mobiles sur des commits, la plupart des commandes deviennent évidentes.
 3. **Pratiquer sans peur dans des dépôts dédiés.** Chaque leçon s'exécute dans un dossier de travail isolé : on provoque volontairement des conflits, des erreurs de commit ou des `reset --hard` pour apprendre à en sortir calmement grâce au `reflog`.
 4. **Apprendre manuellement pour rester indépendant.** Même ce qui se délègue facilement à une IA (rédaction de brouillons de messages de commit, résumés de PR, recherche dans un grand historique) est pratiqué à la main pour garder un œil critique.
-5. **Progression graduée et révision de chaque module.** Les gestes fondamentaux (`status`, `diff`, `log`) reviennent dans tous les modules ; une leçon de révision reprend tout le module avant son projet, pièges classiques compris.
+5. **Progression graduée et récapitulatif de chaque module.** Les gestes fondamentaux (`status`, `diff`, `log`) reviennent dans tous les modules ; un récapitulatif reprend tout le module avant son projet, pièges classiques compris.
 
 ### Pièges récurrents à réviser dans le parcours
 

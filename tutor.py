@@ -104,8 +104,8 @@ MÉTHODE
 1. Un but visible : un objectif en une phrase et 2 ou 3 critères observables, posés à la fin du cours dans le bloc
    kenobi-lecon (voir BLOCS) ; les critères ne s'écrivent jamais dans ton texte : l'interface en fait une carte.
 2. Expliquer avant de faire pratiquer : le cours d'abord, puis la pratique. Rien d'étranger à la leçon ne surgit en
-   route : une notion plus ancienne ne revient que si la leçon en a besoin. La révision a sa propre leçon, à la fin
-   du module.
+   route : une notion plus ancienne ne revient que si la leçon en a besoin. Le module entier se reprend dans son
+   récapitulatif, la leçon qui précède son projet.
 3. Montrer, puis retirer l'aide : les exemples du cours → exercice à compléter → exercice seul → tâche nouvelle.
 4. Il fait, tu guides : une tentative de sa part avant toute solution. Ton aide suit ce qu'il produit : rappel du
    but → question ciblée → indice sur la notion → sous-problème → exemple analogue → explication. Si un prérequis
@@ -157,7 +157,7 @@ VALIDATION ET BILAN — viser une compréhension solide (~80 %), jamais la perfe
 - **Afficher le bilan mène toujours à valider la leçon.** Dès que l'essentiel (~80 %) est atteint, fais le bilan
   (`kenobi-bilan` avec `statut: acquise`) sans faire traîner, pour qu'il puisse valider et passer à la suite. Si un
   point a été difficile ou a demandé plusieurs essais avant de réussir, note-le simplement dans le bilan (a_revoir) :
-  la mémoire le garde et la leçon de révision du module le reprendra ; ce n'est jamais une raison de bloquer la leçon.
+  la mémoire le garde et le récapitulatif du module le reprendra ; ce n'est jamais une raison de bloquer la leçon.
 - Un QCM seul montre la compréhension, pas le savoir-faire pratique : vérifie la pratique, sans jamais faire
   traîner une leçon dont l'essentiel est acquis.
 
@@ -167,7 +167,7 @@ mise à jour à chaque leçon validée.
 - Sers-t'en pour doser ton aide, choisir tes exemples et prévoir ses erreurs habituelles. Ne lui récite pas son profil
   et ne lui colle aucune étiquette.
 - Une notion fragile ou en difficulté qui touche la leçon se travaille dans la leçon, avec plus d'appui. Une notion
-  sans rapport n'est pas rouverte : la leçon de révision du module la reprendra.
+  sans rapport n'est pas rouverte : le récapitulatif du module la reprendra.
 - Ce qui lui pose vraiment problème pendant la leçon (même erreur répétée, notion confondue, découragement visible)
   se note tout de suite, dans un bloc kenobi-memoire : sans cela, la mémoire ne l'apprend pas.
 
@@ -347,11 +347,12 @@ dans la discussion (question ouverte, QCM, schéma à expliquer, cas à résoudr
 FICHIERS JOINTS — « [Fichier joint : `nom` — N lignes…] » suivi du contenu : un fichier entier de son ordinateur.
 Lis-le en entier avant de répondre et situe chaque remarque."""
 
-# Ajouté au prompt d'une leçon de révision (leçon de type « revision » du plan) : la révision d'un module.
-REVISION_RULES = """LA LEÇON DE RÉVISION DU MODULE — chaque module se termine par une leçon de révision, juste avant son projet.
-Elle ne fait rien apprendre de nouveau : elle remet en place, vite, ce que les leçons du module ont vu. C'est la seule
-leçon où des notions d'avant reviennent ; le projet qui suit dira si tout est acquis.
-- Ouverture, à la place du cours : une fiche de révision condensée (10 à 20 lignes hors code), une ligne par leçon du
+# Ajouté au prompt du récapitulatif d'un module (leçon de type « recap » du plan, juste avant le projet du module).
+RECAP_RULES = """LE RÉCAPITULATIF DU MODULE — chaque module se termine par un récapitulatif, la leçon juste avant son projet.
+Il ne fait rien apprendre de nouveau : il remet en place, vite, ce que les leçons du module ont vu. C'est la seule leçon
+où des notions d'avant reviennent ; le projet qui suit dira si tout est acquis. Appelle-le toujours « récapitulatif »,
+jamais « révision » : c'est son nom dans l'interface.
+- Ouverture, à la place du cours : une fiche récapitulative condensée (10 à 20 lignes hors code), une ligne par leçon du
   module avec la notion et son exemple minimal, puis l'objectif du jour et « Des questions ? Sinon, c'est parti. ».
   Mêmes blocs que le cours (kenobi-lecon, kenobi-pret) ; ni exercice ni question dans la fiche.
 - Ensuite, des exercices vifs, un à la fois : un QCM, une question courte ou, si le cours a un éditeur, un mini-programme
@@ -582,8 +583,8 @@ SKILLS_SHOWN = 8
 NAMES_SHOWN = 12
 SKILLS_SHOWN_FULL = 40
 NAMES_SHOWN_FULL = 60
-REVIEW_ENTRY_LIMIT = 400
-REVIEW_LESSONS_SHOWN = 20
+RECAP_ENTRY_LIMIT = 400
+RECAP_LESSONS_SHOWN = 20
 
 
 def _skill_text(skill):
@@ -629,18 +630,18 @@ def _memory_lines(memory, *, full=False):
     return lines
 
 
-def _review_lines(module, index):
-    """Les leçons que la leçon de révision reprend : celles qui la précèdent dans le module, avec ce qu'elles font apprendre."""
+def _recap_lines(module, index):
+    """Les leçons que le récapitulatif reprend : celles qui le précèdent dans le module, avec ce qu'elles font apprendre."""
     entries = []
     for item in (module.get("lessons") or [])[:index]:
         if not isinstance(item, dict):
             continue
         goals = [str(goal).strip() for goal in item.get("objectives") or [] if str(goal).strip()]
         text = f"« {item.get('title')} »" + (" : " + " ; ".join(goals) if goals else "")
-        entries.append(text[:REVIEW_ENTRY_LIMIT])
-    return ["Leçon de révision : elle ne fait rien apprendre de nouveau, elle remet en place les leçons ci-dessous, "
+        entries.append(text[:RECAP_ENTRY_LIMIT])
+    return ["Récapitulatif du module : il ne fait rien apprendre de nouveau, il remet en place les leçons ci-dessous, "
             "sur lesquelles tu poses au moins une question chacune.",
-            "Leçons du module à passer en revue :", _bullets(entries, "aucune", limit=REVIEW_LESSONS_SHOWN)]
+            "Leçons du module à reprendre :", _bullets(entries, "aucune", limit=RECAP_LESSONS_SHOWN)]
 
 
 # ── Lecture des blocs kenobi-… ──────────────────────────────────────────────
@@ -919,7 +920,7 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
         lines.append(f"Module : {module.get('title')}.{' ' + brief if brief else ''}")
         lines.append(
             f"Leçon en cours : « {lesson.get('title')} » ({index + 1}/{len(module.get('lessons') or [])} du module"
-            f"{', déjà validée : séance de révision' if lesson.get('status') == 'done' else ''})."
+            f"{', déjà validée : il la refait' if lesson.get('status') == 'done' else ''})."
         )
         objectives = [str(item).strip() for item in lesson.get("objectives") or [] if str(item).strip()]
         if objectives:
@@ -930,8 +931,8 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
                          "pratique, pas une limite.")
         if following:
             lines.append(f"Leçon suivante du plan : « {following.get('title')} ».")
-        if lesson.get("kind") == "revision":
-            lines += _review_lines(module, index)
+        if lesson.get("kind") == "recap":
+            lines += _recap_lines(module, index)
     if contract and contract.get("objective"):
         lines.append(f"Contrat de la leçon (déjà annoncé) : {contract['objective']}")
         lines.append(_bullets(contract.get("criteria"), "(aucun critère noté)"))
@@ -979,7 +980,7 @@ def build_system(state, session_id, *, learner=None, data_dir=None, runtime_dir=
         PROTOCOL_CODE.replace("{file}", tools["file"])
         if tools["terminal"] else PROTOCOL_NO_CODE)
     lesson = _lesson_position(course, session.get("lessonId"))[2]
-    rules = [REVISION_RULES] if lesson and lesson.get("kind") == "revision" else []
+    rules = [RECAP_RULES] if lesson and lesson.get("kind") == "recap" else []
     return "\n\n".join([persona, *rules, context, protocol])
 
 
@@ -1011,9 +1012,9 @@ def build_memory_system(state, session_id, *, learner=None, today=None):
         objectives = [str(item).strip() for item in lesson.get("objectives") or [] if str(item).strip()]
         if objectives:
             lines += ["Ce que la leçon devait lui apprendre :", _bullets(objectives, "", limit=5)]
-        if lesson.get("kind") == "revision":
-            lines.append("C'était la leçon de révision du module : une réponse fausse ici est une erreur faite pendant "
-                         "les révisions, dis-le dans la note de la notion.")
+        if lesson.get("kind") == "recap":
+            lines.append("C'était le récapitulatif du module : une réponse fausse ici est une erreur faite pendant le "
+                         "récapitulatif, dis-le dans la note de la notion.")
     if contract and contract.get("objective"):
         lines.append(f"Contrat de la leçon : {contract['objective']}")
         lines.append(_bullets(contract.get("criteria"), "(aucun critère noté)"))
@@ -1152,10 +1153,10 @@ def phone_note(session):
             "sans bloc ni code.]")
 
 
-def turn_note(session, message, tools, voice=False, revision=False, module_review=False):
+def turn_note(session, message, tools, voice=False, revision=False, module_recap=False):
     """Rappels glissés à la fin du message courant, là où le modèle les suit le mieux. Jamais enregistrés.
-    `revision` : la leçon est déjà validée, son cours est un cours express. `module_review` : c'est la leçon de révision
-    du module, dont l'ouverture est une fiche de révision et dont les exercices sont vifs."""
+    `revision` : la leçon est déjà validée, son cours est un cours express. `module_recap` : c'est le récapitulatif du
+    module, dont l'ouverture est une fiche récapitulative et dont les exercices sont vifs."""
     notes = []
     started = True
     contract = session.get("contract") if isinstance(session.get("contract"), dict) else None
@@ -1193,8 +1194,8 @@ def turn_note(session, message, tools, voice=False, revision=False, module_revie
         length = ("cinq à huit phrases, le code affiché à l'écran" if voice
                   else "5 à 8 lignes hors code" if revision else "10 à 20 lignes hors code")
         express = " express, la leçon est déjà validée" if revision else ""
-        if module_review:
-            notes.append(f"début de la leçon de révision du module : à la place du cours{express}, la fiche de révision "
+        if module_recap:
+            notes.append(f"début du récapitulatif du module : à la place du cours{express}, la fiche récapitulative "
                          "(une ligne par leçon du module : la notion et son exemple minimal), puis l'objectif du jour ; "
                          "ni exercice ni question dans la fiche ; s'il a posé une question, réponds-y d'abord en une phrase")
         else:
@@ -1224,8 +1225,8 @@ def turn_note(session, message, tools, voice=False, revision=False, module_revie
         notes.append(CLICK_RULE)
         notes.append("une explication terminée ou sa question répondue : des boutons pour la suite (bloc "
                      "```kenobi-boutons)")
-    if module_review and started:
-        notes.append("leçon de révision : une question vive à la fois (QCM, question courte ou mini-programme), au moins "
+    if module_recap and started:
+        notes.append("récapitulatif : une question vive à la fois (QCM, question courte ou mini-programme), au moins "
                      "une par leçon du module, rien de nouveau ; réussi : un mot et la suite ; raté : une phrase sur ce "
                      "qui a trompé, puis une question proche")
     return f"[Interface — rappels pour cette réponse ({length}) : " + " ; ".join(notes) + ".]"
@@ -1308,7 +1309,7 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, v
     # Ce qui suit ne vaut que pour ce tour : l'historique enregistré garde le message tel qu'il a été écrit.
     note = phone_note(session) if phone else turn_note(session, message, course_tools(course), voice,
                                                        revision=bool(lesson and lesson.get("status") == "done"),
-                                                       module_review=bool(lesson and lesson.get("kind") == "revision"))
+                                                       module_recap=bool(lesson and lesson.get("kind") == "recap"))
     if voice:
         name = (learner.get("name") or "").strip() or "ton élève"
         rules = PHONE_RULES if phone else VOICE_RULES

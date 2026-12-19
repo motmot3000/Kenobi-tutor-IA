@@ -511,7 +511,7 @@ Chaque projet doit répondre à une question : **qu'ai-je réellement appris à 
 
 Un mini-projet prend 45 à 90 minutes, en une ou plusieurs séances. Ces durées sont des repères pour doser la pratique, pas des limites.
 
-**La révision du module :** avant le projet de chaque module, une leçon de révision reprend tout le module : une fiche condensée, puis des questions vives (QCM, questions courtes, petits programmes), à commencer par ce qui reste fragile. Elle n'apprend rien de nouveau, et aucune révision n'interrompt une leçon.
+**Le récapitulatif du module :** avant le projet de chaque module, un récapitulatif reprend tout le module : une fiche condensée, puis des questions vives (QCM, questions courtes, petits programmes), à commencer par ce qui reste fragile. Il n'apprend rien de nouveau, et rien n'interrompt une leçon pour réviser.
 
 **Répondre en un clic :** tout ce qui se choisit se clique — un QCM quand une seule réponse est juste, des boutons pour oui ou non et pour la suite. J'écris dans la discussion pour expliquer avec mes mots ou poser une question ; le code s'écrit dans l'éditeur.
 
@@ -639,7 +639,7 @@ Ces projets peuvent évoluer depuis les modules précédents : il n'est pas néc
 Le mini-projet du nombre mystère sert de bilan du module 0. Ce qu'il montre oriente la suite :
 
 - une notion maîtrisée a, dans les modules 1 à 3, un cours express et une pratique courte ;
-- une notion fragile, notée dans la mémoire du cours, revient dans la leçon de révision du module et au début du module qui l'approfondit ;
+- une notion fragile, notée dans la mémoire du cours, revient dans le récapitulatif du module et au début du module qui l'approfondit ;
 - aucun module n'est sauté d'office : on avance par maîtrise, démontrée sur des problèmes nouveaux.
 
 ---

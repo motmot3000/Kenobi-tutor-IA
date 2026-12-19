@@ -297,7 +297,7 @@ class MemoryTests(unittest.TestCase):
     def test_a_lesson_kind_is_a_string(self):
         state = sample_state()
         lesson = state["courses"][0]["modules"][0]["lessons"][0]
-        lesson["kind"] = "revision"
+        lesson["kind"] = "recap"
         self.assertIs(validate_state(state), state)
         lesson["kind"] = 3
         self.assertInvalid(state, "kind")
@@ -483,17 +483,17 @@ class BuiltinPlanTests(unittest.TestCase):
                 with self.subTest(course=course_id, lesson=lesson["id"]):
                     self.assertTrue(2 <= len(lesson["objectives"]) <= 3)
                     project = "projet" in lesson["id"] or module_id == "module-13-portfolio"
-                    review = lesson.get("kind") == "revision"
-                    self.assertTrue(15 <= lesson["duration"] <= (90 if project else 40 if review else 35))
-                    if module_id == "module-0-bases" and not project and not review:
+                    recap = lesson.get("kind") == "recap"
+                    self.assertTrue(15 <= lesson["duration"] <= (90 if project else 40 if recap else 35))
+                    if module_id == "module-0-bases" and not project and not recap:
                         self.assertLessEqual(lesson["duration"], 25)
         python_ids = {lesson["id"] for module in self.default["courses"][0]["modules"] for lesson in module["lessons"]}
         self.assertEqual(python_ids & set(FORMER_LESSON_IDS), set())
         self.assertLessEqual(set(FORMER_LESSON_IDS.values()), python_ids)
 
-    def test_every_module_revises_its_lessons_just_before_its_project(self):
-        # Lessons one by one, then the revision of the module, then the project that says whether the skills are there.
-        revisions = 0
+    def test_every_module_recaps_its_lessons_just_before_its_project(self):
+        # Lessons one by one, then the recap of the module, then the project that says whether the skills are there.
+        recaps = 0
         for course in self.default["courses"]:
             for module in course["modules"]:
                 lessons = module["lessons"]
@@ -502,20 +502,21 @@ class BuiltinPlanTests(unittest.TestCase):
                         self.assertEqual([lesson.get("kind") for lesson in lessons], [None] * len(lessons))  # the module is the project
                         continue
                     self.assertIn("projet", lessons[-1]["id"])
-                    self.assertEqual(lessons[-2].get("kind"), "revision")
-                    self.assertEqual(sum(lesson.get("kind") == "revision" for lesson in lessons), 1)
-                    self.assertTrue(lessons[-2]["id"].endswith("-revision"))
+                    self.assertEqual(lessons[-2].get("kind"), "recap")
+                    self.assertEqual(sum(lesson.get("kind") == "recap" for lesson in lessons), 1)
+                    self.assertTrue(lessons[-2]["id"].endswith("-recap"))
+                    self.assertTrue(lessons[-2]["title"].startswith("Récapitulatif : "))
                     self.assertGreaterEqual(len(lessons), 5 if module["id"] == "module-12-distribution" else 4)
-                    revisions += 1
-        self.assertEqual(revisions, 13 + 9 + 8)
+                    recaps += 1
+        self.assertEqual(recaps, 13 + 9 + 8)
 
-    def test_a_revision_lesson_arrived_after_its_project_is_already_behind(self):
-        # A learner who began before the revision lessons existed: modules 0 and 1 finished, module 2 begun.
+    def test_a_recap_arrived_after_its_project_is_already_behind(self):
+        # A learner who began before the recaps existed: modules 0 and 1 finished, module 2 begun.
         state = copy.deepcopy(self.default)
         python = state["courses"][0]
         for module in python["modules"]:
             module["lessons"] = [{key: value for key, value in lesson.items() if key != "kind"}
-                                 for lesson in module["lessons"] if lesson.get("kind") != "revision"]
+                                 for lesson in module["lessons"] if lesson.get("kind") != "recap"]
         for module in python["modules"][:2]:
             for lesson in module["lessons"]:
                 lesson["status"] = "done"
@@ -523,20 +524,20 @@ class BuiltinPlanTests(unittest.TestCase):
         self.assertTrue(sync_builtin_plan(state, self.default))
         validate_state(state)
         lessons = {lesson["id"]: lesson for module in python["modules"] for lesson in module["lessons"]}
-        self.assertEqual((lessons["m0-revision"]["status"], lessons["m1-revision"]["status"]), ("done", "done"))
-        self.assertEqual(lessons["m0-revision"]["kind"], "revision")
-        self.assertEqual(lessons["m2-revision"]["status"], "todo")  # module 2 is not finished: its revision is still ahead
+        self.assertEqual((lessons["m0-recap"]["status"], lessons["m1-recap"]["status"]), ("done", "done"))
+        self.assertEqual(lessons["m0-recap"]["kind"], "recap")
+        self.assertEqual(lessons["m2-recap"]["status"], "todo")  # module 2 is not finished: its recap is still ahead
         current = [lesson["id"] for lesson in lessons.values() if lesson["status"] == "current"]
         self.assertEqual(current, [python["modules"][2]["lessons"][1]["id"]])  # nobody is sent back to module 0
         self.assertFalse(sync_builtin_plan(state, self.default))
 
-    def test_a_revision_lesson_the_learner_already_has_is_not_marked_done_for_them(self):
+    def test_a_recap_the_learner_already_has_is_not_marked_done_for_them(self):
         state = copy.deepcopy(self.default)
         for lesson in state["courses"][0]["modules"][0]["lessons"]:
-            lesson["status"] = "todo" if lesson["id"] == "m0-revision" else "done"
+            lesson["status"] = "todo" if lesson["id"] == "m0-recap" else "done"
         sync_builtin_plan(state, self.default)
         statuses = {lesson["id"]: lesson["status"] for lesson in state["courses"][0]["modules"][0]["lessons"]}
-        self.assertEqual((statuses["m0-revision"], statuses["m0-projet-nombre"]), ("current", "done"))
+        self.assertEqual((statuses["m0-recap"], statuses["m0-projet-nombre"]), ("current", "done"))
 
     def test_the_memory_before_the_profile_becomes_skills_with_a_level(self):
         state = former_python_state()
