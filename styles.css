@@ -1437,7 +1437,12 @@ body.view-global .context-panel, body.view-global .context-button, body.view-glo
   .home-course-lessons dd, .home-course-where span:first-child, .home-course-name span, .home-resume-course span { white-space: normal; }
   .home-course-where { flex-wrap: wrap; }
   .home-resume-head, .recall-pack-head { flex-wrap: wrap; align-items: flex-start; }
+  /* The name takes the row beside the emblem (44 px and a 12 px gap): the chip goes under it. */
+  .home-resume-course, .recall-pack-name { flex-basis: calc(100% - 56px); }
   :is(.home-resume-head, .recall-pack-head) .session-state { order: 3; margin-left: 56px; }
+}
+@media (min-width: 981px) and (max-width: 1200px) {
+  .home-recall-notions { -webkit-line-clamp: 4; }
 }
 .closed-notice.is-retry { background: var(--accent-light); color: #8a4a12; }
 .closed-notice.is-retry .text-button { color: #8a4a12; }
