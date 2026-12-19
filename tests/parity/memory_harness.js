@@ -12,11 +12,13 @@ function syncPlan(state, defaultState) {
   }
 }
 
-// What server.py does before writing the state (_serialize, _write_locked): validate, sync, validate, MEMORY.md.
+// What server.py does before writing the state (serialize_state, _write_locked): validate, sync, file the old memory
+// lists, validate, MEMORY.md.
 function pipeline(state, defaultState) {
   try {
     Memory.validateState(state);
     const changed = Memory.syncBuiltinPlan(state, defaultState);
+    Memory.migrateMemory(state);
     Memory.validateState(state);
     return { changed, state, memories: state.courses.map((course) => Memory.renderCourseMemory(state, course)) };
   } catch (error) {
@@ -29,4 +31,9 @@ function offerCourses(state, defaultState) {
   return { changed: Memory.offerBuiltinCourses(state, defaultState), state };
 }
 
-module.exports = { syncPlan, pipeline, offerCourses };
+// migrateMemory never throws: the result and the state it left.
+function migrate(state) {
+  return { changed: Memory.migrateMemory(state), state };
+}
+
+module.exports = { syncPlan, pipeline, offerCourses, migrate };

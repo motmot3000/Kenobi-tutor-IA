@@ -120,8 +120,7 @@ def sample_state():
                 ],
                 "memory": {
                     "lastSessionId": "session-1",
-                    "acquired": ["Affectation"],
-                    "toReview": ["Types"],
+                    "skills": [{"name": "Affectation", "level": "acquis"}, {"name": "Types", "level": "fragile"}],
                     "nextFocus": "Créer une variable.",
                     "notes": "Note initiale.",
                 },
@@ -276,6 +275,38 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(
             headers["content-disposition"], 'attachment; filename="python-MEMORY.md"'
         )
+
+    def test_a_state_from_before_the_profile_is_served_filed_and_its_memory_read_in_the_new_format(self):
+        legacy = sample_state()
+        legacy["courses"][0]["memory"] = {
+            "lastSessionId": "session-1", "acquired": ["Affectation"], "toReview": ["Types"],
+            "nextFocus": "Créer une variable.", "notes": "Note initiale.",
+            "reviews": [{"item": "Types (J+1)", "step": 1, "due": "2026-11-09"}]}
+        runtime = self.data_dir / "runtime"
+        (runtime / "python").mkdir(parents=True)
+        (runtime / "state.json").write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
+        (runtime / "python" / "MEMORY.md").write_text("## Points acquis\n\n- Affectation\n", encoding="utf-8")
+
+        status, _, body = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        memory = json.loads(body)["courses"][0]["memory"]
+        self.assertEqual(memory["skills"], [{"name": "Affectation", "level": "acquis"}, {"name": "Types", "level": "fragile"}])
+        for gone in ("acquired", "toReview", "reviews"):
+            self.assertNotIn(gone, memory)
+        # The saved file is still the old one, but the memory a page reads is already the new one.
+        status, _, body = self.request("GET", "/api/memory?courseId=python")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn("### Fragiles\n\n- Types\n", text)
+        self.assertNotIn("Points acquis", text)
+        self.assertNotIn("J+", text)
+        # The first save writes the files again, and removes the old keys for good.
+        self.assertEqual(self.post_json(json.loads(self.request("GET", "/api/state")[2]))[0], 200)
+        self.assertIn("### Fragiles", (runtime / "python" / "MEMORY.md").read_text(encoding="utf-8"))
+        self.assertNotIn("reviews", (runtime / "state.json").read_text(encoding="utf-8"))
+        # A page left open on the old shape saves it back: the lists are filed again, not kept.
+        self.assertEqual(self.post_json(legacy)[0], 200)
+        self.assertNotIn("toReview", (runtime / "state.json").read_text(encoding="utf-8"))
 
     def test_a_page_left_on_the_former_plan_cannot_save_it_back(self):
         plan = sample_state()

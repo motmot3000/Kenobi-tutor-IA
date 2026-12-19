@@ -65,7 +65,7 @@ async function boot({
   const sockets = [];
   const sent = [];
   const toasts = [];
-  const runs = [];
+  const shares = [];
   const bridge = new FakeBridge(files);
   const timers = [];
   let now = 0;
@@ -166,13 +166,8 @@ async function boot({
   const terminal = realm.sandbox.KenobiTerminal;
   terminal.init({
     lesson,
-    onRun: (run) => { runs.push(run); return "Kenobi regarde…"; },
-    onShow() {},
-    toast: (message) => toasts.push(message),
-    onEditorChange() {},
-    onModeChange() {},
-    onActiveChange() {},
-    onOwnTerminal() {}
+    onShow: (snapshot) => shares.push(snapshot),
+    toast: (message) => toasts.push(message)
   });
 
   const api = {
@@ -183,7 +178,12 @@ async function boot({
     sockets,
     sent,
     toasts,
-    runs,
+    shares,
+    action(term) {
+      const button = { dataset: { term }, closest: () => null };
+      $("terminal-drawer").dispatchEvent({ type: "click", target: { closest: () => button } });
+      return settle();
+    },
     settle,
     editor: () => editors[editors.length - 1],
     value: () => editors[editors.length - 1].getValue(),

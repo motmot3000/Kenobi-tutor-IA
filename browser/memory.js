@@ -8,7 +8,8 @@
   "use strict";
 
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
-  const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES } = Shared.memory;
+  const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES,
+    SKILL_LEVELS, SKILL_TITLES, LEGACY_MEMORY_KEYS, RECALL_STATUSES } = Shared.memory;
   const LESSON_STATUSES = Shared.memory.LESSON_STATUSES;
   // memory.COURSE_ID_RE is used with fullmatch: anchored here.
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
@@ -241,18 +242,26 @@
     modules: "la liste des modules", brief: "la présentation du module", source: "le titre d’origine du module",
     lessons: "la liste des leçons", objectives: "les objectifs de la leçon", duration: "la durée",
     status: "l’état", sessions: "la liste des séances", startedAt: "la date de début",
-    lessonId: "la leçon d’une séance", summary: "le résumé", messages: "la liste des messages",
+    lessonId: "la leçon", summary: "le résumé", messages: "la liste des messages",
     role: "l’auteur d’un message", createdAt: "la date d’un message", content: "le texte d’un message",
     memory: "la mémoire du cours", lastSessionId: "la dernière séance de la mémoire", acquired: "les points acquis",
     toReview: "les points à revoir", nextFocus: "la prochaine étape", notes: "les notes",
     facts: "ce que Kenobi a retenu", reviews: "les révisions prévues", item: "la notion d’une révision",
-    due: "la date d’une révision",
+    due: "la date d’une révision", kind: "le type de la leçon", profile: "le profil de l’apprenant",
+    skills: "les notions suivies", name: "le nom d’une notion", level: "le niveau d’une notion",
+    journal: "les leçons faites", date: "la date d’une leçon faite", note: "la note",
+    recallId: "la révision à la demande d’une séance", recalls: "les révisions à la demande",
+    items: "les notions d’une révision à la demande", number: "le numéro d’une révision à la demande",
+    attempts: "le nombre d’essais d’une révision à la demande", madeAt: "la date d’une révision à la demande",
+    triedAt: "la date du dernier essai d’une révision à la demande",
+    doneAt: "la date de fin d’une révision à la demande",
   };
   const CONTAINER_NAMES = {
     state: "de la sauvegarde", courses: "d’un cours", modules: "d’un module", lessons: "d’une leçon",
-    sessions: "d’une séance", messages: "d’un message", reviews: "d’une révision",
+    sessions: "d’une séance", messages: "d’un message", reviews: "d’une révision", skills: "d’une notion",
+    journal: "d’une leçon faite", recalls: "d’une révision à la demande",
   };
-  const AT_SEVERAL_LEVELS = new Set(["id", "title", "description", "updatedAt", "status", "duration", "summary"]);
+  const AT_SEVERAL_LEVELS = new Set(["id", "title", "description", "updatedAt", "status", "duration", "summary", "note", "lessonId"]);
   const PATH_PART = /^([A-Za-z]+)(?:\[[0-9]+\])?$/;
 
   // The usual name of what a path of the state designates (« le titre d'une leçon »).
@@ -300,6 +309,11 @@
 
   function duration(value, path) {
     if (typeof value !== "string" && typeof value !== "number") fail("type", path, `${path} doit être une chaîne ou un nombre.`);
+    return value;
+  }
+
+  function number(value, path) {
+    if (typeof value !== "number") fail("type", path, `${path} doit être un nombre.`);
     return value;
   }
 
@@ -358,6 +372,7 @@
           requiredString(lesson, "id", lessonPath, true);
           requiredString(lesson, "title", lessonPath);
           if (hasOwn(lesson, "objectives")) stringList(lesson.objectives, `${lessonPath}.objectives`);
+          if (hasOwn(lesson, "kind")) string(lesson.kind, `${lessonPath}.kind`);
           if (!hasOwn(lesson, "duration")) fail("missing", `${lessonPath}.duration`, `${lessonPath}.duration est requis.`);
           duration(lesson.duration, `${lessonPath}.duration`);
           const status = requiredString(lesson, "status", lessonPath);
@@ -378,6 +393,7 @@
         }
         if (!hasOwn(session, "duration")) fail("missing", `${sessionPath}.duration`, `${sessionPath}.duration est requis.`);
         duration(session.duration, `${sessionPath}.duration`);
+        if (hasOwn(session, "recallId")) string(session.recallId, `${sessionPath}.recallId`);
         const messages = get(session, "messages");
         if (!Array.isArray(messages)) fail("type", `${sessionPath}.messages`, `${sessionPath}.messages doit être un tableau.`);
         messages.forEach((message, messageIndex) => {
@@ -391,12 +407,14 @@
       const memory = mapping(get(course, "memory"), `${path}.memory`);
       if (!hasOwn(memory, "lastSessionId")) fail("missing", `${path}.memory.lastSessionId`, `${path}.memory.lastSessionId est requis.`);
       if (!isNone(memory.lastSessionId)) string(memory.lastSessionId, `${path}.memory.lastSessionId`);
+      // The lists from before the profile are still read: an old backup stays valid, migrateMemory files them.
       for (const key of ["acquired", "toReview"]) {
-        if (!hasOwn(memory, key)) fail("missing", `${path}.memory.${key}`, `${path}.memory.${key} est requis.`);
-        stringList(memory[key], `${path}.memory.${key}`);
+        if (hasOwn(memory, key)) stringList(memory[key], `${path}.memory.${key}`);
       }
       for (const key of ["nextFocus", "notes"]) requiredString(memory, key, `${path}.memory`);
-      if (hasOwn(memory, "facts")) stringList(memory.facts, `${path}.memory.facts`);
+      for (const key of ["facts", "profile"]) {
+        if (hasOwn(memory, key)) stringList(memory[key], `${path}.memory.${key}`);
+      }
       if (hasOwn(memory, "reviews")) {
         const reviews = memory.reviews;
         if (!Array.isArray(reviews)) fail("type", `${path}.memory.reviews`, `${path}.memory.reviews doit être un tableau.`);
@@ -405,6 +423,54 @@
           mapping(review, reviewPath);
           requiredString(review, "item", reviewPath, true);
           requiredString(review, "due", reviewPath, true);
+        });
+      }
+      if (hasOwn(memory, "skills")) {
+        const skills = memory.skills;
+        if (!Array.isArray(skills)) fail("type", `${path}.memory.skills`, `${path}.memory.skills doit être un tableau.`);
+        skills.forEach((skill, skillIndex) => {
+          const skillPath = `${path}.memory.skills[${skillIndex}]`;
+          mapping(skill, skillPath);
+          requiredString(skill, "name", skillPath, true);
+          const level = requiredString(skill, "level", skillPath);
+          if (!SKILL_LEVELS.includes(level)) {
+            fail("value", `${skillPath}.level`, `${skillPath}.level doit valoir : ${SKILL_LEVELS.join(", ")}.`);
+          }
+          for (const key of ["note", "updatedAt", "lessonId"]) {
+            if (hasOwn(skill, key)) string(skill[key], `${skillPath}.${key}`);
+          }
+        });
+      }
+      if (hasOwn(memory, "journal")) {
+        const journal = memory.journal;
+        if (!Array.isArray(journal)) fail("type", `${path}.memory.journal`, `${path}.memory.journal doit être un tableau.`);
+        journal.forEach((entry, entryIndex) => {
+          const entryPath = `${path}.memory.journal[${entryIndex}]`;
+          mapping(entry, entryPath);
+          requiredString(entry, "id", entryPath, true);
+          requiredString(entry, "title", entryPath);
+          requiredString(entry, "date", entryPath, true);
+          if (hasOwn(entry, "note")) string(entry.note, `${entryPath}.note`);
+        });
+      }
+      if (hasOwn(memory, "recalls")) {
+        const recalls = memory.recalls;
+        if (!Array.isArray(recalls)) fail("type", `${path}.memory.recalls`, `${path}.memory.recalls doit être un tableau.`);
+        recalls.forEach((recall, recallIndex) => {
+          const recallPath = `${path}.memory.recalls[${recallIndex}]`;
+          mapping(recall, recallPath);
+          requiredString(recall, "id", recallPath, true);
+          if (!hasOwn(recall, "items")) fail("missing", `${recallPath}.items`, `${recallPath}.items est requis.`);
+          stringList(recall.items, `${recallPath}.items`);
+          if (hasOwn(recall, "status") && !RECALL_STATUSES.includes(string(recall.status, `${recallPath}.status`))) {
+            fail("value", `${recallPath}.status`, `${recallPath}.status doit valoir : ${RECALL_STATUSES.join(", ")}.`);
+          }
+          for (const key of ["number", "attempts"]) {
+            if (hasOwn(recall, key)) number(recall[key], `${recallPath}.${key}`);
+          }
+          for (const key of ["madeAt", "triedAt", "doneAt"]) {
+            if (hasOwn(recall, key)) string(recall[key], `${recallPath}.${key}`);
+          }
         });
       }
     });
@@ -453,6 +519,7 @@
         const idKey = hashKey(id);
         done.add(hashKey(moved.has(idKey) ? moved.get(idKey) : id));
       }
+      const currentIds = current.map((lesson) => get(lesson, "id"));
       const modules = [];
       for (const module of iterate(orList(get(reference, "modules")))) {
         const lessons = [];
@@ -462,6 +529,13 @@
           entry.status = done.has(hashKey(item(lesson, "id"))) ? "done" : "todo";
           lessons.push(entry);
         }
+        // A recap that arrived later, in a module whose project is already validated: the module is behind.
+        lessons.forEach((lesson, position) => {
+          if (lesson.kind === "recap" && !currentIds.some((id) => equal(id, lesson.id)) &&
+              lessons.slice(position + 1).some((later) => later.status === "done")) {
+            lesson.status = "done";
+          }
+        });
         const entry = {};
         for (const field of PLAN_MODULE_FIELDS) if (contains(module, field)) entry[field] = item(module, field);
         entry.lessons = lessons;
@@ -533,6 +607,61 @@
     return true;
   }
 
+  const LEGACY_DELAY = /(?: ?\(J\+[0-9]+\))+$/;
+
+  // A skill name as it is compared: no case, no accents, spaces brought down to one.
+  function skillKey(text) {
+    return strip(text.toLowerCase().normalize("NFD").replace(/\p{Mn}/gu, "").replace(/[ \t\r\n]+/g, " "));
+  }
+
+  function levelRank(level) {
+    const position = SKILL_LEVELS.indexOf(level);
+    return position === -1 ? SKILL_LEVELS.length : position;
+  }
+
+  // A skill of the old memory filed in the list: when it is already there, the more fragile reading wins.
+  function takeLegacySkill(skills, name, level) {
+    if (typeof name !== "string") return;
+    const clean = strip(strip(name).replace(LEGACY_DELAY, ""));
+    if (!clean) return;
+    const key = skillKey(clean);
+    for (const skill of skills) {
+      if (isDict(skill) && typeof skill.name === "string" && skillKey(skill.name) === key) {
+        if (levelRank(level) < levelRank(get(skill, "level"))) skill.level = level;
+        return;
+      }
+    }
+    skills.push({ name: clean, level });
+  }
+
+  /** The memories from before the profile (« acquired » and « to review » lists, spaced reviews J+N) become skills
+   * with a level: a review still at its first step is fragile, a review already passed (J+7, J+21) is acquired, and the
+   * more fragile reading wins. The old keys go away, so it can run at every read and every write. Never throws. Mutates
+   * `state`; returns true if it changed (see memory.migrate_memory). */
+  function migrateMemory(state) {
+    const courses = isDict(state) ? state.courses : null;
+    if (!Array.isArray(courses)) return false;
+    let changed = false;
+    for (const course of courses) {
+      const memory = isDict(course) ? course.memory : null;
+      if (!isDict(memory) || !LEGACY_MEMORY_KEYS.some((key) => hasOwn(memory, key))) continue;
+      const skills = Array.isArray(memory.skills) ? memory.skills : [];
+      const list = (key) => (Array.isArray(memory[key]) ? memory[key] : []);
+      for (const name of list("acquired")) takeLegacySkill(skills, name, "acquis");
+      for (const review of list("reviews")) {
+        if (!isDict(review)) continue;
+        const step = review.step;
+        const fresh = typeof step !== "number" || step <= 1;
+        takeLegacySkill(skills, review.item, fresh ? "fragile" : "acquis");
+      }
+      for (const name of list("toReview")) takeLegacySkill(skills, name, "fragile");
+      memory.skills = skills;
+      for (const key of LEGACY_MEMORY_KEYS) delete memory[key];
+      changed = true;
+    }
+    return changed;
+  }
+
   // ── MEMORY.md ───────────────────────────────────────────────────────────────
 
   function listSection(lines, values, emptyLabel) {
@@ -552,6 +681,19 @@
   function utcLabel(stamp) {
     const match = UTC_STAMP.exec(stamp);
     return match ? `${match[1]} ${match[2]} UTC` : stamp;
+  }
+
+  // « notion — what showed it (2026-12-18) »: the note and the date, when there are some.
+  function skillLine(skill) {
+    let line = `- ${str(item(skill, "name"))}`;
+    if (truthy(get(skill, "note"))) line += ` — ${str(item(skill, "note"))}`;
+    if (truthy(get(skill, "updatedAt"))) line += ` (${str(item(skill, "updatedAt"))})`;
+    return line;
+  }
+
+  function journalLine(entry) {
+    const line = `${str(item(entry, "date"))} — ${str(item(entry, "title"))}`;
+    return truthy(get(entry, "note")) ? `${line} : ${str(item(entry, "note"))}` : line;
   }
 
   /** French MEMORY.md of a course, from the course data only (state accepted by validateState). */
@@ -578,15 +720,18 @@
     const suffix = lessons.length > 1 ? "s" : "";
     lines.push("## Progression", "", `${doneCount} / ${lessons.length} leçon${suffix} terminée${suffix} (${percent} %).`, "",
       "## Prochaine leçon", "", nextLesson ? str(item(nextLesson, "title")) : "Aucune leçon à venir.", "",
-      "## Points acquis", "");
-    listSection(lines, item(memory, "acquired"), "Aucun point acquis enregistré.");
-    lines.push("", "## Points à revoir", "");
-    listSection(lines, item(memory, "toReview"), "Aucun point à revoir enregistré.");
-    const reviews = sortedBy(orList(get(memory, "reviews")), (review) => str(get(review, "due", "")));
-    lines.push("", "## Révisions prévues", "");
-    listSection(lines, reviews.map((review) =>
-      `${str(item(review, "due"))} — ${str(item(review, "item"))} (J+${str(get(review, "step", 1))})`),
-    "Aucune révision prévue.");
+      "## Profil de l’apprenant", "");
+    listSection(lines, orList(get(memory, "profile")), "Pas encore d’analyse : Kenobi la fait à chaque leçon validée.");
+    lines.push("", "## Notions");
+    const skills = orList(get(memory, "skills"));
+    if (!skills.length) lines.push("", "- Aucune notion enregistrée pour l’instant.");
+    for (const level of SKILL_LEVELS) {
+      const group = skills.filter((skill) => item(skill, "level") === level);
+      if (group.length) lines.push("", `### ${SKILL_TITLES[level]}`, "", ...group.map(skillLine));
+    }
+    const journal = sortedBy(orList(get(memory, "journal")), (entry) => item(entry, "date"), true);
+    lines.push("", "## Leçons faites", "");
+    listSection(lines, journal.map(journalLine), "Aucune leçon validée pour l’instant.");
     lines.push("", "## Ce que Kenobi a retenu", "");
     listSection(lines, orList(get(memory, "facts")), "Rien de noté pour l’instant.");
     lines.push("", "## Prochaine étape", "", str(orText(item(memory, "nextFocus"), "Aucune prochaine étape enregistrée.")),
@@ -613,6 +758,7 @@
     validateState,
     syncBuiltinPlan,
     offerBuiltinCourses,
+    migrateMemory,
     renderCourseMemory
   });
 });

@@ -19,14 +19,8 @@ const LAYOUT_KEY = "kenobi.layout.v1";
 // Where the progress is saved: on the learner's account (online version) or on this computer or browser.
 const SAVED_LABEL = window.KENOBI_BACKEND === "cloud" ? "Enregistré sur ton compte" : "Enregistré localement";
 
-// Help the learner can ask for in one click (help-seeking stays their decision).
-const QUICK_ACTIONS = [
-  { id: "hint", label: "Un indice", prompt: "Donne-moi un indice, sans la solution." },
-  { id: "explain", label: "Explique autrement", prompt: "Je ne comprends pas encore. Explique autrement, avec un exemple très simple." },
-  { id: "example", label: "Un exemple", prompt: "Montre-moi un exemple résolu proche, puis laisse-moi essayer." },
-  { id: "solution", label: "La solution", prompt: "Donne-moi la solution, puis une variante à refaire seul." },
-  { id: "bilan", label: "Faire le bilan", prompt: "Fais le bilan de cette leçon : qu’est-ce que je sais faire seul, et qu’est-ce qui reste fragile ?" }
-];
+// Help the learner can ask for in one click (help-seeking stays their decision); core.js counts them for the memory.
+const QUICK_ACTIONS = C.QUICK_ACTIONS;
 
 let state = null;
 // Version tag of the saved state this page last read or wrote (see fetchState).
@@ -38,7 +32,10 @@ let health = null;
 // about whether a model is plugged.
 let serverDown = false;
 let settingsInfo = null;
-let currentView = "overview";
+// The page opens on the home page. « home » and « recalls » belong to no course: they show them all, without the
+// lesson panel.
+let currentView = "home";
+const GLOBAL_VIEWS = new Set(["home", "recalls"]);
 let activeSessionId = null;
 let renderedChatSessionId = null;
 let memoryText = "";
@@ -58,19 +55,11 @@ let chatPinned = true;
 // The reply being written: { controller, messageId, sessionId, stoppable }. One at a time, whatever the session.
 let streaming = null;
 let pendingFrame = 0;
-// Terminal: last run not yet seen by Kenobi, the run waiting for him to finish, and the editor code he last received.
-let pendingRun = null;
-let queuedRun = null;
-let droppedCode = null;
-const sharedCode = new Map();
-const ATTACH_MAX_AGE = 30 * 60 * 1000;
 const terminal = window.KenobiTerminal || null;
-// Files joined from the learner's computer (own terminal, VS Code…), sent with the next message of that session.
+// Files explicitly attached to the next message of this session.
 let draftFiles = [];
 let draftSessionId = null;
 let dragDepth = 0;
-const OWN_TERMINAL_MESSAGE = "[Terminal] Je passe sur mon propre terminal (VS Code). Tu ne vois plus mes exécutions : je t’enverrai mon code et ce qu’il affiche ici, en copier-coller ou en fichier joint.";
-
 const e = C.escapeHtml;
 const icon = (name, className = "") => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const newId = (prefix) => `${prefix}-${crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
@@ -157,9 +146,11 @@ function courseOf(session) {
   return state.courses.find((item) => item.sessions.includes(session)) || null;
 }
 
-function showToast(message) {
+// `iconId`: the mark before the message, a check by default (« repeat » for something to try again).
+function showToast(message, iconId = "check") {
   clearTimeout(toastTimer);
   toast.querySelector("span").textContent = message;
+  toast.querySelector("use")?.setAttribute("href", `#i-${iconId}`);
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, 5200);
 }
@@ -248,7 +239,7 @@ function mergeRemoteState(remote) {
       removed += 1;
       if (onScreen) {
         leaveCourse();
-        currentView = "overview";
+        if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
         state.activeCourseId = state.courses[0]?.id || "";
       }
     }
@@ -386,16 +377,20 @@ function render() {
     content = renderChat(session);
     renderedChatSessionId = session ? session.id : null;
   } else {
-    if (currentView === "sessions") content = renderSessions();
+    if (currentView === "home") content = renderHome();
+    else if (currentView === "recalls") content = renderRecalls();
+    else if (currentView === "sessions") content = renderSessions();
     else if (currentView === "memory") content = renderMemory();
     else content = renderOverview();
     renderedChatSessionId = null;
   }
+  const global = Boolean(currentCourse) && GLOBAL_VIEWS.has(currentView);
   mainContent.innerHTML = content;
   // Not « data-view » : that attribute marks the navigation buttons, and a click anywhere in the conversation
   // would then reopen the view and scroll it back to the top.
   mainContent.dataset.screen = currentCourse ? currentView : "empty";
-  contextPanel.innerHTML = currentCourse ? renderContext() : "";
+  document.body.classList.toggle("view-global", global);
+  contextPanel.innerHTML = currentCourse && !global ? renderContext() : "";
 
   const nextInput = document.getElementById("message-input");
   if (draft && nextInput) {
@@ -415,7 +410,6 @@ function render() {
   }
   watchChatSize();
   terminal?.setLesson(currentLesson());
-  if (terminal?.language?.() === "shell") updateAttachments();
   callUi?.syncPlace();
 }
 
@@ -432,8 +426,17 @@ function renderSidebar(currentCourse) {
         <span class="course-progress" aria-hidden="true"><span style="width:${progress.percent}%"></span></span>
       </button>`;
   }).join("");
+  const waiting = allRecalls().length;
+  const recallCount = document.getElementById("recall-count");
+  if (recallCount) {
+    recallCount.textContent = String(waiting);
+    recallCount.hidden = !waiting;
+  }
+  // A conversation is shown under the entry it belongs to: the plan for a lesson, the recalls for a recall.
+  const shown = currentView !== "chat" ? currentView : activeSession()?.recallId ? "recalls" : "overview";
   document.querySelectorAll("[data-view]").forEach((button) => {
-    const active = Boolean(currentCourse) && button.dataset.view === (currentView === "chat" ? "overview" : currentView);
+    const view = button.dataset.view;
+    const active = (Boolean(currentCourse) || GLOBAL_VIEWS.has(view)) && view === shown;
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -441,20 +444,27 @@ function renderSidebar(currentCourse) {
 }
 
 function renderTopbar(currentCourse) {
-  const titles = { overview: "Plan du cours", sessions: "Séances de travail", memory: "Mémoire du cours" };
+  const titles = { home: "Accueil", recalls: "Révisions", overview: "Plan du cours", sessions: "Séances de travail", memory: "Mémoire du cours" };
   const session = currentCourse && currentView === "chat" ? activeSession() : null;
+  const global = !currentCourse || GLOBAL_VIEWS.has(currentView);
   let sub = "";
   if (session) {
     const validated = C.getLesson(currentCourse, session.lessonId)?.status === "done";
-    sub = `${session.status === "active" ? "Séance en cours" : validated ? "Leçon validée" : "Séance close"} · ${C.formatDate(session.updatedAt)}`;
+    const label = session.recallId ? (session.status === "active" ? "Révision en cours" : "Révision terminée")
+      : session.status === "active" ? "Séance en cours" : validated ? "Leçon validée" : "Séance close";
+    sub = `${label} · ${C.formatDate(session.updatedAt)}`;
   }
-  document.getElementById("topbar-course").textContent = currentCourse ? C.courseShort(currentCourse) : "Kenobi";
+  // The first crumb leads one level up: the home page from a view of all the courses, the plan from a course.
+  const crumb = document.getElementById("topbar-course");
+  crumb.textContent = global ? "Kenobi" : C.courseShort(currentCourse);
+  crumb.dataset.action = global ? "go-home" : "go-overview";
+  crumb.title = global ? "Accueil" : "Plan du cours";
   document.getElementById("topbar-title").textContent = !currentCourse ? "Bienvenue" : session ? session.title : titles[currentView] || titles.overview;
   document.getElementById("topbar-sub").textContent = sub;
-  document.title = currentCourse ? `Kenobi · ${C.courseShort(currentCourse)}` : "Kenobi · Tuteur de code";
+  document.title = !currentCourse ? "Kenobi · Tuteur de code" : global ? `Kenobi · ${titles[currentView]}` : `Kenobi · ${C.courseShort(currentCourse)}`;
   // « Théorie » : in a lesson whose opening course has been given.
   const theoryButton = document.getElementById("theory-button");
-  if (theoryButton) theoryButton.hidden = !(session && C.lessonTheory(currentCourse, session.lessonId, session.id));
+  if (theoryButton) theoryButton.hidden = !(session && !session.recallId && C.lessonTheory(currentCourse, session.lessonId, session.id));
 }
 
 // ── Théorie de la leçon : une fiche par-dessus l'interface, qu'on relit puis qu'on ferme ──
@@ -549,6 +559,287 @@ theoryDialog?.addEventListener("close", () => {
   if (theoryFrom?.isConnected) theoryFrom.focus({ preventScroll: true });
 });
 
+// ── Accueil : où tu en es, reprendre, tes cours ─────────────────────────────
+
+function renderEmblem(item) {
+  const emblem = C.courseEmblem(item);
+  return `<span class="course-emblem" aria-hidden="true">${emblem.kind === "icon" ? icon(emblem.value) : e(emblem.value)}</span>`;
+}
+
+// « hier », « aujourd’hui », « le 12 déc. » : a day inside a sentence.
+function dayInSentence(value) {
+  const day = C.formatDate(value);
+  return /^\d/.test(day) ? `le ${day}` : day.toLowerCase();
+}
+
+// Where the learning stands, in words: the lesson to take up and its place in its course, then the last session.
+function homeSentence(point, summary) {
+  if (!summary.sessions && !summary.done) return "Tout est prêt pour ta première leçon : Kenobi commence par un cours court, puis te fait pratiquer.";
+  const day = summary.last && !Number.isNaN(new Date(summary.last.session.updatedAt).getTime()) ? dayInSentence(summary.last.session.updatedAt) : "";
+  // « le 17 déc. » already ends its sentence.
+  const last = day ? ` Dernière séance ${day}${day.endsWith(".") ? "" : "."}` : "";
+  if (!point) return `Toutes tes leçons sont validées.${last}`;
+  const lessons = C.getLessons(point.course);
+  const rank = point.lesson ? lessons.findIndex((entry) => entry.id === point.lesson.id) + 1 : 0;
+  const short = e(C.courseShort(point.course));
+  const place = rank ? `leçon ${rank} sur ${lessons.length} du cours ${short}` : `dans le cours ${short}`;
+  return `${point.session ? "Tu en es à" : "Ta prochaine leçon :"} « ${e(point.lesson?.title || point.session?.title || "")} », ${place}.${last}`;
+}
+
+// The lesson to take up: the session in progress, otherwise the next lesson of the plan.
+function renderHomeResume(point) {
+  if (!point) {
+    return `
+      <section class="home-resume" aria-labelledby="home-resume-title">
+        <h2 id="home-resume-title">Tous tes cours sont validés</h2>
+        <p class="home-resume-text">Rouvre une leçon depuis le plan d’un cours pour la retravailler, ou ajoute un nouveau cours.</p>
+        <div class="home-resume-actions"><button class="button primary" type="button" data-action="import-course">${icon("plus")}Ajouter un cours</button></div>
+      </section>`;
+  }
+  const { course: item, session, lesson } = point;
+  const objectives = (lesson?.objectives || []).filter(Boolean);
+  const text = objectives.length ? objectives.map((entry) => capitalize(entry)).join("\u00a0· ")
+    : session ? "Ta séance t’attend là où tu l’as laissée." : "Kenobi commence par le cours et l’objectif du jour, puis te fait pratiquer.";
+  const next = lesson ? C.upcomingLessons(item, lesson.id)[0] : null;
+  return `
+    <section class="home-resume" aria-labelledby="home-resume-title">
+      <div class="home-resume-head">
+        ${renderEmblem(item)}
+        <div class="home-resume-course"><strong>${e(C.courseShort(item))}</strong>${lesson?.moduleTitle ? `<span>${e(lesson.moduleTitle)}</span>` : ""}</div>
+        <span class="session-state${session ? "" : " completed"}">${session ? "En cours" : "À commencer"}</span>
+      </div>
+      <h2 id="home-resume-title">${e(lesson?.title || session?.title || "")}</h2>
+      <p class="home-resume-text">${e(text)}</p>
+      <div class="lesson-meta">${lesson?.duration ? `<span>${icon("clock")}${e(lesson.duration)} min environ</span>` : ""}${next ? `<span>${icon("arrow")}Ensuite : « ${e(next.title)} »</span>` : ""}</div>
+      <div class="home-resume-actions">
+        <button class="button primary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${session ? "Reprendre la leçon" : "Commencer la leçon"}${icon("arrow")}</button>
+        <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+      </div>
+    </section>`;
+}
+
+// The progress of a course drawn module by module: a segment per module, as wide as it has lessons, filled with
+// what is validated.
+function renderCourseTrack(item) {
+  const progress = C.getProgress(item);
+  const segments = C.courseOutline(item).map((module) => {
+    const state = module.done === module.total ? " is-done" : module.current ? " is-current" : "";
+    return `<span class="track-module${state}" style="flex-grow:${module.total}" title="${e(module.title)} · ${module.done}/${module.total}"><span style="width:${Math.round((module.done * 100) / module.total)}%"></span></span>`;
+  }).join("");
+  return `<div class="course-track" role="img" aria-label="${plural(progress.done, "leçon")} validée${progress.done > 1 ? "s" : ""} sur ${progress.total}">${segments}</div>`;
+}
+
+function renderHomeCourse(item) {
+  const progress = C.getProgress(item);
+  const next = progress.current;
+  const after = next ? C.upcomingLessons(item, next.id)[0] : null;
+  const running = Boolean(next) && item.sessions.some((session) => session.status === "active" && session.lessonId === next.id);
+  const tools = C.courseTools(item);
+  const facts = [item.level ? capitalize(item.level) : "", tools.terminal ? tools.label : ""].filter(Boolean);
+  const row = (label, lesson) => lesson ? `<div><dt>${label}</dt><dd>${e(lesson.title)}</dd></div>` : "";
+  return `
+    <article class="home-course">
+      <div class="home-course-head">
+        ${renderEmblem(item)}
+        <div class="home-course-name"><h3>${e(C.courseShort(item))}</h3>${facts.length ? `<span>${e(facts.join(" · "))}</span>` : ""}</div>
+        <strong class="home-course-percent">${progress.percent} %</strong>
+      </div>
+      ${renderCourseTrack(item)}
+      <p class="home-course-where"><span>${e(next ? next.moduleTitle : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
+      ${next ? `<dl class="home-course-lessons">${row(running ? "En cours" : "À suivre", next)}${row("Ensuite", after)}</dl>` : ""}
+      <div class="home-course-actions">
+        ${next ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${running ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
+        <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
+      </div>
+    </article>`;
+}
+
+function renderHome() {
+  const point = C.resumePoint(state);
+  const summary = C.learningSummary(state);
+  const name = settingsInfo?.learner?.name?.trim();
+  return `
+    <section class="home-view" aria-labelledby="home-title">
+      <header class="home-hello">
+        <img class="home-mascot" src="assets/kenobi-mascotte.svg" alt="" width="84" height="84">
+        <div><h1 id="home-title">${C.greeting()}${name ? `, ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
+      </header>
+      ${renderGetStarted(course())}
+      <div class="home-now">${renderHomeResume(point)}${renderHomeRecalls()}</div>
+      <section class="home-courses" aria-labelledby="home-courses-title">
+        <div class="section-heading"><h2 id="home-courses-title">Mes cours</h2><span>${state.courses.length} cours</span></div>
+        <div class="home-course-grid">
+          ${state.courses.map(renderHomeCourse).join("")}
+          <button class="home-add-course" type="button" data-action="import-course">${icon("plus")}<span><strong>Ajouter un cours</strong><span>Depuis un document Markdown, ou écrit par ton IA à partir de ce que tu veux apprendre.</span></span></button>
+        </div>
+      </section>
+    </section>`;
+}
+
+// ── Révisions à la demande : de courtes séances facultatives sur ce que la mémoire note fragile ──
+
+// The packs still to do, course by course, each with what it shows.
+function allRecalls() {
+  return (state?.courses || []).flatMap((item) => C.pendingRecalls(item).map((recall) => ({ course: item, recall, details: C.recallDetails(item, recall) })));
+}
+
+// The weak notions that are in no pack yet, course by course: a course gets its next recall once it has enough.
+function waitingNotions() {
+  return (state?.courses || []).map((item) => {
+    const packed = C.pendingRecalls(item).reduce((sum, recall) => sum + recall.items.length, 0);
+    return { course: item, count: Math.max(0, C.weakSkills(item.memory, Infinity).length - packed) };
+  }).filter((entry) => entry.count);
+}
+
+// On the home page: the way to the recalls, tinted when one is ready.
+function renderHomeRecalls() {
+  const recalls = allRecalls();
+  if (!recalls.length) {
+    return `
+      <section class="home-recalls" aria-labelledby="home-recalls-title">
+        <h2 id="home-recalls-title">${icon("repeat")}Révisions</h2>
+        <div class="home-recalls-body"><p>Rien à revoir pour l’instant. Quand quelques notions t’auront résisté, Kenobi en fera une révision de 5 à 10 minutes.</p></div>
+        <button class="button secondary" type="button" data-view="recalls">Voir les révisions${icon("arrow")}</button>
+      </section>`;
+  }
+  const several = recalls.length > 1;
+  return `
+    <section class="home-recalls is-ready" aria-labelledby="home-recalls-title">
+      <h2 id="home-recalls-title">${icon("repeat")}Révisions<span class="home-recalls-count">${recalls.length}</span></h2>
+      <div class="home-recalls-body">
+        <p>${several ? `${recalls.length} révisions prêtes` : "Une révision prête"}, de 5 à 10 minutes${several ? " chacune" : ""}, pour réactiver ce qui t’a résisté. Rien d’obligatoire.</p>
+        <ul class="home-recall-list">${recalls.slice(0, 3).map(({ course: item, recall, details }) => `<li><strong>Révision ${e(recall.number)}</strong><span>${e(C.courseShort(item))} · ${plural(details.items.length, "notion")}</span></li>`).join("")}</ul>
+        ${several ? "" : `<p class="home-recall-notions">${recalls[0].details.items.map((entry) => C.inlineMarkdown(capitalize(entry.name))).join("\u00a0· ")}</p>`}
+      </div>
+      <button class="button dark" type="button" data-view="recalls">${icon("repeat")}Voir les révisions${icon("arrow")}</button>
+    </section>`;
+}
+
+function renderRecallCard({ course: item, recall, details }) {
+  const tried = Number(recall.attempts) > 0;
+  const running = Boolean(details.session);
+  const pill = running ? `<span class="session-state">En cours</span>` : tried ? `<span class="session-state is-retry">À retenter</span>` : "";
+  const facts = [plural(details.items.length, "notion"), `${details.minutes} min environ`];
+  if (tried && recall.triedAt) facts.push(`dernier essai ${dayInSentence(`${recall.triedAt}T12:00:00`)}`);
+  return `
+    <article class="recall-pack">
+      <div class="recall-pack-head">
+        ${renderEmblem(item)}
+        <div class="recall-pack-name"><h3>Révision ${e(recall.number)}</h3><span>${e(C.courseShort(item))} · ${e(facts.join(" · "))}</span></div>
+        ${pill}
+      </div>
+      ${details.modules.length ? `<p class="recall-pack-modules">${icon("map")}<span>${details.modules.map((title) => e(title)).join(" · ")}</span></p>` : ""}
+      <ul class="recall-notions">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>
+      <div class="recall-pack-actions">
+        <button class="button ${running ? "secondary" : "primary"}" type="button" data-action="start-recall" data-course-id="${e(item.id)}" data-recall-id="${e(recall.id)}">${running ? "Reprendre" : tried ? "Réessayer" : "Commencer"}${icon("arrow")}</button>
+        ${tried && !running ? `<span class="card-note">Elle est restée telle quelle : mêmes notions, d’autres questions.</span>` : ""}
+      </div>
+    </article>`;
+}
+
+function renderRecalls() {
+  const recalls = allRecalls();
+  const waiting = waitingNotions();
+  const done = state.courses.reduce((count, item) => count + (item.memory?.recalls || []).filter((recall) => recall?.status === "done").length, 0);
+  const notes = [];
+  if (waiting.length) {
+    const list = waiting.map((entry) => `${plural(entry.count, "notion")} en ${e(C.courseShort(entry.course))}`).join(", ");
+    notes.push(`En attente : ${list}. Une révision se prépare dès qu’un cours en compte ${C.RECALL_MIN}.`);
+  }
+  if (done) notes.push(`${plural(done, "révision")} déjà ${done > 1 ? "faites" : "faite"}.`);
+  return `
+    <section class="recalls-view" aria-labelledby="recalls-title">
+      <header class="view-heading"><div><h1 id="recalls-title">Révisions</h1><p>De courtes séances facultatives, de 5 à 10 minutes, sur ce qui t’a résisté pendant tes leçons : des QCM, des questions courtes, de tout petits exercices. Une révision réussie quitte la liste ; ratée, elle reste telle quelle pour un autre jour.</p></div></header>
+      ${recalls.length ? `<div class="recall-list">${recalls.map(renderRecallCard).join("")}</div>` : `
+        <div class="recall-empty">
+          <img src="assets/kenobi-mascotte.svg" alt="" width="96" height="96">
+          <h2>Rien à réviser pour l’instant</h2>
+          <p>Kenobi note dans sa mémoire ce qui te coûte encore. Dès que ${C.RECALL_MIN} notions fragiles se sont accumulées dans un cours, il en fait une révision ici.</p>
+          <button class="button secondary" type="button" data-action="go-home">${icon("back")}Retour à l’accueil</button>
+        </div>`}
+      ${notes.length ? `<p class="recall-foot">${icon("info")}<span>${notes.join(" ")}</span></p>` : ""}
+    </section>`;
+}
+
+// Opens a recall: its session in progress, otherwise a new one. The lesson in progress keeps its own session.
+function startRecall(courseId, recallId) {
+  if (refuseWhileBusy() || !showCourse(courseId)) return;
+  const currentCourse = course();
+  const recall = C.pendingRecalls(currentCourse).find((item) => item.id === recallId);
+  if (!recall) {
+    setView("recalls");
+    return showToast("Cette révision n’est plus à faire.");
+  }
+  let session = C.sortedSessions(currentCourse).find((item) => item.recallId === recallId && item.status === "active");
+  const created = !session;
+  if (!session) {
+    session = C.createRecallSession(currentCourse, recall);
+    currentCourse.sessions.push(session);
+  }
+  openChat(session);
+  if (created) persist();
+}
+
+// The start of a recall session, before the first message.
+function renderRecallStart(session) {
+  const currentCourse = course();
+  const recall = C.pendingRecalls(currentCourse).find((item) => item.id === session.recallId);
+  const details = recall ? C.recallDetails(currentCourse, recall) : null;
+  const connected = !health || health.agent?.configured;
+  return `
+    <div class="chat-start">
+      <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
+      <h2>${e(session.title)}</h2>
+      ${details ? `<ul class="recall-notions">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}
+      <p>${details ? `Rien de nouveau ici : ${details.minutes} minutes environ de questions vives sur ces notions. À la fin, Kenobi dit si la révision est réussie ou s’il vaut mieux la refaire un autre jour.` : "Cette révision n’est plus à faire : ses notions ont progressé depuis."}</p>
+      ${details && connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la révision${icon("arrow")}</button>` : ""}
+      ${details ? "" : `<button class="button secondary" type="button" data-view="recalls">Voir les révisions</button>`}
+    </div>`;
+}
+
+// The end of a recall in the conversation: passed, or to be tried again another day, notion by notion.
+function renderRecallResult(fields, message, session) {
+  const recall = C.sessionRecall(courseOf(session) || course(), session);
+  const outcome = C.recallOutcome(recall || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
+  const mark = (item) => item.ok === true ? `<li class="is-ok">${icon("check")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`
+    : `<li class="${item.ok === false ? "is-miss" : ""}">${icon("repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`;
+  const title = outcome.passed ? "Révision réussie" : "À refaire un autre jour";
+  return `
+    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
+      <p class="verdict-title"><span class="verdict-mark" aria-hidden="true">${icon(outcome.passed ? "check" : "repeat")}</span><strong>${title}</strong></p>
+      <div class="verdict-text">
+        ${outcome.items.length ? `<ul class="recall-marks">${outcome.items.map(mark).join("")}</ul>` : ""}
+        <p class="card-note">${outcome.passed
+          ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
+          : "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."}</p>
+        ${message.pending ? "" : `<div class="card-actions"><button class="button secondary" type="button" data-view="recalls">${icon("repeat")}Révisions</button><button class="button ghost" type="button" data-action="go-home">Accueil</button></div>`}
+      </div>
+    </section>`;
+}
+
+// Under a closed recall, above the input: how it ended, and the way back to the list.
+function renderRecallNotice(currentCourse, session) {
+  const passed = C.sessionRecall(currentCourse, session)?.status === "done";
+  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${passed ? "Révision réussie." : "Révision à refaire un autre jour."} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
+}
+
+// The lesson panel during a recall: what is being reviewed.
+function renderRecallContext(session) {
+  const currentCourse = course();
+  const recall = C.sessionRecall(currentCourse, session);
+  const details = recall ? C.recallDetails(currentCourse, C.pendingRecalls(currentCourse).find((item) => item.id === recall.id) || recall) : null;
+  const done = recall?.status === "done";
+  return `<div class="context-head"><h2>${session.status === "active" ? "Révision en cours" : "Révision terminée"}</h2>
+    <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le panneau">${icon("close")}</button></div>
+    <section class="context-lesson">
+      <span>${e(C.courseShort(currentCourse))}</span>
+      <h3>${e(session.title)}</h3>
+      ${details && !done ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
+    </section>
+    ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">${done ? "Revu" : "À revoir"}</h3>
+    <ul class="recall-notions" aria-labelledby="recall-heading">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}`;
+}
+
 // No course yet: the first step is to add one (and to plug a model).
 function renderNoCourse() {
   return `
@@ -612,7 +903,9 @@ function currentLesson() {
   if (!currentCourse) return null;
   const tools = C.courseTools(currentCourse);
   const session = currentView === "chat" ? activeSession() : null;
-  const lesson = session ? C.getLesson(currentCourse, session.lessonId) : C.getProgress(currentCourse).current;
+  // A recall has no lesson: its small exercises share one folder of the course.
+  const lesson = session?.recallId ? { id: "revisions", title: session.title }
+    : session ? C.getLesson(currentCourse, session.lessonId) : C.getProgress(currentCourse).current;
   return {
     id: lesson?.id || "", title: lesson?.title || "", course: currentCourse.id,
     session: session?.id || "",
@@ -624,7 +917,6 @@ function renderOverview() {
   const currentCourse = course();
   const progress = C.getProgress(currentCourse);
   const next = progress.current;
-  const due = C.dueReviews(currentCourse.memory);
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
   const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
@@ -645,10 +937,10 @@ function renderOverview() {
       ${next ? `
         <section class="next-lesson" aria-labelledby="next-lesson-title">
           <div class="next-lesson-copy">
-            <span class="lesson-position">${icon("play")}Prochaine étape · ${e(next.moduleTitle)}</span>
+            <span class="lesson-position">${icon("play")}${next.kind === "recap" ? "Récapitulatif du module" : "Prochaine étape"} · ${e(next.moduleTitle)}</span>
             <h2 id="next-lesson-title">${e(next.title)}</h2>
             <p class="next-lesson-description">${e(intro)}</p>
-            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}${due.length ? `<span class="due-pill">${icon("repeat")}${plural(due.length, "révision")} aujourd’hui</span>` : ""}</div>
+            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
           </div>
           <div class="next-lesson-action">
             <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
@@ -698,120 +990,52 @@ function renderModule(module, next) {
       <ol class="lesson-list">${module.lessons.map((lesson) => `
         <li class="lesson-row is-${lesson.status}">
           <button class="lesson-check" type="button" data-action="toggle-lesson" data-lesson-id="${e(lesson.id)}" aria-label="${lesson.status === "done" ? `Rouvrir la leçon ${e(lesson.title)}` : `Marquer ${e(lesson.title)} comme validée`}">${icon("check")}</button>
-          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}</button>
+          <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "recap" ? `<span class="lesson-tag" title="Récapitulatif du module, avant son projet" aria-hidden="true">${icon("flag")}</span>` : ""}</button>
           <span class="lesson-duration">${lesson.duration} min</span>
         </li>`).join("")}</ol>
     </details>`;
 }
 
-// « aujourd’hui », « hier », « le 19 nov. » : a day in a sentence.
-function dayLabel(value) {
-  const day = C.formatDate(value);
-  return ["Aujourd’hui", "Hier"].includes(day) ? day.toLowerCase() : `le ${day}`;
-}
-
-function dueLabel(due) {
-  const today = C.localDate();
-  if (due <= today) return "aujourd’hui";
-  if (due === C.addDays(new Date(), 1)) return "demain";
-  return C.formatDate(`${due}T12:00:00`);
-}
-
-function contextHead(title) {
-  return `<div class="context-head"><h2>${e(title)}</h2><button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le contexte">${icon("close")}</button>${icon("memory")}</div>`;
-}
-
+// The same course landmark on the plan, in the conversation and in the archives.
 function renderContext() {
   const currentCourse = course();
+  const { current, total } = C.getProgress(currentCourse);
+  const title = current ? "Leçon en cours" : total ? "Cours validé" : "Parcours";
+  const head = `<div class="context-head"><h2>${title}</h2>
+    <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le parcours">${icon("close")}</button></div>`;
+  if (!total) return `${head}<p class="context-empty">Aucune leçon dans ce cours.</p>`;
+
   const session = currentView === "chat" ? activeSession() : null;
-  return session ? renderLessonPanel(currentCourse, session) : renderResumePanel(currentCourse);
-}
-
-// In a lesson: what it is for, and where it sits in the course (before, now, next). Nothing else to read.
-function renderLessonPanel(currentCourse, session) {
-  const lesson = C.getLesson(currentCourse, session.lessonId);
-  const [before, after] = C.lessonNeighbours(currentCourse, session.lessonId);
-  const objectives = (lesson?.objectives || []).filter(Boolean);
-  const contract = session.contract;
-  const goals = objectives.length ? objectives : contract?.objective ? [contract.objective, ...(contract.criteria || [])] : [];
-  const theory = C.lessonTheory(currentCourse, session.lessonId, session.id);
-  const step = (kind, item, label) => {
-    if (!item) {
-      return `<li class="path-step is-${kind} is-edge"><span class="path-dot" aria-hidden="true"></span><div class="path-copy"><span class="path-label">${label}</span><strong>${kind === "before" ? "Début du cours" : "Fin du cours"}</strong></div></li>`;
-    }
-    const done = item.status === "done";
-    const otherModule = kind !== "now" && item.moduleId !== lesson?.moduleId;
-    return `
-      <li class="path-step is-${kind} ${done ? "is-done" : ""}" ${kind === "now" ? 'aria-current="step"' : ""}>
-        <span class="path-dot" aria-hidden="true">${kind === "now" ? "" : done ? icon("check") : ""}</span>
-        <div class="path-copy"><span class="path-label">${label}${kind !== "now" && done ? " · validée" : ""}</span><strong>${e(item.title)}</strong>${otherModule ? `<span class="path-module">${e(item.moduleTitle)}</span>` : ""}</div>
-      </li>`;
-  };
-  return `
-    ${contextHead(session.status === "active" ? "Leçon en cours" : "Leçon de la séance")}
-    <section class="context-lesson">
-      <span class="context-label">${e(lesson?.moduleTitle || C.courseShort(currentCourse))}</span>
-      <h3>${e(lesson?.title || session.title)}</h3>
-      ${lesson?.duration ? `<p class="context-meta">${icon("clock")}${lesson.duration} min environ${lesson.status === "done" ? " · leçon validée" : ""}</p>` : ""}
-    </section>
-    <section class="context-block" aria-labelledby="lesson-goals-title">
-      <h3 class="context-title" id="lesson-goals-title">${icon("target")}Objectifs de la leçon</h3>
-      ${goals.length ? `<ul class="goal-list">${goals.map((item) => `<li>${C.inlineMarkdown(capitalize(item))}</li>`).join("")}</ul>` : `<p class="context-hint">Kenobi annonce l’objectif à la fin du cours qui ouvre la leçon.</p>`}
-      ${theory ? `<button class="button secondary full theory-link" type="button" data-action="open-theory">${icon("book")}Revoir la théorie</button>` : ""}
-    </section>
-    <section class="context-block" aria-labelledby="lesson-path-title">
-      <h3 class="context-title" id="lesson-path-title">${icon("map")}Où tu en es</h3>
-      <ol class="path-track">${step("before", before, "Avant")}${step("now", lesson, "Maintenant")}${step("after", after, "Ensuite")}</ol>
-    </section>`;
-}
-
-// Outside a lesson: what was worked on lately (and acquired), the reviews coming up, and what comes next.
-function renderResumePanel(currentCourse) {
-  const memory = currentCourse.memory;
-  const next = C.getProgress(currentCourse).current;
-  const sessions = C.sortedSessions(currentCourse);
-  const ongoing = next ? sessions.find((item) => item.status === "active" && item.lessonId === next.id) : null;
-  const history = sessions.filter((item) => item.status === "completed").slice(0, 3);
-  const today = C.localDate();
-  const reviews = (Array.isArray(memory.reviews) ? memory.reviews : []).filter((review) => review?.item);
-  const due = reviews.filter((review) => review.due <= today);
-  const shown = reviews.slice(0, 3);
-  const latest = history[0];
-  const acquired = latest ? (C.sessionBilan(latest)?.acquis || []).filter(Boolean).slice(0, 3) : [];
-  const nextGoals = (next?.objectives || []).filter(Boolean).slice(0, 2);
-  const historyItem = (session, index) => `
-    <li class="history-item ${index === 0 ? "is-latest" : ""} ${session.validatedAt ? "is-done" : ""}">
-      <span class="history-dot" aria-hidden="true">${session.validatedAt ? icon("check") : ""}</span>
-      <div class="history-copy">
-        <span class="history-date">${e(C.formatDate(session.updatedAt))}${session.validatedAt ? " · validée" : ""}</span>
-        ${index === 0 ? `<strong>${e(session.title)}</strong>` : `<button class="history-open" type="button" data-action="open-session" data-session-id="${e(session.id)}">${e(session.title)}</button>`}
-        ${index === 0 && session.summary ? `<p>${e(session.summary)}</p>` : ""}
-        ${index === 0 && acquired.length ? `<p class="history-label">Acquis</p><ul class="acquired-list">${acquired.map((item) => `<li>${icon("check")}<span>${C.inlineMarkdown(capitalize(item))}</span></li>`).join("")}</ul>` : ""}
-        ${index === 0 ? `<button class="text-button context-link" type="button" data-action="open-session" data-session-id="${e(session.id)}">Revoir la séance${icon("arrow")}</button>` : ""}
-      </div>
+  if (session?.recallId) return renderRecallContext(session);
+  const opened = session?.status === "active" && C.getLesson(currentCourse, session.lessonId);
+  const focus = opened && opened.status !== "done" ? opened : current;
+  if (!focus) return `${head}<p class="path-complete">${icon("check")}Toutes les leçons sont validées.</p>`;
+  const [before, after] = C.lessonNeighbours(currentCourse, focus.id);
+  const previous = before && before.moduleId !== focus.moduleId
+    ? currentCourse.modules.find((item) => item.id === before.moduleId) : null;
+  const completed = previous?.lessons.every((item) => item.status === "done");
+  const step = (label, item, fallback) => {
+    const now = item === focus;
+    const done = item?.status === "done";
+    const moduleDone = item === before && completed;
+    const name = moduleDone ? `${previous.title.split(/\s+[—–-]\s+/)[0]} validé` : item?.title || fallback;
+    return `<li class="path-step${now ? " is-now" : done ? " is-done" : ""}"${now ? ' aria-current="step"' : ""}>
+      <span class="path-dot" aria-hidden="true">${done ? icon("check") : ""}</span>
+      <div class="path-copy"><span class="path-label">${label}${done && !moduleDone ? " · validée" : ""}</span><strong>${e(name)}</strong></div>
     </li>`;
-  return `
-    ${contextHead("Reprendre le fil")}
-    <section class="context-block is-first" aria-labelledby="resume-history-title">
-      <h3 class="context-title" id="resume-history-title">${icon("sessions")}Dernières séances</h3>
-      ${history.length ? `<ol class="history-list">${history.map(historyItem).join("")}</ol>` : `<p class="context-hint">Pas encore de séance terminée : le fil se remplit à chaque leçon.</p>`}
+  };
+  return `${head}
+    <section class="context-lesson">
+      <span>${e(focus.moduleTitle)}</span>
+      <h3>${e(focus.title)}</h3>
+      ${focus.duration ? `<p>${icon("clock")}${e(focus.duration)} min environ</p>` : ""}
     </section>
-    <section class="context-block" aria-labelledby="resume-reviews-title">
-      <h3 class="context-title" id="resume-reviews-title">${icon("repeat")}Révisions${due.length ? `<span class="context-count">${due.length} à faire</span>` : ""}</h3>
-      ${shown.length ? `<ul class="review-list">${shown.map((review) => `<li class="${review.due <= today ? "is-due" : ""}"><span>${C.inlineMarkdown(review.item)}</span><time>${e(dueLabel(review.due))}</time></li>`).join("")}</ul>${reviews.length > shown.length ? `<p class="context-hint">Et ${plural(reviews.length - shown.length, "autre")} : Kenobi les fait revenir pendant la pratique.</p>` : `<p class="context-hint">Kenobi les fait revenir pendant la pratique.</p>`}` : `<p class="context-hint">Aucune révision prévue.</p>`}
-    </section>
-    <section class="context-block" aria-labelledby="resume-next-title">
-      <h3 class="context-title" id="resume-next-title">${icon("flag")}Prochaine leçon</h3>
-      ${next ? `
-        <div class="next-up">
-          <span class="context-label">${e(next.moduleTitle)}</span>
-          <strong>${e(next.title)}</strong>
-          ${nextGoals.length ? `<ul class="goal-list">${nextGoals.map((item) => `<li>${C.inlineMarkdown(capitalize(item))}</li>`).join("")}</ul>` : ""}
-          <p class="context-meta">${icon("clock")}${next.duration} min environ${ongoing ? ` · commencée ${e(dayLabel(ongoing.startedAt))}` : ""}</p>
-          <button class="button primary full" type="button" data-action="resume-course">${ongoing ? "Reprendre la séance" : "Commencer la leçon"}${icon("arrow")}</button>
-        </div>` : `<p class="context-hint">Toutes les leçons sont validées. Rouvre une leçon du plan pour réviser.</p>`}
-    </section>
-    <div class="context-footer"><button class="text-button context-link" type="button" data-view="memory">${icon("file")}Toute la mémoire du cours</button></div>`;
+    <h3 class="path-heading" id="path-heading">Où tu en es</h3>
+    <ol class="path-track" aria-labelledby="path-heading">
+      ${step("Avant", before, "Début du cours")}
+      ${step("Maintenant", focus)}
+      ${step("Ensuite", after, "Fin du cours")}
+    </ol>`;
 }
 
 function codeFence() {
@@ -887,11 +1111,12 @@ function renderChat(session) {
   return `
     <section class="chat-view" aria-label="Séance : ${e(session.title)}">
       <div class="message-list" aria-label="Messages de la séance">
-        ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : renderChatStart(lesson, session)}
+        ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : session.recallId ? renderRecallStart(session) : renderChatStart(lesson, session)}
       </div>
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
-        ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
+        ${session.recallId && session.status !== "active" ? renderRecallNotice(currentCourse, session) : ""}
+        ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.filter((action) => !session.recallId || action.id !== "bilan").map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
         ${renderComposer(session, tools)}
       </div>
     </section>`;
@@ -905,8 +1130,8 @@ function awaitsStart(session) {
 }
 
 function renderChatStart(lesson, session) {
-  const due = C.dueReviews(course().memory);
   const connected = !health || health.agent?.configured;
+  const recap = lesson?.kind === "recap";
   // Even a known lesson starts with the course, in a shorter form.
   const knownPrompt = "Je pense déjà savoir faire : fais-moi le cours en version express, puis teste-moi.";
   const objectives = (lesson?.objectives || []).filter(Boolean);
@@ -915,10 +1140,12 @@ function renderChatStart(lesson, session) {
       <img class="chat-start-mascot" src="assets/kenobi-mascotte.svg" alt="" width="112" height="112">
       <h2>${e(lesson?.title || session.title)}</h2>
       ${objectives.length ? `<ul class="chat-start-goals">${objectives.map((item) => `<li>${icon("target")}<span>${C.inlineMarkdown(capitalize(item))}</span></li>`).join("")}</ul>` : ""}
-      <p>Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques${due.length ? ` (avec ${plural(due.length, "révision")} due${due.length > 1 ? "s" : ""})` : ""} jusqu’à réussir seul.</p>
+      <p>${recap
+        ? "Rien de nouveau ici : Kenobi commence par une fiche récapitulative de tout le module, puis te pose des questions vives (QCM, questions courtes, petits programmes). Le projet qui suit dira si tout est en place."
+        : "Kenobi commence par le cours : la notion, à quoi elle sert, des exemples. Tu poses tes questions, puis tu pratiques jusqu’à valider la leçon."}</p>
       ${connected ? `<button class="button primary" type="button" data-action="start-session">Commencer la leçon${icon("arrow")}</button>
       <div class="suggestion-list">
-        <button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>
+        ${recap ? "" : `<button class="suggestion" type="button" data-action="suggestion" data-prompt="${e(knownPrompt)}">Je pense déjà savoir</button>`}
         <button class="suggestion" type="button" data-action="suggestion" data-prompt="J’ai une question sur cette leçon : ">Poser une question</button>
       </div>` : ""}
     </div>`;
@@ -932,7 +1159,7 @@ function renderCodeBlock(content, language) {
   const output = C.isOutputLanguage(language);
   const code = ["python", "py", "python3", "javascript", "js", "bash", "sh", "shell"].includes(String(language).toLowerCase());
   const tools = C.courseTools(course());
-  const toEditor = !output && code && terminal && tools.terminal && tools.language !== "shell" ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
+  const toEditor = !output && code && terminal && tools.terminal && tools.runs ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
   const copy = output ? "" : `<button class="copy-code" type="button" data-action="copy-code" aria-label="Copier ce code">${icon("copy")}<span>Copier</span></button>`;
   return `<div class="code-block ${output ? "is-output" : ""}"><div class="code-head"><span class="code-language">${icon(output ? "terminal" : "code")}${e(C.languageLabel(language))}</span><span class="code-actions">${toEditor}${copy}</span></div><pre><code>${C.highlightCode(content, language)}</code></pre></div>`;
 }
@@ -978,15 +1205,6 @@ function renderFilesCard(message) {
     </section>`;
 }
 
-// « Je passe sur mon terminal » : a line in the conversation, Kenobi's answer follows.
-function renderNotice(message, time) {
-  return `
-    <article class="message is-notice" data-message-id="${e(message.id)}">
-      <p class="notice-line">${icon("external")}<span>Tu passes sur ton propre terminal : Kenobi ne regarde plus le terminal intégré.</span>${time}</p>
-    </article>`;
-}
-
-// « Vérifier » : the evidence sent as an attempt, folded behind « Ce que Kenobi a reçu ».
 function renderCheckMessage(message, time) {
   const label = message.content.includes("\nCommandes terminées, dans l’ordre") ? "Activité du terminal" : "Écran du terminal";
   return `
@@ -1027,7 +1245,7 @@ function renderAttachedMessage(message, time) {
     : message.reason === "exercise" && run.attempt ? `Run · tentative n° ${run.attempt}`
     : RUN_ORIGINS[message.reason] || (message.auto ? (run.status === "ok" ? RUN_ORIGINS.exercise : RUN_ORIGINS.error) : "Run · joint au message");
   const note = message.text ? `<div class="run-note"><div class="message-text">${renderRich(message.text)}</div></div>` : "";
-  const fileDetails = !run && message.file ? `<section class="run-card is-ok"><div class="run-card-head">${icon("file")}<code>${e(message.file)}</code><span class="run-pill">pas encore lancé</span></div>${receivedDetails(receivedPart(message))}</section>` : "";
+  const fileDetails = !run && message.file ? `<section class="run-card is-ok"><div class="run-card-head">${icon("file")}<code>${e(message.file)}</code><span class="run-pill">sans sortie jointe</span></div>${receivedDetails(receivedPart(message))}</section>` : "";
   // Joined files carry everything Kenobi received; a run sent along only shows its head.
   const cards = files.length ? `${renderFilesCard(message)}${run ? renderRunCard(message, { details: false }) : ""}` : run ? renderRunCard(message) : fileDetails;
   return `
@@ -1043,7 +1261,6 @@ function renderMessage(message, session) {
   const time = `<time datetime="${e(message.createdAt)}">${C.formatTime(message.createdAt)}</time>`;
   const spoken = message.voice ? `<span class="meta-voice" title="Dit pendant l’appel">${icon("mic")}à voix haute</span>` : "";
   if (C.normalizeRole(message.role) !== "tutor") {
-    if (message.notice === "own-terminal") return renderNotice(message, time);
     if (message.qcm) return renderQuizAnswer(message, time);
     if (message.run || message.file || message.files?.length) return renderAttachedMessage(message, time);
     if (message.attempt) return renderCheckMessage(message, time);
@@ -1190,25 +1407,17 @@ function renderBlock(block, message, session) {
     const done = Boolean(task?.done);
     const attempts = task?.attempts || 0;
     const tools = C.courseTools(course());
-    const tone = done || (task && !task.open) ? "secondary" : "primary";
-    // The buttons below open the terminal drawer: a course without terminal has none, and phones hide it.
-    const drawer = Boolean(terminal) && tools.terminal && !noTerminalScreen.matches;
-    const elsewhere = !tools.terminal ? "Réponds ici, dans la discussion." : noTerminalScreen.matches ? "Cette consigne se fait sur ordinateur : il n’y a pas de terminal sur téléphone." : "";
-    let action = "";
-    let note;
-    if (tools.runs) {
-      // A language launched with Run: every run is an attempt.
-      if (drawer && !message.pending) action = `<button class="button ${tone}" type="button" data-action="open-editor" data-file="${e(file)}">${icon("terminal")}Ouvrir dans l’éditeur</button>`;
-      note = done ? `Réussie en ${plural(attempts, "lancement")}.`
-        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "lancement")} · Kenobi répond à chaque Run.` : "Écris ton code, puis Run : Kenobi répond à chaque lancement."))
-        : "Remplacée par la consigne suivante.";
-    } else {
-      // The command line: the learner works in the terminal and asks for the check.
-      if (drawer && !message.pending && !done && (!task || task.open)) action = `<button class="button secondary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button><button class="button primary" type="button" data-action="check-task" ${isBusy() ? "disabled" : ""}>${icon("check")}Vérifier</button>`;
-      note = done ? `Réussie en ${plural(attempts, "vérification")}.`
-        : !task || task.open ? (elsewhere || (attempts ? `${plural(attempts, "vérification")} · relance « Vérifier » quand tu veux.` : tools.language === "shell" ? "Tape tes commandes dans le terminal, puis clique sur « Vérifier »." : "Fais-le dans le terminal, puis « Vérifier » : Kenobi regarde ton écran."))
-        : "Remplacée par la consigne suivante.";
-    }
+    const drawer = terminal && tools.terminal && !noTerminalScreen.matches;
+    const open = !done && (!task || task.open);
+    const action = !drawer || !open ? "" : tools.runs
+      ? `<button class="button primary" type="button" data-action="open-editor" data-file="${e(file)}">${icon("code")}Ouvrir dans l’éditeur</button>`
+      : `<button class="button primary" type="button" data-action="open-terminal">${icon("terminal")}Ouvrir le terminal</button>`;
+    const note = done ? `Réussie en ${plural(attempts, "envoi")}.`
+      : !open ? "Remplacée par la consigne suivante."
+      : !tools.terminal ? "Réponds ici, dans la discussion."
+      : !drawer ? "Cette consigne se fait sur ordinateur : il n’y a pas de terminal sur téléphone."
+      : tools.runs ? "Teste avec Run, puis clique sur « Montrer à Kenobi »."
+      : "Tape tes commandes, puis clique sur « Montrer à Kenobi ».";
     return `
       <section class="exercise-card ${done ? "is-done" : ""}" aria-label="Consigne">
         <div class="card-head">${icon(done ? "check" : "code")}<span>${done ? "Consigne réussie" : "Consigne"}</span>${tools.runs ? `<code>${e(file)}</code>` : ""}</div>
@@ -1217,41 +1426,37 @@ function renderBlock(block, message, session) {
       </section>`;
   }
   if (block.type === "memoire") {
-    const kept = fields.retenir || [];
-    return kept.length ? `<div class="review-chips">${kept.map((item) => `<span class="review-chip is-note">${icon("memory")}Noté · ${C.inlineMarkdown(item)}</span>`).join("")}</div>` : "";
+    const kept = (fields.retenir || []).map((item) => ({ text: item, label: "Noté" }));
+    const trouble = (fields.difficulte || []).map((line) => ({ text: line.split("|")[0].trim(), label: "Difficulté notée" })).filter((item) => item.text);
+    const chips = [...kept, ...trouble];
+    return chips.length ? `<div class="review-chips">${chips.map((item) => `<span class="review-chip is-note">${icon("memory")}${item.label} · ${C.inlineMarkdown(item.text)}</span>`).join("")}</div>` : "";
   }
-  if (block.type === "revision") {
-    return `<div class="review-chips">${(fields.revu || []).map((line) => {
-      const [item, result = ""] = line.split("|").map((part) => part.trim());
-      const ok = /^(ok|r[ée]ussi|acquis|juste)/i.test(result);
-      return `<span class="review-chip ${ok ? "is-ok" : "is-miss"}">${icon(ok ? "check" : "repeat")}${ok ? "Révision réussie" : "À revoir demain"} · ${C.inlineMarkdown(item)}</span>`;
-    }).join("")}</div>`;
-  }
+  // The spaced reviews of before the module recaps: a reply saved at that time still carries the block, which says nothing now.
+  if (block.type === "revision") return "";
+  // The end of a recall; a model that closes one with a bilan is read the same way.
+  if (block.type === "rappel" || (block.type === "bilan" && session?.recallId)) return session?.recallId ? renderRecallResult(C.recallFields(block), message, session) : "";
   if (block.type !== "bilan") return "";
   const acquired = C.isValidatedStatus(fields.statut);
   const currentCourse = course();
   const lesson = session ? C.getLesson(currentCourse, session.lessonId) : null;
   const next = C.getProgress(currentCourse).current;
   const row = (label, values) => values && values.length ? `<div><dt>${label}</dt><dd>${values.length > 1 ? `<ul>${values.map((value) => `<li>${C.inlineMarkdown(value)}</li>`).join("")}</ul>` : C.inlineMarkdown(values[0])}</dd></div>` : "";
-  const revisions = (fields.revision || []).map((line) => {
-    const parsed = C.parseRevision(line);
-    return parsed ? `${parsed.item} — dans ${parsed.step} j` : "";
-  }).filter(Boolean);
   let actions = "";
   if (message.pending) actions = "";
-  else if (acquired && lesson && lesson.status !== "done") {
-    // Still there once another session has been opened: it validates the lesson of the session that holds this bilan.
-    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">Kenobi juge la compétence acquise : à toi de confirmer.</span></div>`;
-  } else if (acquired && lesson?.status === "done") {
+  else if (lesson && lesson.status !== "done") {
+    // Still there once another session has been opened, and never locks the learner out even if a model writes a-consolider.
+    const note = acquired
+      ? "Kenobi juge la leçon acquise : confirme pour passer à la suivante."
+      : "Les points fragiles restent notés dans la mémoire, le récapitulatif du module les reprendra : tu peux valider maintenant ou continuer ici.";
+    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
+  } else if (lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
-  } else if (!acquired) {
-    actions = `<p class="card-note">Bilan enregistré dans la mémoire du cours. La leçon reste ouverte.</p>`;
   }
   return `
     <section class="bilan-card ${acquired ? "is-acquired" : "is-consolidate"}" aria-label="Bilan de la leçon">
       <div class="card-head">${icon("flag")}<span>Bilan de la leçon</span><span class="bilan-status">${acquired ? "Compétence acquise" : "À consolider"}</span></div>
       ${(fields.preuve || []).length ? `<p class="bilan-proof">${C.inlineMarkdown(fields.preuve.join(" "))}</p>` : ""}
-      <dl class="bilan-grid">${row("Acquis", fields.acquis)}${row("À revoir", fields.a_revoir)}${row("Révisions", revisions)}${fields.prochaine_etape ? row("Ensuite", [fields.prochaine_etape]) : ""}</dl>
+      <dl class="bilan-grid">${row("Acquis", fields.acquis)}${row("À revoir", fields.a_revoir)}${fields.prochaine_etape ? row("Ensuite", [fields.prochaine_etape]) : ""}</dl>
       ${actions}
     </section>`;
 }
@@ -1272,9 +1477,9 @@ function renderSessions() {
 // Where the data lives depends on the version: a file of the server's data folder, or this browser's storage.
 function memoryNote(courseId) {
   const backend = window.KENOBI_BACKEND;
-  if (backend === "browser") return "La mémoire est gardée dans ce navigateur, régénérée à chaque enregistrement. « Exporter » en fait un fichier Markdown. Les bilans de Kenobi la mettent à jour.";
-  if (backend === "cloud") return "Document de mémoire du cours, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.";
-  return `Fichier <code>data/runtime/${e(courseId)}/MEMORY.md</code>, régénéré à chaque enregistrement. Les bilans de Kenobi le mettent à jour.`;
+  if (backend === "browser") return "La mémoire est gardée dans ce navigateur, régénérée à chaque enregistrement. « Exporter » en fait un fichier Markdown. Kenobi la met à jour à chaque leçon validée.";
+  if (backend === "cloud") return "Document de mémoire du cours, régénéré à chaque enregistrement. Kenobi le met à jour à chaque leçon validée.";
+  return `Fichier <code>data/runtime/${e(courseId)}/MEMORY.md</code>, régénéré à chaque enregistrement. Kenobi le met à jour à chaque leçon validée.`;
 }
 
 function renderMemory() {
@@ -1284,7 +1489,7 @@ function renderMemory() {
     : `<div class="loading-state"><span class="loading-line"></span><p>Lecture du document Markdown…</p></div>`;
   return `
     <section class="memory-view" aria-labelledby="memory-title">
-      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : acquis, points fragiles, révisions, ce qu’il a retenu de toi et le fil des séances.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}<span>Copier</span></button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
+      <header class="view-heading"><div><h1 id="memory-title">Mémoire du cours</h1><p>Ce que Kenobi relit à chaque message : ton profil, où tu en es notion par notion, les leçons faites et ce qu’il a retenu de toi.</p></div><div class="memory-toolbar"><button class="button secondary" type="button" data-action="copy-memory" ${memoryText ? "" : "disabled"}>${icon("copy")}<span>Copier</span></button><a class="button primary" href="api/memory?courseId=${encodeURIComponent(course().id)}&download=1" download>${icon("download")}Exporter</a></div></header>
       <div class="markdown-preview">${preview}</div>
       <p class="memory-explanation">${icon("info")}<span>${memoryNote(course().id)}</span></p>
     </section>`;
@@ -1323,25 +1528,12 @@ function openChat(session) {
   setView("chat");
 }
 
-// Coming back: the session the learner had open last, if it is still running, otherwise the session in progress of
-// the course; with no session in progress, the plan. The conversation then opens at its bottom.
-function resumeLastPlace() {
-  const currentCourse = course();
-  if (!currentCourse) return;
-  const last = currentCourse.sessions.find((item) => item.id === currentCourse.memory?.lastSessionId);
-  const session = last?.status === "active" ? last : C.sortedSessions(currentCourse).find((item) => item.status === "active");
-  if (!session) return;
-  activeSessionId = session.id;
-  currentView = "chat";
-  scrollChatAfterRender = true;
-}
-
 function startLesson(lessonId) {
   const currentCourse = course();
   let session = C.sortedSessions(currentCourse).find((item) => item.status === "active" && item.lessonId === lessonId);
   const created = !session;
   if (!session) {
-    currentCourse.sessions.forEach((item) => { if (item.status === "active") item.status = "completed"; });
+    currentCourse.sessions.forEach((item) => { if (item.status === "active" && !item.recallId) item.status = "completed"; });
     session = C.createSession(currentCourse, lessonId);
     currentCourse.sessions.push(session);
   }
@@ -1349,7 +1541,10 @@ function startLesson(lessonId) {
   if (created) persist();
 }
 
-function resumeCourse() {
+// The session in progress of a course, otherwise its next lesson. From the home page the course is named: it comes
+// on screen first.
+function resumeCourse(courseId) {
+  if (courseId && !showCourse(courseId)) return;
   const currentCourse = course();
   const next = C.getProgress(currentCourse).current;
   if (!next) return setView("sessions");
@@ -1367,7 +1562,7 @@ function newSession() {
   const next = C.getProgress(course()).current;
   if (!next) return showToast("Toutes les leçons sont validées. Ouvre une leçon du plan pour réviser.");
   const currentCourse = course();
-  currentCourse.sessions.forEach((item) => { if (item.status === "active") item.status = "completed"; });
+  currentCourse.sessions.forEach((item) => { if (item.status === "active" && !item.recallId) item.status = "completed"; });
   const session = C.createSession(currentCourse, next.id);
   currentCourse.sessions.push(session);
   openChat(session);
@@ -1392,21 +1587,24 @@ function toggleLesson(lessonId) {
 
 function leaveCourse() {
   activeSessionId = null;
-  pendingRun = null;
-  queuedRun = null;
   memoryText = "";
   memoryError = "";
   memoryRequest += 1;
 }
 
-function switchCourse(courseId) {
-  if (!state.courses.some((item) => item.id === courseId)) return;
+// Puts a course on screen; false when it is not in the state any more.
+function showCourse(courseId) {
+  if (!state.courses.some((item) => item.id === courseId)) return false;
   if (state.activeCourseId !== courseId) {
     leaveCourse();
     state.activeCourseId = courseId;
     persist({ silent: true });
   }
-  setView("overview");
+  return true;
+}
+
+function switchCourse(courseId) {
+  if (showCourse(courseId)) setView("overview");
 }
 
 // A course imported from a Markdown document: it joins the state with its own memory, and opens.
@@ -1516,8 +1714,8 @@ async function streamReply(session, reply, text, controller) {
   const response = await fetch("api/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    // `today`: the learner's date, not the server's: the due reviews of the context depend on it.
-    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminalWatch(), today: C.localDate() }),
+    // `today`: the learner's date, not the server's: the date of the context depends on it.
+    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed", today: C.localDate() }),
     signal: controller.signal
   });
   if (!response.ok || !response.body) {
@@ -1567,7 +1765,7 @@ function signalVerdict(session, reply) {
   sounds?.play(C.VERDICTS[verdict].sound);
 }
 
-// Interface blocks from Kenobi: lesson contract, bilan (memory), reviews done and facts to remember.
+// Interface blocks from Kenobi: lesson contract, bilan (memory), facts to remember and what gave trouble.
 function applyReplyBlocks(message, session) {
   if (message.blocksApplied) return [];
   // The course that owns the session, not the one on screen: the learner may have moved on during the reply.
@@ -1575,51 +1773,29 @@ function applyReplyBlocks(message, session) {
   if (!currentCourse) return [];
   const notes = [];
   for (const block of C.extractKenobiBlocks(message.content).blocks) {
-    if (block.type === "lecon" && block.fields.objectif) {
+    if (session.recallId && ["rappel", "bilan", "lecon"].includes(block.type)) {
+      // A recall has no contract and no bilan: its end closes its pack, or leaves it as it is.
+      const result = block.type === "lecon" ? null : C.applyRecall(currentCourse, session, C.recallFields(block));
+      if (result) notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
+      if (result && !result.passed) notes.icon = "repeat";
+    } else if (block.type === "lecon" && block.fields.objectif) {
       session.contract = { objective: block.fields.objectif, criteria: block.fields.critere || [] };
     } else if (block.type === "bilan") {
       C.applyBilan(currentCourse, session, block.fields, { validate: false });
-      notes.push(C.isValidatedStatus(block.fields.statut) ? "Compétence acquise selon Kenobi : valide la leçon pour continuer." : "Bilan enregistré dans la mémoire du cours.");
-    } else if (block.type === "revision") {
-      for (const line of block.fields.revu || []) C.recordReview(currentCourse.memory, line);
-      notes.push("Révision enregistrée.");
+      notes.push(C.isValidatedStatus(block.fields.statut)
+        ? "Leçon prête à valider : confirme sur le bilan pour continuer."
+        : "Bilan enregistré : tu peux valider la leçon ou continuer ici.");
     } else if (block.type === "memoire") {
-      if (C.rememberFacts(currentCourse.memory, block.fields).length) notes.push("Noté dans la mémoire du cours.");
+      const facts = C.rememberFacts(currentCourse.memory, block.fields).length;
+      const trouble = C.noteDifficulties(currentCourse.memory, block.fields, { today: C.localDate(), lessonId: session.lessonId }).length;
+      if (trouble) notes.push("Difficulté notée dans la mémoire du cours.");
+      else if (facts) notes.push("Noté dans la mémoire du cours.");
     }
   }
   message.blocksApplied = true;
+  // What the reply changed in the memory may call for a new recall.
+  C.syncRecalls(currentCourse);
   return notes;
-}
-
-// What Kenobi sees of the terminal: coach or silent while it is open, nothing when it is closed.
-function terminalWatch() {
-  return terminal?.watchState?.() || "closed";
-}
-
-// The head of « Ce que Kenobi voit » says what applies now: it follows the mode and whether the terminal is open.
-function updateModeScope() {
-  const scope = document.getElementById("terminal-mode-scope");
-  const watch = terminalWatch();
-  if (!scope || !terminal) return;
-  const never = "Il ne tape jamais dans ton terminal.";
-  scope.textContent = watch === "closed" ? `Terminal fermé : Kenobi ne voit rien, quel que soit le mode. ${never}`
-    : watch === "off" ? `Rien ne part vers Kenobi. Le bouton « Montrer à Kenobi » reste possible. ${never}`
-    : terminal.language?.() === "shell" ? `Les commandes récentes sont jointes à ton prochain message ou envoyées avec « Vérifier ». Rien ne part pendant que tu tapes. ${never}`
-    : `Terminal ouvert : seules les commandes du cours lui parviennent, secrets masqués. ${never}`;
-}
-
-// What would leave with the next message: the last run not yet seen and the editor file if it changed.
-function messageAttachments(session) {
-  if (!terminal || !session || !["coach", "silent"].includes(terminalWatch())) return {};
-  const result = {};
-  if (C.courseTools(course()).language === "shell") return { activity: terminal.shellActivity?.({ pending: true }) };
-  if (pendingRun && pendingRun.lesson === session.lessonId && Date.now() - pendingRun.at < ATTACH_MAX_AGE) result.run = pendingRun;
-  const current = terminal.currentFile();
-  if (current && current.lesson === session.lessonId && current.code.trim()
-    && current.code !== sharedCode.get(session.id) && current.code !== droppedCode && current.code !== result.run?.code) {
-    result.file = current;
-  }
-  return result;
 }
 
 function sessionDrafts(session) {
@@ -1627,18 +1803,7 @@ function sessionDrafts(session) {
 }
 
 function renderAttachments(session) {
-  const { run, file, activity } = messageAttachments(session);
   const chips = sessionDrafts(session).map((item) => `<span class="attachment-chip is-joined">${icon("file")}<span><strong>${e(item.name)}</strong> · ${e(plural(item.lines, "ligne"))}</span><button class="chip-remove" type="button" data-action="drop-attachment" data-file-id="${e(item.id)}" aria-label="Retirer ${e(item.name)}">${icon("close")}</button></span>`);
-  if (run) {
-    const summary = C.summarizeRun(run);
-    chips.push(`<span class="attachment-chip ${summary.status === "error" ? "is-error" : ""}">${icon("terminal")}<span>Dernière exécution · ${e(C.runLabel(summary, run.exit))}</span><button type="button" data-action="send-run">Envoyer seule</button><button class="chip-remove" type="button" data-action="drop-run" aria-label="Ne pas joindre cette exécution">${icon("close")}</button></span>`);
-  }
-  if (file) {
-    chips.push(`<span class="attachment-chip">${icon("file")}<span>${e(file.file)} sera joint</span><button class="chip-remove" type="button" data-action="drop-file" aria-label="Ne pas joindre ce fichier">${icon("close")}</button></span>`);
-  }
-  if (activity) {
-    chips.push(`<span class="attachment-chip">${icon("terminal")}<span>${e(plural(activity.commands.length, "commande"))} à joindre</span><button class="chip-remove" type="button" data-action="drop-shell-activity" aria-label="Ne pas joindre ces commandes">${icon("close")}</button></span>`);
-  }
   return chips.join("");
 }
 
@@ -1685,123 +1850,39 @@ function dropDraft(fileId) {
   updateAttachments();
 }
 
-// The drawer was closed with « Je passe sur mon terminal » : Kenobi hears it and answers in the conversation.
-function handleOwnTerminal() {
-  const session = currentView === "chat" ? activeSession() : null;
-  if (!session || isBusy()) {
-    showToast("Terminal désactivé : Kenobi ne regarde plus. Envoie-lui ton code et ce qu’il affiche ici, ou joins tes fichiers.");
-    return;
-  }
-  sendMessage(OWN_TERMINAL_MESSAGE, { attach: false, notice: "own-terminal" });
-}
-
-function handleTerminalActive(active) {
-  if (!active) {
-    pendingRun = null;
-    queuedRun = null;
-  }
-  updateAttachments();
-}
-
-// Called by the terminal for every command of the course. Coach: while an instruction is open, each run is
-// sent and gets a verdict (queued if Kenobi is still answering); otherwise errors are sent, the rest waits.
-function handleRun(run) {
-  const session = currentView === "chat" ? activeSession() : null;
-  const task = session ? C.openTask(session) : null;
-  const decision = C.runDelivery(run, {
-    mode: terminal.mode(),
-    busy: isBusy(),
-    hasSession: Boolean(session),
-    task,
-    fix: session ? C.awaitingFix(session) : false,
-    language: C.courseTools(course()).language
-  });
-  if (decision.action === "ignore") return "Kenobi ne regarde pas";
-  if (decision.action === "send") {
-    sendRun(run, decision.reason, task);
-    return "envoyé à Kenobi";
-  }
-  if (decision.action === "queue") {
-    queuedRun = { run, sessionId: session.id };
-    if (pendingRun) {
-      pendingRun = null;
-      updateAttachments();
-    }
-    return "Kenobi répond dès qu’il a fini";
-  }
-  pendingRun = run;
-  updateAttachments();
-  return session ? "joint à ton prochain message" : "visible dès que tu écris dans une séance";
-}
-
 function replyVerdict(reply) {
   if (!reply || reply.error) return "";
   return C.replyVerdict(reply.content) || "";
 }
 
-async function sendRun(run, reason, task) {
-  if (pendingRun?.id === run.id) pendingRun = null;
-  const attempt = reason === "exercise" && task ? task.attempts + 1 : 0;
-  const record = C.runRecord(run);
-  if (attempt) record.attempt = attempt;
-  const text = C.formatRunForKenobi(run, { reason, attempt, expected: task?.expected || "" });
-  const extra = { attach: false, background: true, run: record, auto: reason !== "manual", reason, code: run.code };
-  const reply = await sendMessage(text, extra);
-  if (!reply) return;
-  const verdict = replyVerdict(reply);
-  const label = reply.error ? "Kenobi n’a pas pu répondre" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "réponse interrompue" : "Kenobi a répondu";
-  terminal?.setDelivery(run.id, label, { reply: !reply.error, verdict });
-}
-
-// « Vérifier » sends the command sequence, independently of what is currently visible on screen.
-async function checkTask() {
+// Only an explicit click can submit work. A local Run never enters the conversation or its history.
+async function handleShow({ run, activity, text, selection, file }) {
   const session = currentView === "chat" ? activeSession() : null;
-  const task = session ? C.openTask(session) : null;
-  if (!session || !task || refuseWhileBusy()) return;
-  if (!terminal?.ready()) return showToast("Ouvre d’abord le terminal : Kenobi vérifie ce qui s’y affiche.");
-  const attempt = task.attempts + 1;
-  if (C.courseTools(course()).language === "shell") {
-    if (terminal.shellBusy?.()) return showToast("Attends le retour de l’invite. Si tu es dans le lecteur de « git log » ou « git diff », quitte-le avec q.");
-    if (terminalWatch() === "off") return showToast("Choisis Coach ou Silencieux et rejoue les étapes à vérifier, ou décris-les dans la discussion.");
-    const activity = terminal.shellActivity?.();
-    if (activity) {
-      const text = C.formatShellActivity(activity, { attempt, expected: task.expected });
-      terminal.acknowledgeShellActivity(activity);
-      await sendMessage(text, { attach: false, background: true, attempt, reason: "exercise", text: "" });
-      return;
-    }
-    if (terminal.shellTracked?.()) return showToast("Aucune commande enregistrée dans cette séance. Termine une commande, ou partage la sortie avec « Montrer à Kenobi ».");
-    // A shell with no integration can still be checked from its visible output.
-  }
-  const snapshot = terminal.screen();
-  if (!snapshot.text.trim()) return showToast("L’écran du terminal est vide : fais d’abord la consigne.");
-  const text = C.formatCheckForKenobi(snapshot.text, { attempt, expected: task.expected });
-  await sendMessage(text, { attach: false, background: true, attempt, reason: "exercise", text: "" });
-}
-
-// The run that arrived while Kenobi was answering: sent as soon as he is done, if the instruction is still open.
-function flushQueuedRun() {
-  if (!queuedRun || isBusy()) return;
-  const { run, sessionId } = queuedRun;
-  queuedRun = null;
-  const session = currentView === "chat" ? activeSession() : null;
-  const task = session && session.id === sessionId ? C.openTask(session) : null;
-  if (task) sendRun(run, "exercise", task);
-  else {
-    pendingRun = run;
-    updateAttachments();
-  }
-}
-
-function handleShow(snapshot) {
-  const session = currentView === "chat" ? activeSession() : null;
-  if (!session) return showToast("Ouvre une séance pour montrer ton terminal à Kenobi.");
+  if (!session) return showToast("Ouvre une leçon pour montrer ton travail à Kenobi.");
   if (refuseWhileBusy()) return;
-  if (snapshot.activity) {
-    terminal.acknowledgeShellActivity(snapshot.activity);
-    return sendMessage(C.formatShellActivity(snapshot.activity), { attach: false, background: true, text: "" });
+  const task = C.openTask(session);
+  const attempt = task ? task.attempts + 1 : 0;
+  const reason = task ? "exercise" : "manual";
+  const options = { reason, attempt, expected: task?.expected || "" };
+  const extra = { attach: false, background: true, reason };
+  if (file) {
+    return sendMessage(C.formatFileForKenobi(file), { ...extra, reason: "manual", file: file.file, text: "" });
   }
-  sendMessage(C.formatTerminalSnapshot(snapshot.text, { selection: snapshot.selection }), { attach: false, background: true });
+  if (run) {
+    const record = C.runRecord(run);
+    if (attempt) record.attempt = attempt;
+    terminal.setDelivery(run.id, "Envoi…");
+    const reply = await sendMessage(C.formatRunForKenobi(run, options), { ...extra, run: record });
+    const verdict = replyVerdict(reply);
+    const label = !reply ? "Modèle à brancher" : reply.error ? "Envoi à réessayer" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "Réponse interrompue" : "Kenobi a répondu";
+    terminal.setDelivery(run.id, label, { reply: Boolean(reply && !reply.error), verdict });
+    return;
+  }
+  const content = activity ? C.formatShellActivity(activity, options)
+    : task ? C.formatCheckForKenobi(text, { ...options, selection })
+    : C.formatTerminalSnapshot(text, { selection });
+  const reply = await sendMessage(content, { ...extra, attempt, text: "" });
+  if (activity && reply && !reply.error) terminal.acknowledgeShellActivity(activity);
 }
 
 // From the terminal bar: bring Kenobi's latest answer into view, with a short highlight.
@@ -1838,37 +1919,15 @@ async function sendMessage(override, extra = {}) {
   let text = typed;
   const stored = {};
   for (const key of ["run", "auto", "reason", "text", "file", "files", "notice", "voice", "attempt", "qcm"]) if (extra[key] !== undefined) stored[key] = extra[key];
-  let shared = extra.code;
   const parts = joined.map(C.formatAttachedFile);
   if (joined.length) {
     stored.files = joined.map(({ name, lines, chars }) => ({ name, lines, chars }));
     draftFiles = [];
   }
-  if (extra.attach !== false && typed.length < 10500) {
-    const { run, file, activity } = messageAttachments(session);
-    const terminalParts = [];
-    if (activity && typed.length < 8000) {
-      terminalParts.push(C.formatShellActivity(activity, { budget: Math.min(7000, 11500 - typed.length) }));
-      terminal.acknowledgeShellActivity(activity);
-    }
-    if (run) {
-      terminalParts.push(C.formatRunForKenobi(run, { reason: "attached", budget: 11500 - typed.length - (file ? 3200 : 0) }));
-      stored.run = C.runRecord(run);
-      shared = run.code || shared;
-      pendingRun = null;
-    }
-    if (file) {
-      terminalParts.push(C.formatFileForKenobi(file, { budget: 11500 - typed.length - terminalParts.join("").length }));
-      stored.file = file.file;
-      shared = file.code;
-    }
-    parts.push(...terminalParts);
-  }
   if (parts.length) {
     stored.text = typed;
     text = [typed, ...parts].filter(Boolean).join("\n\n");
   }
-  if (shared) sharedCode.set(session.id, shared);
   const now = new Date().toISOString();
   session.messages.push({ id: newId("message"), role: "user", createdAt: now, content: text, ...stored });
   session.updatedAt = now;
@@ -1917,11 +1976,10 @@ async function sendMessage(override, extra = {}) {
   session.updatedAt = new Date().toISOString();
   render();
   await persist();
-  if (notes.length) showToast(notes.join(" "));
+  if (notes.length) showToast(notes.join(" "), notes.icon);
   // A run sent from the terminal leaves the focus where the learner is working.
   if (!extra.background) requestAnimationFrame(() => document.getElementById("message-input")?.focus({ preventScroll: true }));
   if (reply.error) refreshHealth();
-  flushQueuedRun();
   return reply;
 }
 
@@ -1930,17 +1988,19 @@ async function sendMessage(override, extra = {}) {
 // Where the learner is, sent with each call turn: the main menu (no course), a course screen, or a lesson open.
 function callPlace() {
   const currentCourse = course();
-  if (!currentCourse) return { view: "home" };
+  if (!currentCourse || GLOBAL_VIEWS.has(currentView)) return { view: "home" };
   const session = currentView === "chat" ? activeSession() : null;
-  if (session) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
+  if (session && !session.recallId) return { view: "lesson", courseId: currentCourse.id, lessonId: session.lessonId, sessionId: session.id };
   return { view: ["sessions", "memory"].includes(currentView) ? currentView : "course", courseId: currentCourse.id };
 }
 
 function callPlaceLabel() {
   const currentCourse = course();
   if (!currentCourse) return "Menu général";
+  if (GLOBAL_VIEWS.has(currentView)) return "Accueil";
   const place = callPlace();
   const short = C.courseShort(currentCourse);
+  if (currentView === "chat" && activeSession()?.recallId) return `${activeSession().title} · ${short}`;
   if (place.view === "lesson") return `${C.getLesson(currentCourse, place.lessonId)?.title || "Leçon"} · ${short}`;
   return `${{ sessions: "Séances", memory: "Mémoire du cours" }[place.view] || "Plan du cours"} · ${short}`;
 }
@@ -1989,10 +2049,76 @@ function validateLesson(sessionId) {
   const session = currentCourse?.sessions.find((item) => item.id === sessionId) || activeSession();
   if (!session) return;
   const result = C.completeLesson(currentCourse, session);
+  C.recordJournal(currentCourse, session);
   currentCourse.memory.lastSessionId = session.id;
   render();
   persist();
   showToast(result.next ? `Leçon validée. Prochaine : « ${result.next.title} ».` : "Leçon validée : cours terminé.");
+  updateMemoryAfterLesson(currentCourse.id, session.id);
+}
+
+// What Kenobi answers to the turn that updates the memory: only the text of the reply, which never enters a session.
+async function requestMemoryUpdate(session, digest, signal) {
+  const response = await fetch("api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: session.id, message: digest, purpose: "memory", today: C.localDate() }),
+    signal
+  });
+  if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let reply = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
+    let boundary;
+    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+      const event = parseSse(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 2);
+      if (event?.type === "delta") reply += event.data.text || "";
+      else if (event?.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
+    }
+  }
+  return reply;
+}
+
+// A lesson has just been validated: Kenobi reads the whole session against the memory and updates it (the level of each
+// notion, the profile, a line for the journal). Without a model, or if it fails, the memory stays as the bilan left it.
+const MEMORY_UPDATE_TIMEOUT_MS = 120000;
+async function updateMemoryAfterLesson(courseId, sessionId) {
+  if (health && !health.agent?.configured) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MEMORY_UPDATE_TIMEOUT_MS);
+  try {
+    await saveQueue;
+    const lookup = () => {
+      const owner = state?.courses.find((item) => item.id === courseId);
+      return { owner, session: owner?.sessions.find((item) => item.id === sessionId) };
+    };
+    const asked = lookup();
+    if (!asked.session) return;
+    const reply = await requestMemoryUpdate(asked.session, C.lessonDigest(asked.owner, asked.session), controller.signal);
+    const fields = C.extractKenobiBlocks(reply).blocks.find((block) => block.type === "memoire")?.fields;
+    const { owner, session } = lookup();
+    if (!fields || !session) throw new Error("la réponse de Kenobi n’était pas lisible.");
+    const done = C.applyMemoryUpdate(owner, session, fields);
+    C.syncRecalls(owner);
+    render();
+    await persist();
+    if (currentView === "memory") loadMemory();
+    const parts = [];
+    if (done.skills) parts.push(`${plural(done.skills, "notion")} à jour`);
+    if (done.profile) parts.push("profil refait");
+    showToast(parts.length ? `Mémoire mise à jour : ${parts.join(", ")}.` : "Mémoire relue : rien à changer.");
+  } catch (error) {
+    const reason = controller.signal.aborted ? "Kenobi a mis trop de temps à répondre." : C.userMessage(error);
+    showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${reason}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function insertBlock(language, placeholder) {
@@ -2052,6 +2178,7 @@ async function copyText(text, button) {
 async function handleAction(button) {
   const action = button.dataset.action;
   if (action === "go-overview") setView("overview");
+  else if (action === "go-home") setView("home");
   else if (action === "switch-course") switchCourse(button.dataset.courseId);
   else if (action === "import-course") settingsUi?.openImport();
   else if (action === "delete-course") deleteCourse(button.dataset.courseId);
@@ -2065,14 +2192,15 @@ async function handleAction(button) {
       layout.context = !layout.context;
       applyLayout({ store: true });
     }
-  } else if (action === "resume-course") resumeCourse();
+  } else if (action === "resume-course") resumeCourse(button.dataset.courseId);
   else if (action === "start-lesson") startLesson(button.dataset.lessonId);
   else if (action === "open-session") openSession(button.dataset.sessionId);
   else if (action === "new-session") newSession();
   else if (action === "toggle-lesson") toggleLesson(button.dataset.lessonId);
+  else if (action === "start-recall") startRecall(button.dataset.courseId, button.dataset.recallId);
   else if (action === "start-session") {
     const lesson = C.getLesson(course(), activeSession()?.lessonId);
-    sendMessage(`Commençons la leçon « ${lesson?.title || activeSession()?.title || ""} ».`);
+    sendMessage(activeSession()?.recallId ? "Commençons la révision." : `Commençons la leçon « ${lesson?.title || activeSession()?.title || ""} ».`);
   } else if (action === "quick") {
     const quick = QUICK_ACTIONS.find((item) => item.id === button.dataset.quick);
     if (quick) sendMessage(quick.prompt);
@@ -2090,21 +2218,8 @@ async function handleAction(button) {
     terminal?.loadCode(button.closest(".code-block")?.querySelector("pre code")?.textContent || "");
   } else if (action === "open-editor") terminal?.openFile(button.dataset.file);
   else if (action === "open-terminal") terminal?.open();
-  else if (action === "check-task") checkTask();
   else if (action === "goto-line") terminal?.goToLine(button.dataset.file, Number(button.dataset.line), button.dataset.lesson);
-  else if (action === "send-run") {
-    if (pendingRun && !refuseWhileBusy()) sendRun(pendingRun, "manual", null);
-  } else if (action === "drop-run") {
-    pendingRun = null;
-    updateAttachments();
-  } else if (action === "drop-shell-activity") {
-    const activity = terminal?.shellActivity?.({ pending: true });
-    if (activity) terminal.acknowledgeShellActivity(activity);
-    updateAttachments();
-  } else if (action === "drop-file") {
-    droppedCode = terminal?.currentFile()?.code ?? null;
-    updateAttachments();
-  } else if (action === "attach-file") document.getElementById("attach-input")?.click();
+  else if (action === "attach-file") document.getElementById("attach-input")?.click();
   else if (action === "drop-attachment") dropDraft(button.dataset.fileId);
   else if (action === "copy-memory") await copyText(memoryText, button);
   else if (action === "retry-memory") {
@@ -2278,6 +2393,8 @@ async function init() {
       requestJson("api/settings").catch(() => null)
     ]);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
+    // A memory that already holds enough weak notions (an older course, a backup) gets its recalls at once.
+    for (const item of state.courses) C.syncRecalls(item);
     syncedCourses = new Set(state.courses.map((item) => item.id));
     saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
@@ -2292,23 +2409,10 @@ async function init() {
     });
     terminal?.init({
       lesson: currentLesson(),
-      onRun: handleRun,
       onShow: handleShow,
       toast: showToast,
-      onEditorChange: updateAttachments,
-      onShellActivity: updateAttachments,
-      onModeChange: () => {
-        updateAttachments();
-        updateModeScope();
-      },
-      onShowReply: showLatestReply,
-      onActiveChange: handleTerminalActive,
-      onOwnTerminal: handleOwnTerminal
+      onShowReply: showLatestReply
     });
-    document.getElementById("terminal-mode-popover")?.addEventListener("beforetoggle", (event) => {
-      if (event.newState === "open") updateModeScope();
-    });
-    resumeLastPlace();
     render();
     persist({ silent: true });
     setInterval(async () => { if (await refreshHealth()) render(); }, 60000);
@@ -2334,6 +2438,11 @@ async function init() {
       openSettings: (tab) => settingsUi?.open(tab),
       beforeStart: () => {
         closePanels();
+        // The tour shows the workspace of a course: its plan, the terminal bar. The home page has neither.
+        if (GLOBAL_VIEWS.has(currentView) && course()) {
+          currentView = "overview";
+          render();
+        }
         if (narrowScreen.matches) return;
         if (layout.sidebar === "rail") {
           layout.sidebar = "open";

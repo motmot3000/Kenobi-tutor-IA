@@ -19,8 +19,10 @@
 Kenobi teaches you to code the way a good human tutor would: a short lesson first, then practice. Every time you run
 your code, it tells you at once, with a short sound: **« Bravo, c'est réussi ! »** in green, **« La sortie est juste,
 mais… »** in orange when the output is right but the instruction is not quite followed, or **« Pas encore réussi »** in
-red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask. It remembers what you know and what needs review, and
-brings old topics back with spaced repetition.
+red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask.
+After each validated lesson it reads the lesson again and updates what it knows of you: how you learn, and every notion
+marked solid, acquired, fragile or in difficulty. Each module ends with a recap, quick questions on the whole module,
+just before its project.
 
 You bring the AI: paste an API key from Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek or Groq, or use a
 model running on your own computer (Ollama, LM Studio…). There is no Kenobi account and no Kenobi server: your key
@@ -31,23 +33,27 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Three full built-in courses to start from zero**: **Python** (14 modules, 86 lessons), **Linux** (9 modules, 52
-  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 43 lessons — workflow, rebase, reflog,
+- **Three full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
+  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
   bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
   your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
-  answer buttons), feedback on every attempt, hints only on request, a lesson contract with clear success criteria,
+  answer buttons), feedback on submitted work, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
-- **A real terminal**: an editor with a Run button next to your computer's own terminal. Kenobi sees what you run
-  (if you want it to) and answers each attempt. Python, JavaScript (Node.js), shell and Git, and more.
+- **An integrated terminal**: run Python and JavaScript locally as often as you like. « Montrer à Kenobi » sends
+  the latest run's code and output for feedback. In Linux and Git, share selected text or recent commands and results.
 - **A voice call**: call Kenobi from anywhere in the app to ask questions; it knows where you are (the plan, a
   lesson) and what you have learned, explains the notions and leaves the lesson itself to the conversation. An
   animated mascot listens, thinks and speaks. Free and private with Whisper on your computer, or with a Mistral
   (Voxtral) or ElevenLabs API key.
 - **The theory at hand**: « Théorie » reopens the lesson's opening course over the interface, to reread it, then
   close it and answer from memory.
-- **A memory per course**: what you have learned, what is fragile, reviews due, the thread of your sessions.
+- **A memory per course**: your profile as a learner, every notion with its level and what showed it, the lessons
+  done, the thread of your sessions. Kenobi updates it each time you validate a lesson.
   Exportable as Markdown, never locked in.
+- **A home page and short reviews**: Kenobi opens on where you stand, the lesson to take up and your courses. Once a
+  few notions have resisted you, « Révisions » offers an optional review of 5 to 10 minutes on them (QCM, short
+  questions, tiny programs): about 80 % right and it leaves the list, otherwise it waits for another day.
 - **Your data stays yours**: in the web version everything lives in your browser (IndexedDB); keys are encrypted
   with Web Crypto and only sent to the provider you chose. Export a backup whenever you like.
 
@@ -57,8 +63,8 @@ and your progress stay in your browser.
    starts a short guided tour.
 2. **Connect your AI**: the tour ends there (or click « Brancher un modèle », top right): choose a provider, paste
    your API key, pick a model, « Enregistrer et tester ». A fast, inexpensive model is enough.
-3. The « Bien démarrer » card leads you to the first lesson of the Python course: Kenobi starts with a short lesson,
-   then makes you practise.
+3. The home page and its « Bien démarrer » card lead you to the first lesson of the Python course: Kenobi starts
+   with a short lesson, then makes you practise.
 
 <p align="center">
   <img src="docs/images/kenobi-welcome.png" alt="Kenobi's welcome screen: what the tutor does, a picture of a lesson, the three steps to start and the « C'est parti » button" width="720">

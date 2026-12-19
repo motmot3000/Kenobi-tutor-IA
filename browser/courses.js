@@ -890,6 +890,39 @@
     return `${year}-${month}-${day}T${pad(hour)}:${minute}:${second}${micro ? `.${pad(micro, 6)}` : ""}${zone}`;
   }
 
+  // courses._RECAP: a lesson of the document that already recaps the module (« Récapitulatif… », « Révision… »).
+  const RECAP = /^(?:recap(?:itulatif|itulation)?s?|revisions?)\b/;
+  const RECAP_MIN_LESSONS = 3; // lessons to take up in the module (the project that ends it is not one)
+
+  // courses._add_recap: the recap of the module, just before its project: it takes up what the lessons taught. A
+  // lesson the document already calls "Récapitulatif…" or "Révision…" is marked as such and keeps its place; a module
+  // with fewer than three lessons to take up gets none. Returns the number of lessons added (0 or 1).
+  function addRecap(lessons, moduleTitle, courseId, moduleNumber, lessonIds, total) {
+    for (const lesson of lessons) {
+      if (RECAP.test(plain(lesson.title.replace(NUMBERING, "")))) lesson.kind = "recap";
+    }
+    if (lessons.some((lesson) => lesson.kind === "recap")) return 0;
+    const project = PROJECT.test(plain(lessons[lessons.length - 1].title));
+    const before = lessons.length - (project ? 1 : 0);
+    if (before < RECAP_MIN_LESSONS || lessons.length >= MAX_LESSONS_PER_MODULE || total >= MAX_LESSONS) return 0;
+    const name = text(moduleTitle.replace(NUMBERING, ""), 100) || moduleTitle;
+    const number = `${String(moduleNumber).padStart(2, "0")}${String(lessons.length + 1).padStart(2, "0")}`;
+    lessons.splice(project ? lessons.length - 1 : lessons.length, 0, {
+      id: unique(stripDashes(`${courseId}-${number}-recap`.slice(0, 64)), lessonIds, 64),
+      title: `Récapitulatif : ${name}`,
+      duration: Math.max(20, Math.min(40, 5 * Math.floor((15 + 2 * before + 2) / 5))),
+      status: "todo",
+      objectives: [
+        `retrouver de mémoire les notions du module « ${name} » sur des questions courtes`,
+        "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+        project ? "repérer ce qui reste fragile avant le mini-projet du module"
+          : "repérer ce qui reste fragile avant de passer au module suivant"
+      ],
+      kind: "recap"
+    });
+    return 1;
+  }
+
   /** Course ready for the state: safe ids, bounded lengths, first lesson current. Throws CourseError. */
   function buildCourse(raw, { existingIds = [], filename = "", chars = 0, analysis = "ia", headings = null, now = null } = {}) {
     if (!isDict(raw)) throw new CourseError("Structure de cours illisible.");
@@ -925,6 +958,7 @@
         total += 1;
       }
       if (!lessons.length) continue;
+      total += addRecap(lessons, moduleTitle, courseId, modules.length + 1, lessonIds, total);
       const module = {
         id: `${courseId}-m${String(modules.length + 1).padStart(2, "0")}`,
         title: moduleTitle,
@@ -960,9 +994,9 @@
       sessions: [],
       memory: {
         lastSessionId: null,
-        acquired: [],
-        toReview: [],
-        reviews: [],
+        profile: [],
+        skills: [],
+        journal: [],
         facts: [],
         nextFocus: `Commencer par « ${first} ».`,
         notes: text(get(raw, "notes"), 900)

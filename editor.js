@@ -247,6 +247,9 @@
     return {
       element: input,
       getValue: () => input.value,
+      replaceSelection(text) {
+        replaceRange(input.selectionStart, input.selectionEnd, text);
+      },
       setValue(text, { keepPosition = false } = {}) {
         const position = [input.selectionStart, input.selectionEnd, input.scrollTop, input.scrollLeft];
         input.value = String(text ?? "");

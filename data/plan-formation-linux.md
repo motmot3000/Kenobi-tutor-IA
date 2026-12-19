@@ -17,7 +17,7 @@
 2. **Apprendre manuellement pour rester indépendant.** Même ce qui peut plus tard être délégué à une IA (expressions régulières complexes, filtres `awk`, unités `systemd`, fichiers Compose) est appris et pratiqué à la main pour savoir le lire, le vérifier et le réparer seul.
 3. **Sécurité de pratique systématique.** Tous les exercices destructeurs (`rm`, `chmod`, `chown`, édition de configuration) se font dans un dossier d'exercice isolé ou en mode simulation (`--dry-run`, `ls` avant `rm`). On ne touche jamais à la configuration réelle de la machine hôte sans précaution explicite.
 4. **Lire avant d'agir.** Lire une sortie, un code de retour, un message d'erreur ou un journal (`journalctl`, `ss`, `df`) est une compétence centrale, au même titre que taper des commandes.
-5. **Progression graduée et révisions espacées.** Chaque module retire progressivement les aides et réactive les notions précédentes. Les pièges classiques reviennent régulièrement en révision.
+5. **Progression graduée et récapitulatif de chaque module.** Chaque module retire progressivement les aides et réactive les notions précédentes. Un récapitulatif reprend tout le module avant son projet ; les pièges classiques y reviennent.
 
 ### Pièges récurrents à réviser dans le parcours
 

@@ -33,11 +33,12 @@ serve:
 
 ## Conversation
 
-- `POST api/chat/stream` `{sessionId, message, terminal, today?}` → server-sent events: `delta {text}`… then
-  `done {mode, elapsed, firstToken, truncated, model}` or `error`. The backend reads the **saved** state to build the
-  context: the page saves before calling. `terminal` is `coach`, `silent`, `off` or `closed`. `today` is the learner's
-  local date (`YYYY-MM-DD`): the context (date, reviews due) uses it, and the clock of the server only when it is
-  missing or unreadable. `truncated` is always present: `true` when the reply stops before its end, either because the
+- `POST api/chat/stream` `{sessionId, message, terminal, today?, purpose?}` → server-sent events: `delta {text}`…
+  then `done {mode, elapsed, firstToken, truncated, model}` or `error`. The backend reads the **saved** state to build
+  the context: the page saves before calling. `terminal` is `open` or `closed`. `today` is the
+  learner's local date (`YYYY-MM-DD`): the context uses it, and the clock of the server only when it is missing or
+  unreadable. `purpose: "memory"` is the turn sent after a validated lesson: its message is what the page counted
+  during the session, the tutor answers with one `kenobi-memoire` block, and nothing is written into the session. `truncated` is always present: `true` when the reply stops before its end, either because the
   model reached its length limit or because the stream ended without a mark of its own end (`[DONE]`, a
   `finish_reason`, `message_stop`); the page then says so under the reply. Message ≤ 128 000 characters (attached
   files included). No model: `error` with status 409.

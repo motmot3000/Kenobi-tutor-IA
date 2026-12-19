@@ -510,6 +510,7 @@
       lazy.memory().syncBuiltinPlan(record.state, await defaultState());
     } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
     lazy.memory().offerBuiltinCourses(record.state, await defaultState());
+    lazy.memory().migrateMemory(record.state);
     return record;
   }
 
@@ -532,6 +533,7 @@
     }
     Memory.syncBuiltinPlan(state, defaults);
     Memory.offerBuiltinCourses(state, defaults);
+    Memory.migrateMemory(state);
     Memory.validateState(state);
     if (byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
     return withStateLock(() => writeState(state, expectedTag));

@@ -217,15 +217,15 @@ test("a bullet of an open list stays an item even when it holds a colon", () => 
   assert.deepEqual(bulleted, { statut: "acquise", acquis: ["écrit une boucle"], a_revoir: ["portée"], resume: "bien" });
 });
 
-test("a validated bilan closes the lesson, moves on and schedules reviews", () => {
+test("a validated bilan closes the lesson, moves on and files its notions without moving them the wrong way", () => {
   const clone = structuredClone(course);
   const session = C.createSession(clone, "functions-write", new Date("2026-11-08T10:00:00"), "session-bilan");
   clone.sessions.push(session);
   const now = new Date("2026-11-08T11:00:00");
   const result = C.applyBilan(clone, session, {
     statut: "acquise",
-    acquis: ["écrit une fonction qui renvoie une valeur"],
-    a_revoir: ["différence print / return"],
+    acquis: ["écrit une fonction qui renvoie une valeur", "utiliser une boucle FOR sur une liste"],
+    a_revoir: ["différence print / return", "condition d’arrêt d’une boucle while"],
     revision: ["différence print / return | J+7"],
     prochaine_etape: "Leçon suivante",
     resume: "Fonction écrite seul."
@@ -235,27 +235,192 @@ test("a validated bilan closes the lesson, moves on and schedules reviews", () =
   assert.notEqual(result.next.id, "functions-write");
   assert.equal(session.status, "completed");
   assert.equal(session.summary, "Fonction écrite seul.");
-  assert.equal(clone.memory.acquired[0], "écrit une fonction qui renvoie une valeur");
-  assert.equal(clone.memory.toReview[0], "différence print / return");
-  assert.deepEqual(clone.memory.reviews, [{ item: "différence print / return", step: 7, due: "2026-11-15" }]);
+  const noted = { updatedAt: "2026-11-08", lessonId: "functions-write" };
+  assert.deepEqual(clone.memory.skills.slice(0, 4), [
+    { name: "condition d’arrêt d’une boucle while", level: "difficulte", note: "deux boucles infinies de suite", ...noted },
+    { name: "différence print / return", level: "fragile", ...noted },
+    { name: "utiliser une boucle FOR sur une liste", level: "solide", ...noted },
+    { name: "écrit une fonction qui renvoie une valeur", level: "acquis", ...noted }
+  ], "« acquis » never lowers a solid notion, « à revoir » never hides a difficulty; one line per notion");
+  assert.equal(clone.memory.skills.length, 8);
+  for (const gone of ["acquired", "toReview", "reviews"]) assert.equal(clone.memory[gone], undefined, "no spaced review any more");
   assert.equal(clone.memory.nextFocus, "Leçon suivante");
+  assert.equal(clone.memory.lastSessionId, "session-bilan");
 });
 
-test("reviews move 1 → 7 → 21 → retired and restart at J+1 after a miss", () => {
-  const memory = { reviews: [] };
-  const now = new Date("2026-11-08T09:00:00");
-  C.scheduleReview(memory, "boucle while", 1, now);
-  assert.equal(C.dueReviews(memory, new Date("2026-11-09T08:00:00")).length, 1);
-  C.recordReview(memory, "boucle while | ok", now);
-  assert.equal(memory.reviews[0].step, 7);
-  C.recordReview(memory, "Boucle  While | ok", now);
-  assert.equal(memory.reviews[0].step, 21);
-  C.recordReview(memory, "boucle while | à revoir", now);
-  assert.deepEqual(memory.reviews[0], { item: "boucle while", step: 1, due: "2026-11-09" });
-  C.recordReview(memory, "boucle while | ok", now);
-  C.recordReview(memory, "boucle while | ok", now);
-  C.recordReview(memory, "boucle while | ok", now);
-  assert.equal(memory.reviews.length, 0);
+test("a level is read whatever its wording, and a line of Kenobi gives a notion, its level and what showed it", () => {
+  const levels = [["solide", "solide"], ["Nickel", "solide"], ["maîtrisée", "solide"], ["acquis", "acquis"], ["Acquise", "acquis"],
+    ["fragile", "fragile"], ["à revoir", "fragile"], ["a_revoir", "fragile"], ["incertaine", "fragile"], ["difficulté", "difficulte"],
+    ["en difficulté", "difficulte"], ["difficile", "difficulte"], ["bloqué", "difficulte"], ["excellent", null], ["", null], [null, null]];
+  for (const [text, level] of levels) assert.equal(C.skillLevelOf(text), level, String(text));
+  assert.deepEqual(C.parseSkillLine("boucle while | fragile | oublie le compteur"), { name: "boucle while", level: "fragile", note: "oublie le compteur" });
+  assert.deepEqual(C.parseSkillLine(" f-strings |Solide"), { name: "f-strings", level: "solide", note: "" });
+  assert.deepEqual(C.parseSkillLine("range | acquis | 2 essais | sans aide"), { name: "range", level: "acquis", note: "2 essais | sans aide" });
+  for (const line of ["range | niveau inconnu", " | acquis", "pas de barre", "", null]) assert.equal(C.parseSkillLine(line), null, String(line));
+});
+
+test("a notion keeps one line, the newest first; « stronger » never lowers it and « weaker » never raises it", () => {
+  const memory = {};
+  assert.equal(C.upsertSkill(memory, { name: "  ", level: "acquis" }), null);
+  assert.equal(C.upsertSkill(memory, { name: "x", level: "excellent" }), null);
+  C.upsertSkill(memory, { name: "Boucle  for", level: "fragile", note: "oublie range" }, { today: "2026-11-01" });
+  C.upsertSkill(memory, { name: "affectation", level: "acquis" }, { today: "2026-11-02" });
+  assert.deepEqual(memory.skills.map((skill) => skill.name), ["affectation", "Boucle for"]);
+  C.upsertSkill(memory, { name: "boucle FOR", level: "fragile" }, { today: "2026-11-03" });
+  assert.deepEqual(memory.skills[0], { name: "boucle FOR", level: "fragile", note: "oublie range", updatedAt: "2026-11-03" }, "the note stays with its level");
+  C.upsertSkill(memory, { name: "boucle for", level: "acquis" }, { today: "2026-11-04" });
+  assert.deepEqual(memory.skills[0], { name: "boucle for", level: "acquis", updatedAt: "2026-11-04" }, "Kenobi's reading sets the level, the old note goes");
+  C.upsertSkill(memory, { name: "boucle for", level: "fragile" }, { keep: "stronger" });
+  assert.deepEqual(memory.skills[0], { name: "boucle for", level: "acquis", updatedAt: "2026-11-04" }, "no day given: the last one stays");
+  C.upsertSkill(memory, { name: "boucle for", level: "solide" }, { keep: "weaker" });
+  assert.equal(memory.skills[0].level, "acquis");
+  C.upsertSkill(memory, { name: "boucle for", level: "solide" }, { keep: "stronger" });
+  assert.equal(memory.skills[0].level, "solide");
+  assert.equal(memory.skills.length, 2);
+  C.upsertSkill(memory, { name: "affectation", level: "acquis" }, { today: "2026-11-05", lessonId: "variables" });
+  C.upsertSkill(memory, { name: "Affectation", level: "solide" }, { today: "2026-11-06" });
+  assert.deepEqual(memory.skills[0], { name: "Affectation", level: "solide", updatedAt: "2026-11-06", lessonId: "variables" }, "no lesson given: the last one stays");
+  C.upsertSkill(memory, { name: "affectation", level: "solide" }, { lessonId: "boucles" });
+  assert.equal(memory.skills[0].lessonId, "boucles");
+  assert.ok(C.sameItem("Condition d’arrêt", " condition  d’ARRET "), "a notion is the same whatever the case, the accents or the spaces");
+  assert.ok(!C.sameItem("print", "print()"));
+
+  const full = { skills: Array.from({ length: 200 }, (_, index) => ({ name: `n${index}`, level: index === 199 ? "fragile" : "acquis" })) };
+  C.upsertSkill(full, { name: "nouvelle", level: "fragile" });
+  assert.equal(full.skills.length, 200);
+  assert.equal(full.skills[0].name, "nouvelle");
+  assert.ok(full.skills.some((skill) => skill.name === "n199"), "a fragile notion is kept");
+  assert.ok(!full.skills.some((skill) => skill.name === "n198"), "the oldest acquired one goes");
+});
+
+test("what gave trouble during a lesson makes the notion fragile, and never hides a deeper trouble", () => {
+  const memory = { skills: [{ name: "Boucle while", level: "difficulte", note: "boucle infinie" }, { name: "print", level: "solide" }] };
+  const noted = C.noteDifficulties(memory, { difficulte: ["boucle while | oublie le compteur", "print | a écrit Print()", " | rien", "range"] },
+    { today: "2026-11-09", lessonId: "loops" });
+  assert.equal(noted.length, 3);
+  assert.deepEqual(memory.skills, [
+    { name: "range", level: "fragile", updatedAt: "2026-11-09", lessonId: "loops" },
+    { name: "print", level: "fragile", note: "a écrit Print()", updatedAt: "2026-11-09", lessonId: "loops" },
+    { name: "boucle while", level: "difficulte", note: "oublie le compteur", updatedAt: "2026-11-09", lessonId: "loops" }
+  ]);
+  assert.deepEqual(C.noteDifficulties(memory, {}), []);
+  assert.deepEqual(C.noteDifficulties(memory, null), []);
+  assert.deepEqual(C.weakSkills(memory).map((skill) => skill.name), ["boucle while", "range", "print"], "the ones in difficulty first");
+  assert.deepEqual(C.weakSkills(memory, 1).map((skill) => skill.name), ["boucle while"]);
+  assert.deepEqual(C.weakSkills({}), []);
+  assert.deepEqual(C.weakSkills({ skills: [{ name: "a", level: "solide" }] }), []);
+});
+
+test("the journal keeps one line per validated lesson, the latest", () => {
+  const clone = structuredClone(course);
+  const session = C.createSession(clone, "functions-write", new Date("2026-11-08T10:00:00"), "session-journal");
+  clone.sessions.push(session);
+  const first = C.recordJournal(clone, session, { now: new Date("2026-11-08T11:00:00") });
+  assert.deepEqual(first, { id: "functions-write", title: "Écrire une fonction", date: "2026-11-08" }, "the summary a session starts with says nothing");
+  session.summary = "Fonction écrite seul, du premier coup.";
+  C.recordJournal(clone, session, { now: new Date("2026-11-10T09:00:00") });
+  assert.deepEqual(clone.memory.journal, [
+    { id: "loops", title: "Boucles for et while", date: "2026-10-31", note: "Les boucles for sont comprises sur des listes simples." },
+    { id: "functions-write", title: "Écrire une fonction", date: "2026-11-10", note: "Fonction écrite seul, du premier coup." }
+  ]);
+  clone.memory.journal = Array.from({ length: 120 }, (_, index) => ({ id: `l${index}`, title: `Leçon ${index}`, date: "2026-10-01" }));
+  C.recordJournal(clone, session, { now: new Date("2026-11-10T09:00:00") });
+  assert.equal(clone.memory.journal.length, 120);
+  assert.deepEqual([clone.memory.journal[0].id, clone.memory.journal.at(-1).id], ["l1", "functions-write"]);
+});
+
+test("Kenobi's reading of a validated lesson sets the levels, rewrites the profile and notes the lesson in the journal", () => {
+  const clone = structuredClone(course);
+  const session = clone.sessions.find((item) => item.id === "session-loops-2");
+  const reply = "```kenobi-memoire\n"
+    + "journal: Deux boucles écrites seul ; la condition d'arrêt a encore coincé une fois.\n"
+    + "profil: Avance mieux par petits pas.\n"
+    + "profil: Relit son code avant de le lancer.\n"
+    + "oublier: Définition et appel d’une fonction\n"
+    + "competence: Condition d’arrêt d’une boucle while | fragile | s'est arrêté seul la deuxième fois\n"
+    + "compétence: utiliser une boucle for sur une liste | Solide\n"
+    + "competence: range | niveau inconnu\n"
+    + "competence: définir et appeler une fonction | acquis | deux appels justes\n"
+    + "retenir: aime les exemples de jeux\n"
+    + "prochaine étape: Écrire une fonction qui renvoie une valeur.\n```";
+  const fields = C.extractKenobiBlocks(reply).blocks[0].fields;
+  const done = C.applyMemoryUpdate(clone, session, fields, { now: new Date("2026-11-12T10:00:00") });
+  assert.deepEqual(done, { skills: 3, profile: true, journal: true });
+  const memory = clone.memory;
+  assert.deepEqual(memory.profile, ["Avance mieux par petits pas.", "Relit son code avant de le lancer."], "the profile is written again whole");
+  const skill = (name) => memory.skills.find((item) => item.name === name);
+  assert.deepEqual(skill("Condition d’arrêt d’une boucle while"),
+    { name: "Condition d’arrêt d’une boucle while", level: "fragile", note: "s'est arrêté seul la deuxième fois", updatedAt: "2026-11-12", lessonId: "loops" },
+    "Kenobi's level stands, higher or lower than before");
+  assert.equal(skill("utiliser une boucle for sur une liste").level, "solide");
+  assert.equal(skill("Définition et appel d’une fonction"), undefined, "merged into the new line");
+  assert.equal(skill("définir et appeler une fonction").level, "acquis");
+  assert.equal(memory.skills.length, 6);
+  assert.deepEqual(memory.facts, ["aime les exemples de jeux"]);
+  assert.equal(memory.journal[0].note, "Deux boucles écrites seul ; la condition d'arrêt a encore coincé une fois.");
+  assert.equal(memory.nextFocus, "Écrire une fonction qui renvoie une valeur.");
+
+  const many = C.applyMemoryUpdate(clone, session, { profil: Array.from({ length: 10 }, (_, index) => `constat ${index}`), competence: ["x | inconnu"] });
+  assert.deepEqual(many, { skills: 0, profile: true, journal: false });
+  assert.equal(memory.profile.length, 8);
+  const other = C.createSession(clone, "functions-write", new Date("2026-11-12T10:00:00"), "session-other");
+  assert.deepEqual(C.applyMemoryUpdate(clone, other, { resume: "Rien." }), { skills: 0, profile: false, journal: false }, "no journal line for a lesson not validated");
+  assert.equal(memory.profile.length, 8, "a reading without profile keeps the one there is");
+  assert.deepEqual(C.applyMemoryUpdate(clone, other, undefined), { skills: 0, profile: false, journal: false });
+});
+
+test("the digest of a validated lesson gives Kenobi what the interface counted", () => {
+  const clone = structuredClone(course);
+  const session = C.createSession(clone, "functions-write", new Date("2026-11-08T10:00:00"), "session-digest");
+  const prompt = (id) => C.QUICK_ACTIONS.find((action) => action.id === id).prompt;
+  const say = (id, content) => ({ id, role: "tutor", content });
+  const ask = (id, content, extra = {}) => ({ id, role: "user", content, ...extra });
+  session.messages = [
+    say("t1", "Écris une fonction.\n\n```kenobi-exercice\nfichier: exercice.py\nattendu: 12\n```"),
+    ask("u1", "[Exécution]", { run: { status: "error" } }),
+    say("t2", "Pas encore.\n\n```kenobi-verdict\nrésultat: pas encore\n```"),
+    ask("u2", prompt("hint")),
+    say("t3", "Regarde le return."),
+    ask("u3", "[Exécution]", { run: { status: "ok", attempt: 2 } }),
+    say("t4", "Bravo.\n\n```kenobi-verdict\nrésultat: réussi\n```"),
+    say("t5", "Qu'affiche ce code ?\n\n```python\nprint(2 * 6)\n```\n\n```kenobi-qcm\nchoix: 26\nchoix: 12\nréponse: 2\n```"),
+    ask("u4", "[QCM]", { qcm: { messageId: "t5", choice: "26", correct: false } }),
+    say("t6", "Non.\n\n```kenobi-qcm\nquestion: Que renvoie f ?\nchoix: None\nchoix: 3\nréponse: 1\n```"),
+    ask("u5", "[QCM]", { qcm: { messageId: "t6", choice: "None", correct: true } }),
+    ask("u6", prompt("explain")), ask("u7", prompt("explain")), ask("u8", prompt("bilan"))
+  ];
+  const head = "[Interface — la leçon « Écrire une fonction » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]";
+  const tail = "Mets à jour la mémoire d'après cette leçon : un seul bloc kenobi-memoire.";
+  assert.equal(C.lessonDigest(clone, session), [head,
+    "- Consignes : 1, réussies : 1. Tentatives par consigne : 2.",
+    "- Verdicts rendus : 1 réussi(s), 1 « pas encore », 0 « sortie juste ».",
+    "- QCM : 2 réponses, 1 fausse (« Qu'affiche ce code ? » → a choisi « 26 »).",
+    "- Aide demandée : 1 × « Un indice », 2 × « Explique autrement ».",
+    "- Messages de l'apprenant : 8.", tail].join("\n"));
+  session.messages = session.messages.slice(9, 11);
+  assert.equal(C.lessonDigest(clone, session), [head, "- QCM : 1 réponse, toutes justes.", "- Aide demandée : aucune.",
+    "- Messages de l'apprenant : 1.", tail].join("\n"));
+  assert.equal(C.lessonDigest(clone, { lessonId: "inconnue", title: "Séance libre" }).split("\n")[0],
+    "[Interface — la leçon « Séance libre » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]");
+});
+
+test("the review lines of a bilan schedule nothing: what it calls fragile waits in the notions", () => {
+  const clone = structuredClone(course);
+  const now = new Date("2026-11-08T12:00:00");
+  const session = C.createSession(clone, "functions-write", now, "s1");
+  clone.sessions.push(session);
+  C.applyBilan(clone, session, {
+    statut: "acquise",
+    a_revoir: ["point A"],
+    revision: ["point A | J+1", "point B", "point C"],
+    revu: ["point D | ok"]
+  }, { validate: false, now });
+  assert.equal(clone.memory.reviews, undefined);
+  const names = clone.memory.skills.map((skill) => skill.name);
+  assert.ok(names.includes("point A"));
+  for (const name of ["point B", "point C", "point D"]) assert.ok(!names.includes(name), name);
+  assert.deepEqual(C.weakSkills(clone.memory).map((skill) => skill.name),
+    ["Condition d’arrêt d’une boucle while", "point A", "Différence entre print et return", "Définition et appel d’une fonction"]);
 });
 
 test("progress normalization keeps one current lesson, the first incomplete", () => {
@@ -554,33 +719,6 @@ test("runs are kept in the conversation as a short record", () => {
   });
 });
 
-test("coach mode answers every run of an open instruction, and only errors outside one", () => {
-  const ok = { ...failingRun, exit: 0, output: "TOM" };
-  const task = { messageId: "m1", file: "exercice.py", expected: "TOM", attempts: 2 };
-  // Outside an instruction: an error is sent alone, a success waits for the next message.
-  assert.deepEqual(C.runDelivery(failingRun, { mode: "coach", hasSession: true }), { action: "send", reason: "error" });
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true }), { action: "attach", reason: "success" });
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, fix: true }), { action: "send", reason: "fixed" });
-  assert.equal(C.runDelivery(failingRun, { mode: "coach", hasSession: true, busy: true }).action, "attach");
-  // While an instruction is open: every run is an attempt, right or wrong, as many times as wanted.
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, task }), { action: "send", reason: "exercise" });
-  assert.deepEqual(C.runDelivery(failingRun, { mode: "coach", hasSession: true, task }), { action: "send", reason: "exercise" });
-  // Kenobi still answering: the run waits its turn instead of being lost.
-  assert.deepEqual(C.runDelivery(ok, { mode: "coach", hasSession: true, task, busy: true }), { action: "queue", reason: "exercise" });
-  // A run typed by hand counts too; the console or an interrupted program does not.
-  assert.equal(C.runDelivery({ ...ok, source: "shell", cmd: "python3 exercice.py" }, { mode: "coach", hasSession: true, task }).action, "send");
-  assert.equal(C.runDelivery({ ...ok, source: "shell", cmd: "pip install rich" }, { mode: "coach", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery({ ...ok, cmd: "python3" }, { mode: "coach", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery({ ...failingRun, exit: 130 }, { mode: "coach", hasSession: true, task }).action, "attach");
-  // The learner's choices come first.
-  assert.equal(C.runDelivery(failingRun, { mode: "silent", hasSession: true, task }).action, "attach");
-  assert.equal(C.runDelivery(failingRun, { mode: "coach", hasSession: false }).action, "attach");
-  assert.equal(C.runDelivery(failingRun, { mode: "off", hasSession: true, task }).action, "ignore");
-  // On the command line nothing leaves by itself: the learner asks for the check.
-  const gitRun = { cmd: "git status", exit: 128, output: "fatal: not a git repository", source: "shell" };
-  assert.deepEqual(C.runDelivery(gitRun, { mode: "coach", hasSession: true, task, language: "shell" }), { action: "attach", reason: "shell" });
-});
-
 test("files from the learner's computer are checked, read and formatted for Kenobi", () => {
   assert.equal(C.cleanFileName("C:\\projets\\jeu`1`.py"), "jeu1.py");
   assert.equal(C.attachedFileLanguage("jeu.PY"), "python");
@@ -667,17 +805,6 @@ test("the bridge launch command runs the newest copy in the real downloads folde
   assert.equal(C.bridgeLaunch("linux").command,
     'python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"');
   for (const os of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(os).note, /dernière copie/);
-});
-
-test("after a hint on an automatic error, the next success is the fix", () => {
-  const session = { messages: [
-    { id: "a", role: "user", content: "[Exécution …]", run: { status: "error" }, auto: true },
-    { id: "b", role: "tutor", content: "Regarde la ligne 2." }
-  ] };
-  assert.equal(C.awaitingFix(session), true);
-  session.messages.push({ id: "c", role: "user", content: "Je ne vois pas." });
-  assert.equal(C.awaitingFix(session), false);
-  assert.equal(C.awaitingFix({ messages: [{ role: "user", content: "x", run: { status: "error" } }] }), false);
 });
 
 const exerciseMessage = { id: "m1", role: "tutor", content: "Écris un programme qui affiche ton prénom en majuscules.\n\n```kenobi-exercice\nfichier: prenom.py\nattendu: TOM\n```" };
@@ -992,7 +1119,7 @@ test("answers in one click are offered when Kenobi asks a yes/no question withou
 });
 
 test("a course says what it works with: terminal, language, default file", () => {
-  assert.deepEqual(C.courseTools({ id: "python" }), { label: "Python", file: "exercice.py", watch: "tes commandes Python", runs: true, terminal: true, language: "python" });
+  assert.deepEqual(C.courseTools({ id: "python" }), { label: "Python", file: "exercice.py", runs: true, terminal: true, language: "python" });
   assert.equal(C.courseTools({ id: "autre-cours" }).terminal, false);
   const git = C.courseTools({ tools: { terminal: true, language: "shell", file: "" } });
   assert.deepEqual([git.terminal, git.language, git.file, git.runs], [true, "shell", "exercice.sh", false]);
@@ -1032,7 +1159,9 @@ test("a closed block of an unknown kind keeps the text around it, only a block n
 });
 
 test("the vocabulary of the blocks is the one of the tutor (shared.js, generated from tutor.py)", () => {
-  const tutor = require("../browser/shared.js").tutor;
+  const shared = require("../browser/shared.js");
+  const tutor = shared.tutor;
+  assert.deepEqual(C.SKILL_LEVELS, shared.memory.SKILL_LEVELS);
   assert.deepEqual(C.BLOCK_KINDS, tutor.BLOCK_KINDS);
   assert.deepEqual(C.FIELD_ALIASES, tutor.FIELD_ALIASES);
   assert.deepEqual([...C.MULTI_FIELDS].sort(), [...tutor.MULTI_FIELDS].sort());

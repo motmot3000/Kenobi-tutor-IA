@@ -555,6 +555,42 @@ def _tools(raw):
     return {"terminal": True, "language": language, "file": file}
 
 
+# Une leçon du document qui récapitule déjà le module (« Récapitulatif… », « Révision… »).
+_RECAP = re.compile(r"(?:recap(?:itulatif|itulation)?s?|revisions?)\b")
+RECAP_MIN_LESSONS = 3  # leçons à reprendre dans le module (le projet qui le termine n'en est pas une)
+
+
+def _add_recap(lessons, module_title, course_id, module_number, lesson_ids, total):
+    """Le récapitulatif du module, juste avant son projet : il reprend ce que les leçons ont vu. Une leçon que le
+    document appelle déjà « Récapitulatif… » ou « Révision… » est marquée comme telle et garde sa place ; un module de
+    moins de trois leçons à reprendre n'en reçoit pas. Renvoie le nombre de leçons ajoutées (0 ou 1)."""
+    for lesson in lessons:
+        if _RECAP.match(_plain(_NUMBERING.sub("", lesson["title"]))):
+            lesson["kind"] = "recap"
+    if any(lesson.get("kind") == "recap" for lesson in lessons):
+        return 0
+    project = bool(_PROJECT.search(_plain(lessons[-1]["title"])))
+    before = len(lessons) - (1 if project else 0)
+    if before < RECAP_MIN_LESSONS or len(lessons) >= MAX_LESSONS_PER_MODULE or total >= MAX_LESSONS:
+        return 0
+    name = _text(_NUMBERING.sub("", module_title), 100) or module_title
+    number = f"{module_number:02d}{len(lessons) + 1:02d}"
+    lessons.insert(len(lessons) - 1 if project else len(lessons), {
+        "id": _unique(f"{course_id}-{number}-recap"[:64].strip("-"), lesson_ids, 64),
+        "title": f"Récapitulatif : {name}",
+        "duration": max(20, min(40, 5 * ((15 + 2 * before + 2) // 5))),
+        "status": "todo",
+        "objectives": [
+            f"retrouver de mémoire les notions du module « {name} » sur des questions courtes",
+            "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+            "repérer ce qui reste fragile avant le mini-projet du module" if project
+            else "repérer ce qui reste fragile avant de passer au module suivant",
+        ],
+        "kind": "recap",
+    })
+    return 1
+
+
 def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", headings=None, now=None):
     """Cours prêt pour l'état : identifiants sûrs, longueurs bornées, première leçon en cours."""
     if not isinstance(raw, dict):
@@ -595,6 +631,7 @@ def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", h
             total += 1
         if not lessons:
             continue
+        total += _add_recap(lessons, module_title, course_id, len(modules) + 1, lesson_ids, total)
         module = {
             "id": f"{course_id}-m{len(modules) + 1:02d}",
             "title": module_title,
@@ -628,9 +665,9 @@ def build_course(raw, *, existing_ids=(), filename="", chars=0, analysis="ia", h
         "sessions": [],
         "memory": {
             "lastSessionId": None,
-            "acquired": [],
-            "toReview": [],
-            "reviews": [],
+            "profile": [],
+            "skills": [],
+            "journal": [],
             "facts": [],
             "nextFocus": f"Commencer par « {first} ».",
             "notes": _text(raw.get("notes"), 900),
@@ -723,7 +760,8 @@ RÈGLES :
   rapproche le plus (par exemple automatiser une tâche de ce domaine).
 - Adapte le niveau, la longueur et les exemples à ce que la personne dit d'elle, de son but et de son temps.
 - Une notion ou un savoir-faire par leçon, 15 à 30 minutes ; un mini-projet de 45 à 90 minutes à la fin d'un module
-  quand c'est utile.
+  quand c'est utile. Kenobi ajoute lui-même, juste avant le projet de chaque module, un récapitulatif du module : ne
+  l'écris pas.
 - 2 à 8 modules, 2 à 8 leçons par module ; chaque section de module reste courte (2 500 caractères au plus).
 - Des objectifs observables (écrire, expliquer, corriger, prédire, choisir…), jamais « comprendre » seul.
 - Une progression : chaque leçon s'appuie sur les précédentes.
