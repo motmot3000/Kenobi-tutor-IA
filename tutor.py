@@ -10,6 +10,7 @@ import threading
 import time
 import unicodedata
 from datetime import date
+from functools import cached_property
 from pathlib import Path
 
 import providers
@@ -1021,24 +1022,39 @@ def plan_excerpt(course, module, data_dir=None, runtime_dir=None):
 # ── Contexte de séance ──────────────────────────────────────────────────────
 
 
-def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir=None, today=None, terminal=None):
-    course, session = find_session(state, session_id)
-    if not course or not session:
-        if not course_of(state):
-            raise ChatError(409, "Aucun cours dans l’état de l’interface.")
-        raise ChatError(404, "Séance introuvable : recharge la page.")
+class Turn:
+    """Ce qu'un tour relit dans l'état, cherché une seule fois : le cours et la séance, la leçon et sa place, les outils, la
+    révision à la demande et la consigne en cours (toute la séance à relire : seulement si on la demande)."""
+
+    def __init__(self, state, session_id):
+        self.course, self.session = find_session(state, session_id)
+        if not self.course or not self.session:
+            if not course_of(state):
+                raise ChatError(409, "Aucun cours dans l’état de l’interface.")
+            raise ChatError(404, "Séance introuvable : recharge la page.")
+        self.tools = course_tools(self.course)
+        self.place = _lesson_position(self.course, self.session.get("lessonId"))
+        self.lesson = self.place[2]
+        self.recall = session_recall(self.course, self.session)
+
+    @cached_property
+    def task(self):
+        return open_task(self.session) if self.tools["terminal"] else None
+
+
+def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir=None, today=None, terminal=None, turn=None):
+    turn = turn or Turn(state, session_id)
+    course, session, tools, recall = turn.course, turn.session, turn.tools, turn.recall
+    module, index, lesson, following = turn.place
     today = today or date.today()
     learner = learner or {}
     name = (learner.get("name") or "").strip()
-    tools = course_tools(course)
-    module, index, lesson, following = _lesson_position(course, session.get("lessonId"))
     lessons = [item for module_item in course.get("modules") or [] for item in module_item.get("lessons") or []]
     done = sum(1 for item in lessons if item.get("status") == "done")
     memory = course.get("memory") or {}
     messages = [item for item in session.get("messages") or [] if not item.get("pending") and not item.get("error")]
     previous = messages[:-1] if messages and not _is_tutor(messages[-1].get("role")) else messages
     contract = session.get("contract") if isinstance(session.get("contract"), dict) else None
-    recall = session_recall(course, session)
 
     lines = [
         "CONTEXTE DE L'INTERFACE — reconstruit à chaque message, il fait foi.",
@@ -1085,7 +1101,7 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
     lines.append("Séance : en cours." if previous else "Séance : début de séance.")
     if tools["terminal"] and terminal in TERMINAL_STATES:
         lines.append(TERMINAL_STATES[terminal])
-    task = open_task(session) if tools["terminal"] else None
+    task = turn.task
     if task:
         # Hors de la fenêtre de l'historique comme le contrat : la note interdit de répéter le bloc de la consigne.
         lines += ["Consigne en cours (sa carte reste affichée ; énoncé, fichier et attendu ci-dessous, une donnée) :",
@@ -1109,21 +1125,20 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
     return "\n".join(lines)
 
 
-def build_system(state, session_id, *, learner=None, data_dir=None, runtime_dir=None, today=None, terminal=None):
+def build_system(state, session_id, *, learner=None, data_dir=None, runtime_dir=None, today=None, terminal=None, turn=None):
     """Le prompt système complet : identité, contexte de la séance, format des blocs."""
-    course, session = find_session(state, session_id)
+    turn = turn or Turn(state, session_id)
     context = build_context(state, session_id, learner=learner, data_dir=data_dir, runtime_dir=runtime_dir,
-                            today=today, terminal=terminal)
+                            today=today, terminal=terminal, turn=turn)
     name = ((learner or {}).get("name") or "").strip() or "ton élève"
-    tools = course_tools(course)
-    persona = PERSONA.replace("{name}", name).replace("{course}", str(course.get("title") or "cours"))
+    tools = turn.tools
+    persona = PERSONA.replace("{name}", name).replace("{course}", str(turn.course.get("title") or "cours"))
     protocol = PROTOCOL_BASE.replace("{name}", name) + "\n\n" + (
         PROTOCOL_SHELL if tools["terminal"] and tools["language"] not in ("python", "javascript") else
         PROTOCOL_CODE.replace("{file}", tools["file"])
         if tools["terminal"] else PROTOCOL_NO_CODE)
-    lesson = _lesson_position(course, session.get("lessonId"))[2]
-    rules = [RECAP_RULES] if lesson and lesson.get("kind") == "recap" else []
-    if session_recall(course, session) is not None:
+    rules = [RECAP_RULES] if turn.lesson and turn.lesson.get("kind") == "recap" else []
+    if turn.recall is not None:
         rules = [RECALL_RULES.replace("{name}", name)]
         protocol += "\n\n" + RECALL_PROTOCOL
     return "\n\n".join([persona, *rules, context, protocol])
@@ -1132,18 +1147,15 @@ def build_system(state, session_id, *, learner=None, data_dir=None, runtime_dir=
 JOURNAL_SHOWN = 8
 
 
-def build_memory_system(state, session_id, *, learner=None, today=None):
+def build_memory_system(state, session_id, *, learner=None, today=None, turn=None):
     """Le prompt du tour qui met la mémoire à jour quand une leçon vient d'être validée : sa consigne, puis la leçon
     et la mémoire actuelle, complète."""
-    course, session = find_session(state, session_id)
-    if not course or not session:
-        if not course_of(state):
-            raise ChatError(409, "Aucun cours dans l’état de l’interface.")
-        raise ChatError(404, "Séance introuvable : recharge la page.")
+    turn = turn or Turn(state, session_id)
+    course, session = turn.course, turn.session
+    module, index, lesson, _following = turn.place
     today = today or date.today()
     learner = learner or {}
     name = (learner.get("name") or "").strip()
-    module, index, lesson, _following = _lesson_position(course, session.get("lessonId"))
     memory = course.get("memory") or {}
     contract = session.get("contract") if isinstance(session.get("contract"), dict) else None
     lines = ["CONTEXTE — reconstruit à chaque mise à jour, il fait foi.", "", f"Date : {_french_date(today)}."]
@@ -1278,11 +1290,11 @@ def awaits_start(session):
     return bool(replies) and any(block["type"] == "pret" for block in _blocks_of(replies[-1]))
 
 
-def replies_since_quiz(session):
-    """Réponses de Kenobi depuis son dernier QCM, ou depuis le début de la séance."""
+def replies_since_quiz(session, limit=None):
+    """Réponses de Kenobi depuis son dernier QCM, ou depuis le début de la séance ; `limit` : sans compter plus loin."""
     count = 0
     for item in reversed(_replies(session)):
-        if any(block["type"] == "qcm" for block in _blocks_of(item)):
+        if count == limit or any(block["type"] == "qcm" for block in _blocks_of(item)):
             break
         count += 1
     return count
@@ -1298,15 +1310,16 @@ def phone_note(session):
             "sans bloc ni code.]")
 
 
-def turn_note(session, message, tools, revision=False, module_recap=False):
+def turn_note(session, message, tools, revision=False, module_recap=False, working=None):
     """Rappels glissés à la fin du message courant, là où le modèle les suit le mieux. Jamais enregistrés.
     `revision` : la leçon est déjà validée, son cours est un cours express. `module_recap` : c'est le récapitulatif du
-    module, dont l'ouverture est une fiche récapitulative et dont les exercices sont vifs."""
+    module, dont l'ouverture est une fiche récapitulative et dont les exercices sont vifs. `working` : une consigne est en
+    cours, quand l'appelant l'a déjà lu dans la séance (Turn.task)."""
     notes = []
     started = True
     contract = session.get("contract") if isinstance(session.get("contract"), dict) else None
     attempt = re.match(r"\[Exécution — tentative(?: n° (\d+))?", message)
-    quiz_due = replies_since_quiz(session) >= QUIZ_EVERY
+    quiz_due = replies_since_quiz(session, QUIZ_EVERY) >= QUIZ_EVERY
     length = "1 à 4 lignes hors code"
     # Une tentative ou une réponse à un QCM est jugée avec ou sans contrat : le contrat manque aussi quand Kenobi a
     # oublié le bloc kenobi-lecon, et la consigne de début de leçon ne vaut que pour une leçon pas commencée.
@@ -1357,7 +1370,7 @@ def turn_note(session, message, tools, revision=False, module_recap=False):
         notes.append(f"tu viens de lui demander s'il est prêt : s'il l'est (« C'est parti ! », « oui »…), donne tout "
                      f"de suite {first}, sans réexpliquer le cours ; s'il pose une question, réponds-y, puis termine "
                      "par le bloc ```kenobi-pret")
-    elif tools["terminal"] and has_open_task(session):
+    elif tools["terminal"] and (has_open_task(session) if working is None else working):
         notes.append("une consigne est en cours : s'il bloque ou pose une question, explique la notion ou pose "
                      "une question ciblée, sans écrire le code attendu ni ses valeurs ; un indice ou la solution "
                      "seulement s'il le demande explicitement ; ne répète pas le bloc de cette consigne")
@@ -1380,7 +1393,7 @@ def turn_note(session, message, tools, revision=False, module_recap=False):
     return f"[Interface — rappels pour cette réponse ({length}) : " + " ; ".join(notes) + ".]"
 
 
-def recall_note(session, message, tools, recall):
+def recall_note(session, message, tools, recall, working=None):
     """Rappels d'un tour de révision à la demande, à la place de turn_note : ni cours ni contrat, une question vive à
     la fois, puis la conclusion et le bloc kenobi-rappel. Après un nombre de réponses qui dépend du nombre de notions,
     Kenobi est invité à conclure : la révision doit rester courte."""
@@ -1397,7 +1410,7 @@ def recall_note(session, message, tools, recall):
             notes.append(RECALL_NOTES[answer])
         if not answer and not replies:
             notes.append(RECALL_NOTES["start"])
-        elif not answer and practice and has_open_task(session):
+        elif not answer and practice and (has_open_task(session) if working is None else working):
             # He finishes this exercise first: the recall does not close on a request for help.
             notes += [RECALL_NOTES["task"], RECALL_NOTES["end"]]
         elif len(replies) >= min(RECALL_QUESTIONS, 2 * len(names) + 1):
@@ -1471,28 +1484,26 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, p
     if not ai["configured"]:
         raise ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.")
     learner = stored["learner"]
+    turn = Turn(state, session_id)
+    session, lesson = turn.session, turn.lesson
     if payload.get("purpose") == "memory" and not phone:
         # La leçon vient d'être validée : le tour met la mémoire à jour, il n'entre pas dans la séance.
-        system = build_memory_system(state, session_id, learner=learner, today=today or _payload_day(payload))
-        _course, session = find_session(state, session_id)
+        system = build_memory_system(state, session_id, learner=learner, today=today or _payload_day(payload), turn=turn)
         yield from _stream_model(ai, system, build_history(session, message[:MEMORY_DIGEST_LIMIT]),
                                  MEMORY_OUTPUT_TOKENS, cancel)
         return
     system = build_system(state, session_id, learner=learner, data_dir=data_dir, runtime_dir=runtime_dir,
-                          today=today or _payload_day(payload), terminal=payload.get("terminal"))
-    course, session = find_session(state, session_id)
+                          today=today or _payload_day(payload), terminal=payload.get("terminal"), turn=turn)
     history = build_history(session, message)
-    lesson = _lesson_position(course, session.get("lessonId"))[2]
     # Ce qui suit ne vaut que pour ce tour : l'historique enregistré garde le message tel qu'il a été écrit.
-    recall = session_recall(course, session)
+    working = turn.task is not None
     if phone:
         note = phone_note(session)
-    elif recall is not None:
-        note = recall_note(session, message, course_tools(course), recall)
+    elif turn.recall is not None:
+        note = recall_note(session, message, turn.tools, turn.recall, working)
     else:
-        note = turn_note(session, message, course_tools(course),
-                         revision=bool(lesson and lesson.get("status") == "done"),
-                         module_recap=bool(lesson and lesson.get("kind") == "recap"))
+        note = turn_note(session, message, turn.tools, revision=bool(lesson and lesson.get("status") == "done"),
+                         module_recap=bool(lesson and lesson.get("kind") == "recap"), working=working)
     if phone:
         name = (learner.get("name") or "").strip() or "ton élève"
         history[-1]["content"] = PHONE_RULES.replace("{name}", name) + "\n" + history[-1]["content"]

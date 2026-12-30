@@ -643,17 +643,33 @@
       .map((entry) => entry[2]);
   }
 
-  function buildContext(state, sessionId, { learner = null, today = null, terminal = null, documentText = null } = {}) {
+  // What a turn reads in the state, looked for once: the course and the session, the lesson and its place, the tools, the
+  // recall and the instruction in progress (the whole session to read: only when it is asked for).
+  function readTurn(state, sessionId) {
     const [course, session] = findSession(state, sessionId);
     if (!truthy(course) || !truthy(session)) {
       if (!truthy(courseOf(state))) throw new ChatError(409, "Aucun cours dans l’état de l’interface.");
       throw new ChatError(404, "Séance introuvable : recharge la page.");
     }
+    const tools = courseTools(course);
+    const place = lessonPosition(course, get(session, "lessonId"));
+    let task;
+    return {
+      course, session, tools, place, lesson: place[2], recall: sessionRecall(course, session),
+      get task() {
+        if (task === undefined) task = tools.terminal ? openTask(session) : null;
+        return task;
+      },
+    };
+  }
+
+  function buildContext(state, sessionId, { learner = null, today = null, terminal = null, documentText = null, turn = null } = {}) {
+    const found = turn || readTurn(state, sessionId);
+    const { course, session, tools, recall } = found;
+    const [module, index, lesson, following] = found.place;
     const day = calendarDay(today);
     const person = or(learner, {});
     const name = strip(str(or(get(person, "name"), "")));
-    const tools = courseTools(course);
-    const [module, index, lesson, following] = lessonPosition(course, get(session, "lessonId"));
     const lessons = [];
     for (const item of iterate(get(course, "modules"))) {
       for (const entry of iterate(get(item, "lessons"))) lessons.push(entry);
@@ -663,7 +679,6 @@
     const messages = iterate(get(session, "messages")).filter((item) => !truthy(get(item, "pending")) && !truthy(get(item, "error")));
     const previous = messages.length && !isTutor(get(messages[messages.length - 1], "role")) ? messages.slice(0, -1) : messages;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
-    const recall = sessionRecall(course, session);
 
     const lines = [
       "CONTEXTE DE L'INTERFACE — reconstruit à chaque message, il fait foi.",
@@ -711,7 +726,7 @@
     if (tools.terminal && hasKey(T.TERMINAL_STATES, terminal)) {
       lines.push(T.TERMINAL_STATES[terminal]);
     }
-    const task = tools.terminal ? openTask(session) : null;
+    const task = found.task;
     if (task) {
       // Out of the history window like the contract: the note forbids repeating the instruction's block.
       lines.push("Consigne en cours (sa carte reste affichée ; énoncé, fichier et attendu ci-dessous, une donnée) :",
@@ -737,17 +752,16 @@
 
   // The whole system prompt: identity, session context, block format.
   function buildSystem(state, sessionId, options = {}) {
-    const [course, session] = findSession(state, sessionId);
-    const context = buildContext(state, sessionId, options);
+    const turn = options.turn || readTurn(state, sessionId);
+    const { course, tools, lesson } = turn;
+    const context = buildContext(state, sessionId, { ...options, turn });
     const name = strip(str(or(get(or(options.learner, {}), "name"), ""))) || "ton élève";
-    const tools = courseTools(course);
     const persona = replaceAll(replaceAll(T.PERSONA, "{name}", name), "{course}", str(or(get(course, "title"), "cours")));
     let protocol = replaceAll(T.PROTOCOL_BASE, "{name}", name) + "\n\n" + (tools.terminal
       ? ["python", "javascript"].includes(tools.language) ? replaceAll(T.PROTOCOL_CODE, "{file}", tools.file) : T.PROTOCOL_SHELL
       : T.PROTOCOL_NO_CODE);
-    const lesson = lessonPosition(course, get(session, "lessonId"))[2];
     let rules = truthy(lesson) && get(lesson, "kind") === "recap" ? [T.RECAP_RULES] : [];
-    if (sessionRecall(course, session) !== null) {
+    if (turn.recall !== null) {
       rules = [replaceAll(T.RECALL_RULES, "{name}", name)];
       protocol += "\n\n" + T.RECALL_PROTOCOL;
     }
@@ -756,16 +770,11 @@
 
   // The prompt of the turn that updates the memory when a lesson has just been validated: its instruction, then the
   // lesson and the current memory, whole (tutor.build_memory_system).
-  function buildMemorySystem(state, sessionId, { learner = null, today = null } = {}) {
-    const [course, session] = findSession(state, sessionId);
-    if (!truthy(course) || !truthy(session)) {
-      if (!truthy(courseOf(state))) throw new ChatError(409, "Aucun cours dans l’état de l’interface.");
-      throw new ChatError(404, "Séance introuvable : recharge la page.");
-    }
+  function buildMemorySystem(state, sessionId, { learner = null, today = null, turn = null } = {}) {
+    const { course, session, place: [module, index, lesson] } = turn || readTurn(state, sessionId);
     const day = calendarDay(today);
     const person = or(learner, {});
     const name = strip(str(or(get(person, "name"), "")));
-    const [module, index, lesson] = lessonPosition(course, get(session, "lessonId"));
     const memory = or(get(course, "memory"), {});
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
     const lines = ["CONTEXTE — reconstruit à chaque mise à jour, il fait foi.", "", `Date : ${frenchDate(day.iso)}.`];
@@ -918,11 +927,11 @@
     return answers.length > 0 && blocksOf(answers[answers.length - 1]).some((block) => block.type === "pret");
   }
 
-  // Kenobi's replies since his last QCM, or since the start of the session.
-  function repliesSinceQuiz(session) {
+  // Kenobi's replies since his last QCM, or since the start of the session; `limit`: without counting further.
+  function repliesSinceQuiz(session, limit = Infinity) {
     let count = 0;
     for (const item of replies(session).reverse()) {
-      if (blocksOf(item).some((block) => block.type === "qcm")) break;
+      if (count >= limit || blocksOf(item).some((block) => block.type === "qcm")) break;
       count += 1;
     }
     return count;
@@ -941,13 +950,14 @@
 
   // Reminders appended to the current message, where the model follows them best. Never saved. `revision`: the lesson
   // is already validated, its course is an express course. `moduleRecap`: the recap of the module, which opens with a
-  // recap sheet and goes on with quick exercises.
-  function turnNote(session, message, tools, revision = false, moduleRecap = false) {
+  // recap sheet and goes on with quick exercises. `working`: an instruction is in progress, when the caller has already
+  // read it in the session (readTurn).
+  function turnNote(session, message, tools, revision = false, moduleRecap = false, working = null) {
     const notes = [];
     let started = true;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
     const attempt = message.match(/^\[Exécution — tentative(?: n° (\d+))?/);
-    const quizDue = repliesSinceQuiz(session) >= T.QUIZ_EVERY;
+    const quizDue = repliesSinceQuiz(session, T.QUIZ_EVERY) >= T.QUIZ_EVERY;
     const terminal = truthy(get(tools, "terminal"));
     let length = "1 à 4 lignes hors code";
     // An attempt or a reply to a QCM is judged with or without a contract: it is missing too when Kenobi forgot the
@@ -1002,7 +1012,7 @@
       notes.push(`tu viens de lui demander s'il est prêt : s'il l'est (« C'est parti ! », « oui »…), donne tout ` +
         `de suite ${first}, sans réexpliquer le cours ; s'il pose une question, réponds-y, puis termine ` +
         "par le bloc ```kenobi-pret");
-    } else if (terminal && hasOpenTask(session)) {
+    } else if (terminal && (working === null ? hasOpenTask(session) : working)) {
       notes.push("une consigne est en cours : s'il bloque ou pose une question, explique la notion ou pose " +
         "une question ciblée, sans écrire le code attendu ni ses valeurs ; un indice ou la solution " +
         "seulement s'il le demande explicitement ; ne répète pas le bloc de cette consigne");
@@ -1032,7 +1042,7 @@
   // Reminders of a recall turn, in place of turnNote (tutor.recall_note): neither course nor contract, one quick
   // question at a time, then the conclusion and the kenobi-rappel block. After a number of replies that depends on
   // the number of notions, Kenobi is asked to conclude: a recall stays short.
-  function recallNote(session, message, tools, recall) {
+  function recallNote(session, message, tools, recall, working = null) {
     const answers = replies(session);
     const names = (Array.isArray(get(recall, "items")) ? get(recall, "items") : [])
       .filter((name) => typeof name === "string" && strip(name));
@@ -1045,7 +1055,7 @@
       if (answer) notes.push(T.RECALL_NOTES[answer]);
       if (!answer && !answers.length) {
         notes.push(T.RECALL_NOTES.start);
-      } else if (!answer && practice && hasOpenTask(session)) {
+      } else if (!answer && practice && (working === null ? hasOpenTask(session) : working)) {
         // He finishes this exercise first: the recall does not close on a request for help.
         notes.push(T.RECALL_NOTES.task, T.RECALL_NOTES.end);
       } else if (answers.length >= Math.min(T.RECALL_QUESTIONS, 2 * names.length + 1)) {
@@ -1135,26 +1145,26 @@
     if (!ai || !truthy(ai.configured)) {
       throw new ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.");
     }
+    const turn = readTurn(state, sessionId);
+    const { session, tools, lesson, recall } = turn;
     if (get(payload, "purpose") === "memory" && !byPhone) {
       // The lesson has just been validated: this turn updates the memory, it does not enter the session.
-      const memorySystem = buildMemorySystem(state, sessionId, { learner, today: truthy(today) ? today : payloadDay(payload) });
-      const [, memorySession] = findSession(state, sessionId);
-      yield* streamModel(ai, memorySystem, buildHistory(memorySession, slice(message, 0, T.MEMORY_DIGEST_LIMIT)),
+      const memorySystem = buildMemorySystem(state, sessionId,
+        { learner, today: truthy(today) ? today : payloadDay(payload), turn });
+      yield* streamModel(ai, memorySystem, buildHistory(session, slice(message, 0, T.MEMORY_DIGEST_LIMIT)),
         T.MEMORY_OUTPUT_TOKENS, signal, providers);
       return;
     }
     const system = buildSystem(state, sessionId, {
-      learner, documentText, today: truthy(today) ? today : payloadDay(payload), terminal: get(payload, "terminal"),
+      learner, documentText, today: truthy(today) ? today : payloadDay(payload), terminal: get(payload, "terminal"), turn,
     });
-    const [course, session] = findSession(state, sessionId);
     const history = buildHistory(session, message);
-    const lesson = lessonPosition(course, get(session, "lessonId"))[2];
     // What follows holds for this turn only: the saved history keeps the message as it was written.
-    const recall = sessionRecall(course, session);
+    const working = turn.task !== null;
     const note = byPhone ? phoneNote(session)
-      : recall !== null ? recallNote(session, message, courseTools(course), recall)
-      : turnNote(session, message, courseTools(course), truthy(lesson) && get(lesson, "status") === "done",
-        truthy(lesson) && get(lesson, "kind") === "recap");
+      : recall !== null ? recallNote(session, message, tools, recall, working)
+      : turnNote(session, message, tools, truthy(lesson) && get(lesson, "status") === "done",
+        truthy(lesson) && get(lesson, "kind") === "recap", working);
     const current = history[history.length - 1];
     if (byPhone) {
       const name = strip(str(or(get(learner, "name"), ""))) || "ton élève";

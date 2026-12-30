@@ -6,6 +6,7 @@ import time
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 try:
     import hermetic  # noqa: F401  (no real key, no real service)
@@ -621,6 +622,25 @@ class ReplyTests(unittest.TestCase):
         self.stub.say("ok")
         self.assertEqual(tutor.test_connection(self.settings)["sample"], "ok")
         self.assertEqual(tutor.status(self.settings)["problem"], "")
+
+    def test_a_turn_reads_the_session_once_however_long_it_is(self):
+        state = real_state()
+        session = state["courses"][0]["sessions"][0]
+        session["contract"] = {"objective": "Lire", "criteria": []}
+        session["messages"] = [message for index in range(150) for message in (
+            {"id": f"t{index}", "role": "tutor", "content": f"Consigne {index}.\n\n```kenobi-exercice\nattendu: {index}\n```"},
+            {"id": f"u{index}", "role": "user", "content": f"Une question {index}"})]
+        for message in ("Je bloque", "[QCM — il a choisi « a » : c'est la bonne réponse.]"):
+            with self.subTest(message=message), \
+                    mock.patch.object(tutor, "read_blocks", wraps=tutor.read_blocks) as reads, \
+                    mock.patch.object(tutor, "find_session", wraps=tutor.find_session) as searches:
+                list(tutor.stream_reply(state, {"sessionId": "session-a", "message": message}, settings=self.settings,
+                                        data_dir=DATA))
+                # Every reply once for the instruction in progress, then the last ones for the QCM count and the start.
+                self.assertLessEqual(reads.call_count, 150 + tutor.QUIZ_EVERY + 1)
+                self.assertEqual(searches.call_count, 1)
+        self.assertIn("- Attendu : 149", self.stub.chat_requests()[0]["body"]["messages"][0]["content"])
+        self.assertIn("une consigne est en cours", self.stub.chat_requests()[0]["body"]["messages"][-1]["content"])
 
     def test_bad_requests_are_refused_before_any_call(self):
         cases = (({"sessionId": "session-a", "message": "  "}, 400), ({"sessionId": "x", "message": "a"}, 400),

@@ -121,6 +121,22 @@ test("a turn changes neither the state nor the saved messages", async () => {
   assert.deepEqual(value, copy);
 });
 
+test("a turn reads each old reply once, however long the session is", async () => {
+  const value = state();
+  const session = value.courses[0].sessions[0];
+  let reads = 0;
+  session.contract = { objective: "Lire", criteria: [] };
+  session.messages = Array.from({ length: 300 }, (_, index) => (index % 2
+    ? { id: `u${index}`, role: "user", content: `Une question ${index}` }
+    : { id: `t${index}`, role: "tutor", get content() { if (index < 200) reads += 1; return `Fais-le.\n\n\`\`\`kenobi-exercice\nattendu: ${index}\n\`\`\``; } }));
+  const sent = [];
+  const providers = { async *streamChat(config, system, messages) { sent.push([system, messages]); yield ["done", {}]; } };
+  await drain(Tutor.streamReply(value, { sessionId: "session-1", message: "Je bloque" }, { ai: AI, providers }));
+  assert.equal(reads, 100); // the replies before the history window: only the search of the instruction in progress reads them
+  assert.match(sent[0][0], /- Attendu : 298/);
+  assert.match(sent[0][1].at(-1).content, /une consigne est en cours/);
+});
+
 test("today is an ISO date, a Date, or the local date", () => {
   const context = (today) => Tutor.buildContext(state(), "session-1", { today });
   assert.match(context("2026-11-24"), /Date : mardi 24 novembre 2026\./);
