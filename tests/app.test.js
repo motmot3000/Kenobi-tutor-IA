@@ -1108,6 +1108,18 @@ test("a past review shows what it covered then, whatever became of its notions s
   checkMissed("an older review");
 });
 
+test("a review shows neither a lesson contract nor the end of an opening course", async () => {
+  const app = await bootApp({ server: serverWithReview() });
+  app.run("startRecall('python', 'recall-1-1')");
+  const sending = app.run("sendMessage('Commençons la révision.')");
+  await answer(app, "Première question.\n\n```kenobi-lecon\nobjectif: Écrire une boucle\ncritere: Sans aide\n```\n\n```kenobi-pret\nbouton: C'est parti !\n```");
+  await sending;
+  assert.match(app.html(), /Première question\./);
+  assert.doesNotMatch(app.html(), /lesson-card|ready-bar/);
+  assert.match(app.html(), /class="quick-actions"/, "the help stays at hand");
+  assert.equal(app.json("activeSession().contract || null"), null);
+});
+
 test("the course panel follows validation across modules without past sessions or reviews", async () => {
   const app = await bootApp();
   const panel = () => app.run("renderContext()");

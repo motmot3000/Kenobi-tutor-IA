@@ -1169,7 +1169,7 @@ function renderChat(session) {
 // « C'est parti ! » waits under Kenobi's last message: the help pills have nothing to help with yet.
 function awaitsStart(session) {
   const last = session.messages[session.messages.length - 1];
-  return Boolean(last && !last.pending && C.normalizeRole(last.role) === "tutor"
+  return Boolean(last && !session.recallId && !last.pending && C.normalizeRole(last.role) === "tutor"
     && C.extractKenobiBlocks(last.content).blocks.some((block) => block.type === "pret"));
 }
 
@@ -1426,6 +1426,8 @@ function renderQuiz(block, message, session) {
 
 function renderBlock(block, message, session) {
   const fields = block.fields;
+  // A review has neither a contract nor an opening course to end, whatever the model writes.
+  if (session?.recallId && ["lecon", "pret"].includes(block.type)) return "";
   if (block.type === "qcm") return renderQuiz(block, message, session);
   if (block.type === "pret") {
     // End of the course: one click to start practising, or a question first.
