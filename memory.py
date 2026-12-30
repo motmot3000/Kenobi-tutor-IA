@@ -594,9 +594,17 @@ def _yaml_string(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def _line(value):
+    """A value on one line: a line break in a title or a note must not add a heading or an item to the document."""
+    text = str(value)
+    if "\n" not in text and "\r" not in text:
+        return text
+    return " ".join(part for part in map(str.strip, re.split(r"[\r\n]+", text)) if part)
+
+
 def _list_section(lines, values, empty_label):
     if values:
-        lines.extend(f"- {value}" for value in values)
+        lines.extend(f"- {_line(value)}" for value in values)
     else:
         lines.append(f"- {empty_label}")
 
@@ -613,17 +621,20 @@ def _utc_label(stamp):
 
 def _skill_line(skill):
     """« notion — ce qui l'a montré (2026-12-18) » : la note et la date, quand il y en a."""
-    line = f"- {skill['name']}"
+    line = f"- {_line(skill['name'])}"
     if skill.get("note"):
-        line += f" — {skill['note']}"
+        line += f" — {_line(skill['note'])}"
     if skill.get("updatedAt"):
-        line += f" ({skill['updatedAt']})"
+        line += f" ({_line(skill['updatedAt'])})"
     return line
 
 
 def _journal_line(entry):
-    line = f"{entry['date']} — {entry['title']}"
-    return f"{line} : {entry['note']}" if entry.get("note") else line
+    line = f"{_line(entry['date'])} — {_line(entry['title'])}"
+    return f"{line} : {_line(entry['note'])}" if entry.get("note") else line
+
+
+RECENT_SESSIONS = 20  # sessions written in MEMORY.md; the application keeps them all
 
 
 def render_course_memory(state, course):
@@ -651,13 +662,13 @@ def render_course_memory(state, course):
         f"mis_a_jour: {_yaml_string(updated_at)}",
         "---",
         "",
-        f"# Mémoire — {course['title']}",
+        f"# Mémoire — {_line(course['title'])}",
         "",
     ]
     goals = [goal for goal in course.get("goals") or [] if goal]
     if goals:
         lines.extend(["## Objectifs du cours", ""])
-        lines.extend(f"- {goal}" for goal in goals)
+        lines.extend(f"- {_line(goal)}" for goal in goals)
         lines.append("")
     suffix = "s" if len(lessons) > 1 else ""
     lines += [
@@ -667,7 +678,7 @@ def render_course_memory(state, course):
         "",
         "## Prochaine leçon",
         "",
-        next_lesson["title"] if next_lesson else "Aucune leçon à venir.",
+        _line(next_lesson["title"]) if next_lesson else "Aucune leçon à venir.",
         "",
         "## Profil de l’apprenant",
         "",
@@ -692,11 +703,11 @@ def render_course_memory(state, course):
             "",
             "## Prochaine étape",
             "",
-            memory["nextFocus"] or "Aucune prochaine étape enregistrée.",
+            _line(memory["nextFocus"]) or "Aucune prochaine étape enregistrée.",
             "",
             "## Notes",
             "",
-            memory["notes"] or "Aucune note enregistrée.",
+            _line(memory["notes"]) or "Aucune note enregistrée.",
             "",
             "## Séances récentes",
             "",
@@ -708,15 +719,19 @@ def render_course_memory(state, course):
     )
     if not sessions:
         lines.append("Aucune séance enregistrée.")
-    for session in sessions:
+    for session in sessions[:RECENT_SESSIONS]:
         lines.extend(
             [
-                f"### {session['title']}",
+                f"### {_line(session['title'])}",
                 "",
-                f"Mis à jour : {_utc_label(str(session['updatedAt']))}",
+                f"Mis à jour : {_utc_label(_line(session['updatedAt']))}",
                 "",
-                session["summary"] or "Aucun résumé enregistré.",
+                _line(session["summary"]) or "Aucun résumé enregistré.",
                 "",
             ]
         )
+    older = len(sessions) - RECENT_SESSIONS
+    if older > 0:
+        lines.append(f"Et {older} séances plus anciennes, gardées dans Kenobi." if older > 1
+                     else "Et 1 séance plus ancienne, gardée dans Kenobi.")
     return "\n".join(lines).rstrip() + "\n"

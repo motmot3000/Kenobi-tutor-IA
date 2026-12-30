@@ -749,9 +749,17 @@
 
   // ── MEMORY.md ───────────────────────────────────────────────────────────────
 
+  const RECENT_SESSIONS = 20; // memory.RECENT_SESSIONS
+
+  // A value on one line: a line break in a title or a note must not add a heading or an item to the document.
+  function line(value) {
+    const text = str(value);
+    return /[\r\n]/.test(text) ? text.split(/[\r\n]+/).map(strip).filter(Boolean).join(" ") : text;
+  }
+
   function listSection(lines, values, emptyLabel) {
     if (truthy(values)) {
-      for (const value of iterate(values)) lines.push(`- ${str(value)}`);
+      for (const value of iterate(values)) lines.push(`- ${line(value)}`);
     } else {
       lines.push(`- ${emptyLabel}`);
     }
@@ -770,15 +778,15 @@
 
   // « notion — what showed it (2026-12-18) »: the note and the date, when there are some.
   function skillLine(skill) {
-    let line = `- ${str(item(skill, "name"))}`;
-    if (truthy(get(skill, "note"))) line += ` — ${str(item(skill, "note"))}`;
-    if (truthy(get(skill, "updatedAt"))) line += ` (${str(item(skill, "updatedAt"))})`;
-    return line;
+    let text = `- ${line(item(skill, "name"))}`;
+    if (truthy(get(skill, "note"))) text += ` — ${line(item(skill, "note"))}`;
+    if (truthy(get(skill, "updatedAt"))) text += ` (${line(item(skill, "updatedAt"))})`;
+    return text;
   }
 
   function journalLine(entry) {
-    const line = `${str(item(entry, "date"))} — ${str(item(entry, "title"))}`;
-    return truthy(get(entry, "note")) ? `${line} : ${str(item(entry, "note"))}` : line;
+    const text = `${line(item(entry, "date"))} — ${line(item(entry, "title"))}`;
+    return truthy(get(entry, "note")) ? `${text} : ${line(item(entry, "note"))}` : text;
   }
 
   /** French MEMORY.md of a course, from the course data only (state accepted by validateState). */
@@ -795,16 +803,16 @@
     const memory = item(course, "memory");
     const title = item(course, "title");
     const lines = ["---", "type: apprentissage", `cours: ${jsonDumps(title)}`, `mis_a_jour: ${jsonDumps(updatedAt)}`,
-      "---", "", `# Mémoire — ${str(title)}`, ""];
+      "---", "", `# Mémoire — ${line(title)}`, ""];
     const goals = iterate(orList(get(course, "goals"))).filter(truthy);
     if (goals.length) {
       lines.push("## Objectifs du cours", "");
-      for (const goal of goals) lines.push(`- ${str(goal)}`);
+      for (const goal of goals) lines.push(`- ${line(goal)}`);
       lines.push("");
     }
     const suffix = lessons.length > 1 ? "s" : "";
     lines.push("## Progression", "", `${doneCount} / ${lessons.length} leçon${suffix} terminée${suffix} (${percent} %).`, "",
-      "## Prochaine leçon", "", nextLesson ? str(item(nextLesson, "title")) : "Aucune leçon à venir.", "",
+      "## Prochaine leçon", "", nextLesson ? line(item(nextLesson, "title")) : "Aucune leçon à venir.", "",
       "## Profil de l’apprenant", "");
     listSection(lines, orList(get(memory, "profile")), "Pas encore d’analyse : Kenobi la fait à chaque leçon validée.");
     lines.push("", "## Notions");
@@ -819,14 +827,19 @@
     listSection(lines, journal.map(journalLine), "Aucune leçon validée pour l’instant.");
     lines.push("", "## Ce que Kenobi a retenu", "");
     listSection(lines, orList(get(memory, "facts")), "Rien de noté pour l’instant.");
-    lines.push("", "## Prochaine étape", "", str(orText(item(memory, "nextFocus"), "Aucune prochaine étape enregistrée.")),
-      "", "## Notes", "", str(orText(item(memory, "notes"), "Aucune note enregistrée.")), "", "## Séances récentes", "");
+    lines.push("", "## Prochaine étape", "", line(item(memory, "nextFocus")) || "Aucune prochaine étape enregistrée.",
+      "", "## Notes", "", line(item(memory, "notes")) || "Aucune note enregistrée.", "", "## Séances récentes", "");
 
     const sessions = sortedBy(item(course, "sessions"), (session) => item(session, "updatedAt"), true);
     if (!sessions.length) lines.push("Aucune séance enregistrée.");
-    for (const session of sessions) {
-      lines.push(`### ${str(item(session, "title"))}`, "", `Mis à jour : ${utcLabel(str(item(session, "updatedAt")))}`, "",
-        str(orText(item(session, "summary"), "Aucun résumé enregistré.")), "");
+    for (const session of sessions.slice(0, RECENT_SESSIONS)) {
+      lines.push(`### ${line(item(session, "title"))}`, "", `Mis à jour : ${utcLabel(line(item(session, "updatedAt")))}`, "",
+        line(item(session, "summary")) || "Aucun résumé enregistré.", "");
+    }
+    const older = sessions.length - RECENT_SESSIONS;
+    if (older > 0) {
+      lines.push(older > 1 ? `Et ${older} séances plus anciennes, gardées dans Kenobi.`
+        : "Et 1 séance plus ancienne, gardée dans Kenobi.");
     }
     return `${rstrip(lines.join("\n"))}\n`;
   }

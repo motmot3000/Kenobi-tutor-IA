@@ -408,6 +408,19 @@ def render_states():
             ("2026-11-02T09:00:00Z\n", "K"), ("2026-11-02 09:00:00Z", "L"), ("2026-11-02T09:00:00.Z", "M"),
             ("٢٠٢٦-11-02T09:00:00Z", "N"), ("2026-11-02T09:00:00z", "O")])]
     cases.append((sessions, 0))
+    for count in (memory.RECENT_SESSIONS, memory.RECENT_SESSIONS + 1, 3 * memory.RECENT_SESSIONS):
+        many = state()
+        many["courses"][0]["sessions"] = [dict(base_session, id=f"s{index}", title=f"Séance {index}", updatedAt=f"2026-11-02T09:{index:02d}:00Z")
+                                          for index in range(count)]
+        cases.append((many, 0))
+    for broken in ("a\nb", "a\r\nb", "\na\r\r b \n", "a \t\n\t b", "\n", "\r\n \n", "a\n\x85\nb", "a\u2028b", "a\n\ufeff\nb"):
+        value = state({"title": broken, "goals": [broken], "updatedAt": broken})
+        course = value["courses"][0]
+        course["modules"][0]["lessons"][1]["title"] = broken
+        course["memory"].update(profile=[broken], facts=[broken], nextFocus=broken, notes=broken, skills=[skill(broken, "acquis", note=broken)],
+                                journal=[entry("a", broken, title=broken, note=broken)])
+        course["sessions"][0].update(title=broken, updatedAt=broken, summary=broken)
+        cases.append((value, 0))
     no_sessions = state()
     no_sessions["courses"][0]["sessions"] = []
     cases.append((no_sessions, 0))

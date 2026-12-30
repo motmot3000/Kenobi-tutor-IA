@@ -8,8 +8,8 @@ try:
 except ImportError:  # run as tests.test_memory
     from tests import hermetic  # noqa: F401
 
-from memory import (FORMER_LESSON_IDS, SKILL_LEVELS, StateValidationError, migrate_memory, offer_builtin_courses,
-                    render_course_memory, sync_builtin_plan, validate_state)
+from memory import (FORMER_LESSON_IDS, RECENT_SESSIONS, SKILL_LEVELS, StateValidationError, migrate_memory,
+                    offer_builtin_courses, render_course_memory, sync_builtin_plan, validate_state)
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 
@@ -174,6 +174,38 @@ class MemoryTests(unittest.TestCase):
         self.assertNotIn("## Sessions récentes", markdown)
         course["sessions"] = []
         self.assertIn("Aucune séance enregistrée.", render_course_memory(state, course))
+
+    def test_only_the_recent_sessions_are_written_and_the_others_are_counted(self):
+        for count, tail in ((RECENT_SESSIONS, "Résumé 0."), (RECENT_SESSIONS + 1, "Et 1 séance plus ancienne, gardée dans Kenobi."),
+                            (RECENT_SESSIONS + 12, "Et 12 séances plus anciennes, gardées dans Kenobi.")):
+            with self.subTest(count=count):
+                state = sample_state()
+                course = state["courses"][0]
+                course["sessions"] = [dict(course["sessions"][0], id=f"s{index}", title=f"Séance {index}", summary=f"Résumé {index}.",
+                                           updatedAt=f"2026-11-02T09:{index:02d}:00Z") for index in range(count)]
+                markdown = render_course_memory(state, course)
+                shown = [int(line[11:]) for line in markdown.split("\n") if line.startswith("### Séance ")]
+                self.assertEqual(shown, list(range(count - 1, -1, -1))[:RECENT_SESSIONS])
+                self.assertTrue(markdown.endswith(f"\n\n{tail}\n"), markdown[-120:])
+
+    def test_a_value_stays_on_its_line(self):
+        # Titles, notes and summaries are data: a line break in one of them adds no heading and no item to the document.
+        def rendered(value):
+            state = sample_state()
+            course = state["courses"][0]
+            course.update(title=value, goals=[value])
+            course["modules"][0]["lessons"][1]["title"] = value
+            course["memory"].update(profile=[value], facts=[value], nextFocus=value, notes=value,
+                                    skills=[{"name": value, "level": "fragile", "note": value, "updatedAt": value}],
+                                    journal=[{"id": "a", "title": value, "date": value, "note": value}])
+            course["sessions"][0].update(title=value, updatedAt=value, summary=value)
+            return render_course_memory(state, course)
+
+        flat = "Titre ## Fausse section - faux point"
+        markdown = rendered("Titre \n## Fausse section\r\n\n  - faux point\n")
+        self.assertEqual(markdown.replace(r"Titre \n## Fausse section\r\n\n  - faux point\n", flat), rendered(flat))
+        self.assertIn(f"## Notes\n\n{flat}\n", markdown)
+        self.assertIn("## Notes\n\nAucune note enregistrée.\n", rendered("\n\r\n"))
 
     def test_the_session_time_is_said_in_utc(self):
         state = sample_state()
