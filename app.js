@@ -1667,6 +1667,8 @@ function leaveCourse() {
 function forgetGoneCourses() {
   const sessions = new Set(state.courses.flatMap((item) => item.sessions.map((session) => session.id)));
   for (const id of drafts.keys()) if (!sessions.has(id)) drafts.delete(id);
+  const courses = new Set(state.courses.map((item) => item.id));
+  for (const key of moduleChoices.keys()) if (!courses.has(key.split("/")[0])) moduleChoices.delete(key);
 }
 
 // Puts a course on screen; false when it is not in the state any more.
@@ -1845,12 +1847,12 @@ async function streamReply(session, reply, text, controller) {
 
 // The verdict on a run is heard as soon as it arrives in the reply (Kenobi writes it first), once per reply: the
 // right sound for « réussi » and « sortie juste », the wrong one otherwise.
-const heardVerdicts = new Set();
+const heardVerdicts = new WeakSet();
 function signalVerdict(session, reply) {
-  if (heardVerdicts.has(reply.id) || !C.answersAttempt(session, reply.id)) return;
+  if (heardVerdicts.has(reply) || !C.answersAttempt(session, reply.id)) return;
   const verdict = C.replyVerdict(reply.content);
   if (!verdict) return;
-  heardVerdicts.add(reply.id);
+  heardVerdicts.add(reply);
   sounds?.play(C.VERDICTS[verdict].sound);
 }
 

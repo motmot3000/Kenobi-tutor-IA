@@ -999,6 +999,17 @@ test("the files waiting in a deleted course leave with it", async () => {
   assert.equal(app.run("drafts.size"), 0);
 });
 
+test("the choices made in the plan of a course leave with it, deleted here or elsewhere", async () => {
+  const { tabA, tabB } = await twoTabs();
+  for (const tab of [tabA, tabB]) {
+    unfold(tab, "cours-b/data-structures", false, true);
+    unfold(tab, "python/data-structures", false, true);
+  }
+  await tabA.run("deleteCourse('cours-b')");
+  await tabB.run("checkRemoteState()");
+  for (const tab of [tabA, tabB]) assert.deepEqual(tab.json("[...moduleChoices.keys()]"), ["python/data-structures"]);
+});
+
 const memoryReply = (stream, profile) => {
   stream.event("delta", { text: `\`\`\`kenobi-memoire\nprofil: ${profile}\n\`\`\`` });
   stream.event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
@@ -1181,6 +1192,23 @@ test("a review shows neither a lesson contract nor the end of an opening course"
   assert.doesNotMatch(app.html(), /lesson-card|ready-bar/);
   assert.match(app.html(), /class="quick-actions"/, "the help stays at hand");
   assert.equal(app.json("activeSession().contract || null"), null);
+});
+
+test("the verdict on an attempt is heard once, as soon as it is written", async () => {
+  const played = [];
+  const app = await bootApp({ globals: { KenobiTerminal: terminalStub(), KenobiSounds: { play: (name) => played.push(name) } } });
+  tutorMessage(app, EXERCISE, "python");
+  const check = app.run(`handleShow({ run: { id: "r", cmd: "python3 a.py", file: "a.py", code: "print(1)", output: "1", exit: 0, source: "run" } })`);
+  await settle();
+  const stream = app.control.chatStreams[0];
+  stream.event("delta", { text: "```kenobi-verdict\nresultat: reussi\n```\n" });
+  await settle();
+  assert.deepEqual(played, ["success"]);
+  stream.event("delta", { text: "Bien joué, " });
+  stream.event("delta", { text: "la boucle est juste." });
+  stream.event("done", { elapsed: 0.2, firstToken: 0.1, mode: "test" });
+  await check;
+  assert.deepEqual(played, ["success"]);
 });
 
 test("the course panel follows validation across modules without past sessions or reviews", async () => {
