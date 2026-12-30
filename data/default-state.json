@@ -21,6 +21,11 @@
         "exploiter fichiers, données, API et bases SQL",
         "livrer une petite application utile et documentée"
       ],
+      "tools": {
+        "terminal": true,
+        "language": "python",
+        "file": "exercice.py"
+      },
       "modules": [
         {
           "id": "module-0-bases",
@@ -78,7 +83,7 @@
               "objectives": [
                 "créer une liste et lire un élément par son indice, y compris négatif",
                 "modifier un élément par affectation indicée",
-                "savoir que les indices vont de 0 à len - 1 et reconnaître IndexError"
+                "prédire l'élément que donne un indice, de 0 à len - 1, et expliquer une erreur IndexError"
               ],
               "status": "todo"
             },
@@ -1164,7 +1169,7 @@
         "profile": [],
         "skills": [],
         "journal": [],
-        "nextFocus": "Commencer la leçon « Premiers pas » du module 0.",
+        "nextFocus": "Commencer la leçon « Premiers pas : afficher, variables, lancer un script » du module 0.",
         "notes": ""
       }
     },
@@ -1431,10 +1436,10 @@
             },
             {
               "id": "l2-recap",
-              "title": "Récapitulatif : le shell et le traitement de texte",
+              "title": "Récapitulatif : maîtriser le shell et traiter du texte",
               "duration": 25,
               "objectives": [
-                "retrouver de mémoire les notions du module « le shell et le traitement de texte » sur des questions courtes",
+                "retrouver de mémoire les notions du module « maîtriser le shell et traiter du texte » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -1599,10 +1604,10 @@
             },
             {
               "id": "l4-recap",
-              "title": "Récapitulatif : scripting Bash",
+              "title": "Récapitulatif : scripting Bash propre et fiable",
               "duration": 25,
               "objectives": [
-                "retrouver de mémoire les notions du module « scripting Bash » sur des questions courtes",
+                "retrouver de mémoire les notions du module « scripting Bash propre et fiable » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -1683,10 +1688,10 @@
             },
             {
               "id": "l5-recap",
-              "title": "Récapitulatif : administration serveur, systemd et réseau",
+              "title": "Récapitulatif : administration serveur, services systemd et réseau",
               "duration": 25,
               "objectives": [
-                "retrouver de mémoire les notions du module « administration serveur, systemd et réseau » sur des questions courtes",
+                "retrouver de mémoire les notions du module « administration serveur, services systemd et réseau » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -1767,10 +1772,10 @@
             },
             {
               "id": "l6-recap",
-              "title": "Récapitulatif : SSH, sécurité et durcissement",
+              "title": "Récapitulatif : SSH, sécurité Linux et durcissement",
               "duration": 25,
               "objectives": [
-                "retrouver de mémoire les notions du module « SSH, sécurité et durcissement » sur des questions courtes",
+                "retrouver de mémoire les notions du module « SSH, sécurité Linux et durcissement » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -1827,10 +1832,10 @@
             },
             {
               "id": "l7-recap",
-              "title": "Récapitulatif : conteneurs Docker",
+              "title": "Récapitulatif : conteneurs Docker et environnement de production",
               "duration": 20,
               "objectives": [
-                "retrouver de mémoire les notions du module « conteneurs Docker » sur des questions courtes",
+                "retrouver de mémoire les notions du module « conteneurs Docker et environnement de production » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -2324,10 +2329,10 @@
             },
             {
               "id": "g4-recap",
-              "title": "Récapitulatif : réécrire l'historique, annuler et sauver",
+              "title": "Récapitulatif : réécrire l'historique, annuler et sauver un dépôt",
               "duration": 25,
               "objectives": [
-                "retrouver de mémoire les notions du module « réécrire l'historique, annuler et sauver » sur des questions courtes",
+                "retrouver de mémoire les notions du module « réécrire l'historique, annuler et sauver un dépôt » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -2394,10 +2399,10 @@
             },
             {
               "id": "g5-recap",
-              "title": "Récapitulatif : enquêter dans l'historique",
+              "title": "Récapitulatif : enquêter dans l'historique et outils avancés",
               "duration": 25,
               "objectives": [
-                "retrouver de mémoire les notions du module « enquêter dans l'historique » sur des questions courtes",
+                "retrouver de mémoire les notions du module « enquêter dans l'historique et outils avancés » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],
@@ -2454,10 +2459,10 @@
             },
             {
               "id": "g6-recap",
-              "title": "Récapitulatif : hygiène, sécurité et secrets",
+              "title": "Récapitulatif : hygiène, sécurité et gestion des secrets dans Git",
               "duration": 20,
               "objectives": [
-                "retrouver de mémoire les notions du module « hygiène, sécurité et secrets » sur des questions courtes",
+                "retrouver de mémoire les notions du module « hygiène, sécurité et gestion des secrets dans Git » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
                 "repérer ce qui reste fragile avant le mini-projet du module"
               ],

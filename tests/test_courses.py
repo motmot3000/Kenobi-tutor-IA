@@ -12,6 +12,7 @@ except ImportError:  # run as tests.test_courses
     from tests import hermetic  # noqa: F401
 
 import courses
+import tutor
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -274,6 +275,34 @@ class BuiltInPlanTests(unittest.TestCase):
             headings = re.findall(r"^## (Module \d+ .*)$", re.sub(r"```.*?```", "", document, flags=re.S), re.M)
             with self.subTest(course=course["id"]):
                 self.assertEqual([module["title"] for module in course["modules"]], headings)
+
+    def test_a_module_has_one_name_in_the_plan_its_recap_and_the_overview(self):
+        default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        for course in default["courses"]:
+            names = [module["title"].split(" — ", 1)[1] for module in course["modules"]]
+            names = [re.split(r" : | \(", name)[0] for name in names]  # without the subtitle
+            for module, name in zip(course["modules"], names):
+                for lesson in module["lessons"]:
+                    if lesson.get("kind") != "recap":
+                        continue
+                    with self.subTest(recap=lesson["id"]):
+                        self.assertEqual(lesson["title"].lower(), f"récapitulatif : {name}".lower())
+                        self.assertIn(f"du module « {lesson['title'].split(' : ', 1)[1]} »", lesson["objectives"][0])
+            if course["id"] in ("linux", "git"):
+                document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
+                with self.subTest(overview=course["id"]):
+                    self.assertEqual(re.findall(r"^\| \d+ \| \*\*(.+?)\*\* \|", document, re.M), names)
+
+    def test_a_new_learner_finds_the_tools_and_the_first_lesson_of_each_course(self):
+        default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        for course in default["courses"]:
+            with self.subTest(course=course["id"]):
+                self.assertEqual(course["memory"]["nextFocus"],
+                                 f"Commencer la leçon « {course['modules'][0]['lessons'][0]['title']} » du module 0.")
+                self.assertTrue(course["tools"]["terminal"])
+        # A Python course saved before courses had tools keeps the same ones.
+        python = default["courses"][0]
+        self.assertEqual(tutor.course_tools(python), tutor.course_tools({"id": "python"}))
 
     def test_the_documents_are_read_back_with_the_titles_of_the_plan(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
