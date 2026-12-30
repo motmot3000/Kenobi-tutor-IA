@@ -509,7 +509,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_settings_change_only_from_this_computer(self):
-        lan = {"Host": f"192.168.1.220:{self.port}"}
+        lan = {"Host": f"192.168.1.20:{self.port}"}
         status, _, raw = self.request("GET", "/api/settings", headers=lan)
         self.assertEqual((status, json.loads(raw)["editable"]), (200, False))
         for path, payload in (
@@ -783,7 +783,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(value["url"].startswith("ws://127.0.0.1:"))
 
         # A LAN address never gets the token ; a DNS name pointing at the loopback (rebinding) gets nothing at all.
-        _, _, body = self.request("GET", "/api/terminal", headers={"Host": f"192.168.1.220:{self.port}"})
+        _, _, body = self.request("GET", "/api/terminal", headers={"Host": f"192.168.1.20:{self.port}"})
         value = json.loads(body)
         self.assertEqual((value["available"], value["reason"]), (False, "remote"))
         self.assertEqual(value["download"], "api/terminal/pont")
@@ -811,20 +811,20 @@ class ServerTests(unittest.TestCase):
             return handler._same_computer()
 
         machine = socket.gethostname().lower()
-        # Le MINIX qui s'ouvre par son adresse du réseau local ou du tailnet, ou par son nom.
-        self.assertTrue(page("192.168.1.220", "192.168.1.220", "192.168.1.220:8192"))
-        self.assertTrue(page("100.120.165.95", "100.120.165.95", "100.120.165.95:8192"))
+        # L'ordinateur qui s'ouvre par son adresse du réseau local ou du tailnet, ou par son nom.
+        self.assertTrue(page("192.168.1.20", "192.168.1.20", "192.168.1.20:8192"))
+        self.assertTrue(page("100.64.0.20", "100.64.0.20", "100.64.0.20:8192"))
         self.assertTrue(page("127.0.0.1", "127.0.1.1", f"{machine}:8192"))
-        self.assertTrue(page("100.120.165.95", "100.120.165.95", f"{machine}.tail1234.ts.net:8192"))
+        self.assertTrue(page("100.64.0.20", "100.64.0.20", f"{machine}.tail1234.ts.net:8192"))
         # Un autre ordinateur, ou un nom de domaine qui pointerait ici (rebond DNS).
-        self.assertFalse(page("192.168.1.50", "192.168.1.220", "192.168.1.220:8192"))
-        self.assertFalse(page("192.168.1.220", "192.168.1.220", "evil.test:8192"))
+        self.assertFalse(page("192.168.1.50", "192.168.1.20", "192.168.1.20:8192"))
+        self.assertFalse(page("192.168.1.20", "192.168.1.20", "evil.test:8192"))
         self.assertFalse(page("127.0.0.1", "127.0.0.1", "evil.test:8192"))
-        self.assertFalse(page("127.0.0.1", "127.0.0.1", "192.168.1.220:8192"))
-        self.assertFalse(page("192.168.1.220", "192.168.1.220", f"{machine}.evil.test:8192"))
+        self.assertFalse(page("127.0.0.1", "127.0.0.1", "192.168.1.20:8192"))
+        self.assertFalse(page("192.168.1.20", "192.168.1.20", f"{machine}.evil.test:8192"))
 
     def test_bridge_download_is_set_for_the_page_that_asks(self):
-        host = f"192.168.1.220:{self.port}"
+        host = f"192.168.1.20:{self.port}"
         status, headers, body = self.request(
             "GET", f"/api/terminal/pont?kenobi=http%3A%2F%2F{host}", headers={"Host": host}
         )
@@ -841,7 +841,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(f'EMBEDDED_KENOBI_URL = "http://{host}"', body.decode("utf-8"))
 
-        other_host = f"192.168.1.221:{self.port}"
+        other_host = f"192.168.1.21:{self.port}"
         for origin, sent_host in (
             ("http://evil.test", host),
             (f"http://{host}/x", host),
@@ -933,8 +933,8 @@ class ServerTests(unittest.TestCase):
 
     def test_the_host_of_this_computer_is_accepted_under_all_its_names(self):
         machine = socket.gethostname().lower()
-        for name in ("127.0.0.1", "localhost", "[::1]", "192.168.1.220", "[fd7a:115c:a1e0::1]", "LocalHost.",
-                     machine, f"{machine}.local", "salon.local", "_kenobi._tcp.local", "minix.tail1234.ts.net", "minix-de-tom", "kenobi"):
+        for name in ("127.0.0.1", "localhost", "[::1]", "192.168.1.20", "[fd7a:115c:a1e0::1]", "LocalHost.",
+                     machine, f"{machine}.local", "salon.local", "_kenobi._tcp.local", "poste.tail1234.ts.net", "mon-poste", "kenobi"):
             with self.subTest(host=name):
                 status, _, _ = self.request("GET", "/api/health", headers={"Host": f"{name}:{self.port}"})
                 self.assertEqual(status, 200)
@@ -972,10 +972,10 @@ class ServerTests(unittest.TestCase):
 
         self.server.RequestHandlerClass = Online
         self.request("GET", "/api/state")
-        status, _, _ = self.request("GET", "/api/state", headers={"Host": "kenobi.lecagibi.ch"})
+        status, _, _ = self.request("GET", "/api/state", headers={"Host": "kenobi.example.org"})
         self.assertEqual(status, 200)
         status, _, _ = self.post("/api/chat", {"sessionId": "session-1", "message": "Salut"},
-                                 {"Host": "kenobi.lecagibi.ch"})
+                                 {"Host": "kenobi.example.org"})
         self.assertEqual(status, 409)  # no model plugged: the route ran, the base class did not look at the Host
 
     def test_a_subclass_that_forbids_framing_itself_is_not_told_twice(self):
