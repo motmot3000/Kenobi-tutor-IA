@@ -1457,7 +1457,9 @@ function renderQuiz(block, message, session) {
   }).join("");
   let feedback = "";
   if (answer && answer.qcm.correct === null) {
-    feedback = `<p class="quiz-feedback">${icon("info")}<span>Réponse envoyée : Kenobi te dit si c’est juste.</span></p>`;
+    // Kenobi judges it in his reply, which nothing here can read for sure: the card says where to look.
+    const replied = session.messages.slice(session.messages.indexOf(answer) + 1).some((item) => C.normalizeRole(item.role) === "tutor" && !item.pending && !item.error);
+    feedback = `<p class="quiz-feedback">${icon("info")}<span>${replied ? "Kenobi t’a répondu juste après, dans la discussion." : "Réponse envoyée : Kenobi te dit si c’est juste."}</span></p>`;
   } else if (answer) {
     const right = quiz.options.find((option) => option.correct);
     const correct = answer.qcm.correct === true;

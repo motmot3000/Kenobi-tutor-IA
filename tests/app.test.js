@@ -1286,6 +1286,18 @@ test("« Bien démarrer » can be hidden without a model too, and leaves the way
   assert.doesNotMatch(app.html(), /get-started|setup-banner/);
 });
 
+test("the card of a QCM the interface cannot judge says where Kenobi answered", async () => {
+  const app = await bootApp();
+  tutorMessage(app, "Quoi ?\n\n```kenobi-qcm\nquestion: Quoi ?\nchoix: a\nchoix: b\n```");
+  const card = () => app.run("renderMessage(activeSession().messages.find((item) => item.id === 'message-test'), activeSession())");
+  app.run("answerQuiz('message-test', 0)");
+  await settle();
+  assert.match(card(), /Réponse envoyée\s: Kenobi te dit si c’est juste\./);
+  await answer(app, "Oui, c’est juste.");
+  assert.match(card(), /Kenobi t’a répondu juste après, dans la discussion\./);
+  assert.doesNotMatch(card(), /Réponse envoyée/);
+});
+
 test("a redraw gives the focus back: to the same button, to the message box after « Envoyer », to the page otherwise", async () => {
   const app = await bootApp();
   const main = app.node("main-content");
