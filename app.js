@@ -356,7 +356,7 @@ function save() {
       saveStatus.className = "save-status is-error";
       // Under 1180 px the bar only shows a mark: the reason stays in its tooltip once the toast is gone.
       saveStatus.title = told;
-      if (reason !== saveFailure) showToast(`Modification conservée à l’écran, mais non enregistrée : ${told}`);
+      if (reason !== saveFailure) showToast(`Modification conservée à l’écran, mais non enregistrée : ${told}`, "info");
       saveFailure = reason;
       if (!refused) {
         retryTimer = setTimeout(save, retryDelay);
