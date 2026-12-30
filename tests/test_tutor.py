@@ -292,6 +292,14 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("passage coupé", history[0]["content"])
         self.assertEqual(history[-1], {"role": "user", "content": "suite"})
 
+    def test_a_message_sent_again_after_a_failure_is_never_lost(self):
+        before = [{"role": "user", "content": "Avant"}, {"role": "tutor", "content": "Prêt ?"}]
+        asked, failed = {"role": "user", "content": "ok"}, {"role": "tutor", "content": "Pas de réponse", "error": True}
+        for saved, sent in (([asked], "ok"), ([asked, failed], "ok"), ([asked, failed, asked], "ok\n\nok"), ([], "ok")):
+            with self.subTest(saved=len(saved)):
+                history = tutor.build_history({"messages": before + saved}, "ok")
+                self.assertEqual([item["content"] for item in history], ["Avant", "Prêt ?", sent])
+
     def test_turn_note_reminds_the_right_block(self):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         opening = tutor.turn_note({"messages": []}, "On commence", tools)
@@ -723,6 +731,21 @@ class ReplyTests(unittest.TestCase):
                 self.assertEqual(searches.call_count, 1)
         self.assertIn("- Attendu : 149", self.stub.chat_requests()[0]["body"]["messages"][0]["content"])
         self.assertIn("une consigne est en cours", self.stub.chat_requests()[0]["body"]["messages"][-1]["content"])
+
+    def test_a_reply_that_is_too_long_closes_the_stream_of_the_provider(self):
+        closed = []
+
+        def endless(*_args, **_options):
+            try:
+                while True:
+                    yield "delta", "x" * 5000
+            finally:
+                closed.append(True)
+
+        with mock.patch.object(providers, "stream_chat", endless):
+            with self.assertRaises(tutor.ChatError) as caught:
+                list(tutor.stream_reply(real_state(), {"sessionId": "session-a", "message": "Vas-y"}, settings=self.settings))
+            self.assertEqual((caught.exception.message, closed), ("Réponse de Kenobi trop longue.", [True]))
 
     def test_bad_requests_are_refused_before_any_call(self):
         cases = (({"sessionId": "session-a", "message": "  "}, 400), ({"sessionId": "x", "message": "a"}, 400),

@@ -812,6 +812,8 @@ def history_cases():
         ("pending and error values", {"messages": [ask("a", pending=0), say("b", error={}), ask("c", error=[]),
                                                    say("d", pending="oui"), ask("e", error=True), say("f", pending=1.5)]},
          "g"),
+        ("message sent again after a failed reply",
+         {"messages": [ask("Avant"), say("Prêt ?"), ask("ok"), say("Pas de réponse", error=True), ask("ok")]}, "ok"),
         ("saved message with spaces", {"messages": [say("Salut."), ask("  Bonjour  ")]}, "Bonjour"),
         ("unstripped message", {"messages": [say("Salut."), ask("Bonjour")]}, "  Bonjour \n"),
         ("same text from the tutor", {"messages": [ask("Salut."), say("Bonjour")]}, "Bonjour"),
