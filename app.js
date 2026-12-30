@@ -1009,7 +1009,6 @@ function renderOverview() {
     : "Kenobi commence par le cours et l’objectif du jour, te fait pratiquer (exercices, QCM), puis propose de valider la leçon quand tu réussis seul.";
   return `
     <section class="overview-view" aria-labelledby="course-title">
-      ${renderGetStarted(currentCourse)}
       <header class="course-heading">
         <div><h1 id="course-title">${e(currentCourse.title)}</h1><p>${e(currentCourse.description)}</p></div>
         <div class="course-heading-actions">
@@ -1017,6 +1016,7 @@ function renderOverview() {
           <button class="icon-button" type="button" data-action="delete-course" data-course-id="${e(currentCourse.id)}" aria-label="Supprimer ce cours" title="Supprimer ce cours">${icon("trash")}</button>
         </div>
       </header>
+      ${renderGetStarted(currentCourse)}
       ${next ? `
         <section class="next-lesson" aria-labelledby="next-lesson-title">
           <div class="next-lesson-copy">
@@ -1192,8 +1192,9 @@ function renderChat(session) {
   const next = C.getProgress(currentCourse).current;
   const connected = !health || health.agent?.configured;
   return `
-    <section class="chat-view" aria-label="Séance : ${e(session.title)}">
-      <div class="message-list" aria-label="Messages de la séance">
+    <section class="chat-view" aria-labelledby="chat-title">
+      <h1 class="sr-only" id="chat-title">${e(session.title)}</h1>
+      <div class="message-list">
         ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : session.recallId ? renderRecallStart(session) : renderChatStart(lesson, session)}
       </div>
       <div class="composer-wrap">

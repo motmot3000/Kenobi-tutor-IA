@@ -1249,6 +1249,25 @@ test("the verdict on an attempt is heard once, as soon as it is written", async 
   assert.deepEqual(played, ["success"]);
 });
 
+const VIEWS = ["home", "recalls", "overview", "sessions", "memory", "chat"];
+const UNPLUGGED = { mode: "server", agent: { configured: false, detail: "Aucun modèle." } };
+
+test("every view opens on its own title, with nothing above it, and names only what can be named", async () => {
+  for (const healthAnswer of [null, UNPLUGGED]) {
+    const app = await bootApp({ server: serverWithReview(), control: { healthAnswer } });
+    for (const view of VIEWS) {
+      app.run(`setView("${view}")`);
+      const headings = [...app.html().matchAll(/<h([1-6])\b[^>]*>([^<]*)/g)].map((match) => `h${match[1]}`);
+      assert.equal(headings[0], "h1", `${view}: ${headings.join(" ")}`);
+      assert.equal(headings.filter((name) => name === "h1").length, 1, view);
+      const bare = [...app.html().matchAll(/<(?:div|span|p|ul|ol|li)\b[^>]*aria-label=[^>]*>/g)].filter((match) => !/role=/.test(match[0]));
+      assert.deepEqual(bare.map((match) => match[0]), [], view);
+    }
+    assert.match(app.html(), /<h1 class="sr-only" id="chat-title">Les fonctions, première approche<\/h1>/);
+    assert.match(app.html(), /class="chat-view" aria-labelledby="chat-title"/);
+  }
+});
+
 test("a redraw gives the focus back: to the same button, to the message box after « Envoyer », to the page otherwise", async () => {
   const app = await bootApp();
   const main = app.node("main-content");
