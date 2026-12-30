@@ -8,9 +8,12 @@ import math
 import mimetypes
 import os
 import re
+import selectors
 import signal
 import socket
+import threading
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -522,9 +525,35 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         return {"settings": self.space.settings, "data_dir": self.space.data_dir,
                 "runtime_dir": self.space.runtime_dir}
 
+    @contextmanager
+    def _cancel_if_client_leaves(self):
+        """A `Cancel` set as soon as the client closes its connection, for an answer that writes nothing before its end:
+        nobody would read it, and the model would be paid to finish it."""
+        cancel, answered = providers.Cancel(), threading.Event()
+
+        def watch():
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(self.connection, selectors.EVENT_READ)
+                    while not answered.is_set():
+                        if selector.select(0.2):
+                            if not self.connection.recv(1, socket.MSG_PEEK):
+                                cancel.set()
+                            return  # gone, or sending something more: still there
+            except (OSError, ValueError):
+                cancel.set()
+
+        threading.Thread(target=watch, daemon=True).start()
+        try:
+            yield cancel
+        finally:
+            answered.set()
+
     def _post_chat(self):
         payload = self._read_json_body()
-        self._send_json(200, tutor.chat(self.space.load_state(), payload, **self._reply_options()))
+        with self._cancel_if_client_leaves() as cancel:
+            reply = tutor.chat(self.space.load_state(), payload, cancel=cancel, **self._reply_options())
+        self._send_json(200, reply)
 
     def _start_stream(self):
         self.send_response(200)

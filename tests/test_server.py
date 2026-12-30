@@ -451,6 +451,32 @@ class ServerTests(unittest.TestCase):
         status, _, raw = self.post("/api/chat", body)
         self.assertEqual((status, json.loads(raw)["reply"]), (200, "Bien."))
 
+    def test_a_whole_reply_stops_the_model_when_its_client_leaves(self):
+        self.plug_model()
+        stopped = threading.Event()
+
+        def slow(config, system, messages, *, cancel=None, **options):
+            for _ in range(words):
+                time.sleep(0.05)
+                if cancel is not None and cancel.is_set():
+                    stopped.set()
+                    raise providers.ProviderError(499, "Réponse interrompue.", "cancelled")
+                yield "delta", "mot "
+            yield "done", {}
+
+        body = json.dumps({"sessionId": "session-1", "message": "Salut"}).encode("utf-8")
+        with mock.patch.object(providers, "stream_chat", slow), mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            words = 12  # a client that waits gets the whole reply
+            status, _, raw = self.request("POST", "/api/chat", body=body, headers={"Content-Type": "application/json"})
+            self.assertEqual((status, json.loads(raw)["reply"].count("mot")), (200, words))
+            words = 200
+            with socket.create_connection((HOST, self.port), timeout=5) as connection:
+                connection.sendall(b"POST /api/chat HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                                   b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                time.sleep(0.2)
+            self.assertTrue(stopped.wait(3), "the model went on for nobody")
+        self.assertEqual(stderr.getvalue(), "")
+
     def test_settings_keep_the_key_on_the_server(self):
         public = self.plug_model()
         self.assertEqual((public["ai"]["hasKey"], public["ai"]["configured"], public["editable"]), (True, True, True))
