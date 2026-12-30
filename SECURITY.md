@@ -92,7 +92,13 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   clear between the two machines: use it only on a network you trust. The web version only accepts `localhost` and
   `127.0.0.1`. Environment keys serve only where the server allows them.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
-  `KENOBI_REMOTE_SETTINGS=1`.
+  `KENOBI_REMOTE_SETTINGS=1`. The other routes of that page (list of models, tests, voices) follow the same rule.
+- **The network you open it to is trusted.** There is no account: with `KENOBI_HOST=0.0.0.0`, any device that reaches
+  the port reads and saves the progress, sees which model is plugged and its last error, and can chat or call, which
+  uses the saved keys and what they cost. Open it only to a network where you trust every device.
+- **So is every account of the computer.** The server sees a loopback connection, not who opened it: another account of
+  the same computer can change the settings (it never gets a key back) and obtain the token of the terminal service, so
+  a shell with the rights of the account that runs it. Do not run them on a computer shared with people you do not trust.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and
   only answers loopback requests with that token.
 - No HTTP log, no message content in any log. An unexpected error writes one line on stderr: what failed, the
