@@ -645,14 +645,22 @@ function renderCourseTrack(item) {
   return `<div class="course-track" role="img" aria-label="${plural(progress.done, "leçon")} validée${progress.done > 1 ? "s" : ""} sur ${progress.total}">${segments}</div>`;
 }
 
+// Where « Reprendre » leads in a course, and what its cards announce: the session in progress touched last, whatever its
+// place in the plan, otherwise the next lesson. The home page picks its lesson the same way among all the courses
+// (C.resumePoint).
+function resumeTarget(item) {
+  const session = C.sortedSessions(item).find((entry) => entry.status === "active" && !entry.recallId) || null;
+  // A session whose lesson has left the plan still has its own title.
+  return { session, lesson: session ? C.getLesson(item, session.lessonId) || { title: session.title } : C.getProgress(item).current };
+}
+
 function renderHomeCourse(item) {
   const progress = C.getProgress(item);
-  const next = progress.current;
-  const after = next ? C.upcomingLessons(item, next.id)[0] : null;
-  const running = Boolean(next) && item.sessions.some((session) => session.status === "active" && session.lessonId === next.id);
+  const { session, lesson } = resumeTarget(item);
+  const after = lesson ? C.upcomingLessons(item, lesson.id)[0] : null;
   const tools = C.courseTools(item);
   const facts = [item.level ? capitalize(item.level) : "", tools.terminal ? tools.label : ""].filter(Boolean);
-  const row = (label, lesson) => lesson ? `<div><dt>${label}</dt><dd>${e(lesson.title)}</dd></div>` : "";
+  const row = (label, title) => title ? `<div><dt>${label}</dt><dd>${e(title)}</dd></div>` : "";
   return `
     <article class="home-course">
       <div class="home-course-head">
@@ -661,10 +669,10 @@ function renderHomeCourse(item) {
         <strong class="home-course-percent">${progress.percent} %</strong>
       </div>
       ${renderCourseTrack(item)}
-      <p class="home-course-where"><span>${e(next ? next.moduleTitle : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
-      ${next ? `<dl class="home-course-lessons">${row(running ? "En cours" : "À suivre", next)}${row("Ensuite", after)}</dl>` : ""}
+      <p class="home-course-where"><span>${e(lesson ? lesson.moduleTitle || "Séance en cours" : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
+      ${lesson ? `<dl class="home-course-lessons">${row(session ? "En cours" : "À suivre", lesson.title)}${row("Ensuite", after?.title)}</dl>` : ""}
       <div class="home-course-actions">
-        ${next ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${running ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
+        ${lesson ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${session ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
         <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
       </div>
     </article>`;
@@ -960,7 +968,7 @@ function currentLesson() {
 function renderOverview() {
   const currentCourse = course();
   const progress = C.getProgress(currentCourse);
-  const next = progress.current;
+  const { session, lesson: next } = resumeTarget(currentCourse);
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
   const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
@@ -981,14 +989,14 @@ function renderOverview() {
       ${next ? `
         <section class="next-lesson" aria-labelledby="next-lesson-title">
           <div class="next-lesson-copy">
-            <span class="lesson-position">${icon("play")}${next.kind === "recap" ? "Récapitulatif du module" : "Prochaine étape"} · ${e(next.moduleTitle)}</span>
+            <span class="lesson-position">${icon("play")}${session ? "Séance en cours" : next.kind === "recap" ? "Récapitulatif du module" : "Prochaine étape"}${next.moduleTitle ? ` · ${e(next.moduleTitle)}` : ""}</span>
             <h2 id="next-lesson-title">${e(next.title)}</h2>
             <p class="next-lesson-description">${e(intro)}</p>
-            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
+            <div class="lesson-meta">${next.duration ? `<span>${icon("clock")}${e(next.duration)} min environ</span>` : ""}${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
           </div>
           <div class="next-lesson-action">
             <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
-            <button class="button primary" type="button" data-action="resume-course">Reprendre le cours${icon("arrow")}</button>
+            <button class="button primary" type="button" data-action="resume-course">${session ? "Reprendre la leçon" : "Reprendre le cours"}${icon("arrow")}</button>
           </div>
         </section>` : `
         <section class="next-lesson"><div><h2>Cours terminé</h2><p class="next-lesson-description">Toutes les leçons sont validées. Tu peux rouvrir une leçon du plan pour réviser.</p></div></section>`}
@@ -999,7 +1007,7 @@ function renderOverview() {
         </section>` : ""}
       <section class="curriculum" aria-labelledby="curriculum-title">
         <div class="section-heading"><h2 id="curriculum-title">Le plan du cours</h2><span>${plural(progress.total, "leçon")} · ${plural(currentCourse.modules.length, "module")}</span></div>
-        <div class="module-list">${currentCourse.modules.map((module) => renderModule(module, next)).join("")}</div>
+        <div class="module-list">${currentCourse.modules.map((module) => renderModule(module, progress.current)).join("")}</div>
       </section>
     </section>`;
 }
@@ -1049,7 +1057,7 @@ function renderContext() {
     <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le parcours">${icon("close")}</button></div>`;
   if (!total) return `${head}<p class="context-empty">Aucune leçon dans ce cours.</p>`;
 
-  const session = currentView === "chat" ? activeSession() : null;
+  const session = currentView === "chat" ? activeSession() : resumeTarget(currentCourse).session;
   if (session?.recallId) return renderRecallContext(session);
   const opened = session?.status === "active" && C.getLesson(currentCourse, session.lessonId);
   const focus = opened && opened.status !== "done" ? opened : current;
@@ -1590,16 +1598,13 @@ function startLesson(lessonId) {
   if (created) persist();
 }
 
-// The session in progress of a course, otherwise its next lesson. From the home page the course is named: it comes
-// on screen first.
+// From the home page the course is named: it comes on screen first.
 function resumeCourse(courseId) {
   if (courseId && !showCourse(courseId)) return;
-  const currentCourse = course();
-  const next = C.getProgress(currentCourse).current;
-  if (!next) return setView("sessions");
-  const session = C.getResumeSession(currentCourse, next.id);
+  const { session, lesson } = resumeTarget(course());
   if (session) openChat(session);
-  else startLesson(next.id);
+  else if (lesson) startLesson(lesson.id);
+  else setView("sessions");
 }
 
 function openSession(sessionId) {

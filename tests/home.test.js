@@ -138,6 +138,58 @@ test("« Reprendre » on the home page opens the session, in its course", async 
   assert.equal(app.run("state.activeCourseId"), "python");
 });
 
+test("a card names the lesson its button opens, the session in progress wherever it is in the plan", async () => {
+  // The learner opened a later lesson from the plan: the first one not validated is still « Écrire une fonction ».
+  const server = createServer();
+  const [python] = server.state.courses;
+  python.sessions[0].status = "completed";
+  python.sessions.push({ ...clone(python.sessions[0]), id: "session-later", lessonId: "lists", title: "Listes", status: "active", updatedAt: "2026-12-01T10:00:00.000Z" });
+  const app = await bootApp({ server, landing: "home" });
+  const title = app.json("C.getLesson(course(), 'lists').title");
+  const home = app.html();
+  assert.match(home, new RegExp(`<h2 id="home-resume-title">${title}</h2>`));
+  const card = home.slice(home.indexOf('<article class="home-course">'));
+  assert.match(card, new RegExp(`<dt>En cours</dt><dd>${title}</dd>`));
+  assert.match(card, /data-action="resume-course" data-course-id="python">Reprendre</);
+  app.run("setView('overview')");
+  assert.match(app.html(), new RegExp(`<h2 id="next-lesson-title">${title}</h2>`), "the plan says the same");
+
+  for (const data of ["{ action: 'resume-course', courseId: 'python' }", "{ action: 'resume-course' }"]) {
+    app.run(`setView('home'); handleAction({ dataset: ${data} })`);
+    assert.equal(app.run("activeSessionId"), "session-later");
+  }
+
+  // Without a session in progress, the next lesson of the plan, on the cards and behind the buttons.
+  app.run("course().sessions.at(-1).status = 'completed'; setView('home')");
+  assert.match(app.html(), /<dt>À suivre<\/dt><dd>Écrire une fonction<\/dd>/);
+  app.run("setView('overview')");
+  assert.match(app.html(), /<h2 id="next-lesson-title">Écrire une fonction<\/h2>/);
+  app.run("handleAction({ dataset: { action: 'resume-course' } })");
+  assert.equal(app.json("activeSession().lessonId"), "functions-write");
+});
+
+test("of two sessions in progress in a course, every « Reprendre » opens the one touched last", async () => {
+  // Two tabs can each have opened one.
+  const server = createServer();
+  server.state.courses[0].sessions.push({ ...clone(server.state.courses[0].sessions[0]), id: "session-latest", lessonId: "lists", title: "Listes", updatedAt: "2026-12-01T10:00:00.000Z" });
+  const app = await bootApp({ server, landing: "home" });
+  assert.equal(app.json("C.resumePoint(state).session.id"), "session-latest");
+  app.run("handleAction({ dataset: { action: 'resume-course', courseId: 'python' } })");
+  assert.equal(app.run("activeSessionId"), "session-latest");
+});
+
+test("a session whose lesson has left the plan is still resumed under its own title", async () => {
+  const server = createServer();
+  Object.assign(server.state.courses[0].sessions[0], { lessonId: "lecon-retiree", title: "Leçon retirée" });
+  const app = await bootApp({ server, landing: "home" });
+  assert.match(app.html(), /<dt>En cours<\/dt><dd>Leçon retirée<\/dd>/);
+  app.run("setView('overview')");
+  assert.match(app.html(), /<h2 id="next-lesson-title">Leçon retirée<\/h2>/);
+  assert.doesNotMatch(app.html(), /undefined/);
+  app.run("handleAction({ dataset: { action: 'resume-course' } })");
+  assert.equal(app.run("activeSessionId"), "session-functions-1");
+});
+
 test("a course never started offers « Commencer », a finished one only its plan", async () => {
   const server = createServer();
   addCourse(server, "neuf", { modules: [{ id: "m1", title: "Module un", description: "", lessons: [
