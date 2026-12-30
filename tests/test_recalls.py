@@ -5,6 +5,7 @@ import json
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 try:
     import hermetic  # noqa: F401  (no real key, no real service)
@@ -75,6 +76,15 @@ class RecallContextTests(unittest.TestCase):
         self.assertNotIn("Leçon en cours", context)
         self.assertNotIn("Contrat de la leçon", context, "a recall has neither course nor contract")
         self.assertNotIn("déjà été tentée", context)
+
+    def test_the_notions_of_the_pack_are_found_in_one_pass_over_the_memory(self):
+        course = {"memory": {"skills": [{"name": f"Notion {index}", "level": "fragile", "note": "la première"} for index in range(200)]
+                             + [{"name": "notion 7", "level": "difficulte"}]}}
+        pack = {"items": [f"NOTION  {index}" for index in range(0, 200, 5)] + ["notion 7", "absente", "Notion 7"]}
+        with mock.patch.object(tutor, "_task_key", wraps=tutor._task_key) as keys:
+            found = tutor._recall_items(course, pack)
+        self.assertEqual([skill["name"] for skill in found], [f"Notion {index}" for index in range(0, 200, 5)] + ["Notion 7"])
+        self.assertLessEqual(keys.call_count, 201 + 43)
 
     def test_a_recall_tried_before_says_so(self):
         context = tutor.build_context(recall_state({**PACK, "attempts": 2}), "session-recall", today=TODAY)

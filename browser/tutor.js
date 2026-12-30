@@ -597,20 +597,19 @@
   // The notions of the pack that are still weak in the memory, with their record (tutor._recall_items).
   function recallItems(course, recall) {
     const memory = isDict(get(course, "memory")) ? get(course, "memory") : {};
-    const skills = (Array.isArray(get(memory, "skills")) ? get(memory, "skills") : [])
-      .filter((skill) => isDict(skill) && typeof get(skill, "name") === "string" &&
-        typeof get(skill, "level") === "string" && hasOwn(T.RECALL_LEVELS, get(skill, "level")));
+    const weak = new Map();
+    for (const skill of Array.isArray(get(memory, "skills")) ? get(memory, "skills") : []) {
+      if (!isDict(skill) || typeof get(skill, "name") !== "string" || typeof get(skill, "level") !== "string" ||
+          !hasOwn(T.RECALL_LEVELS, get(skill, "level"))) continue;
+      const key = taskKey(get(skill, "name"));
+      if (!weak.has(key)) weak.set(key, skill);
+    }
     const found = [];
-    const seen = new Set();
     for (const name of Array.isArray(get(recall, "items")) ? get(recall, "items") : []) {
-      if (typeof name !== "string") continue;
-      const key = taskKey(name);
-      if (seen.has(key)) continue;
-      const skill = skills.find((item) => taskKey(get(item, "name")) === key);
-      if (skill) {
-        seen.add(key);
-        found.push(skill);
-      }
+      const key = typeof name === "string" ? taskKey(name) : null;
+      if (key === null || !weak.has(key)) continue;
+      found.push(weak.get(key));
+      weak.delete(key); // taken once, even if the pack names it twice
     }
     return found;
   }

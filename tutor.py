@@ -738,19 +738,17 @@ def _recall_items(course, recall):
     """Les notions du paquet qui sont encore fragiles ou en difficulté dans la mémoire, avec leur fiche : comme
     l'interface (core.js, pendingRecalls), une notion qui a progressé ou disparu quitte la révision."""
     memory = course.get("memory") if isinstance(course.get("memory"), dict) else {}
-    skills = [skill for skill in (memory.get("skills") if isinstance(memory.get("skills"), list) else [])
-              if isinstance(skill, dict) and isinstance(skill.get("name"), str)
-              and isinstance(skill.get("level"), str) and skill["level"] in RECALL_LEVELS]
-    found, seen = [], set()
+    weak = {}
+    for skill in memory.get("skills") if isinstance(memory.get("skills"), list) else []:
+        if isinstance(skill, dict) and isinstance(skill.get("name"), str) \
+                and isinstance(skill.get("level"), str) and skill["level"] in RECALL_LEVELS:
+            weak.setdefault(_task_key(skill["name"]), skill)
+    found = []
     for name in recall.get("items") if isinstance(recall.get("items"), list) else []:
         if not isinstance(name, str):
             continue
-        key = _task_key(name)
-        if key in seen:
-            continue
-        skill = next((item for item in skills if _task_key(item["name"]) == key), None)
+        skill = weak.pop(_task_key(name), None)  # taken once, even if the pack names it twice
         if skill is not None:
-            seen.add(key)
             found.append(skill)
     return found
 

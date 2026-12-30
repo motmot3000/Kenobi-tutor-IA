@@ -137,6 +137,18 @@ test("a turn reads each old reply once, however long the session is", async () =
   assert.match(sent[0][1].at(-1).content, /une consigne est en cours/);
 });
 
+test("the notions of a recall are found in one pass over the memory", () => {
+  const value = state();
+  let reads = 0;
+  value.courses[0].memory.skills = Array.from({ length: 200 }, (_, index) => ({
+    level: "fragile", get name() { reads += 1; return `Notion ${index}`; } }));
+  value.courses[0].memory.recalls = [{ id: "recall-1", items: Array.from({ length: 40 }, (_, index) => `notion ${index * 5}`) }];
+  Object.assign(value.courses[0].sessions[0], { recallId: "recall-1", lessonId: "" });
+  const context = Tutor.buildContext(value, "session-1", { today: "2026-12-31" });
+  assert.match(context, /  - Notion 0 \(fragile\)\n  - Notion 5 \(fragile\)/);
+  assert.ok(reads < 200 * 6, `${reads} reads of 200 names`);
+});
+
 test("today is an ISO date, a Date, or the local date", () => {
   const context = (today) => Tutor.buildContext(state(), "session-1", { today });
   assert.match(context("2026-11-24"), /Date : mardi 24 novembre 2026\./);
