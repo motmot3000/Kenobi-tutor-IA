@@ -235,6 +235,16 @@ test("the guided tour leaves the home page for the plan it describes", async () 
   assert.match(app.html(), /id="course-title"/);
 });
 
+test("the rail counts the sessions of a course once there is one", async () => {
+  const app = await bootApp({ landing: "home" });
+  const count = app.node("session-count");
+  assert.deepEqual([count.textContent, count.hidden], ["2", false]);
+  app.run("course().sessions = []; render()");
+  assert.equal(count.hidden, true, "like the reviews: nothing to count, no number");
+  const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  for (const id of ["session-count", "recall-count"]) assert.match(html, new RegExp(`<span class="nav-count" id="${id}" hidden>`));
+});
+
 test("the home page is reached from the brand and from the rail, and the rail marks it", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
   assert.match(html, /<button class="brand" type="button" data-action="go-home" aria-label="Kenobi, accueil">/);

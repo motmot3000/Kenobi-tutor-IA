@@ -471,7 +471,9 @@ function render() {
 }
 
 function renderSidebar(currentCourse) {
-  document.getElementById("session-count").textContent = String(currentCourse?.sessions.length || 0);
+  const sessionCount = document.getElementById("session-count");
+  sessionCount.textContent = String(currentCourse?.sessions.length || 0);
+  sessionCount.hidden = !currentCourse?.sessions.length;
   document.getElementById("course-count").textContent = String(state.courses.length);
   document.getElementById("course-list").innerHTML = state.courses.map((item) => {
     const progress = C.getProgress(item);
