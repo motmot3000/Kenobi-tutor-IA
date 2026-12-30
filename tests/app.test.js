@@ -1249,6 +1249,23 @@ test("the verdict on an attempt is heard once, as soon as it is written", async 
   assert.deepEqual(played, ["success"]);
 });
 
+test("a sliding panel keeps the keyboard to itself, and is out of reach once closed", async () => {
+  const app = await bootApp({ matches: (query) => ["(max-width: 960px)", "(max-width: 760px)"].includes(query) });
+  const inert = () => app.json(`Object.fromEntries(["#sidebar", ".main-shell", "#context-panel", ".topbar", ".primary-panel", ".terminal-drawer"]
+    .map((selector) => [selector, Boolean((selector[0] === "#" ? document.getElementById(selector.slice(1)) : document.querySelector(selector)).inert)]))`);
+  const closed = { "#sidebar": true, ".main-shell": false, "#context-panel": true, ".topbar": false, ".primary-panel": false, ".terminal-drawer": false };
+  assert.deepEqual(inert(), closed, "from the start");
+  app.run("openPanel('sidebar', document.getElementById('menu'))");
+  assert.deepEqual(inert(), { ...closed, "#sidebar": false, ".main-shell": true });
+  app.run("openPanel('context', document.getElementById('toggle'))");
+  assert.deepEqual(inert(), { "#sidebar": true, ".main-shell": false, "#context-panel": false, ".topbar": true, ".primary-panel": true, ".terminal-drawer": true });
+  app.run("closePanels()");
+  assert.deepEqual(inert(), closed);
+
+  const wide = await bootApp();
+  assert.equal(wide.run("Boolean(document.getElementById('sidebar').inert || contextPanel.inert)"), false, "plain columns on a wide screen");
+});
+
 test("a new view is in place before anything else reads it, even while the page animates the change", async () => {
   let finish = null;
   const app = await bootApp({ landing: "home" });

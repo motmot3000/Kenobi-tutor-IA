@@ -167,15 +167,23 @@ function showToast(message, iconId = "check") {
 
 const panelsOpen = () => document.body.classList.contains("sidebar-open") || document.body.classList.contains("context-open");
 
-function syncBackdrop() {
-  document.getElementById("page-backdrop").hidden = !panelsOpen();
+// A panel that slides over the page is modal while it is open: what lies under the veil is out of reach of the keyboard
+// and of screen readers. Once closed the panel is out of reach itself, before the end of its movement.
+function syncPanels() {
+  const open = ["sidebar", "context"].find((name) => document.body.classList.contains(`${name}-open`));
+  const setInert = (node, inert) => { if (node) node.inert = inert; };
+  document.getElementById("page-backdrop").hidden = !open;
+  setInert(document.getElementById("sidebar"), open ? open !== "sidebar" : sidebarDrawer.matches);
+  setInert(contextPanel, open ? open !== "context" : narrowScreen.matches);
+  setInert(document.querySelector(".main-shell"), open === "sidebar");
+  for (const selector of [".topbar", ".terminal-drawer", ".primary-panel"]) setInert(document.querySelector(selector), open === "context");
 }
 
 // A sliding panel hides for good once closed, so the focus it held goes back to the button that opened it.
 function closePanels() {
   const wasOpen = panelsOpen();
   document.body.classList.remove("sidebar-open", "context-open");
-  syncBackdrop();
+  syncPanels();
   if (!wasOpen) return;
   const active = document.activeElement;
   const lost = !active || active === document.body || active.closest(".sidebar, .context-panel, #page-backdrop");
@@ -187,7 +195,7 @@ function openPanel(name, opener) {
   closePanels();
   panelOpener = opener;
   document.body.classList.add(`${name}-open`);
-  syncBackdrop();
+  syncPanels();
   const first = name === "sidebar" ? document.querySelector(".sidebar-close") : contextPanel.querySelector(".context-close");
   first?.focus({ preventScroll: true });
 }
@@ -196,10 +204,11 @@ function openPanel(name, opener) {
 function dropPanelsOutOfRange() {
   if (!sidebarDrawer.matches) document.body.classList.remove("sidebar-open");
   if (!narrowScreen.matches) document.body.classList.remove("context-open");
-  syncBackdrop();
+  syncPanels();
 }
 narrowScreen.addEventListener("change", dropPanelsOutOfRange);
 sidebarDrawer.addEventListener("change", dropPanelsOutOfRange);
+syncPanels();
 
 function transitionRender(update) {
   if (document.startViewTransition && !reducedMotion.matches) document.startViewTransition(update);
