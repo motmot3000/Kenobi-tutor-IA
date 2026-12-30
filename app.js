@@ -1464,7 +1464,7 @@ function renderBlock(block, message, session) {
     const note = acquired
       ? "Kenobi juge la leçon acquise : confirme pour passer à la suivante."
       : "Les points fragiles restent notés dans la mémoire, le récapitulatif du module les reprendra : tu peux valider maintenant ou continuer ici.";
-    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
+    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}" ${isBusy() ? "disabled" : ""}>${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
   } else if (lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
   }
@@ -1975,6 +1975,7 @@ async function sendMessage(override, extra = {}) {
   const controller = new AbortController();
   const current = { controller, messageId: reply.id, sessionId: session.id, stoppable: false };
   streaming = current;
+  yieldMemoryTurn();
   const stopTimer = setTimeout(() => armStop(current), STOP_AFTER_MS);
   render();
   try {
@@ -2005,6 +2006,7 @@ async function sendMessage(override, extra = {}) {
   // A run sent from the terminal leaves the focus where the learner is working.
   if (!extra.background) requestAnimationFrame(() => document.getElementById("message-input")?.focus({ preventScroll: true }));
   if (reply.error) refreshHealth();
+  nextMemoryTurn();
   return reply;
 }
 
@@ -2072,7 +2074,7 @@ function answerQuiz(messageId, index) {
 function validateLesson(sessionId) {
   const currentCourse = course();
   const session = currentCourse?.sessions.find((item) => item.id === sessionId) || activeSession();
-  if (!session) return;
+  if (!session || refuseWhileBusy()) return;
   const result = C.completeLesson(currentCourse, session);
   C.recordJournal(currentCourse, session);
   currentCourse.memory.lastSessionId = session.id;
@@ -2094,9 +2096,34 @@ async function requestMemoryUpdate(session, digest, signal) {
 
 // A lesson has just been validated: Kenobi reads the whole session against the memory and updates it (the level of each
 // notion, the profile, a line for the journal). Without a model, or if it fails, the memory stays as the bilan left it.
-async function updateMemoryAfterLesson(courseId, sessionId) {
+// The model does one thing at a time. These turns wait for each other, so that each starts from the memory the previous
+// one left, and for the reply being written. A message sent meanwhile goes first: the turn under way stops, what it
+// received is dropped, and it starts again after the reply.
+const memoryTurns = [];
+let memoryTurn = null;
+
+function updateMemoryAfterLesson(courseId, sessionId) {
   if (health && !health.agent?.configured) return;
-  const controller = new AbortController();
+  memoryTurns.push({ courseId, sessionId });
+  nextMemoryTurn();
+}
+
+async function nextMemoryTurn() {
+  if (memoryTurn || streaming || !memoryTurns.length) return;
+  memoryTurn = { ...memoryTurns.shift(), controller: new AbortController(), answered: false };
+  await runMemoryTurn(memoryTurn);
+  memoryTurn = null;
+  nextMemoryTurn();
+}
+
+function yieldMemoryTurn() {
+  if (!memoryTurn || memoryTurn.answered || memoryTurn.controller.signal.aborted) return;
+  memoryTurns.unshift({ courseId: memoryTurn.courseId, sessionId: memoryTurn.sessionId });
+  memoryTurn.controller.abort();
+}
+
+async function runMemoryTurn(turn) {
+  const { courseId, sessionId, controller } = turn;
   try {
     await saveQueue;
     const lookup = () => {
@@ -2104,8 +2131,9 @@ async function updateMemoryAfterLesson(courseId, sessionId) {
       return { owner, session: owner?.sessions.find((item) => item.id === sessionId) };
     };
     const asked = lookup();
-    if (!asked.session) return;
+    if (!asked.session || controller.signal.aborted) return;
     const reply = await requestMemoryUpdate(asked.session, C.lessonDigest(asked.owner, asked.session), controller.signal);
+    turn.answered = true;
     const fields = C.extractKenobiBlocks(reply).blocks.find((block) => block.type === "memoire")?.fields;
     const { owner, session } = lookup();
     if (!fields || !session) throw new Error("la réponse de Kenobi n’était pas lisible.");
@@ -2119,6 +2147,7 @@ async function updateMemoryAfterLesson(courseId, sessionId) {
     if (done.profile) parts.push("profil refait");
     showToast(parts.length ? `Mémoire mise à jour : ${parts.join(", ")}.` : "Mémoire relue : rien à changer.");
   } catch (error) {
+    if (controller.signal.aborted) return;
     showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${C.userMessage(error)}`);
   }
 }

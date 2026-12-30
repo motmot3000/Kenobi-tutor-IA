@@ -813,6 +813,67 @@ test("a memory that cannot be read again leaves the lesson validated and says wh
   assert.match(unplugged.toastText(), /Leçon validée/);
 });
 
+const memoryReply = (stream, profile) => {
+  stream.event("delta", { text: `\`\`\`kenobi-memoire\nprofil: ${profile}\n\`\`\`` });
+  stream.event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  stream.end();
+};
+
+test("a lesson cannot be validated while Kenobi is answering", async () => {
+  const app = await bootApp();
+  const sending = app.run("sendMessage('Fais le bilan')");
+  await settle();
+  const card = tutorMessage(app, "Bien joué.\n\n```kenobi-bilan\nstatut: acquise\n```");
+  assert.match(card, /data-action="validate-lesson"[^>]*disabled/, "the button waits for the reply");
+  app.run("validateLesson(activeSessionId)");
+  await settle();
+  assert.equal(app.control.chatStreams.length, 1, "no second call to the model");
+  assert.notEqual(app.json("C.getLesson(course(), 'functions-write').status"), "done");
+  assert.match(app.toastText(), /répond encore/);
+  app.control.chatStreams[0].event("delta", { text: "Voilà." });
+  app.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  await sending;
+  assert.doesNotMatch(app.run("renderMessage(activeSession().messages.find((item) => item.id === 'message-test'), activeSession())"), /validate-lesson"[^>]*disabled/);
+});
+
+test("two lessons validated in a row are read one after the other: the last reading stays", async () => {
+  const app = await bootApp();
+  app.run("validateLesson('session-functions-1'); validateLesson('session-loops-2')");
+  await settle();
+  const { chatStreams } = app.control;
+  assert.equal(chatStreams.length, 1, "the second reading waits for the first");
+  memoryReply(chatStreams[0], "Lu après la première.");
+  await settle();
+  assert.equal(chatStreams.length, 2);
+  assert.equal(chatStreams[1].body.sessionId, "session-loops-2");
+  assert.deepEqual(app.server.state.courses[0].memory.profile, ["Lu après la première."], "it starts from the memory the first one left");
+  memoryReply(chatStreams[1], "Lu après la deuxième.");
+  await settle();
+  assert.deepEqual(app.json("course().memory.profile"), ["Lu après la deuxième."]);
+});
+
+test("a message sent while Kenobi updates the memory goes first, and the reading starts again after the reply", async () => {
+  const app = await bootApp();
+  app.run("validateLesson(activeSessionId)");
+  await settle();
+  const { chatStreams } = app.control;
+  chatStreams[0].event("delta", { text: "```kenobi-memoire\nprofil: Lecture" });
+  const sending = app.run("sendMessage('La suite')");
+  await settle();
+  assert.deepEqual(chatStreams.map((stream) => [stream.body.purpose || "chat", stream.signal.aborted]), [["memory", true], ["chat", false]], "one call at a time");
+  memoryReply(chatStreams[0], "Lecture abandonnée.");
+  chatStreams[1].event("delta", { text: "Voici la suite." });
+  chatStreams[1].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  await sending;
+  await settle();
+  assert.doesNotMatch(app.toastText(), /pas pu être mise à jour/, "giving way is not a failure");
+  assert.equal(chatStreams.length, 3);
+  assert.equal(chatStreams[2].body.purpose, "memory");
+  memoryReply(chatStreams[2], "Lecture reprise.");
+  await settle();
+  assert.deepEqual(app.json("course().memory.profile"), ["Lecture reprise."]);
+});
+
 test("any bilan card lets the learner validate the lesson, and no review is scheduled or shown", async () => {
   const app = await bootApp();
   const bilan = "Bien avancé.\n\n```kenobi-bilan\nstatut: a-consolider\nacquis: Naviguer avec cd et ls\na_revoir: Distinguer / et ~\n"
