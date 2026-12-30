@@ -1295,9 +1295,11 @@ class ReplyParityTests(ParityTest):
         options = {"ai": AI, "learner": CAMILLE, "today": TODAY.isoformat()}
         payload = {"sessionId": "session-a", "message": "Salut"}
         refused = {"error": [502, "Clé refusée par Service de test : vérifie-la dans les réglages.", "auth"]}
+        other = {**AI, "model": "autre-modele"}
         steps = [
             {"status": UNCONFIGURED}, {"status": AI},
             {"stream": [real, payload, options, refused]}, {"status": AI}, {"status": UNCONFIGURED},
+            {"status": other}, {"test": [other, {"deltas": ["ok"]}]}, {"status": AI}, {"status": {**AI, "apiKey": "autre"}},
             {"stream": [real, payload, options, {"error": [499, "Réponse interrompue.", "cancelled"]}]}, {"status": AI},
             {"stream": [real, payload, options, {"deltas": ["ok"]}]}, {"status": AI},
             {"test": [AI, {"error": [503, "Service de test est injoignable (refus).", "unreachable"]}]}, {"status": AI},
@@ -1305,7 +1307,7 @@ class ReplyParityTests(ParityTest):
             {"stream": [real, payload, options, {"deltas": ["a" * 24001]}]}, {"status": AI},
         ]
         expected = []
-        tutor._remember(None)
+        tutor._problems.clear()
         for step in steps:
             if "status" in step:
                 expected.append(plain(tutor.status(FakeSettings(step["status"]))))
@@ -1313,7 +1315,7 @@ class ReplyParityTests(ParityTest):
                 expected.append(py_run("stream", *step["stream"])["error"])
             else:
                 expected.append(py_test_connection(*step["test"])["error"])
-        tutor._remember(None)
+        tutor._problems.clear()
         self.assertEqual(js(HARNESS, "statusScenario", steps), expected)
 
 

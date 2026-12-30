@@ -1071,12 +1071,30 @@
 
   // ── Model call ──────────────────────────────────────────────────────────────
 
-  const last = { ok: null, message: "", at: 0 };
+  // The last error of each plug, forgotten at its first good reply (tutor.py, _problems). A limit or a failure passes:
+  // after PROBLEM_SHOWN seconds it says nothing any more; a wrong setting lasts until it is changed.
+  const problems = new Map();
 
-  function remember(ok, message = "") {
-    last.ok = ok;
-    last.message = message;
-    last.at = Date.now() / 1000;
+  // What a status describes: this plug, not the one next to it. The API key is not kept, only a 32-bit print of the whole.
+  function plugOf(ai) {
+    const text = ["provider", "baseUrl", "model", "apiKey"].map((key) => str(or(get(ai, key), ""))).join("\n");
+    let print = 2166136261;
+    for (let index = 0; index < text.length; index += 1) print = Math.imul(print ^ text.charCodeAt(index), 16777619) >>> 0;
+    return print;
+  }
+
+  function remember(ai, error = null) {
+    const plug = plugOf(ai);
+    problems.delete(plug);
+    if (error === null) return;
+    problems.set(plug, { message: error.message, code: error.code, seen: Date.now() });
+    if (problems.size > T.PROBLEMS_KEPT) problems.delete(problems.keys().next().value);
+  }
+
+  function problemOf(ai) {
+    const found = problems.get(plugOf(ai));
+    if (!found) return "";
+    return T.LASTING_PROBLEMS.includes(found.code) || Date.now() - found.seen <= T.PROBLEM_SHOWN * 1000 ? found.message : "";
   }
 
   // Loaded when first needed, so that the tutor works (and is tested) without providers.js.
@@ -1098,7 +1116,7 @@
   function status(ai) {
     const config = ai || {};
     const field = (key) => (config[key] === undefined ? "" : config[key]);
-    const problem = last.ok === null || last.ok === true ? "" : last.message;
+    const problem = problemOf(config);
     let detail;
     if (!truthy(config.configured)) detail = "Aucun modèle d’IA branché : ouvre les réglages pour brancher une clé d’API.";
     else if (problem) detail = problem;
@@ -1185,14 +1203,14 @@
           if (total > T.MAX_REPLY) throw new ChatError(502, "Réponse de Kenobi trop longue.");
           yield ["delta", { text: value }];
         } else {
-          remember(true);
+          remember(ai);
           // `truncated`: the reply stops before its end (token limit, cut stream); the page says so.
           yield ["done", { mode: "api", ...value, truncated: truthy(value.truncated) }];
         }
       }
     } catch (error) {
       if (isProviderError(error, api)) {
-        if (error.code !== "cancelled") remember(false, error.message);
+        if (error.code !== "cancelled") remember(ai, error);
         throw new ChatError(error.status, error.message);
       }
       // A provider is expected to turn an abort into ProviderError "cancelled"; a raw AbortError means the same.
@@ -1464,10 +1482,10 @@
         { maxTokens: 200, temperature: 0, timeout: 40000 });
     } catch (error) {
       if (!isProviderError(error, api)) throw error;
-      remember(false, error.message);
+      remember(ai, error);
       throw new ChatError(error.status, error.message);
     }
-    remember(true);
+    remember(ai);
     const details = result || {};
     return {
       ok: true, model: ai.model, provider: ai.label, elapsed: details.elapsed ?? null,

@@ -106,7 +106,7 @@ async function testConnection(ai, script = {}) {
   }
 }
 
-// Steps run in order, in one process: the status keeps the last error, like tutor.py's _last.
+// Steps run in order, in one process: the status keeps the last error of each plug, like tutor.py's _problems.
 // step: {status: ai} | {stream: [state, payload, options, script]} | {test: [ai, script]}
 async function statusScenario(steps) {
   const results = [];

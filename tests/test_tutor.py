@@ -669,6 +669,42 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(tutor.test_connection(self.settings)["sample"], "ok")
         self.assertEqual(tutor.status(self.settings)["problem"], "")
 
+    def test_an_error_is_the_one_of_the_model_that_made_it(self):
+        def other(**ai):
+            settings = Settings(Path(self.directory.name) / "-".join(ai.values()))
+            settings.update({"ai": {"provider": "custom", "baseUrl": self.stub.base_url, "apiKey": "clef-de-test",
+                                    "model": "stub-fast", **ai}})
+            return settings
+
+        self.stub.fail(401)
+        with self.assertRaises(tutor.ChatError):
+            tutor.test_connection(self.settings)
+        self.assertIn("Clé refusée", tutor.status(self.settings)["problem"])
+        for settings in (other(model="stub-large"), other(apiKey="autre-clef")):
+            status = tutor.status(settings)
+            self.assertEqual((status["problem"], status["detail"]), ("", f"{status['model']} · {status['provider']}"))
+            self.stub.say("ok")
+            tutor.test_connection(settings)
+        self.assertIn("Clé refusée", tutor.status(self.settings)["problem"], "the success of another key says nothing of this one")
+
+    def test_a_passing_error_fades_and_a_wrong_setting_stays(self):
+        for status, passing in ((429, True), (500, True), (401, False), (404, False)):
+            with self.subTest(status=status):
+                self.stub.fail(status)
+                with self.assertRaises(tutor.ChatError):
+                    tutor.test_connection(self.settings)
+                self.assertTrue(tutor.status(self.settings)["problem"])
+                later = time.monotonic() + tutor.PROBLEM_SHOWN + 1
+                with mock.patch.object(tutor.time, "monotonic", return_value=later):
+                    self.assertEqual(tutor.status(self.settings)["problem"] == "", passing)
+
+    def test_the_errors_kept_are_bounded_and_hold_no_key(self):
+        for index in range(tutor.PROBLEMS_KEPT + 20):
+            tutor._remember({"provider": "custom", "model": f"m{index}", "apiKey": f"clef-{index}"}, providers.ProviderError(502, "Non.", "auth"))
+        self.assertEqual(len(tutor._problems), tutor.PROBLEMS_KEPT)
+        self.assertNotIn("clef-", repr(tutor._problems))
+        tutor._problems.clear()
+
     def test_a_turn_reads_the_session_once_however_long_it_is(self):
         state = real_state()
         session = state["courses"][0]["sessions"][0]

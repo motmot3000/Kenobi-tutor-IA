@@ -149,6 +149,29 @@ test("the notions of a recall are found in one pass over the memory", () => {
   assert.ok(reads < 200 * 6, `${reads} reads of 200 names`);
 });
 
+test("the badge shows the last error of the model plugged now, and a passing one fades", async () => {
+  const failing = (code) => ({ ProviderError, async complete() { throw new ProviderError(502, `Erreur ${code}.`, code); } });
+  const refuse = (ai, code) => assert.rejects(Tutor.testConnection(ai, { providers: failing(code) }));
+  const other = { ...AI, model: "autre" };
+  await refuse(AI, "auth");
+  assert.equal(Tutor.status(AI).problem, "Erreur auth.");
+  assert.equal(Tutor.status(other).problem, "");
+  assert.equal(Tutor.status({ ...AI, apiKey: "autre" }).problem, "");
+  await Tutor.testConnection(other, { providers: { ProviderError, async complete() { return ["ok", {}]; } } });
+  assert.equal(Tutor.status(AI).problem, "Erreur auth.", "the success of another model says nothing of this one");
+  await refuse(other, "rate");
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 3600 * 1000;
+    assert.equal(Tutor.status(other).problem, "", "a limit reached an hour ago");
+    assert.equal(Tutor.status(AI).problem, "Erreur auth.", "a refused key stays refused");
+  } finally {
+    Date.now = now;
+  }
+  await Tutor.testConnection(AI, { providers: { ProviderError, async complete() { return ["ok", {}]; } } });
+  assert.equal(Tutor.status(AI).problem, "");
+});
+
 test("today is an ISO date, a Date, or the local date", () => {
   const context = (today) => Tutor.buildContext(state(), "session-1", { today });
   assert.match(context("2026-11-24"), /Date : mardi 24 novembre 2026\./);

@@ -31,8 +31,13 @@ OLDER_LIMIT = 4000
 TASK_TEXT_LIMIT = 1200  # l'énoncé de la consigne ouverte, repris dans le contexte
 
 _SESSION_SAFE = re.compile(r"[A-Za-z0-9._:-]{4,120}")
-_last = {"ok": None, "message": "", "at": 0.0}
-_last_lock = threading.Lock()
+# La dernière erreur de chaque branchement (_plug), oubliée à sa première réponse réussie. Une limite ou une panne passe :
+# après PROBLEM_SHOWN secondes, elle ne dit plus rien ; un mauvais réglage dure jusqu'à ce qu'on le change.
+_problems = {}
+_problems_lock = threading.Lock()
+PROBLEMS_KEPT = 100
+PROBLEM_SHOWN = 600
+LASTING_PROBLEMS = ("auth", "forbidden", "not_found")
 
 
 class ChatError(Exception):
@@ -1433,16 +1438,30 @@ def recall_note(session, message, tools, recall, working=None):
     return "[Interface — rappels pour cette réponse (1 à 3 lignes hors code) : " + " ; ".join(notes) + ".]"
 
 
-def _remember(ok, message=""):
-    with _last_lock:
-        _last.update(ok=ok, message=message, at=time.time())
+def _plug(ai):
+    """Ce que décrit un statut : ce branchement-là, et pas celui d'à côté. La clé d'API n'y est pas gardée."""
+    return hash(tuple(str(ai.get(name) or "") for name in ("provider", "baseUrl", "model", "apiKey")))
+
+
+def _remember(ai, error=None):
+    with _problems_lock:
+        _problems.pop(_plug(ai), None)
+        if error is not None:
+            _problems[_plug(ai)] = (error.message, error.code, time.monotonic())
+            if len(_problems) > PROBLEMS_KEPT:
+                del _problems[next(iter(_problems))]
+
+
+def _problem(ai):
+    with _problems_lock:
+        message, code, seen = _problems.get(_plug(ai), ("", "", 0.0))
+    return message if code in LASTING_PROBLEMS or time.monotonic() - seen <= PROBLEM_SHOWN else ""
 
 
 def status(settings):
     """État du branchement, sans appel réseau : ce qui est réglé, et la dernière erreur vue."""
     ai = settings.ai()
-    with _last_lock:
-        problem = "" if _last["ok"] in (None, True) else _last["message"]
+    problem = _problem(ai)
     if not ai["configured"]:
         detail = "Aucun modèle d’IA branché : ouvre les réglages pour brancher une clé d’API."
     elif problem:
@@ -1532,12 +1551,12 @@ def _stream_model(ai, system, history, max_tokens, cancel):
                     raise ChatError(502, "Réponse de Kenobi trop longue.")
                 yield "delta", {"text": value}
             else:
-                _remember(True)
+                _remember(ai)
                 # `truncated` : la réponse s'arrête avant sa fin (limite de jetons, flux coupé) ; la page le dit.
                 yield "done", {"mode": "api", **value, "truncated": bool(value.get("truncated"))}
     except providers.ProviderError as error:
         if error.code != "cancelled":
-            _remember(False, error.message)
+            _remember(ai, error)
         raise ChatError(error.status, error.message) from None
 
 
@@ -1808,8 +1827,8 @@ def test_connection(settings):
         text, result = providers.complete(ai, "Réponds par le seul mot : ok.", [{"role": "user", "content": "Test."}],
                                           max_tokens=200, temperature=0, timeout=40)
     except providers.ProviderError as error:
-        _remember(False, error.message)
+        _remember(ai, error)
         raise ChatError(error.status, error.message) from None
-    _remember(True)
+    _remember(ai)
     return {"ok": True, "model": ai["model"], "provider": ai["label"], "elapsed": result.get("elapsed"),
             "firstToken": result.get("firstToken"), "sample": text.strip()[:40]}
