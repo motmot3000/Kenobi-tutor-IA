@@ -964,16 +964,16 @@ class ServerTests(unittest.TestCase):
             ("GET", "/api/chat", "POST"),
             ("GET", "/api/chat/stream", "POST"),
             ("GET", "/v1/chat/completions", "POST"),
-            ("POST", "/api/health", "GET"),
-            ("POST", "/api/state/tag", "GET"),
-            ("POST", "/api/memory", "GET"),
-            ("POST", "/", "GET"),
-            ("POST", "/styles.css", "GET"),
-            ("PUT", "/api/state", "GET, POST"),
-            ("PATCH", "/api/settings", "GET, POST"),
-            ("DELETE", "/api/courses/source", "GET"),
+            ("POST", "/api/health", "GET, HEAD"),
+            ("POST", "/api/state/tag", "GET, HEAD"),
+            ("POST", "/api/memory", "GET, HEAD"),
+            ("POST", "/", "GET, HEAD"),
+            ("POST", "/styles.css", "GET, HEAD"),
+            ("PUT", "/api/state", "GET, HEAD, POST"),
+            ("PATCH", "/api/settings", "GET, HEAD, POST"),
+            ("DELETE", "/api/courses/source", "GET, HEAD"),
             ("DELETE", "/api/courses/import", "POST"),
-            ("OPTIONS", "/api/state", "GET, POST"),
+            ("OPTIONS", "/api/state", "GET, HEAD, POST"),
             ("HEAD", "/api/chat", "POST"),
         ):
             with self.subTest(method=method, path=path):
@@ -1002,6 +1002,32 @@ class ServerTests(unittest.TestCase):
                     break
                 raw += chunk
         self.assertEqual(json.loads(raw)["error"], "Requête illisible.")
+
+    def test_head_answers_like_get_without_the_body(self):
+        self.request("GET", "/api/state")
+        for path in ("/", "/app.js", "/assets/test.txt", "/config.js", "/health", "/api/health", "/api/state", "/api/settings",
+                     "/api/memory?courseId=python", "/api/courses/template", "/api/memory", "/api/memory?courseId=absent"):
+            with self.subTest(path=path):
+                (status, headers, body), head = self.request("GET", path), self.request("HEAD", path)
+                for answer in (headers, head[1]):
+                    answer.pop("date")
+                self.assertEqual(head, (status, headers, b""))
+                self.assertEqual(int(headers["content-length"]), len(body))
+        _, _, body = self.raw_request(b"HEAD /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+        self.assertEqual(body, b"")  # what http.client hides
+        self.assertEqual(self.request("HEAD", "/api/state", headers={"Host": "evil.test"})[0], 403)
+
+    def test_a_request_refused_before_its_body_is_read_still_gets_its_answer(self):
+        big = b" " * (8 * 1024 * 1024)  # more than the sockets hold: the client is still sending when the answer comes
+        lan, foreign = {"Host": f"192.168.1.20:{self.port}"}, {"Host": f"evil.test:{self.port}"}
+        for method, path, headers, expected in (
+            ("POST", "/api/settings", lan, 403), ("POST", "/api/state", foreign, 403), ("POST", "/api/inconnue", {}, 404),
+            ("POST", "/api/health", {}, 405), ("PUT", "/api/state", {}, 405), ("POST", "/api/chat", {"Content-Type": "text/plain"}, 415),
+        ):
+            with self.subTest(method=method, path=path):
+                status, _, raw = self.request(method, path, body=big, headers={"Content-Type": "application/json", **headers})
+                self.assertEqual(status, expected)
+                self.assertIn("error", json.loads(raw))
 
     def test_a_body_that_is_not_a_json_object_is_refused_by_every_route(self):
         for path in ("/api/state", "/api/chat", "/api/chat/stream", "/api/settings", "/api/settings/models",
@@ -1105,6 +1131,7 @@ class ServerTests(unittest.TestCase):
 
     def test_a_client_that_leaves_during_an_error_leaves_no_trace(self):
         handler = server.KenobiRequestHandler.__new__(server.KenobiRequestHandler)
+        handler.headers = {}
         for error in (BrokenPipeError(), ConnectionResetError(), ConnectionAbortedError(), socket.timeout()):
             handler._send_error_json = mock.Mock(side_effect=error)
 

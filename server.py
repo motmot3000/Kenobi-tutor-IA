@@ -174,7 +174,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     # Seconds a connection may stay silent (no request, or a body that stops coming) before it is closed. Streams
     # are not concerned: they write, and the server waits for the model, not for the socket.
     timeout = 30
-    unread_body = 0  # bytes of a refused body still to come
+    unread_body = 0  # bytes of the body still to come
 
     @property
     def space(self):
@@ -235,6 +235,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         gateway.log_error(f"erreur interne sur {self.command} {urlsplit(self.path).path[:120]}", error)
 
     def _handle_errors(self, action):
+        self.unread_body = self._announced_body()
         try:
             self._answer_errors(action)
         except CLIENT_GONE:
@@ -300,7 +301,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         self._serve(self._other_method)
 
     def do_HEAD(self):
-        self._serve(self._other_method)
+        self._serve(self._get)  # the same answer: _send_bytes leaves its body out
 
     def _other_method(self):
         """Methods no route takes: 405 with Allow on a path that exists, 404 on one that does not."""
@@ -316,7 +317,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _allowed_methods(self, path):
         allowed = []
         if path in self._get_routes() or path in STATIC_FILES:
-            allowed.append("GET")
+            allowed += ["GET", "HEAD"]
         if path in self._post_routes():
             allowed.append("POST")
         return allowed
@@ -795,6 +796,12 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Corps des requêtes ──────────────────────────────────────────────────
 
+    def _announced_body(self):
+        try:
+            return max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            return 0
+
     def _read_body(self, limit, too_big=None):
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
@@ -806,9 +813,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if length < 0:
             raise ApiError(400, "Content-Length invalide.")
         if length > limit:
-            self.close_connection = True
-            self.unread_body = length  # dropped once the 413 is sent, see _discard_unread
             raise ApiError(413, too_big or f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
+        self.unread_body = 0
         try:
             body = self.rfile.read(length)
         except socket.timeout as error:
@@ -819,14 +825,16 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         return body
 
     def _discard_unread(self):
-        """Reads and drops the body of a refused request, in small blocks, once the answer is sent.
+        """Reads and drops the body that no route has read, in small blocks, once the answer is sent.
 
         A client that sends its whole body before reading would otherwise get a broken connection instead of the
-        413. A body past MAX_DISCARD_BYTES, or one that stops coming (the timeout), is not waited for.
+        403, the 404 or the 413. A body past MAX_DISCARD_BYTES, or one that stops coming (the timeout), is not
+        waited for.
         """
         remaining, self.unread_body = self.unread_body, 0
         if not remaining:
             return
+        self.close_connection = True
         try:
             # The answer is complete: a client that waits for the end of it can stop waiting.
             self.connection.shutdown(socket.SHUT_WR)
