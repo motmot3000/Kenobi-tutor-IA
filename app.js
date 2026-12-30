@@ -206,10 +206,11 @@ function transitionRender(update) {
   else update();
 }
 
-// A view other than the conversation opens at its top; the conversation opens at its bottom (render).
+// A view other than the conversation opens at its top; the conversation opens at its bottom (render). The view changes at
+// once: only its drawing waits for the transition, which starts one frame later.
 function setView(view) {
+  currentView = view;
   transitionRender(() => {
-    currentView = view;
     render();
     if (view !== "chat") mainContent.scrollTop = 0;
   });

@@ -1249,6 +1249,18 @@ test("the verdict on an attempt is heard once, as soon as it is written", async 
   assert.deepEqual(played, ["success"]);
 });
 
+test("a new view is in place before anything else reads it, even while the page animates the change", async () => {
+  let finish = null;
+  const app = await bootApp({ landing: "home" });
+  app.run("document.startViewTransition = (update) => { finishTransition = update; }; globalThis.finishTransition = null");
+  app.run("openSession('session-functions-1')");
+  finish = app.run("finishTransition");
+  assert.equal(app.run("currentView"), "chat");
+  assert.equal(app.json("callPlace()").view, "lesson", "a call turn sent now knows the lesson");
+  finish();
+  assert.equal(app.node("main-content").dataset.screen, "chat");
+});
+
 test("the course panel follows validation across modules without past sessions or reviews", async () => {
   const app = await bootApp();
   const panel = () => app.run("renderContext()");
