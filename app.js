@@ -1934,6 +1934,10 @@ function showLatestReply() {
   });
 }
 
+// What a message of the learner carries besides its text: kept with it, and sent again as it was by « Réessayer ».
+const CARRIED = ["run", "auto", "reason", "text", "file", "files", "notice", "voice", "attempt", "qcm"];
+const carriedBy = (source) => Object.fromEntries(CARRIED.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
+
 // Sends a message to Kenobi and resolves with his reply (null when nothing left).
 async function sendMessage(override, extra = {}) {
   if (isBusy()) {
@@ -1949,8 +1953,7 @@ async function sendMessage(override, extra = {}) {
   const joined = extra.attach === false ? [] : sessionDrafts(session);
   if (!typed && !joined.length) return null;
   let text = typed;
-  const stored = {};
-  for (const key of ["run", "auto", "reason", "text", "file", "files", "notice", "voice", "attempt", "qcm"]) if (extra[key] !== undefined) stored[key] = extra[key];
+  const stored = carriedBy(extra);
   const parts = joined.map(C.formatAttachedFile);
   if (joined.length) {
     stored.files = joined.map(({ name, lines, chars }) => ({ name, lines, chars }));
@@ -1961,7 +1964,7 @@ async function sendMessage(override, extra = {}) {
     text = [typed, ...parts].filter(Boolean).join("\n\n");
   }
   const now = new Date().toISOString();
-  session.messages.push({ id: newId("message"), role: "user", createdAt: now, content: text, ...stored });
+  session.messages.push({ id: extra.id || newId("message"), role: "user", createdAt: now, content: text, ...stored });
   session.updatedAt = now;
   currentCourse.memory.lastSessionId = session.id;
   if (fromComposer && input) {
@@ -2052,11 +2055,8 @@ function retryMessage(messageId) {
   const previous = session.messages[index - 1];
   if (index < 1 || C.normalizeRole(previous.role) !== "user") return;
   session.messages.splice(index - 1, 2);
-  sendMessage(previous.content, {
-    attach: false, run: previous.run, auto: previous.auto, reason: previous.reason, text: previous.text,
-    file: previous.file, files: previous.files, notice: previous.notice, qcm: previous.qcm,
-    ...(previous.voice ? { text: previous.text, voice: true } : {})
-  });
+  // The same identifier: a save whose answer was lost may already hold this message.
+  sendMessage(previous.content, { ...carriedBy(previous), attach: false, id: previous.id });
 }
 
 // A one-click answer under Kenobi's last message (« C'est parti ! », kenobi-boutons), sent as if typed.

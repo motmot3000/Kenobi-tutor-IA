@@ -968,6 +968,30 @@ test("any bilan card lets the learner validate the lesson, and no review is sche
   assert.doesNotMatch(old, /À revoir|Révision réussie|kenobi-revision/);
 });
 
+test("trying again sends the same attempt, with all it carried", async () => {
+  const server = createServer();
+  addCourse(server, "ligne", { tools: { terminal: true, language: "shell" } });
+  const app = await bootApp({ server, globals: { KenobiTerminal: terminalStub() } });
+  tutorMessage(app, EXERCISE, "ligne");
+  app.control.chatStatus = 500;
+  await app.run("handleShow({ text: '$ echo bonjour\\nbonjour', selection: false })");
+  const failed = app.json("activeSession().messages.slice(-2)");
+  assert.deepEqual([failed[0].attempt, failed[1].error], [1, true]);
+
+  app.control.chatStatus = 200;
+  app.run(`retryMessage(${JSON.stringify(failed[1].id)})`);
+  await answer(app, "```kenobi-verdict\nresultat: reussi\n```\nBien joué.");
+  const [sent, reply] = app.json("activeSession().messages.slice(-2)");
+  assert.equal(sent.content, failed[0].content);
+  assert.equal(sent.attempt, 1);
+  assert.equal(sent.id, failed[0].id, "the same message, not a second one");
+  assert.match(app.run(`renderMessage(activeSession().messages.at(-2), activeSession())`), /Vérification n° 1/);
+  assert.match(app.run(`renderMessage(activeSession().messages.at(-1), activeSession())`), /verdict-card is-ok/);
+  assert.equal(app.run("C.openTask(activeSession())"), null, "the verdict closes the instruction");
+  assert.equal(app.json("activeSession().messages.length"), 3);
+  assert.equal(reply.error, undefined);
+});
+
 test("sharing a run submits the executed file and output as a single graded attempt", async () => {
   const app = await bootApp({ globals: { KenobiTerminal: terminalStub() } });
   tutorMessage(app, EXERCISE, "python");
