@@ -33,10 +33,11 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Three full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
-  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
-  bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
-  your AI write the course for you.
+- **Four full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
+  lessons — terminal, servers, security, Docker, AI era), **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
+  bisect, secrets, AI era) and **JavaScript** (11 modules, 77 lessons — mental models, modern ES, DOM, async, APIs,
+  Canvas, Node.js, tests, AI era). Add your own courses from a Markdown document, or describe what you want to learn
+  and let your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
   answer buttons), feedback on submitted work, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
@@ -191,7 +192,7 @@ Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | `server.py`, `tutor.py`, `providers.py`, `courses.py`, `memory.py`, `settings.py`, `voice.py`, `gateway.py` | The self-hosted server (Python standard library) |
 | `terminal_bridge.py` | The terminal bridge (downloaded as `kenobi-terminal.py`) |
 | `voice_bridge.py` | The local voice bridge (downloaded as `kenobi-voice.py`) |
-| `data/` | The built-in courses: Python, Linux and Git (`default-state.json`, `plan-formation-*.md`) |
+| `data/` | The built-in courses: Python, Linux, Git and JavaScript (`default-state.json`, `plan-formation-*.md`) |
 | `courses/` | Community course library |
 | `docs/` | Documentation |
 | `tests/` | Python and Node tests, including the parity tests between both versions |

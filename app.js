@@ -919,7 +919,7 @@ function renderOverview() {
   const next = progress.current;
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
-  const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
+  const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git", "javascript"].includes(currentCourse.id);
   const objectives = (next?.objectives || []).filter(Boolean);
   const intro = objectives.length
     ? objectives.map((item) => capitalize(item)).join(" · ")

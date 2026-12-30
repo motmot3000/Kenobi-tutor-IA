@@ -4,7 +4,8 @@
   "builtinCourses": [
     "python",
     "linux",
-    "git"
+    "git",
+    "javascript"
   ],
   "courses": [
     {
@@ -2553,6 +2554,911 @@
         "skills": [],
         "journal": [],
         "nextFocus": "Commencer la leçon « Les trois zones de Git et la configuration initiale » du module 0.",
+        "notes": ""
+      }
+    },
+    {
+      "id": "javascript",
+      "title": "Parcours JavaScript — maîtriser le langage, le web moderne et l'IA",
+      "shortTitle": "JavaScript",
+      "description": "Programme progressif et fondé sur des projets : chaque leçon commence par le cours, puis la pratique avec Node.js et le navigateur. Des modèles mentaux du langage au DOM accessible, à l'Event Loop, aux API HTTP, à Canvas, aux tests node:test, à Node.js et à l'audit de code à l'ère de l'IA.",
+      "level": "Débutant → autonome",
+      "createdAt": "2026-12-30T17:00:00.000Z",
+      "goals": [
+        "raisonner avec des modèles mentaux justes en JavaScript (valeurs et références, portée, closures, this, prototypes, Event Loop)",
+        "manipuler tableaux, objets, Map, Set et JSON sans mutations accidentelles grâce aux méthodes modernes (toSorted, structuredClone, Object.groupBy)",
+        "concevoir des interfaces web dynamiques, sûres et accessibles (DOM sans XSS, délégation d'événements, État vers Rendu, dialog natif)",
+        "maîtriser l'asynchronisme, fetch et l'annulation réseau sans race condition (async/await, Promise.allSettled, AbortController)",
+        "structurer un projet en modules ES, déboguer dans DevTools/Node et écrire des tests automatisés avec node:test",
+        "construire une petite API REST Node.js validée et sécurisée (XSS, CSP, secrets côté serveur)",
+        "travailler avec des assistants IA en gardant la main : tracer la frontière de délégation, auditer un diff JS et valider par les tests"
+      ],
+      "tools": {
+        "terminal": true,
+        "language": "javascript",
+        "file": "exercice.js"
+      },
+      "modules": [
+        {
+          "id": "module-0-bases",
+          "title": "Module 0 — Premiers pas en JavaScript",
+          "description": "Écrire, exécuter et comprendre ses premiers scripts JavaScript modernes avec Node.js.",
+          "lessons": [
+            {
+              "id": "js0-premiers-pas",
+              "title": "Premiers pas avec Node.js, console.log, const et let",
+              "duration": 20,
+              "objectives": [
+                "lancer un script JavaScript dans le terminal avec node exercice.js et lire la sortie de console.log",
+                "choisir const par défaut et let uniquement lorsqu'une variable doit être réassignée",
+                "expliquer pourquoi on évite var en JavaScript moderne"
+              ],
+              "status": "current"
+            },
+            {
+              "id": "js0-types-egalite",
+              "title": "Types primitifs, chaînes de caractères et égalité stricte ===",
+              "duration": 20,
+              "objectives": [
+                "distinguer number, string, boolean, null et undefined et inspecter un type avec typeof",
+                "construire des chaînes dynamiques avec les template literals (`...${...}`) et convertir explicitement avec Number() et String()",
+                "utiliser === au lieu de == et prédire les pièges classiques de coercition de type"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js0-conditions",
+              "title": "Conditions, valeurs truthy/falsy et logique booléenne",
+              "duration": 20,
+              "objectives": [
+                "structurer des décisions avec if, else if, else et l'opérateur ternaire pour un choix court",
+                "identifier les valeurs falsy de JavaScript (false, 0, '', null, undefined, NaN) et combiner des conditions avec &&, || et !"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js0-boucles",
+              "title": "Boucles et répétitions maîtrisées (for, while, for...of)",
+              "duration": 25,
+              "objectives": [
+                "choisir entre for, while et for...of selon qu'on connaît le nombre de tours ou une condition d'arrêt",
+                "utiliser un accumulateur, break et continue tout en évitant les boucles infinies"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js0-fonctions-base",
+              "title": "Premières fonctions, return et fonctions fléchées",
+              "duration": 25,
+              "objectives": [
+                "déclarer une fonction avec paramètres et valeur de retour, et distinguer return de console.log",
+                "écrire et lire une fonction fléchée (=>) avec retour implicite ou bloc explicite"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js0-recap",
+              "title": "Récapitulatif : premiers pas en JavaScript",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « premiers pas en JavaScript » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js0-projet-devinette",
+              "title": "Mini-projet : jeu du nombre mystère en terminal",
+              "duration": 45,
+              "objectives": [
+                "combiner tirage aléatoire, boucle de jeu, conditions et fonctions dans un script Node.js interactif",
+                "valider les entrées non numériques sans faire planter le jeu et compter les essais jusqu'à la victoire"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-1-modeles-donnees",
+          "title": "Module 1 — Modèles mentaux, valeurs, tableaux et objets",
+          "description": "Comprendre valeurs et références en mémoire, et manipuler tableaux, objets et JSON sans mutation cachée.",
+          "lessons": [
+            {
+              "id": "js1-valeurs-references",
+              "title": "Modèle mental : variables comme fils, valeurs et références",
+              "duration": 25,
+              "objectives": [
+                "prédire l'effet d'une affectation et d'une modification sur un primitif (valeur) face à un objet ou tableau (référence)",
+                "expliquer pourquoi const empêche la réassignation d'une variable mais pas la mutation de son objet"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js1-tableaux",
+              "title": "Tableaux : opérations courantes et méthodes modernes non mutantes",
+              "duration": 25,
+              "objectives": [
+                "lire et modifier un tableau (length, at(-1), includes, push, pop) en évitant les erreurs d'indice",
+                "trier, inverser ou mettre à jour un tableau sans altérer l'original grâce à toSorted, toReversed, toSpliced et with",
+                "fournir une fonction de comparaison numérique à toSorted pour éviter le tri alphabétique par défaut"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js1-objets",
+              "title": "Objets littéraux, parcours et copie profonde avec structuredClone",
+              "duration": 25,
+              "objectives": [
+                "modéliser des données en objets littéraux, lire les propriétés avec . ou [] et parcourir Object.entries / Object.hasOwn",
+                "distinguer copie superficielle ({ ...obj }) et copie profonde sûre avec structuredClone()"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js1-destructuration-spread",
+              "title": "Déstructuration, spread/rest, chaînage optionnel ?. et coalescence ??",
+              "duration": 25,
+              "objectives": [
+                "extraire proprement des champs d'objets et d'éléments de tableaux par déstructuration avec valeurs par défaut",
+                "fusionner des structures avec ... et sécuriser les accès imbriqués avec ?. et ?? sans écraser 0 ni chaîne vide"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js1-map-set-json",
+              "title": "Set, Map, Object.groupBy et sérialisation JSON",
+              "duration": 25,
+              "objectives": [
+                "choisir Set pour dédoublonner, Map pour des clés quelconques et Object.groupBy pour regrouper une collection",
+                "convertir des structures entre JavaScript et texte JSON avec JSON.stringify et JSON.parse en gérant les erreurs de format"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js1-recap",
+              "title": "Récapitulatif : modèles mentaux, valeurs, tableaux et objets",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « modèles mentaux, valeurs, tableaux et objets » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js1-projet-inventaire",
+              "title": "Mini-projet : inventaire RPG et moteur de stats en CLI",
+              "duration": 50,
+              "objectives": [
+                "gérer un inventaire d'objets avec ajout, retrait, tri non destructif et regroupement par catégorie",
+                "vérifier qu'aucune opération ne mute l'inventaire initial et exporter un bilan propre au format JSON"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-2-fonctions-closures",
+          "title": "Module 2 — Fonctions, pipelines de données et closures",
+          "description": "Maîtriser les fonctions d'ordre supérieur, map/filter/reduce, la portée lexicale et les closures.",
+          "lessons": [
+            {
+              "id": "js2-fonctions-premiere-classe",
+              "title": "Fonctions de première classe, callbacks et fonctions d'ordre supérieur",
+              "duration": 25,
+              "objectives": [
+                "passer une fonction en argument (callback) sans l'exécuter trop tôt et écrire une fonction qui renvoie une fonction",
+                "expliquer comment les fonctions d'ordre supérieur évitent la duplication de logique"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js2-map-filter-find",
+              "title": "Transformer et filtrer avec map, filter, find, some, every et flatMap",
+              "duration": 25,
+              "objectives": [
+                "choisir la méthode adaptée entre map, filter, find, findLast, some, every et flatMap selon le résultat attendu",
+                "arbitrer entre un pipeline lisible de méthodes et une boucle for...of explicite"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js2-reduce",
+              "title": "Agréger des données avec reduce sans perdre en lisibilité",
+              "duration": 25,
+              "objectives": [
+                "calculer une somme, un compteur ou un index avec reduce en choisissant toujours une valeur initiale explicite",
+                "reconnaître quand Object.groupBy ou une boucle simple est plus clair qu'un reduce complexe"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js2-portee-closures",
+              "title": "Portée lexicale, hoisting, zone morte temporelle et closures",
+              "duration": 30,
+              "objectives": [
+                "prédire quelle variable est accessible dans chaque bloc et expliquer le hoisting et la TDZ de let/const",
+                "construire une closure qui encapsule un état privé (compteur, fabrique de règles) et tracer sa durée de vie"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js2-fonctions-pures",
+              "title": "Fonctions pures, paramètres par défaut et maîtrise des effets de bord",
+              "duration": 25,
+              "objectives": [
+                "distinguer une fonction pure d'une fonction à effet de bord (affichage, mutation, horloge, réseau)",
+                "isoler la logique de calcul dans des fonctions pures faciles à relire et à tester"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js2-recap",
+              "title": "Récapitulatif : fonctions, pipelines de données et closures",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « fonctions, pipelines de données et closures » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js2-projet-quiz",
+              "title": "Mini-projet : moteur de quiz adaptatif et analyseur de scores",
+              "duration": 55,
+              "objectives": [
+                "concevoir une fabrique de session de quiz à état privé par closure (score, série, questions ratées)",
+                "filtrer une banque de questions et produire des statistiques par thème avec filter, map, reduce et Object.groupBy"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-3-objets-classes-erreurs",
+          "title": "Module 3 — Prototypes, classes modernes et gestion d'erreurs",
+          "description": "Comprendre this, la chaîne de prototypes, les classes ES6+ et des contrats d'erreurs explicites.",
+          "lessons": [
+            {
+              "id": "js3-this-liaison",
+              "title": "Comprendre this selon l'appel et les fonctions fléchées",
+              "duration": 25,
+              "objectives": [
+                "prédire la valeur de this dans une méthode, un appel libre en mode strict et une fonction fléchée",
+                "corriger une perte de this dans un callback grâce à une fonction fléchée ou bind"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js3-prototypes",
+              "title": "La chaîne de prototypes sous le capot",
+              "duration": 25,
+              "objectives": [
+                "expliquer comment JavaScript résout une propriété en remontant la chaîne de prototypes (Object.getPrototypeOf)",
+                "justifier pourquoi on ne modifie jamais Array.prototype ni Object.prototype"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js3-classes-modernes",
+              "title": "Classes ES6+, champs privés # et héritage mesuré",
+              "duration": 25,
+              "objectives": [
+                "écrire une classe avec constructor, champs privés #, getters/setters et méthodes statiques",
+                "utiliser extends et super à bon escient tout en gardant les invariants de l'instance protégés"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js3-composition-vs-heritage",
+              "title": "Choisir entre fonction, fabrique, composition et classe",
+              "duration": 25,
+              "objectives": [
+                "comparer fonction simple, fabrique (factory), composition d'objets et classe sur un besoin concret",
+                "refactoriser un héritage rigide en composition d'objets plus souple"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js3-erreurs-contrats",
+              "title": "Gestion d'erreurs, validation aux frontières et Error cause",
+              "duration": 25,
+              "objectives": [
+                "valider des entrées aux frontières, lancer des erreurs explicites et propager la cause originale avec { cause: err }",
+                "expliquer pourquoi un bloc catch vide masque les bugs et distinguer absence normale et erreur technique"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js3-recap",
+              "title": "Récapitulatif : prototypes, classes modernes et gestion d'erreurs",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « prototypes, classes modernes et gestion d'erreurs » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js3-projet-arene",
+              "title": "Mini-projet : arène de duel tactique modulaire",
+              "duration": 60,
+              "objectives": [
+                "modéliser combattants et compétences avec classes à champs privés et composition sans hiérarchie fragile",
+                "valider chaque tour par des erreurs métier explicites et jouer un combat complet en terminal"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-4-dom-evenements",
+          "title": "Module 4 — Le DOM, les événements et les interfaces accessibles",
+          "description": "Piloter une page web proprement : DOM sans faille XSS, délégation d'événements, État vers Rendu et accessibilité native.",
+          "lessons": [
+            {
+              "id": "js4-arbre-dom",
+              "title": "Explorer et modifier l'arbre DOM proprement",
+              "duration": 25,
+              "objectives": [
+                "sélectionner des éléments avec querySelector et querySelectorAll et inspecter le DOM dans DevTools",
+                "modifier texte, classes et attributs avec textContent, classList et dataset sans bricoler les styles en ligne"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js4-construire-dom-sur",
+              "title": "Construire le DOM sans XSS : createElement, template et replaceChildren",
+              "duration": 25,
+              "objectives": [
+                "créer et remplacer des nœuds en toute sécurité avec createElement, template, DocumentFragment et replaceChildren()",
+                "expliquer comment une saisie injectée dans innerHTML ouvre une faille XSS et comment l'éviter systématiquement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js4-evenements-propagation",
+              "title": "Événements, bouillonnement et délégation d'événements",
+              "duration": 25,
+              "objectives": [
+                "écouter des interactions avec addEventListener, inspecter event.target / event.currentTarget et tracer le bouillonnement",
+                "mettre en place la délégation d'événements avec closest() sur une liste dynamique d'éléments"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js4-clavier-formulaires",
+              "title": "Formulaires modernes (FormData) et raccourcis clavier",
+              "duration": 25,
+              "objectives": [
+                "intercepter submit avec event.preventDefault(), lire tous les champs via new FormData(form) et afficher des erreurs claires",
+                "gérer des raccourcis clavier utiles (keydown) sans bloquer la saisie dans les champs de texte"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js4-etat-et-rendu",
+              "title": "Architecture État vers Rendu : une seule source de vérité",
+              "duration": 25,
+              "objectives": [
+                "séparer l'état JavaScript de la fonction render() qui projette cet état dans le DOM",
+                "ajouter un filtre ou un compteur en modifiant uniquement l'état, jamais en relisant les textes du DOM"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js4-accessibilite-natif",
+              "title": "Interfaces accessibles et primitives web modernes (dialog, focus, aria-live)",
+              "duration": 25,
+              "objectives": [
+                "ouvrir et fermer une boîte modale avec l'élément natif <dialog> (showModal) et restaurer le focus clavier",
+                "annoncer un changement dynamique avec aria-live et respecter prefers-reduced-motion en JavaScript"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js4-recap",
+              "title": "Récapitulatif : DOM, événements et interfaces accessibles",
+              "duration": 30,
+              "objectives": [
+                "retrouver de mémoire les notions du module « DOM, événements et interfaces accessibles » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js4-projet-kanban-pomodoro",
+              "title": "Mini-projet : tableau Kanban et minuteur Pomodoro interactif",
+              "duration": 60,
+              "objectives": [
+                "construire une page interactive gérant tâches, filtres, édition dans un <dialog> natif et minuteur Pomodoro",
+                "appliquer l'architecture État vers Rendu, la délégation d'événements et zéro innerHTML sur des saisies"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-5-asynchronisme",
+          "title": "Module 5 — Asynchronisme, Event Loop et Promises",
+          "description": "Maîtriser le modèle asynchrone de JavaScript, l'Event Loop, async/await, la concurrence et l'annulation.",
+          "lessons": [
+            {
+              "id": "js5-event-loop",
+              "title": "Le modèle mental de l'Event Loop : pile, microtâches et macrotâches",
+              "duration": 30,
+              "objectives": [
+                "expliquer pourquoi JavaScript est mono-thread mais non bloquant grâce à la pile d'appels et aux files d'événements",
+                "prédire l'ordre exact d'exécution d'un mélange de code synchrone, de Promises (microtâches) et de setTimeout (macrotâches)"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js5-timers-debounce",
+              "title": "Minuteurs, nettoyage propre, debounce et throttle",
+              "duration": 25,
+              "objectives": [
+                "planifier et annuler proprement des tâches avec setTimeout, setInterval et clearInterval sans fuite",
+                "écrire soi-même une fonction debounce et distinguer debounce et throttle sur un cas réel"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js5-promises",
+              "title": "Promises : états, chaînage et gestion des rejets",
+              "duration": 25,
+              "objectives": [
+                "créer et consommer une Promise (pending, fulfilled, rejected) avec then, catch et finally",
+                "éviter les promesses flottantes non gérées et découvrir Promise.withResolvers() pour le contrôle externe"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js5-async-await",
+              "title": "async et await : écrire de l'asynchrone lisible et sans piège",
+              "duration": 25,
+              "objectives": [
+                "réécrire un chaînage de Promises avec async/await et gérer les erreurs proprement via try/catch",
+                "repérer et corriger le piège de l'await séquentiel inutile dans une boucle for"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js5-concurrence-annulation",
+              "title": "Orchestration concurrente (Promise.allSettled) et annulation (AbortSignal)",
+              "duration": 25,
+              "objectives": [
+                "choisir entre Promise.all, Promise.allSettled et Promise.race selon la tolérance aux pannes partielles",
+                "imposer une échéance ou une annulation utilisateur avec AbortController, AbortSignal.timeout() et AbortSignal.any()"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js5-recap",
+              "title": "Récapitulatif : asynchronisme, Event Loop et Promises",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « asynchronisme, Event Loop et Promises » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js5-projet-orchestrateur",
+              "title": "Mini-projet : orchestrateur de tâches asynchrones et file contrôlée",
+              "duration": 55,
+              "objectives": [
+                "exécuter un lot de tâches asynchrones avec concurrence bornée, délai maximal et annulation en cours de route",
+                "consolider les résultats réussis et les échecs détaillés avec Promise.allSettled sans promesse orpheline"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-6-http-api-persistance",
+          "title": "Module 6 — HTTP, API Web, fetch et persistance navigateur",
+          "description": "Dialoguer avec des API HTTP sans piège, éliminer les race conditions et persister l'état côté navigateur.",
+          "lessons": [
+            {
+              "id": "js6-http-url",
+              "title": "HTTP essentiel côté client, URL et URLSearchParams",
+              "duration": 25,
+              "objectives": [
+                "distinguer méthodes HTTP, codes de statut (2xx, 4xx, 5xx), en-têtes Content-Type et principe de CORS",
+                "construire et lire des paramètres de requête sans erreur d'encodage grâce à new URL() et URLSearchParams"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js6-fetch-json",
+              "title": "Maîtriser fetch() : vérifier response.ok, POST JSON et états d'écran",
+              "duration": 25,
+              "objectives": [
+                "effectuer des requêtes GET et POST avec fetch(), contrôler systématiquement response.ok et imposer un timeout",
+                "gérer proprement les quatre états d'interface : chargement, erreur lisible, résultat vide et données affichées"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js6-race-conditions",
+              "title": "Recherche en direct sans race condition (debounce + AbortController)",
+              "duration": 25,
+              "objectives": [
+                "expliquer comment une réponse réseau lente peut écraser une recherche plus récente",
+                "annuler la requête précédente à chaque nouvelle frappe avec AbortController et ignorer proprement AbortError"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js6-stockage-navigateur",
+              "title": "Persistance navigateur : localStorage, synchronisation d'onglets et limites",
+              "duration": 25,
+              "objectives": [
+                "lire et sauvegarder des données validées dans localStorage avec gestion d'erreurs et écoute de l'événement storage",
+                "justifier pourquoi aucun secret ni jeton sensible ne se stocke dans localStorage et situer le rôle d'IndexedDB"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js6-api-navigateur",
+              "title": "API web utiles au quotidien : Intl, Clipboard, IntersectionObserver et UTF-8",
+              "duration": 25,
+              "objectives": [
+                "formater dates, nombres et devises en français avec Intl.DateTimeFormat et Intl.NumberFormat",
+                "utiliser TextEncoder/TextDecoder et situer les usages de Clipboard API et IntersectionObserver"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js6-recap",
+              "title": "Récapitulatif : HTTP, API Web, fetch et persistance navigateur",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « HTTP, API Web, fetch et persistance navigateur » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js6-projet-meteo",
+              "title": "Mini-projet : tableau de bord Météo et explorateur de villes (Open-Meteo)",
+              "duration": 65,
+              "objectives": [
+                "interroger l'API publique Open-Meteo avec recherche en direct annulable, gestion hors-ligne et formatage Intl",
+                "persister et synchroniser des villes favorites dans localStorage avec validation des données relues"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-7-jeux-canvas",
+          "title": "Module 7 — Jeux interactifs, Canvas 2D et animations fluides",
+          "description": "Concevoir un jeu fluide en JavaScript pur : machine à états, Canvas 2D, delta time et collisions.",
+          "lessons": [
+            {
+              "id": "js7-machine-etats-grille",
+              "title": "Modéliser un jeu par machine à états et grille 2D",
+              "duration": 25,
+              "objectives": [
+                "concevoir une machine à états explicite (menu, playing, paused, gameover) aux transitions contrôlées",
+                "représenter un plateau 2D et sa logique de déplacement indépendamment de tout affichage graphique"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js7-canvas-dessin",
+              "title": "Dessiner sur HTML5 Canvas 2D avec rendu net HiDPI",
+              "duration": 25,
+              "objectives": [
+                "tracer formes, grilles et texte dans un contexte 2D et effacer chaque image proprement",
+                "adapter la résolution interne du canvas avec devicePixelRatio pour éviter un rendu flou"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js7-boucle-jeu-raf",
+              "title": "Boucle d'animation fluide avec requestAnimationFrame et delta time",
+              "duration": 25,
+              "objectives": [
+                "animer des déplacements proportionnels au temps écoulé (delta time) pour rester identique en 60 Hz comme en 120 Hz",
+                "borner le delta time au retour d'onglet et arrêter proprement la boucle en pause ou fin de partie"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js7-entrees-collisions-audio",
+              "title": "Clavier réactif, collisions AABB/cercles et retours sonores Web Audio",
+              "duration": 25,
+              "objectives": [
+                "suivre les touches maintenues dans un Set pour des contrôles fluides et empêcher le défilement parasite",
+                "implémenter une détection de collision (grille, rectangle AABB ou cercle) et un bip discret via Web Audio"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js7-recap",
+              "title": "Récapitulatif : jeux interactifs, Canvas 2D et animations fluides",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « jeux interactifs, Canvas 2D et animations fluides » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js7-projet-arcade-canvas",
+              "title": "Mini-projet : jeu d'arcade complet en Canvas 2D (Snake ou Casse-Briques)",
+              "duration": 75,
+              "objectives": [
+                "séparer moteur de règles et affichage Canvas dans un jeu fluide piloté au clavier avec pause et difficulté croissante",
+                "sauvegarder le meilleur score dans localStorage et vérifier l'absence de bug au redémarrage d'une partie"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-8-modules-tests-qualite",
+          "title": "Module 8 — Modules ES, débogage, tests et qualité",
+          "description": "Passer d'un script isolé à un projet modulaire, débogué méthodiquement, testé avec node:test et prêt pour TypeScript.",
+          "lessons": [
+            {
+              "id": "js8-modules-esm",
+              "title": "Modules ES (import / export) et découpage par responsabilité",
+              "duration": 25,
+              "objectives": [
+                "organiser un projet en modules ES (import/export nommés, type module) avec des dépendances claires",
+                "éviter le fichier fourre-tout utils.js et l'abstraction spéculative"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js8-npm-ecosysteme",
+              "title": "package.json, scripts, npm et sobriété des dépendances",
+              "duration": 25,
+              "objectives": [
+                "lire et configurer package.json (scripts, dependencies vs devDependencies, lockfile, versions sémantiques)",
+                "évaluer le coût d'un paquet npm et privilégier les API natives quand elles suffisent"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js8-debogage-devtools",
+              "title": "Débogage méthodique : hypothèse, DevTools et node --inspect",
+              "duration": 25,
+              "objectives": [
+                "appliquer la boucle reproduction minimale, hypothèse écrite, inspection par point d'arrêt (debugger) puis correction",
+                "lire la pile d'appels, inspecter les variables en direct et analyser une requête dans l'onglet Network"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js8-tests-node",
+              "title": "Tests automatisés natifs avec node:test et node:assert/strict",
+              "duration": 30,
+              "objectives": [
+                "écrire et lancer une suite de tests avec node --test sans installer de dépendance externe",
+                "tester le contrat observable d'une fonction : cas normal, cas limites, erreur attendue et fonction asynchrone"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js8-qualite-jsdoc-ts",
+              "title": "Qualité continue, contrats JSDoc (@ts-check) et passerelle TypeScript",
+              "duration": 25,
+              "objectives": [
+                "documenter entrées et retours par JSDoc et comprendre le rôle d'un linter/formateur (ESLint, Biome)",
+                "expliquer ce que TypeScript vérifie avant l'exécution et pourquoi la validation à l'exécution reste indispensable"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js8-recap",
+              "title": "Récapitulatif : modules ES, débogage, tests et qualité",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « modules ES, débogage, tests et qualité » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js8-projet-sauvetage",
+              "title": "Mini-projet : sauver et tester une base de code JavaScript boguée",
+              "duration": 60,
+              "objectives": [
+                "diagnostiquer quatre bugs cachés dans un projet existant et écrire d'abord les tests de régression node:test",
+                "découper le code en modules ES lisibles, corriger chaque défaut et prouver le passage de toute la suite"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-9-node-api-securite",
+          "title": "Module 9 — Node.js, API REST et sécurité web",
+          "description": "Créer des outils CLI et une API REST Node.js validée, sécuriser une appli web et relier front-end et back-end.",
+          "lessons": [
+            {
+              "id": "js9-node-fichiers-cli",
+              "title": "Node.js en pratique : fichiers (node:fs/promises), chemins et CLI",
+              "duration": 25,
+              "objectives": [
+                "lire et écrire des fichiers UTF-8 de façon asynchrone avec node:fs/promises et construire des chemins sûrs avec node:path",
+                "exploiter process.argv, process.env et les codes de sortie dans un petit outil CLI Node.js"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js9-serveur-http-rest",
+              "title": "Construire une API REST JSON avec node:http",
+              "duration": 30,
+              "objectives": [
+                "écrire un serveur HTTP Node.js qui route GET, POST et DELETE et renvoie des réponses JSON aux bons codes de statut",
+                "lire le corps d'une requête avec une limite de taille et gérer les en-têtes Content-Type et CORS"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js9-validation-persistance",
+              "title": "Validation stricte côté serveur et persistance fiable",
+              "duration": 25,
+              "objectives": [
+                "valider chaque champ reçu côté serveur et renvoyer une erreur 400 explicite sans faire confiance au client",
+                "sauvegarder les données de manière atomique en JSON et situer quand passer à SQLite"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js9-securite-web",
+              "title": "Sécurité JavaScript : XSS, CSP, secrets serveur et chaîne npm",
+              "duration": 30,
+              "objectives": [
+                "éliminer les vecteurs XSS, configurer une Content-Security-Policy de base et garder toute clé secrète côté serveur",
+                "évaluer les risques liés aux dépendances npm tierces et vérifier le nom et le verrouillage des paquets"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js9-architecture-frameworks",
+              "title": "Relier front-end et back-end et choisir entre vanilla JS et framework",
+              "duration": 25,
+              "objectives": [
+                "connecter une page client vanilla JS à sa propre API Node.js et tracer le flux complet d'une requête",
+                "situer React, Vue, Svelte, Vite et TypeScript et décider rationnellement quand le vanilla suffit"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js9-recap",
+              "title": "Récapitulatif : Node.js, API REST et sécurité web",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « Node.js, API REST et sécurité web » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le mini-projet du module"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js9-projet-api-fullstack",
+              "title": "Mini-projet : application Full-Stack Boîte à liens (API Node.js + client JS)",
+              "duration": 70,
+              "objectives": [
+                "bâtir une API REST Node.js validée à persistance JSON et un client web anti-XSS connecté par fetch()",
+                "couvrir les routes et cas d'erreur par des tests automatisés node:test"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "module-10-javascript-ia",
+          "title": "Module 10 — JavaScript à l'ère de l'IA et projet final",
+          "description": "Collaborer avec les assistants IA en restant architecte, auditeur exigeant et développeur autonome.",
+          "lessons": [
+            {
+              "id": "js10-frontiere-delegation",
+              "title": "Sortir du vibe coding : tracer sa frontière de délégation",
+              "duration": 25,
+              "objectives": [
+                "distinguer ce qui se délègue efficacement à une IA avec relecture de ce qui reste sous contrôle humain (modèle de données, état, sécurité)",
+                "expliquer pourquoi l'illusion de compétence survient lorsqu'on accepte du code sans le tracer ni le tester"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js10-pieges-ia-js",
+              "title": "Débusquer les bugs classiques du JavaScript généré par IA",
+              "duration": 30,
+              "objectives": [
+                "repérer rapidement XSS (innerHTML), fetch sans response.ok, race conditions, mutations silencieuses, catch vides et API inventées",
+                "remplacer des motifs obsolètes (var, JSON clone, modale maison) par leurs équivalents natifs modernes"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js10-revue-code-ia",
+              "title": "Relire et auditer un diff JavaScript produit par une IA",
+              "duration": 25,
+              "objectives": [
+                "auditer un diff ligne par ligne avant exécution : contrats, cas limites, accessibilité, complexité et effets de bord",
+                "détecter une suppression silencieuse, une sur-ingénierie ou une dépendance inutile introduite par un assistant"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js10-spec-tests-ia",
+              "title": "Piloter une IA par le contrat et les tests node:test",
+              "duration": 25,
+              "objectives": [
+                "rédiger une spécification précise (entrées, sorties, erreurs, contraintes) avant toute génération de code",
+                "écrire ou vérifier les tests node:test d'abord et juger uniquement le résultat exécuté"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js10-debogage-copilote",
+              "title": "Utiliser l'IA comme copilote de diagnostic sans perdre la main",
+              "duration": 25,
+              "objectives": [
+                "préparer un cas minimal reproductible sans secret ni donnée personnelle et formuler sa propre hypothèse avant de consulter une IA",
+                "vérifier expérimentalement la piste proposée dans Node ou DevTools avant de l'adopter"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "js10-recap",
+              "title": "Récapitulatif : JavaScript à l'ère de l'IA",
+              "duration": 25,
+              "objectives": [
+                "retrouver de mémoire les notions du module « JavaScript à l'ère de l'IA » sur des questions courtes",
+                "appliquer seul plusieurs notions du module sur de petits exercices vifs",
+                "repérer ce qui reste fragile avant le projet final du parcours"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "js10-projet-final",
+              "title": "Projet final : auditer, réparer et livrer une application JavaScript complète",
+              "duration": 90,
+              "objectives": [
+                "auditer une application web + API Node.js générée par IA, écrire la suite de tests node:test et corriger XSS, bugs async, mutations et accessibilité",
+                "concevoir et livrer seul une fonctionnalité complète supplémentaire puis justifier chaque choix d'architecture et de délégation"
+              ],
+              "status": "todo"
+            }
+          ]
+        }
+      ],
+      "sessions": [],
+      "memory": {
+        "lastSessionId": null,
+        "profile": [],
+        "skills": [],
+        "journal": [],
+        "nextFocus": "Commencer la leçon « Premiers pas avec Node.js, console.log, const et let » du module 0.",
         "notes": ""
       }
     }

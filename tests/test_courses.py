@@ -168,7 +168,7 @@ class OutlineTests(unittest.TestCase):
                          ("chapitres", ["Partie A", "Partie B"]))
 
     def test_the_built_in_plan_documents_give_their_modules_without_a_model(self):
-        for course_id in ("python", "linux", "git"):
+        for course_id in ("python", "linux", "git", "javascript"):
             document = (DATA / f"plan-formation-{course_id}.md").read_text(encoding="utf-8")
             modules = re.findall(r"^## (Module \d+ .*)$", document, re.M)
             with self.subTest(course=course_id):
@@ -256,7 +256,7 @@ class OutlineTests(unittest.TestCase):
 class BuiltInPlanTests(unittest.TestCase):
     def test_the_modules_of_the_plan_and_of_its_document_have_the_same_titles(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
-        self.assertEqual([course["id"] for course in default["courses"]], ["python", "linux", "git"])
+        self.assertEqual([course["id"] for course in default["courses"]], ["python", "linux", "git", "javascript"])
         for course in default["courses"]:
             document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
             headings = re.findall(r"^## (Module \d+ .*)$", re.sub(r"```.*?```", "", document, flags=re.S), re.M)

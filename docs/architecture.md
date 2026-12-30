@@ -118,7 +118,7 @@ each course's memory: the learner's profile (`profile`, eight lines at most), th
 lessons (`journal`), facts, next focus. A bilan moves a notion one way only (« acquis » never lowers it, « à revoir »
 never raises it); Kenobi's reading of a validated lesson sets the level it sees. Memories saved before the profile (lists of acquired skills and
 points to review, spaced reviews J+N) are filed into notions when the state is read (`migrate_memory`).
-`memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git) with
+`memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git, JavaScript) with
 `data/default-state.json` (titles, durations, goals; renamed lessons keep their progress) and render the course memory
 as Markdown (the session times are written in UTC, « 2026-12-04 18:42 UTC »: the server does not know the learner's time
 zone; the percentage rounds halves up like the course list). A refused state is told in a sentence without field names

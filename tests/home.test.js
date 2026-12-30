@@ -13,10 +13,11 @@ const lesson = (id, status = "todo") => ({ id, title: `Leçon ${id}`, duration: 
 const session = (id, lessonId, status, updatedAt) => ({ id, title: `Leçon ${lessonId}`, lessonId, status, startedAt: updatedAt, updatedAt, summary: "", messages: [] });
 
 test("the emblem of a course is the prompt of its language, a drawn mark, or its monogram", () => {
-  const [python, linux, git] = shipped.courses;
+  const [python, linux, git, javascript] = shipped.courses;
   assert.deepEqual(C.courseEmblem(python), { kind: "text", value: ">>>" });
   assert.deepEqual(C.courseEmblem(linux), { kind: "text", value: "$_" });
   assert.deepEqual(C.courseEmblem(git), { kind: "icon", value: "branch" });
+  assert.deepEqual(C.courseEmblem(javascript), { kind: "text", value: "JS" });
   assert.deepEqual(C.courseEmblem({ id: "web", title: "JavaScript moderne", tools: { terminal: true, language: "javascript" } }), { kind: "text", value: "JS" });
   assert.deepEqual(C.courseEmblem({ id: "rust", title: "Rust", tools: { terminal: true, language: "autre" } }), { kind: "text", value: "Ru" });
   assert.deepEqual(C.courseEmblem({ id: "reseaux", title: "Réseaux", tools: { terminal: false, language: "" } }), { kind: "icon", value: "book" });
