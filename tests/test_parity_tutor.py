@@ -959,6 +959,7 @@ class NoteParityTests(ParityTest):
             "after the greeting": [ask("Commençons la révision."), say("Première question. " + qcm)],
             "open task": [ask("Commençons la révision."), say(EXERCISE)],
             "many replies": [say(f"Question {n}.") for n in range(9)],
+            "open task after many replies": [say(f"Question {n}.") for n in range(9)] + [say(EXERCISE)],
             "closed": [say("Question."), ask("Réponse."), say(rappel)],
             "pending reply": [say("Question.", pending=True)],
         }

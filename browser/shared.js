@@ -406,13 +406,15 @@
    "fragile": "fragile"
   },
   "RECALL_NOTES": {
-   "attempt": "c'est une tentative sur le petit exercice en cours : commence par le bloc ```kenobi-verdict (reussi, sortie-juste ou pas-encore), puis une ou deux lignes ; ne sois pas pointilleux, juge le fond ; réussi : un mot et la question suivante ; sinon ce qui ne va pas et une piste, sans le code attendu",
+   "attempt": "c'est une tentative sur le petit exercice en cours : commence par le bloc ```kenobi-verdict (reussi, sortie-juste ou pas-encore), puis une ou deux lignes ; ne sois pas pointilleux, juge le fond",
+   "attempt_next": "réussi : un mot et la question suivante ; sinon ce qui ne va pas et une piste, sans le code attendu",
    "closed": "la révision est terminée et son résultat est enregistré : réponds simplement à ce qu'il dit, sans nouvelle question de révision ni nouveau bloc kenobi-rappel",
-   "end": "quand chaque notion de la liste a eu sa question, conclus en une phrase et termine par le bloc ```kenobi-rappel (resultat, une ligne revu par notion, resume) ; jamais de bloc kenobi-bilan ici",
+   "end": "quand chaque notion de la liste a eu sa question et sa réponse, plus de question : conclus en une phrase et termine par le bloc ```kenobi-rappel (resultat, une ligne revu par notion, resume) ; jamais de bloc kenobi-bilan ici",
    "finish": "tu as posé assez de questions : réagis à sa réponse en une phrase, puis conclus maintenant et termine par le bloc ```kenobi-rappel (resultat : reussie ou a-refaire ; une ligne revu par notion : ok ou a-revoir ; resume), sans nouvelle question",
    "next": "révision à la demande : une question vive à la fois, sur une notion de la liste, un QCM le plus souvent (bloc ```kenobi-qcm, qui commence par la ligne question:), ou une question courte ; réussi : un mot et la suite ; raté : une phrase sur ce qui a trompé, puis une seule question proche ; rien de nouveau",
    "practice": "un tout petit exercice de 2 à 5 lignes est possible, terminé par son bloc ```kenobi-exercice",
-   "quiz": "c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et l'explication, ne les répète pas ; juste : un mot, puis la question suivante, sur une autre notion de la liste ; faux : une phrase sur ce qui a pu le tromper, puis une seule question proche",
+   "quiz": "c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et l'explication, ne les répète pas",
+   "quiz_next": "juste : un mot, puis la question suivante, sur une autre notion de la liste ; faux : une phrase sur ce qui a pu le tromper, puis une seule question proche",
    "start": "début de la révision à la demande : une phrase d'accueil (ce qu'on revoit, 5 à 10 minutes), puis tout de suite la première question, de préférence un QCM (bloc ```kenobi-qcm, qui commence par la ligne question:) ; ni cours, ni fiche, ni bloc kenobi-lecon ou kenobi-pret ; s'il a posé une question, réponds-y d'abord en une phrase",
    "task": "un petit exercice est en cours : s'il bloque ou pose une question, aide-le d'une phrase, sans écrire le code attendu ; ne répète pas le bloc de cet exercice"
   },

@@ -1027,16 +1027,20 @@
       notes.push(T.RECALL_NOTES.closed);
     } else {
       const practice = truthy(get(tools, "terminal"));
-      if (/^\[Exécution — tentative/.test(message)) notes.push(T.RECALL_NOTES.attempt);
-      else if (message.startsWith("[QCM")) notes.push(T.RECALL_NOTES.quiz);
-      else if (!answers.length) notes.push(T.RECALL_NOTES.start);
-      else if (practice && hasOpenTask(session)) notes.push(T.RECALL_NOTES.task);
-      else {
-        notes.push(T.RECALL_NOTES.next);
-        if (practice) notes.push(T.RECALL_NOTES.practice);
+      const answer = /^\[Exécution — tentative/.test(message) ? "attempt" : message.startsWith("[QCM") ? "quiz" : "";
+      if (answer) notes.push(T.RECALL_NOTES[answer]);
+      if (!answer && !answers.length) {
+        notes.push(T.RECALL_NOTES.start);
+      } else if (!answer && practice && hasOpenTask(session)) {
+        // He finishes this exercise first: the recall does not close on a request for help.
+        notes.push(T.RECALL_NOTES.task, T.RECALL_NOTES.end);
+      } else if (answers.length >= Math.min(T.RECALL_QUESTIONS, 2 * names.length + 1)) {
+        notes.push(T.RECALL_NOTES.finish);
+      } else {
+        notes.push(T.RECALL_NOTES[answer ? `${answer}_next` : "next"]);
+        if (practice && !answer) notes.push(T.RECALL_NOTES.practice);
+        if (answers.length) notes.push(T.RECALL_NOTES.end);
       }
-      if (answers.length >= Math.min(T.RECALL_QUESTIONS, 2 * names.length + 1)) notes.push(T.RECALL_NOTES.finish);
-      else if (answers.length) notes.push(T.RECALL_NOTES.end);
     }
     return `[Interface — rappels pour cette réponse (${length}) : ` + notes.join(" ; ") + ".]";
   }

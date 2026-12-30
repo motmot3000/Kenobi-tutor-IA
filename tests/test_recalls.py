@@ -134,6 +134,31 @@ class RecallNoteTests(unittest.TestCase):
         self.assertIn(tutor.RECALL_NOTES["finish"], self.note([tutor_says("Q.")] * 3, pack=small))
         self.assertNotIn(tutor.RECALL_NOTES["finish"], self.note([tutor_says("Q.")] * 2, pack=small))
 
+    def test_kenobi_is_never_asked_to_go_on_and_to_conclude_at_once(self):
+        quiz, attempt = "[QCM — il a choisi « a » : juste.]", "[Exécution — tentative n° 1 pour la consigne en cours.]"
+        for count in range(1, 12):
+            enough = count >= tutor.RECALL_QUESTIONS
+            for message in ("Je ne sais pas.", quiz, attempt):
+                with self.subTest(replies=count, message=message):
+                    note = self.note([tutor_says("Q.")] * count, message)
+                    self.assertEqual("sans nouvelle question" in note, enough)
+                    self.assertEqual("la question suivante" in note or tutor.RECALL_NOTES["next"] in note, not enough)
+                    self.assertEqual(tutor.RECALL_NOTES["end"] in note, not enough)
+        # The last answer is judged all the same.
+        self.assertIn(tutor.RECALL_NOTES["attempt"], self.note([tutor_says("Q.")] * 9, attempt))
+        self.assertIn(tutor.RECALL_NOTES["quiz"], self.note([tutor_says("Q.")] * 9, quiz))
+
+    def test_an_exercise_in_progress_is_finished_before_the_conclusion(self):
+        exercise = tutor_says("Écris-la.\n\n```kenobi-exercice\nattendu: 1, 2 et 3\n```")
+        for count in (1, 9):
+            with self.subTest(replies=count):
+                note = self.note([tutor_says("Q.")] * count + [exercise], "Un indice ?")
+                self.assertIn(tutor.RECALL_NOTES["task"], note)
+                self.assertIn(tutor.RECALL_NOTES["end"], note)
+                self.assertNotIn(tutor.RECALL_NOTES["finish"], note, "he asked for help: the recall does not close on him")
+        self.assertIn(tutor.RECALL_NOTES["finish"],
+                      self.note([tutor_says("Q.")] * 9 + [exercise], "[Exécution — tentative n° 1 pour la consigne en cours.]"))
+
     def test_a_closed_recall_asks_nothing_more(self):
         closed = self.note([tutor_says("Fini.\n\n```kenobi-rappel\nresultat: reussie\n```")], "Merci !")
         self.assertIn(tutor.RECALL_NOTES["closed"], closed)
