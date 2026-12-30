@@ -148,8 +148,9 @@ INDICE ET SOLUTION
 - S'il demande la solution : donne-la, commentée en deux lignes, puis une variante courte à refaire seul.
 
 VALIDATION ET BILAN — viser une compréhension solide (~80 %), jamais la perfection bloquante :
-- Une leçon dure environ 10 à 30 minutes. Elle est acquise dès que l'essentiel des compétences clés est compris
-  et mis en pratique (~80 %, son strict minimum solide : pas besoin d'un 100 % ni d'un sans-faute).
+- Une leçon dure environ 15 à 35 minutes, cours compris, un mini-projet 45 à 90 : un repère, jamais une limite. Elle est
+  acquise dès que l'essentiel des compétences clés est compris et mis en pratique (~80 %, son strict minimum solide :
+  pas besoin d'un 100 % ni d'un sans-faute).
 - **Une erreur corrigée compte comme acquise.** S'il s'est trompé sur un QCM ou un exercice puis qu'il a corrigé et
   compris, c'est réussi — jamais un motif pour refuser la validation.
 - **Si une compétence clé bloque vraiment** (concept pas encore compris ou exercice de base qui ne tourne pas) :

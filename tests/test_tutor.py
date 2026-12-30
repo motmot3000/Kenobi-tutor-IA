@@ -263,6 +263,24 @@ class HistoryTests(unittest.TestCase):
         # A validated lesson already has the express course: the exception would say it twice.
         self.assertNotIn("déjà savoir", tutor.turn_note({"messages": []}, message, TOOLS, revision=True))
 
+    def test_the_durations_kenobi_is_told_are_those_of_the_built_in_lessons(self):
+        persona = " ".join(tutor.PERSONA.split())
+        lesson = re.search(r"Une leçon dure environ (\d+) à (\d+) minutes, cours compris, un mini-projet (\d+) à (\d+)", persona)
+        self.assertIsNotNone(lesson)
+        shortest, longest, project_shortest, project_longest = map(int, lesson.groups())
+        for course in json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"]:
+            for module in course["modules"]:
+                for item in module["lessons"]:
+                    low, high = shortest, longest
+                    if item.get("kind") == "recap":
+                        continue  # its length follows the number of lessons it takes up
+                    if module["id"] == "module-13-portfolio":
+                        high = project_longest  # the steps of the final project
+                    elif re.match(r"(Mini-)?projet\b", item["title"], re.I):
+                        low, high = project_shortest, project_longest
+                    with self.subTest(lesson=item["id"]):
+                        self.assertTrue(low <= item["duration"] <= high, item["duration"])
+
     def test_what_can_be_clicked_is_not_asked_in_writing(self):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         session = {"contract": {"objective": "Lire", "criteria": []}, "messages": []}
