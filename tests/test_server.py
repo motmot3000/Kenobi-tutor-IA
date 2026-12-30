@@ -492,6 +492,7 @@ class ServerTests(unittest.TestCase):
             ("/api/settings/test", {}),
             ("/api/voice/install", {}),
             ("/api/voice/voices", {"apiKey": "x"}),
+            ("/api/voice/test", {}),
         ):
             with self.subTest(path=path):
                 status, _, raw = self.post(path, payload, lan)

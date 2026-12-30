@@ -724,6 +724,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"voices": self.space.voice.voices(key or None)}, {"Cache-Control": "no-store"})
 
     def _post_voice_test(self):
+        self._require_settings_access()
         self._read_json_body()
         self._send_json(200, self.space.voice.test(), {"Cache-Control": "no-store"})
 
