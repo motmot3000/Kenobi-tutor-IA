@@ -69,7 +69,7 @@ def call(name, *args):
 
 def write_document(folder, state, session_id, document):
     """Put the course document where tutor.py looks for it: <runtime>/<course id>/COURSE.md."""
-    tutor._plan_cache.clear()
+    tutor._read_document.cache_clear()
     if document is None:
         return
     course, _session = tutor.find_session(state, session_id)
@@ -857,7 +857,7 @@ class PromptParityTests(ParityTest):
         state = copy.deepcopy(DEFAULT)
         course = state["courses"][0]
         course["sessions"] = [session("session-a", course["modules"][0]["lessons"][0]["id"])]
-        tutor._plan_cache.clear()
+        tutor._read_document.cache_clear()
         expected = tutor.build_system(state, "session-a", learner=CAMILLE, data_dir=DATA, today=TODAY, terminal="coach")
         self.assertIn("Module 0 — Les bases de Python", expected)
         got = js(HARNESS, "call", "buildSystem", [state, "session-a", {"learner": CAMILLE, "today": TODAY.isoformat(),
@@ -909,13 +909,13 @@ class PromptParityTests(ParityTest):
                 (Path(folder) / "c").mkdir(exist_ok=True)
                 path = Path(folder) / "c" / "COURSE.md"
                 path.write_bytes(document.encode("utf-8"))
-                tutor._plan_cache.clear()
+                tutor._read_document.cache_clear()
                 lines, headings = tutor._headings(path)
                 labels += [f"splitLines {doc_label}", f"headings {doc_label}"]
                 expected += [{"ok": True, "value": lines}, {"ok": True, "value": plain(headings)}]
                 calls += [call("internals.splitLines", document), call("internals.headings", document)]
                 for module in modules:
-                    tutor._plan_cache.clear()
+                    tutor._read_document.cache_clear()
                     labels.append(f"planExcerpt {doc_label} {module}")
                     expected.append(outcome(tutor.plan_excerpt, {"id": "c"}, module, runtime_dir=folder))
                     calls.append(call("planExcerpt", {"id": "c"}, module, document))
@@ -1366,7 +1366,7 @@ def call_states():
 
 def py_call(function, state, place, learner, document, today=TODAY):
     with tempfile.TemporaryDirectory() as folder:
-        tutor._plan_cache.clear()
+        tutor._read_document.cache_clear()
         where = tutor.call_place(state, place)
         if document is not None and where["courseId"]:
             path = Path(folder) / where["courseId"] / "COURSE.md"
@@ -1383,7 +1383,7 @@ def py_call_run(state, payload, options, script):
     with tempfile.TemporaryDirectory() as folder, \
             mock.patch.object(tutor.providers, "stream_chat", stream_chat), \
             mock.patch.object(tutor, "date", fixed_date(options.get("today") or TODAY.isoformat())):
-        tutor._plan_cache.clear()
+        tutor._read_document.cache_clear()
         where = tutor.call_place(state, payload.get("place"))
         if options.get("documentText") is not None and where["courseId"]:
             path = Path(folder) / where["courseId"] / "COURSE.md"

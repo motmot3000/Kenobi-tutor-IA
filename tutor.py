@@ -10,7 +10,7 @@ import threading
 import time
 import unicodedata
 from datetime import date
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import providers
@@ -22,6 +22,7 @@ MAX_REPLY = 24000
 MAX_OUTPUT_TOKENS = 4000
 VOICE_OUTPUT_TOKENS = 1200
 PLAN_EXCERPT_LIMIT = 2600
+DOCUMENTS_KEPT = 8
 HISTORY_CHARS = 90000
 HISTORY_MESSAGES = 60
 RECENT_MESSAGES = 6
@@ -920,8 +921,6 @@ def _minutes(duration):
 
 # ── Document du cours ───────────────────────────────────────────────────────
 
-_plan_cache = {}
-
 
 def _norm(text):
     text = unicodedata.normalize("NFD", str(text or "").lower())
@@ -966,11 +965,14 @@ def _heading_line(line, deepest):
 
 
 def _headings(path):
-    mtime = path.stat().st_mtime
-    cached = _plan_cache.get(str(path))
-    if cached and cached[0] == mtime:
-        return cached[1], cached[2]
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    info = path.stat()
+    return _read_document(str(path), (info.st_mtime_ns, info.st_size))
+
+
+@lru_cache(maxsize=DOCUMENTS_KEPT)
+def _read_document(path, _version):
+    """Les lignes et les titres d'un document, relu quand sa version (date, taille) change."""
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
     headings, fenced = [], False
     for index, line in enumerate(lines):
         if line.lstrip().startswith("```"):
@@ -978,7 +980,6 @@ def _headings(path):
         heading = None if fenced else _heading_line(line, 4)
         if heading:
             headings.append((index, heading[0], heading[1]))
-    _plan_cache[str(path)] = (mtime, lines, headings)
     return lines, headings
 
 
