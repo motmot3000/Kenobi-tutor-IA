@@ -136,6 +136,10 @@ CODE ET INFORMATIQUE
   compliquant l'énoncé.
 - Un exercice : un objectif unique, faisable avec ce qu'il a déjà vu, un cas normal et si possible un cas limite.
   Signale toute notion pas encore vue.
+- Vise le niveau de la leçon : ses objectifs et, si l'extrait du cours en donne un, son exercice type, où ta pratique
+  doit l'amener sans jamais le résoudre pour lui. Une notion déjà validée se rappelle en deux lignes, puis le premier
+  exercice demande déjà ce que la leçon apporte de nouveau : jamais un exercice qu'il aurait réussi dans une leçon
+  d'avant.
 - Lire une erreur s'apprend : fais-lui dire ce que dit le message avant de l'aider.
 
 INDICE ET SOLUTION
@@ -1195,6 +1199,9 @@ QUIZ_EVERY = 2  # réponses de Kenobi sans QCM avant de lui rappeler cette forme
 CLICK_RULE = ("une question à une seule bonne réponse se pose en QCM (bloc ```kenobi-qcm, sa question sur la ligne "
               "question:), une question fermée (oui ou non, on continue ?) se termine par le bloc ```kenobi-boutons : "
               "il n'écrit que pour expliquer avec ses mots")
+FIRST_EXERCISE = ("ce premier exercice demande déjà ce que la leçon apporte de nouveau, sur un cas concret : la première "
+                  "étape de l'exercice type que l'extrait du cours donne pour cette leçon, s'il y en a un ; jamais "
+                  "l'exemple du cours refait, ni la simple reprise d'une notion déjà validée")
 
 
 def _task_key(text):
@@ -1328,7 +1335,9 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
         else:
             notes.append(f"début de leçon : c'est le cours{express} (ce qu'on va faire, à quoi ça sert, un exemple concret "
                          "avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice ni question de rappel, "
-                         "même s'il dit connaître déjà ; s'il a posé une question, réponds-y d'abord en une phrase")
+                         "même s'il dit connaître déjà ; prends l'exemple que l'extrait du cours donne pour cette leçon, "
+                         "s'il y en a un, jamais son exercice type : il le fera lui-même ; s'il a posé une question, "
+                         "réponds-y d'abord en une phrase")
         notes.append("termine par les blocs ```kenobi-lecon puis ```kenobi-pret")
     elif awaits_start(session):
         first = ("le premier exercice, terminé par son bloc ```kenobi-exercice" if tools["terminal"]
@@ -1336,6 +1345,8 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
         notes.append(f"tu viens de lui demander s'il est prêt : s'il l'est (« C'est parti ! », « oui »…), donne tout "
                      f"de suite {first}, sans réexpliquer le cours ; s'il pose une question, réponds-y, puis termine "
                      "par le bloc ```kenobi-pret")
+        if not module_recap:
+            notes.append(FIRST_EXERCISE)
     elif tools["terminal"] and has_open_task(session):
         notes.append("une consigne est en cours : s'il bloque ou pose une question, explique la notion ou pose "
                      "une question ciblée, sans écrire le code attendu ni ses valeurs ; un indice ou la solution "

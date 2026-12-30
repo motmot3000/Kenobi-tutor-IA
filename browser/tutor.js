@@ -969,7 +969,9 @@
       } else {
         notes.push(`début de leçon : c'est le cours${expressText} (ce qu'on va faire, ` +
           "à quoi ça sert, un exemple concret avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice " +
-          "ni question de rappel, même s'il dit connaître déjà ; s'il a posé une question, réponds-y d'abord en une phrase");
+          "ni question de rappel, même s'il dit connaître déjà ; prends l'exemple que l'extrait du cours donne pour cette " +
+          "leçon, s'il y en a un, jamais son exercice type : il le fera lui-même ; s'il a posé une question, " +
+          "réponds-y d'abord en une phrase");
       }
       notes.push("termine par les blocs ```kenobi-lecon puis ```kenobi-pret");
     } else if (awaitsStart(session)) {
@@ -978,6 +980,7 @@
       notes.push(`tu viens de lui demander s'il est prêt : s'il l'est (« C'est parti ! », « oui »…), donne tout ` +
         `de suite ${first}, sans réexpliquer le cours ; s'il pose une question, réponds-y, puis termine ` +
         "par le bloc ```kenobi-pret");
+      if (!truthy(moduleRecap)) notes.push(T.FIRST_EXERCISE);
     } else if (terminal && hasOpenTask(session)) {
       notes.push("une consigne est en cours : s'il bloque ou pose une question, explique la notion ou pose " +
         "une question ciblée, sans écrire le code attendu ni ses valeurs ; un indice ou la solution " +

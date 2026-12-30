@@ -228,7 +228,7 @@ class HistoryTests(unittest.TestCase):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         opening = tutor.turn_note({"messages": []}, "On commence", tools)
         for expected in ("c'est le cours", "sans exercice ni question de rappel", "même s'il dit connaître déjà",
-                         "kenobi-lecon puis ```kenobi-pret", "(10 à 20 lignes hors code)"):
+                         "kenobi-lecon puis ```kenobi-pret", "(10 à 20 lignes hors code)", "jamais son exercice type"):
             self.assertIn(expected, opening)
         self.assertIn("cinq à huit phrases", tutor.turn_note({"messages": []}, "[Appel vocal] on y va", tools, voice=True))
         session = {"contract": {"objective": "Lire", "criteria": []}}
@@ -274,6 +274,9 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("tu viens de lui demander s'il est prêt", note)
         self.assertIn("le premier exercice, terminé par son bloc ```kenobi-exercice", note)
         self.assertIn("termine par le bloc ```kenobi-pret", note)
+        # The first exercise is at the level of the lesson; a recap brings nothing new.
+        self.assertIn(tutor.FIRST_EXERCISE, note)
+        self.assertNotIn(tutor.FIRST_EXERCISE, tutor.turn_note(session, "C’est parti !", tools, module_recap=True))
         self.assertIn("dans la discussion", tutor.turn_note(session, "oui", {"terminal": False, "language": "", "file": ""}))
         # Une réponse en échec ne compte pas ; la pratique commencée, le départ n'est plus attendu.
         session["messages"].append({"role": "tutor", "content": "Kenobi n'a pas pu répondre", "error": True})
