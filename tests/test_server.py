@@ -4,6 +4,7 @@ import http.server
 import io
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -26,6 +27,7 @@ import providers
 import server
 import terminal_bridge
 import voice
+from memory import RECENT_SESSIONS
 from server import HOST, MAX_BODY_BYTES, MAX_STATE_BYTES, VERSION, create_server
 
 try:
@@ -240,6 +242,17 @@ class ServerTests(unittest.TestCase):
         status, _, body = self.request("GET", "/api/inconnue")
         self.assertEqual(status, 404)
         self.assertIn("error", json.loads(body))
+
+    def test_the_documented_facts_are_the_ones_served(self):
+        root = Path(server.__file__).resolve().parent
+        api, hosting = (" ".join((root / "docs" / name).read_text(encoding="utf-8").split()) for name in ("server-api.md", "self-hosting.md"))
+        agent = json.loads(self.request("GET", "/api/health")[2])["agent"]
+        self.assertEqual(set(re.search(r"`agent`: `\{([^}]*)\}`", api).group(1).split(", ")), set(agent))
+        provider = json.loads(self.request("GET", "/api/settings")[2])["providers"][0]
+        self.assertEqual(set(re.search(r"`providers` \(`([^`]*)`\)", api).group(1).split(", ")), set(provider))
+        self.assertIn(f"past {MAX_BODY_BYTES >> 20} MiB ({MAX_STATE_BYTES >> 20} MiB for `POST api/state`)", api)
+        self.assertIn(f"up to {MAX_STATE_BYTES >> 20} MiB", hosting)
+        self.assertIn(f"its {RECENT_SESSIONS} latest sessions", hosting)
 
     def test_state_is_initialized_from_default_state(self):
         runtime_state = self.data_dir / "runtime" / "state.json"
