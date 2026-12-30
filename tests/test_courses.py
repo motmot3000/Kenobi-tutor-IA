@@ -565,6 +565,13 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(courses.author_messages(wish)[0]["content"], f'Ce que je veux apprendre :\n""""\n{wish}\n""""')
         self.assertEqual(courses.author_messages("Git.")[0]["content"], 'Ce que je veux apprendre :\n"""\nGit.\n"""')
 
+    def test_every_prompt_gives_a_lesson_the_same_length(self):
+        for name, prompt in (("import", courses.ANALYSIS_SYSTEM), ("writing", courses.AUTHOR_SYSTEM), ("tutor", tutor.PERSONA)):
+            with self.subTest(prompt=name):
+                ranges = set(re.findall(r"\b\d\d à \d\d\b", " ".join(prompt.split())))
+                self.assertLessEqual({"15 à 35", "45 à 90"}, ranges)
+                self.assertFalse(ranges & {"10 à 30", "15 à 30"})
+
     def test_an_infinite_duration_from_the_model_does_not_stop_the_import(self):
         self.stub.say('{"title": "T", "modules": [{"title": "M", "lessons": [{"title": "L", "duration": Infinity}, '
                       '{"title": "L2", "duration": ' + "9" * 400 + "}]}]}")

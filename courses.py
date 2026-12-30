@@ -94,9 +94,9 @@ Réponds par un seul objet JSON, sans texte autour, de cette forme :
 
 Règles :
 - Suis l'ordre et le découpage du document. S'il ne donne que des chapitres, découpe chaque chapitre en leçons de
-  15 à 30 minutes, une notion ou un savoir-faire par leçon.
+  15 à 35 minutes, une notion ou un savoir-faire par leçon.
 - "objectives" : un à trois savoir-faire observables par leçon, avec un verbe d'action. "goals" : huit au plus.
-- "duration" : minutes, cours du tuteur compris : 15 à 30 pour une leçon, 45 à 90 pour un projet ; entre 10 et
+- "duration" : minutes, cours du tuteur compris : 15 à 35 pour une leçon, 45 à 90 pour un projet ; entre 10 et
   120.
 - "tools.terminal" vaut true seulement si l'apprenant doit écrire du code ou taper des commandes. "language" :
   "python", "javascript", "shell" (ligne de commande, Git, Bash) ou "autre" ; "" sans terminal. "file" : le nom du
@@ -770,7 +770,7 @@ RÈGLES :
 - Domaine : l'informatique et la programmation. Si la demande en sort, écris le cours d'informatique qui s'en
   rapproche le plus (par exemple automatiser une tâche de ce domaine).
 - Adapte le niveau, la longueur et les exemples à ce que la personne dit d'elle, de son but et de son temps.
-- Une notion ou un savoir-faire par leçon, 15 à 30 minutes ; un mini-projet de 45 à 90 minutes à la fin d'un module
+- Une notion ou un savoir-faire par leçon, 15 à 35 minutes ; un mini-projet de 45 à 90 minutes à la fin d'un module
   quand c'est utile. Kenobi ajoute lui-même, juste avant le projet de chaque module, un récapitulatif du module : ne
   l'écris pas.
 - 2 à 8 modules, 2 à 8 leçons par module ; chaque section de module reste courte (2 500 caractères au plus).
