@@ -8,14 +8,18 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
+import sys
 import tempfile
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from memory import (COURSE_ID_RE, migrate_memory, offer_builtin_courses, render_course_memory, sync_builtin_plan,
                     validate_state)
+
+_MEMORY_DATE = re.compile(rb"^mis_a_jour: .*$", re.MULTILINE)
 
 
 class ApiError(Exception):
@@ -42,6 +46,13 @@ def _read_json(data):
     """The JSON of a state file. A number JSON cannot write back (NaN, 1e999: a file edited by hand) is read as nothing:
     the page could not read it, and no save would pass any more."""
     return json.loads(data.decode("utf-8"), parse_constant=_finite, parse_float=_finite)
+
+
+def _courses(state):
+    """The courses of a state, also of one written by hand: the entries that are an object with an id."""
+    courses = state.get("courses") if isinstance(state, dict) else None
+    return [course for course in (courses if isinstance(courses, list) else [])
+            if isinstance(course, dict) and isinstance(course.get("id"), str)]
 
 
 def state_tag(data):
@@ -116,7 +127,8 @@ class StateStore:
         self.default_state_path = default_plan.path
         self.file_mode = file_mode
         self.state_lock = threading.Lock()
-        self._course_ids = None
+        # What is known of the state file, each with the version of the file it was read from (`_version`).
+        self._course_ids = (None, frozenset())
         self._tag_cache = (None, None)
 
     def default_state(self):
@@ -138,8 +150,6 @@ class StateStore:
             state = _read_json(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ApiError(500, "Le fichier d’état ne contient pas un JSON valide.") from error
-        if self._course_ids is None and isinstance(state, dict):
-            self._course_ids = {course.get("id") for course in state.get("courses") or [] if isinstance(course, dict)}
         if isinstance(state, dict):
             try:
                 sync_builtin_plan(state, self.default_state())
@@ -155,18 +165,28 @@ class StateStore:
         except OSError:
             return None
 
-    def cached_tag(self):
-        """L'étiquette, recalculée seulement si le fichier a changé : la page la demande toutes les 5 secondes."""
+    def _version(self):
+        """What tells two versions of the state file apart without reading them, or None without a file. The inode counts:
+        each save makes a new file, and a coarse clock may give two of them the same date."""
         try:
             info = self.state_path.stat()
         except OSError:
             return None
-        key = (info.st_mtime_ns, info.st_size)
-        if self._tag_cache[0] != key:
-            self._tag_cache = (key, self.current_tag())
-        return self._tag_cache[1]
+        return info.st_mtime_ns, info.st_size, info.st_ino
+
+    def cached_tag(self):
+        """L'étiquette, recalculée seulement si le fichier a changé : la page la demande toutes les 5 secondes."""
+        version = self._version()
+        if version is None:
+            return None
+        known, tag = self._tag_cache
+        if known != version:
+            tag = self.current_tag()
+            self._tag_cache = (version, tag)
+        return tag
 
     def serialize_state(self, state):
+        # Once: what comes next aligns a valid state on the shipped plan and repairs it, it cannot make it invalid.
         validate_state(state)
         if "builtinCourses" not in state:
             # Une page ouverte avant que l'état ne garde cette liste ne la renvoie pas : celle du fichier vaut, sinon un
@@ -177,7 +197,6 @@ class StateStore:
         sync_builtin_plan(state, self.default_state())
         offer_builtin_courses(state, self.default_state())
         migrate_memory(state)
-        validate_state(state)
         return (json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
     def _stored_builtin_courses(self):
@@ -193,11 +212,10 @@ class StateStore:
         data = self.serialize_state(state)
         with self.state_lock:
             if expected_tag:
-                current = self.current_tag()
+                current = self.cached_tag()
                 if current and current != expected_tag:
                     raise StateConflict(current)
-            self._write_locked(state, data)
-        return state_tag(data)
+            return self._write_locked(state, data)
 
     def update_state(self, change):
         """Modifie l'état enregistré sous verrou : `change(state)` le modifie en place, ou renvoie False pour rien."""
@@ -205,33 +223,52 @@ class StateStore:
             state = self.load_state()
             if change(state) is False:
                 return None
-            data = self.serialize_state(state)
-            self._write_locked(state, data)
-        return state_tag(data)
+            return self._write_locked(state, self.serialize_state(state))
 
     def replace_state(self, state):
         """Remplace tout l'état (import d'une sauvegarde), sans étiquette attendue."""
         data = self.serialize_state(state)
         with self.state_lock:
-            self._write_locked(state, data)
-        return state_tag(data)
+            return self._write_locked(state, data)
 
     def _write_locked(self, state, data):
+        """Writes the state and returns its tag. A removed course goes to the trash with its sessions, its memory and its
+        document: the copy of its sessions comes first, they are nowhere else once the state is written."""
         kept = {course["id"] for course in state["courses"]}
-        if self._course_ids is None and self.state_path.exists():
-            self.load_state()
-        removed = (self._course_ids or set()) - kept
-        # La copie des cours retirés se lit avant l'écriture : après, l'ancien état n'existe plus.
-        previous = self._removed_courses(removed) if removed else []
-        self.before_write(state, data)
-        atomic_write(self.state_path, data, self.file_mode)
-        self._course_ids = kept
-        if previous:
-            self._trash_courses(removed, previous)
+        copies = {}
+        try:
+            self._copy_to_trash(self._saved_course_ids() - kept, copies)
+            self.before_write(state, data)
+            atomic_write(self.state_path, data, self.file_mode)
+        except BaseException:
+            for folder in copies.values():
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
+        version, tag = self._version(), state_tag(data)
+        self._course_ids, self._tag_cache = (version, kept), (version, tag)
+        # The state is saved: what fails from here on is traced, and the page is not told that nothing was.
+        for course_id, folder in copies.items():
+            self._attempt("fichiers d’un cours retiré", self._move_files, course_id, folder)
         for course in state["courses"]:
-            markdown = render_course_memory(state, course).encode("utf-8")
-            atomic_write(self.runtime_dir / course["id"] / "MEMORY.md", markdown, self.file_mode)
-        self.after_write(state, data)
+            self._attempt("mémoire d’un cours", self._write_memory, state, course)
+        self._attempt("suite de l’enregistrement", self.after_write, state, data)
+        return tag
+
+    @staticmethod
+    def _attempt(what, action, *args):
+        try:
+            action(*args)
+        except Exception as error:
+            print(f"Kenobi : {what} : {type(error).__name__}", file=sys.stderr, flush=True)
+
+    def _write_memory(self, state, course):
+        """MEMORY.md of a course, written again only when it says something else than another date: a page saves at every
+        message, and changes one course at most."""
+        path = self.runtime_dir / course["id"] / "MEMORY.md"
+        markdown = render_course_memory(state, course).encode("utf-8")
+        stored = path.read_bytes() if path.is_file() else b""
+        if _MEMORY_DATE.sub(b"", stored, count=1) != _MEMORY_DATE.sub(b"", markdown, count=1):
+            atomic_write(path, markdown, self.file_mode)
 
     def before_write(self, state, data):
         """Juste avant d'écrire un nouvel état (la version en ligne y garde une copie de l'ancien)."""
@@ -242,41 +279,45 @@ class StateStore:
     def trash_dir(self):
         return self.runtime_dir / "corbeille"
 
-    def _removed_courses(self, removed):
-        """Les cours qui vont quitter l'état, tels que le fichier enregistré les contient encore."""
-        try:
-            previous = _read_json(self.state_path.read_bytes())
-        except (OSError, ValueError):
-            return []
-        courses = previous.get("courses") if isinstance(previous, dict) else None
-        return [course for course in courses or []
-                if isinstance(course, dict) and course.get("id") in removed
-                and COURSE_ID_RE.fullmatch(str(course.get("id")))]
+    def _saved_course_ids(self):
+        """The courses of the saved file, read again when it is not the one this server wrote last. Under `state_lock`."""
+        version = self._version()
+        if version is None:
+            return frozenset()
+        if self._course_ids[0] != version:
+            state = self.load_state()
+            self._course_ids = (version, {course["id"] for course in _courses(state)})
+        return self._course_ids[1]
 
-    def _trash_courses(self, removed, courses=None):
-        """Un cours retiré de l'état part à la corbeille avec ses séances, sa mémoire et son document.
-
-        Appelé après l'écriture de l'état : si la corbeille échoue, les fichiers restent dans le dossier du cours, rien
-        n'est perdu et l'enregistrement, lui, a réussi.
-        """
-        if courses is None:
-            courses = self._removed_courses(removed)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        for course in courses:
+    def _copy_to_trash(self, removed, copies):
+        """Copies the courses `removed` to the trash, as the saved file still has them; `copies` receives their folders."""
+        if not removed:
+            return
+        for course in _courses(_read_json(self.state_path.read_bytes())):
             course_id = course["id"]
-            try:
-                target = self.trash_dir() / f"{course_id}-{stamp}"
-                target.mkdir(parents=True, exist_ok=True)
-                atomic_write(target / "course.json",
+            if course_id in removed and COURSE_ID_RE.fullmatch(course_id):
+                copies[course_id] = self._new_trash_folder(course_id)
+                atomic_write(copies[course_id] / "course.json",
                              (json.dumps(course, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), self.file_mode)
-                folder = self.runtime_dir / course_id
-                if folder.is_dir():
-                    for entry in folder.iterdir():
-                        if entry.is_file():
-                            shutil.move(str(entry), str(target / entry.name))
-                    try:
-                        folder.rmdir()
-                    except OSError:
-                        pass
+
+    def _new_trash_folder(self, course_id):
+        """« <course>-<date>-<time> », never a folder that exists: a course removed twice in a second has two copies."""
+        moment = datetime.now()
+        while True:
+            folder = self.trash_dir() / f"{course_id}-{moment:%Y%m%d-%H%M%S}"
+            try:
+                folder.mkdir(parents=True)
+                return folder
+            except FileExistsError:
+                moment += timedelta(seconds=1)
+
+    def _move_files(self, course_id, target):
+        folder = self.runtime_dir / course_id
+        if folder.is_dir():
+            for entry in folder.iterdir():
+                if entry.is_file():
+                    shutil.move(str(entry), str(target / entry.name))
+            try:
+                folder.rmdir()
             except OSError:
-                continue
+                pass

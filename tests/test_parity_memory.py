@@ -202,6 +202,7 @@ def py_pipeline(state, default):
     try:
         memory.validate_state(state)
         changed = memory.sync_builtin_plan(state, copy.deepcopy(default))
+        memory.offer_builtin_courses(state, copy.deepcopy(default))
         memory.migrate_memory(state)
         memory.validate_state(state)
         return {"changed": changed, "state": state,
@@ -491,14 +492,16 @@ class SyncParityTests(unittest.TestCase):
         rng = random.Random(20261124)
         self.check([(fuzz_state(rng), DEFAULT) for _ in range(150)])
 
-    def test_server_pipeline_validate_sync_validate_render(self):
+    def test_the_server_pipeline_is_the_same_and_keeps_a_valid_state_valid(self):
         rng = random.Random(14)
-        states = [fuzz_state(rng) for _ in range(60)] + [former_python_state(), copy.deepcopy(DEMO), rich_state()]
+        states = [fuzz_state(rng) for _ in range(60)] + [former_python_state(), copy.deepcopy(DEMO), rich_state(), written_by_the_application()]
         answers = js_many([("test:memory_harness", "pipeline", [state, DEFAULT]) for state in states], timeout=300)
         for state, answer in zip(states, answers):
             with self.subTest(state=json.dumps(state, ensure_ascii=False)[:200]):
                 self.assertEqual(answer, py_pipeline(state, DEFAULT))
-        self.assertGreater(sum("memories" in py_pipeline(state, DEFAULT) for state in states), 40)
+        for state in states:
+            memory.validate_state(copy.deepcopy(state))
+            self.assertIn("memories", py_pipeline(state, DEFAULT))  # still valid once aligned and repaired
 
 
 def py_offer(state, default):
