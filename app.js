@@ -1943,11 +1943,6 @@ function dropDraft(fileId) {
   updateAttachments();
 }
 
-function replyVerdict(reply) {
-  if (!reply || reply.error) return "";
-  return C.replyVerdict(reply.content) || "";
-}
-
 // Only an explicit click can submit work. A local Run never enters the conversation or its history.
 async function handleShow({ run, activity, text, selection, file }) {
   const session = currentView === "chat" ? activeSession() : null;
@@ -1966,7 +1961,7 @@ async function handleShow({ run, activity, text, selection, file }) {
     if (attempt) record.attempt = attempt;
     terminal.setDelivery(run.id, "Envoi…");
     const reply = await sendMessage(C.formatRunForKenobi(run, options), { ...extra, run: record });
-    const verdict = replyVerdict(reply);
+    const verdict = reply && !reply.error ? C.replyVerdict(reply.content) : null;
     const label = !reply ? "Modèle à brancher" : reply.error ? "Envoi à réessayer" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "Réponse interrompue" : "Kenobi a répondu";
     terminal.setDelivery(run.id, label, { reply: Boolean(reply && !reply.error), verdict });
     return;
