@@ -402,8 +402,9 @@ def context_cases():
             cases.append((f"default {item['id']} {today}", real, item["id"],
                           {"learner": CAMILLE, "terminal": "coach", "document": PLAN, "today": today}))
 
-    # The built-in Linux and Git courses with their plan documents.
-    for index, filename in ((1, "plan-formation-linux.md"), (2, "plan-formation-git.md")):
+    # The built-in courses with their plan documents (Python is covered above).
+    for index, item in enumerate(DEFAULT["courses"][1:], 1):
+        filename = f"plan-formation-{item['id']}.md"
         doc = (DATA / filename).read_bytes().decode("utf-8")
         built = copy.deepcopy(DEFAULT)
         target = built["courses"][index]
@@ -760,6 +761,7 @@ NOTE_MESSAGES = ["On commence", "[Exécution — tentative n° 2 pour la consign
                  "[QCM — il a choisi « 1 » : ce n'est pas la bonne réponse, qui était « 2 ».]", "C’est parti !",
                  "Une question", "[Appel vocal] je bloque", " [Exécution — tentative", "[QCM"]
 NOTE_TOOLS = [{"terminal": True, "language": "python", "file": "exercice.py"}, {"terminal": False, "language": "", "file": ""},
+              {"terminal": True, "language": "cpp", "file": "exercice.cpp"},
               {"terminal": 1, "language": "shell", "file": "exercice.sh"}]
 
 
@@ -861,7 +863,7 @@ class PromptParityTests(ParityTest):
         states = [("demo", DEMO), ("synthetic", synthetic()), ("default", DEFAULT), ("empty", {}),
                   ("no courses", {"courses": []})]
         for state_label, state in states:
-            for course_id in (None, "python", "git", "theorie", "absent"):
+            for course_id in (None, "python", "git", "cpp", "theorie", "absent"):
                 labels.append(f"courseOf {state_label} {course_id}")
                 expected.append(outcome(tutor.course_of, state, course_id))
                 calls.append(call("courseOf", state, course_id))

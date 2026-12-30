@@ -58,6 +58,7 @@ class BuildSiteTests(unittest.TestCase):
         names = [str(path.relative_to(out)) for path in out.rglob("*")]
         self.assertIn("index.html", names)
         self.assertIn(str(Path("data") / "default-state.json"), names)
+        self.assertIn(str(Path("data") / "plan-formation-cpp.md"), names)
         self.assertFalse([name for name in names if "runtime" in name or name.startswith((".git", "tests", "private"))])
         self.assertFalse((out / "data" / "runtime").exists())
 

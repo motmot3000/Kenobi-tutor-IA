@@ -17,12 +17,13 @@ MAX_MODULES = 40
 MAX_LESSONS_PER_MODULE = 30
 MAX_LESSONS = 300
 ANALYSIS_TOKENS = 16000
-LANGUAGES = ("python", "javascript", "shell", "autre")
-DEFAULT_FILES = {"python": "exercice.py", "javascript": "exercice.js", "shell": "exercice.sh", "autre": "exercice.txt"}
+DEFAULT_FILES = {"python": "exercice.py", "javascript": "exercice.js", "cpp": "exercice.cpp",
+                 "shell": "exercice.sh", "autre": "exercice.txt"}
+LANGUAGES = tuple(DEFAULT_FILES)
 _FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 # Extensions que l'éditeur du terminal sait ouvrir (terminal_bridge.TEXT_SUFFIXES).
 _EDITOR_SUFFIXES = {".py", ".txt", ".csv", ".json", ".md", ".toml", ".cfg", ".ini", ".xml", ".html", ".css", ".js",
-                    ".sql", ".yaml", ".yml", ".sh"}
+                    ".sql", ".yaml", ".yml", ".sh", ".cpp"}
 
 TEMPLATE = """# Titre du cours
 
@@ -98,8 +99,8 @@ Règles :
 - "duration" : minutes, cours du tuteur compris : 15 à 30 pour une leçon, 45 à 90 pour un projet ; entre 10 et
   120.
 - "tools.terminal" vaut true seulement si l'apprenant doit écrire du code ou taper des commandes. "language" :
-  "python", "javascript", "shell" (ligne de commande, Git, Bash) ou "autre" ; "" sans terminal. "file" : le nom du
-  fichier d'exercice par défaut (exercice.py, exercice.js, exercice.sh…).
+  "python", "javascript", "cpp" (C++), "shell" (ligne de commande, Git, Bash) ou "autre" ; "" sans terminal. "file" :
+  le nom du fichier d'exercice par défaut (exercice.py, exercice.js, exercice.cpp, exercice.sh…).
 - "informatique" vaut false si le document ne porte ni sur l'informatique ni sur la programmation.
 - "source" reprend mot pour mot un titre du document, ou "" si le module n'en vient pas directement.
 - Garde la langue du document. Pas de Markdown dans les valeurs. Quarante modules et trois cents leçons au plus.
@@ -353,19 +354,20 @@ def _lesson(title, objectives=None):
 _NO_TERMINAL = re.compile(r"\b(?:sans (?:editeur ni )?terminal|pas de terminal|aucun terminal|theorique)\b")
 _TOOL_WORD = re.compile(r"\b(python|javascript|node|js|bash|zsh|shell|powershell|git|linux|terminal|ligne de commande"
                         r"|sql|java|rust|go|php|ruby|typescript|kotlin|swift|cpp)\b")
-_OTHER_LANGUAGES = {"sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift", "cpp"}
+_OTHER_LANGUAGES = {"sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift"}
 
 
 def _tools_from_line(value):
     """Le terminal décrit par la ligne « Langage et outils » : tout sauf « sans terminal » ouvre le terminal, et le
     premier outil nommé donne le langage (comme _tools : Git, ligne de commande, bash → shell)."""
-    plain = _plain(value)
+    # Preserve C++ and C++20 before punctuation is stripped.
+    plain = _plain(re.sub(r"\bc\+\+(?:[0-9]{2})?", "cpp ", value, flags=re.I))
     if _NO_TERMINAL.search(plain):
         return {"terminal": False, "language": "", "file": ""}
     found = _TOOL_WORD.search(plain)
     word = found.group(1) if found else ""
-    if word == "python":
-        language = "python"
+    if word in ("python", "cpp"):
+        language = word
     elif word in ("javascript", "node", "js"):
         language = "javascript"
     else:
@@ -449,10 +451,10 @@ def outline(markdown, filename=""):
     code = bool(re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js|sql|c|cpp|java|rust|go)\b", markdown, re.I))
     language = ""
     if code:
-        first = re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js)\b", markdown, re.I)
+        first = re.search(r"```[ \t]*(python|py|bash|sh|shell|javascript|js|cpp|c\+\+)(?!\w)", markdown, re.I)
         found = first.group(1).lower() if first else ""
         language = {"py": "python", "python": "python", "js": "javascript", "javascript": "javascript",
-                    "bash": "shell", "sh": "shell", "shell": "shell"}.get(found, "autre")
+                    "cpp": "cpp", "c++": "cpp", "bash": "shell", "sh": "shell", "shell": "shell"}.get(found, "autre")
     # La ligne « Langage et outils » décide du terminal ; les blocs de code ne servent qu'à défaut de cette ligne.
     tools = line_tools or {"terminal": code, "language": language, "file": DEFAULT_FILES.get(language, "")}
     return {
@@ -543,14 +545,14 @@ def _tools(raw):
     terminal = _flag(raw.get("terminal"))
     language = str(raw.get("language") or "").strip().lower()
     language = {"bash": "shell", "sh": "shell", "zsh": "shell", "git": "shell", "js": "javascript", "node": "javascript",
-                "py": "python"}.get(language, language)
+                "py": "python", "c++": "cpp"}.get(language, language)
     if not terminal:
         return {"terminal": False, "language": "", "file": ""}
     if language not in LANGUAGES:
         language = "autre"
     file = str(raw.get("file") or "").strip()
     suffix = "." + file.rsplit(".", 1)[-1].lower() if "." in file else ""
-    if not _FILE_RE.fullmatch(file) or suffix not in _EDITOR_SUFFIXES:
+    if not _FILE_RE.fullmatch(file) or suffix not in _EDITOR_SUFFIXES or (language == "cpp" and suffix != ".cpp"):
         file = DEFAULT_FILES[language]
     return {"terminal": True, "language": language, "file": file}
 

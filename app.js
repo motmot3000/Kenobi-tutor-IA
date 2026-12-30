@@ -919,7 +919,7 @@ function renderOverview() {
   const next = progress.current;
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
-  const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
+  const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git", "cpp"].includes(currentCourse.id);
   const objectives = (next?.objectives || []).filter(Boolean);
   const intro = objectives.length
     ? objectives.map((item) => capitalize(item)).join(" · ")
@@ -1040,7 +1040,7 @@ function renderContext() {
 
 function codeFence() {
   const language = C.courseTools(course()).language;
-  return language === "javascript" ? "javascript" : language === "shell" ? "bash" : language === "python" ? "python" : "text";
+  return language === "shell" ? "bash" : ["python", "javascript", "cpp"].includes(language) ? language : "text";
 }
 
 // « Envoyer » turns into « Arrêter » only once the reply has started (or takes long): a double click on « Envoyer »
@@ -1157,7 +1157,7 @@ function renderRich(text) {
 
 function renderCodeBlock(content, language) {
   const output = C.isOutputLanguage(language);
-  const code = ["python", "py", "python3", "javascript", "js", "bash", "sh", "shell"].includes(String(language).toLowerCase());
+  const code = ["python", "py", "python3", "javascript", "js", "cpp", "c++", "bash", "sh", "shell"].includes(String(language).toLowerCase());
   const tools = C.courseTools(course());
   const toEditor = !output && code && terminal && tools.terminal && tools.runs ? `<button class="copy-code" type="button" data-action="code-to-editor" aria-label="Mettre ce code dans l’éditeur du terminal">${icon("terminal")}<span>Éditeur</span></button>` : "";
   const copy = output ? "" : `<button class="copy-code" type="button" data-action="copy-code" aria-label="Copier ce code">${icon("copy")}<span>Copier</span></button>`;

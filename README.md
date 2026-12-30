@@ -33,14 +33,14 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Three full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
-  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
-  bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
-  your AI write the course for you.
+- **Four built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
+  lessons), **Git** (8 modules, 51 lessons) and [**C++**](data/plan-formation-cpp.md) (21 modules, 123 lessons,
+  from the first compilation to testing a prediction tool and reviewing AI-generated code). Add a course from
+  Markdown or describe what you want to learn and let your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
   answer buttons), feedback on submitted work, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
-- **An integrated terminal**: run Python and JavaScript locally as often as you like. « Montrer à Kenobi » sends
+- **An integrated terminal**: run Python, JavaScript and C++ locally as often as you like. « Montrer à Kenobi » sends
   the latest run's code and output for feedback. In Linux and Git, share selected text or recent commands and results.
 - **A voice call**: call Kenobi from anywhere in the app to ask questions; it knows where you are (the plan, a
   lesson) and what you have learned, explains the notions and leaves the lesson itself to the conversation. An
@@ -191,7 +191,7 @@ Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | `server.py`, `tutor.py`, `providers.py`, `courses.py`, `memory.py`, `settings.py`, `voice.py`, `gateway.py` | The self-hosted server (Python standard library) |
 | `terminal_bridge.py` | The terminal bridge (downloaded as `kenobi-terminal.py`) |
 | `voice_bridge.py` | The local voice bridge (downloaded as `kenobi-voice.py`) |
-| `data/` | The built-in courses: Python, Linux and Git (`default-state.json`, `plan-formation-*.md`) |
+| `data/` | The built-in courses: Python, Linux, Git and C++ (`default-state.json`, `plan-formation-*.md`) |
 | `courses/` | Community course library |
 | `docs/` | Documentation |
 | `tests/` | Python and Node tests, including the parity tests between both versions |

@@ -25,7 +25,7 @@ FILES = ("index.html", "config.js", "styles.css", "core.js", "editor.js", "termi
 FOLDERS = ("assets", "browser")
 MARKER = ".kenobi-site"
 DATA = ("data/default-state.json", "data/plan-formation-python.md", "data/plan-formation-linux.md",
-        "data/plan-formation-git.md", "account/account.js", "account/account.css")  # « Mon compte » : inactif dans la version web
+        "data/plan-formation-git.md", "data/plan-formation-cpp.md", "account/account.js", "account/account.css")
 
 
 def check_target(out, force=False):

@@ -1128,6 +1128,21 @@ test("a course says what it works with: terminal, language, default file", () =>
   assert.deepEqual([C.courseMonogram({ shortTitle: "Python" }), C.courseMonogram({ title: "Git et GitHub" }), C.courseMonogram({ shortTitle: "Réseaux" }), C.courseMonogram({})], ["Py", "Ge", "Re", "Co"]);
 });
 
+test("a C++ exercise keeps its language from the editor to the tutor", () => {
+  const course = { tools: { terminal: true, language: "cpp" } };
+  const tools = C.courseTools(course);
+  assert.deepEqual([tools.label, tools.file, tools.runs], ["C++", "exercice.cpp", true]);
+  assert.equal(C.courseEmblem(course).value, "C++");
+  assert.equal(C.attachedFileLanguage("fare.h"), "cpp");
+  assert.equal(C.attachedFileLanguage("main.cpp"), "cpp");
+  const cmd = "cd lesson && clang++ -std=c++20 exercice.cpp -o demo && ./demo";
+  assert.ok(C.isCourseCommand(cmd, "cpp"));
+  assert.ok(C.isCourseCommand("ctest --test-dir build", "cpp"));
+  assert.ok(!C.isCourseCommand("echo g++", "cpp"));
+  const text = C.formatRunForKenobi({ cmd, file: tools.file, code: "int main() {}", exit: 0, output: "" });
+  assert.match(text, /```cpp\nint main\(\) \{\}/);
+});
+
 test("what Kenobi follows in the terminal depends on the course", () => {
   assert.ok(C.isCourseCommand("python3 exercice.py", "python"));
   assert.ok(!C.isCourseCommand("git status", "python"));

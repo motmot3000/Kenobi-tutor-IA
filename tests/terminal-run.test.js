@@ -103,6 +103,26 @@ test("local trials never send, and only the latest matching Run can be shared", 
   assert.equal(bench.shares.length, 1);
 });
 
+test("a C++ lesson opens the editor and shares the matching compiler diagnostic only on request", async () => {
+  const lesson = { ...LESSON, id: "cpp0-compiler", course: "cpp", session: "s1", language: "cpp", file: "exercice.cpp" };
+  const bench = await boot({ lesson, files: {} });
+  assert.equal(bench.$("editor-pane").hidden, false);
+  const code = "int main() { return 0 }";
+  await bench.type(code);
+  await bench.ctrlEnter();
+  const request = bench.of("run").at(-1);
+  assert.equal(request.file, lesson.file);
+  assert.equal(request.course, "cpp");
+  const cmd = "g++ -std=c++20 exercice.cpp -o demo && ./demo";
+  await bench.emit({ t: "command-start", cmd });
+  await bench.emit(done(`run${request.id}`, { cmd, code, course: "cpp", lesson: lesson.id, file: lesson.file,
+    exit: 1, output: "exercice.cpp:1:22: error: expected ';'" }));
+  assert.equal(bench.shares.length, 0);
+  await bench.action("show");
+  assert.equal(bench.shares[0].run.code, code);
+  assert.match(bench.shares[0].run.output, /expected ';'/);
+});
+
 test("no capture warning when the shell starts reporting right after Run", async () => {
   const bench = await boot({ ready: { integration: false } });
   bench.bridge.captured = false;

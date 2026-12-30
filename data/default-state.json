@@ -4,7 +4,8 @@
   "builtinCourses": [
     "python",
     "linux",
-    "git"
+    "git",
+    "cpp"
   ],
   "courses": [
     {
@@ -2553,6 +2554,1436 @@
         "skills": [],
         "journal": [],
         "nextFocus": "Commencer la leçon « Les trois zones de Git et la configuration initiale » du module 0.",
+        "notes": ""
+      }
+    },
+    {
+      "id": "cpp",
+      "title": "Parcours C++ — de la première compilation à un logiciel testé",
+      "shortTitle": "C++",
+      "description": "Tu pars de zéro. Tu vas programmer un jeu de piste, analyser des relevés, trouver une sortie de labyrinthe et livrer un outil de prédiction. À chaque étape, tu devras expliquer pourquoi le programme marche et trouver un cas où il pourrait se tromper.",
+      "level": "Débutant → autonome",
+      "createdAt": "2026-12-30T18:00:00.000Z",
+      "goals": [
+        "Transformer un problème en exemples, puis en fonctions testables et en types qui expriment les contraintes.",
+        "Prédire les sorties et expliquer les copies, les emprunts, les déplacements et la durée de vie des objets.",
+        "Choisir des conteneurs et des algorithmes en fonction des opérations à effectuer et de leur coût mesuré.",
+        "Compiler, déboguer et tester une application C++20 en plusieurs fichiers sur une machine neuve.",
+        "Comparer une prédiction à une référence simple et expliquer les limites du modèle.",
+        "Accepter ou refuser une contribution d’IA en s’appuyant sur le contrat, la documentation, les tests et les mesures."
+      ],
+      "tools": {
+        "terminal": true,
+        "language": "cpp",
+        "file": "exercice.cpp"
+      },
+      "modules": [
+        {
+          "id": "cpp-module-0-compilation",
+          "title": "Module 0 — Du fichier source au premier programme",
+          "description": "Un fichier texte décrit le programme. Le compilateur traduit le code, l’éditeur de liens assemble les morceaux et le système lance l’exécutable. Changer le texte ne change pas le binaire déjà construit.",
+          "lessons": [
+            {
+              "id": "cpp0-affichage",
+              "title": "Faire parler le terminal",
+              "duration": 20,
+              "objectives": [
+                "repérer l’entrée main, les instructions et la sortie std::cout",
+                "prédire les lignes affichées, puis déplacer un saut de ligne"
+              ],
+              "status": "current"
+            },
+            {
+              "id": "cpp0-compiler",
+              "title": "Compiler, puis exécuter",
+              "duration": 20,
+              "objectives": [
+                "enregistrer exercice.cpp et reconnaître la commande de « Run local »",
+                "distinguer le fichier source de l’exécutable en modifiant « Quai » sans recompiler"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp0-diagnostic",
+              "title": "Lire un diagnostic",
+              "duration": 20,
+              "objectives": [
+                "retrouver fichier, ligne et colonne dans la première erreur utile",
+                "retirer un point-virgule, corriger la cause et vérifier que les erreurs suivantes disparaissent"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp0-recap",
+              "title": "Récapitulatif : le trajet du code",
+              "duration": 20,
+              "objectives": [
+                "remettre dans l’ordre édition, compilation, édition de liens et exécution",
+                "expliquer une ancienne sortie après une compilation ratée"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp0-projet-panneau",
+              "title": "Mini-projet : le panneau de départ",
+              "duration": 45,
+              "objectives": [
+                "afficher sur trois lignes une destination, un quai et une heure avec un seul main",
+                "comparer caractère par caractère à une maquette, puis déplacer le quai sans changer l’heure"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-1-valeurs",
+          "title": "Module 1 — Valeurs, types et calculs",
+          "description": "Une variable a un type et une valeur. Le type détermine les opérations possibles et la façon de les calculer. La variable qui reçoit le résultat intervient parfois trop tard.",
+          "lessons": [
+            {
+              "id": "cpp1-variables",
+              "title": "Donner un nom à une valeur",
+              "duration": 20,
+              "objectives": [
+                "initialiser un int, un double, un bool et un char avec des accolades",
+                "distinguer initialisation, réaffectation et constante en faisant évoluer un compteur de places"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp1-division",
+              "title": "Partager sans perdre le reste",
+              "duration": 25,
+              "objectives": [
+                "prévoir le type déduit par auto et le résultat de / et % sur des entiers positifs",
+                "convertir un opérande avant la division pour obtenir une moyenne décimale"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp1-saisie",
+              "title": "Lire une valeur au clavier",
+              "duration": 20,
+              "objectives": [
+                "extraire deux entiers avec std::cin et vérifier la réussite de la lecture",
+                "prédire le comportement sur 12 4, 12 chat et une entrée interrompue"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp1-unites",
+              "title": "Choisir une unité",
+              "duration": 20,
+              "objectives": [
+                "représenter un montant en centimes et justifier le choix face aux arrondis binaires",
+                "borner un calcul avant de multiplier pour éviter un dépassement d’entier signé"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp1-recap",
+              "title": "Récapitulatif : où passe la fraction ?",
+              "duration": 25,
+              "objectives": [
+                "expliquer 7 / 2, 7 % 2 et 7 / 2.0 sans exécuter",
+                "distinguer un refus de compilation d’un calcul faux mais accepté"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp1-projet-caisse",
+              "title": "Mini-projet : le partage de caisse",
+              "duration": 45,
+              "objectives": [
+                "répartir 0 à 30 000 centimes entre trois personnes en conservant chaque centime",
+                "vérifier que trois parts identiques plus le reste redonnent le total"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-2-controle",
+          "title": "Module 2 — Décisions, boucles et fin de saisie",
+          "description": "Une condition choisit un chemin. Une boucle répète une action tant qu’une condition reste vraie. Pour raisonner sur sa fin, cherche ce qui change à chaque tour.",
+          "lessons": [
+            {
+              "id": "cpp2-conditions",
+              "title": "Écrire des frontières sans trou",
+              "duration": 20,
+              "objectives": [
+                "traduire une règle en if, else if, else avec ==, < et >=",
+                "tester juste avant, sur et après un seuil en classant les âges 5, 6, 15 et 16"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp2-logique",
+              "title": "Combiner des conditions",
+              "duration": 25,
+              "objectives": [
+                "décrire !, &&, || et l’arrêt dès que le résultat est connu",
+                "protéger une division par un test du diviseur placé en premier"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp2-for",
+              "title": "Répéter un nombre connu de fois",
+              "duration": 20,
+              "objectives": [
+                "tracer initialisation, condition et incrément d’une boucle for",
+                "corriger une itération de trop en imprimant exactement les tickets 1 à 5"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp2-while",
+              "title": "Attendre une réponse",
+              "duration": 25,
+              "objectives": [
+                "faire dépendre un while de la lecture réussie et d’une valeur d’arrêt",
+                "conserver un compteur et une somme sans compter la sentinelle"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp2-recap",
+              "title": "Récapitulatif : prévoir la dernière itération",
+              "duration": 25,
+              "objectives": [
+                "décrire la dernière condition vraie et la première fausse",
+                "réparer une moyenne sur zéro mesure sans perdre la partie décimale"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp2-projet-balise",
+              "title": "Mini-projet : la chasse à la balise",
+              "duration": 50,
+              "objectives": [
+                "faire deviner une position fixe de 1 à 100 en sept essais au plus avec les indices « plus haut » et « plus bas »",
+                "arrêter dès la réussite ou l’échec de lecture et distinguer victoire et épuisement des essais"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-3-fonctions",
+          "title": "Module 3 — Fonctions, contrats et premiers tests",
+          "description": "Une fonction donne un nom à une transformation. Son contrat dit quelles entrées elle accepte et ce qu’elle garantit. Séparer le calcul du dialogue permet de tester sans retaper de données.",
+          "lessons": [
+            {
+              "id": "cpp3-appels",
+              "title": "Suivre un appel",
+              "duration": 25,
+              "objectives": [
+                "repérer type de retour, nom, paramètres et arguments",
+                "tracer les valeurs locales de deux appels et retrouver où reprend l’exécution après return"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp3-decoupage",
+              "title": "Une responsabilité par fonction",
+              "duration": 25,
+              "objectives": [
+                "isoler une fonction de calcul sans lecture ni affichage",
+                "choisir entre une valeur de retour et void en séparant tarif et impression d’un reçu"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp3-portee",
+              "title": "Portée et déclarations",
+              "duration": 20,
+              "objectives": [
+                "délimiter la portée d’un nom et repérer une variable locale qui en masque une autre",
+                "annoncer une fonction avant main, la définir après et reconnaître une définition manquante à l’édition de liens"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp3-tests",
+              "title": "Faire échouer un test utile",
+              "duration": 25,
+              "objectives": [
+                "déduire des cas de test à partir du contrat, indépendamment de la formule",
+                "remplacer 14 par 15, nommer le premier cas cassé et revenir au calcul correct"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp3-recap",
+              "title": "Récapitulatif : raisonner sans clavier",
+              "duration": 25,
+              "objectives": [
+                "dessiner les variables de l’appelant et de la fonction appelée",
+                "trouver le plus petit test qui distingue deux formules de division entière"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp3-projet-parking",
+              "title": "Mini-projet : le parking de nuit",
+              "duration": 55,
+              "objectives": [
+                "facturer chaque quart d’heure commencé à 50 centimes, avec un plafond de 800 par séjour",
+                "rejeter hors de la fonction les durées hors de 0 à 1 440 et tester le calcul seul"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-4-collections",
+          "title": "Module 4 — Du texte aux collections",
+          "description": "Une chaîne contient une suite de caractères ; un vecteur, une suite de valeurs d’un même type. La taille compte les éléments, l’indice les désigne à partir de zéro.",
+          "lessons": [
+            {
+              "id": "cpp4-chaines",
+              "title": "Lire une phrase entière",
+              "duration": 20,
+              "objectives": [
+                "construire et comparer des std::string avec <string>",
+                "distinguer >> de std::getline sur « Mont Blanc » et une ligne vide"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp4-tableaux",
+              "title": "Choisir une taille fixe ou variable",
+              "duration": 25,
+              "objectives": [
+                "utiliser std::array<int, 7> pour une semaine et std::vector<int> pour un relevé ouvert",
+                "prédire size() et empty() après plusieurs push_back"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp4-parcours",
+              "title": "Parcourir sans déborder",
+              "duration": 25,
+              "objectives": [
+                "choisir une boucle par plage pour les valeurs et un indice pour les positions",
+                "justifier la borne stricte i < v.size() et utiliser at sur une position vérifiée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp4-series",
+              "title": "Garder une information en parcourant",
+              "duration": 30,
+              "objectives": [
+                "calculer à la main l’état après chaque valeur d’un relevé",
+                "distinguer longueur de la série en cours et meilleur score"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp4-recap",
+              "title": "Récapitulatif : cases et positions",
+              "duration": 25,
+              "objectives": [
+                "expliquer pourquoi le dernier indice valide n’est pas la taille",
+                "retrouver le test oublié quand la meilleure série finit avec le dernier élément"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp4-projet-randonnee",
+              "title": "Mini-projet : le carnet de randonnée",
+              "duration": 60,
+              "objectives": [
+                "compter les jours avec au moins 5 km et la plus longue série de ces jours",
+                "donner le premier jour de la meilleure série en cas d’égalité ou indiquer « aucune »"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-5-donnees",
+          "title": "Module 5 — Regrouper des données et les passer aux fonctions",
+          "description": "Un relevé associe un lieu, une valeur et un état. Un seul objet voyage entre les fonctions : on ne risque plus de désaligner trois listes.",
+          "lessons": [
+            {
+              "id": "cpp5-struct",
+              "title": "Décrire un relevé avec struct",
+              "duration": 25,
+              "objectives": [
+                "définir un struct Reading avec un nom et un entier, puis initialiser ses membres",
+                "parcourir un std::vector<Reading> et accéder à un champ avec ."
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp5-enum",
+              "title": "Nommer les états possibles",
+              "duration": 20,
+              "objectives": [
+                "remplacer des codes numériques par un enum class à trois états",
+                "traiter chaque état dans un switch sans tomber involontairement dans le cas suivant"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp5-references",
+              "title": "Valeur, référence ou référence constante",
+              "duration": 30,
+              "objectives": [
+                "prédire ce que voit l’appelant après un passage par valeur ou par T&",
+                "passer une grande collection en lecture seule par const T& et modifier une série avec auto&"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp5-optional",
+              "title": "Exprimer une absence",
+              "duration": 25,
+              "objectives": [
+                "distinguer une mesure de zéro d’un résultat absent avec std::optional<int>",
+                "renvoyer std::nullopt si aucun capteur n’est actif et vérifier la présence avant *result"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp5-recap",
+              "title": "Récapitulatif : qui change quoi ?",
+              "duration": 25,
+              "objectives": [
+                "choisir la signature d’une fonction qui consulte, transforme ou corrige un relevé",
+                "tracer une boucle sur une collection vide puis sur un unique zéro"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp5-projet-refuge",
+              "title": "Mini-projet : le refuge le plus froid",
+              "duration": 60,
+              "objectives": [
+                "renvoyer par valeur le premier relevé actif de température minimale, sans modifier la liste",
+                "tester une égalité, des températures négatives et l’absence de candidat"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-6-fichiers",
+          "title": "Module 6 — Fichiers, flux et erreurs utiles",
+          "description": "Une ligne mal formée ne doit pas devenir une fausse mesure. Sépare l’accès au fichier, la compréhension d’une ligne et le calcul : chaque étape peut échouer pour une raison différente.",
+          "lessons": [
+            {
+              "id": "cpp6-lecture",
+              "title": "Ouvrir un fichier et lire jusqu’à la fin",
+              "duration": 25,
+              "objectives": [
+                "contrôler l’ouverture d’un std::ifstream et lire avec while (std::getline(in, line))",
+                "distinguer un fichier absent, un fichier vide et une dernière ligne sans saut final"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp6-validation",
+              "title": "Valider toute la ligne",
+              "duration": 30,
+              "objectives": [
+                "analyser une ligne en mémoire avec std::istringstream et rejeter un champ inattendu",
+                "tester le format, puis le domaine de la valeur, sans toucher au fichier"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp6-ecriture",
+              "title": "Préserver le résultat et le diagnostic",
+              "duration": 25,
+              "objectives": [
+                "écrire un bilan dans un nouveau fichier avec std::ofstream et contrôler le flux après fermeture",
+                "séparer les données du diagnostic avec std::cout et std::cerr, numéro de ligne compris"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp6-erreurs",
+              "title": "Choisir une politique d’erreur",
+              "duration": 30,
+              "objectives": [
+                "distinguer absence normale, ligne invalide récupérable et échec qui interdit de continuer",
+                "suivre une exception std::runtime_error jusqu’au catch par référence constante à la frontière du programme"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp6-recap",
+              "title": "Récapitulatif : une erreur, une cause",
+              "duration": 25,
+              "objectives": [
+                "donner le résultat attendu pour A 0, A -1, A 2 3 et une ligne blanche",
+                "expliquer pourquoi retourner zéro pour chaque échec fausse une moyenne"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp6-projet-douane",
+              "title": "Mini-projet : la douane des relevés",
+              "duration": 65,
+              "objectives": [
+                "lire des paires nom-durée, exporter les lignes valides et signaler les rejets sans écraser l’original",
+                "vérifier le bilan et renvoyer un code non nul en cas d’erreur de fichier"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-7-algorithmes",
+          "title": "Module 7 — Rechercher, filtrer et classer avec la bibliothèque standard",
+          "description": "Avant d’écrire une boucle, nomme l’opération. Un algorithme décrit le travail ; le conteneur organise les données. Un classement reproductible exige une règle pour les ex æquo.",
+          "lessons": [
+            {
+              "id": "cpp7-comptage",
+              "title": "Compter par clé",
+              "duration": 25,
+              "objectives": [
+                "distinguer un std::set de noms uniques d’une std::map de compteurs ordonnés",
+                "expliquer pourquoi counts[key] peut insérer une entrée et utiliser contains pour consulter"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp7-iterateurs",
+              "title": "Chercher avec des itérateurs",
+              "duration": 25,
+              "objectives": [
+                "dessiner l’intervalle [begin, end) et reconnaître l’itérateur de fin",
+                "vérifier le retour de std::ranges::find avant de lire l’élément trouvé"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp7-lambda",
+              "title": "Passer un critère en paramètre",
+              "duration": 25,
+              "objectives": [
+                "écrire un prédicat lambda et capturer un seuil par valeur",
+                "remplacer une boucle de comptage par std::ranges::count_if et comparer les résultats"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp7-tri",
+              "title": "Ordonner et filtrer",
+              "duration": 30,
+              "objectives": [
+                "fournir à std::ranges::sort un ordre strict, y compris sur deux valeurs égales",
+                "distinguer le tri qui modifie la collection d’une vue std::views::filter évaluée au parcours"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp7-recap",
+              "title": "Récapitulatif : comparer deux solutions",
+              "duration": 25,
+              "objectives": [
+                "expliquer pourquoi a <= b ne définit pas l’ordre strict attendu par le tri",
+                "retrouver les conditions de lecture d’un résultat absent ou d’un itérateur de fin"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp7-projet-podium",
+              "title": "Mini-projet : le podium des lignes de bus",
+              "duration": 65,
+              "objectives": [
+                "compter les passages par ligne et classer par effectif décroissant puis nom croissant",
+                "afficher au plus trois lignes, avec un résultat déterministe même en cas d’égalité"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-8-classes",
+          "title": "Module 8 — Classes : maintenir une règle vraie",
+          "description": "Un compte de trajets ne doit jamais passer sous zéro. Si n’importe quel appelant peut écrire dans le solde, chacun doit se rappeler la règle. Un type peut la garantir pour tous.",
+          "lessons": [
+            {
+              "id": "cpp8-invariants",
+              "title": "Définir un invariant",
+              "duration": 20,
+              "objectives": [
+                "formuler une règle vraie à la construction et après chaque opération publique",
+                "choisir entre un agrégat de données et une classe à état privé"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp8-construction",
+              "title": "Construire un objet valide",
+              "duration": 30,
+              "objectives": [
+                "initialiser les membres dans un constructeur et expliquer leur ordre d’initialisation",
+                "refuser un état initial invalide et justifier l’usage de explicit"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp8-methodes",
+              "title": "Interroger ou agir",
+              "duration": 20,
+              "objectives": [
+                "reconnaître les méthodes appelables sur un objet const",
+                "vérifier qu’une opération refusée laisse l’état intact"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp8-composition",
+              "title": "Composer des objets",
+              "duration": 25,
+              "objectives": [
+                "représenter un groupe qui contient plusieurs cartes sans exposer son stockage",
+                "montrer que copier un groupe de valeurs permet deux simulations indépendantes"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp8-recap",
+              "title": "Récapitulatif : qui défend la règle ?",
+              "duration": 25,
+              "objectives": [
+                "trouver un enchaînement d’appels qui mettrait en défaut une classe mal protégée",
+                "expliquer le rôle différent de const sur une méthode et sur un paramètre"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp8-projet-theatre",
+              "title": "Mini-projet : la billetterie du théâtre",
+              "duration": 60,
+              "objectives": [
+                "fournir réservation et annulation par quantités strictement positives dans une salle de capacité fixe",
+                "prouver par des tests que le nombre de places libres reste entre zéro et la capacité"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-9-emprunts",
+          "title": "Module 9 — Adresses, emprunts et durée de vie",
+          "description": "Un objet existe pendant une durée précise. Une référence, un pointeur ou une vue peuvent donner accès à cet objet sans le maintenir en vie. Dessine une flèche vers le propriétaire et barre-la dès que l’accès cesse d’être valide.",
+          "lessons": [
+            {
+              "id": "cpp9-adresses",
+              "title": "Adresse et indirection",
+              "duration": 25,
+              "objectives": [
+                "expliquer &x, *p et nullptr sur un entier local vivant",
+                "choisir une référence pour un emprunt obligatoire et un pointeur pour un emprunt éventuellement absent"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp9-duree",
+              "title": "Repérer une référence pendante",
+              "duration": 30,
+              "objectives": [
+                "dessiner les durées de vie automatique, statique et dynamique sur trois exemples",
+                "remplacer le retour d’une référence vers une variable locale par un retour par valeur"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp9-vues",
+              "title": "Emprunter une séquence",
+              "duration": 30,
+              "objectives": [
+                "donner une tranche de tableau ou de vecteur à std::span<const int>",
+                "comparer une copie de chaîne à un std::string_view sur des caractères encore vivants"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp9-invalidation",
+              "title": "Quand un vecteur déménage",
+              "duration": 25,
+              "objectives": [
+                "distinguer taille et capacité et expliquer l’invalidation des emprunts après réallocation",
+                "retrouver un élément par indice après un ajout plutôt que réutiliser une ancienne adresse"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp9-recap",
+              "title": "Récapitulatif : à qui appartient la donnée ?",
+              "duration": 30,
+              "objectives": [
+                "repérer une vue sur un temporaire et proposer une valeur propriétaire",
+                "expliquer pourquoi reserve(10) ne donne pas dix éléments accessibles"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp9-projet-loupe",
+              "title": "Mini-projet : la loupe sur les mesures",
+              "duration": 60,
+              "objectives": [
+                "sommer une fenêtre validée sans copier le relevé et sans conserver de vue",
+                "contrôler le début avant de comparer la longueur à la taille restante"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-10-ressources",
+          "title": "Module 10 — Ressources, copies et déplacements",
+          "description": "RAII associe une ressource à la durée de vie d’un objet. Quand le propriétaire est détruit, il libère la ressource, y compris lors d’un retour anticipé ou de la remontée d’une exception.",
+          "lessons": [
+            {
+              "id": "cpp10-raii",
+              "title": "Suivre la destruction",
+              "duration": 25,
+              "objectives": [
+                "dessiner l’ordre inverse de destruction de deux objets locaux construits dans le même bloc",
+                "expliquer pourquoi un flux de fichier local n’a pas besoin d’un nettoyage manuel sur chaque chemin"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp10-copie",
+              "title": "Laisser les membres gérer leurs ressources",
+              "duration": 30,
+              "objectives": [
+                "appliquer la règle de zéro à une classe qui contient une chaîne et un vecteur",
+                "distinguer les effets d’une copie indépendante et d’un transfert de propriété"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp10-transfert",
+              "title": "Transférer un propriétaire unique",
+              "duration": 30,
+              "objectives": [
+                "utiliser std::make_unique seulement quand la possession dynamique est utile",
+                "expliquer pourquoi std::move autorise un déplacement sans le réaliser à lui seul"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp10-partage",
+              "title": "Quand partager la possession ?",
+              "duration": 30,
+              "objectives": [
+                "différencier un simple observateur d’un copropriétaire std::shared_ptr",
+                "dessiner un cycle de propriétaires et remplacer un retour par std::weak_ptr avec contrôle de lock()"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp10-recap",
+              "title": "Récapitulatif : la fin du propriétaire",
+              "duration": 30,
+              "objectives": [
+                "expliquer une copie interdite et deux solutions de conception",
+                "retrouver une vue pendante malgré la présence d’un pointeur intelligent"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp10-projet-consigne",
+              "title": "Mini-projet : la consigne à bagages",
+              "duration": 65,
+              "objectives": [
+                "transférer un bagage unique entre deux consignes sans duplication",
+                "préserver le propriétaire initial si la destination est occupée"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-11-construction",
+          "title": "Module 11 — Plusieurs fichiers, CMake et tests reproductibles",
+          "description": "Chaque .cpp est traduit séparément. L’en-tête annonce ce qui est utilisable ailleurs ; l’éditeur de liens rassemble les définitions. Dès ce module, « Run local » sert aux essais sur un fichier et le terminal aux constructions complètes.",
+          "lessons": [
+            {
+              "id": "cpp11-entetes",
+              "title": "Séparer interface et implémentation",
+              "duration": 30,
+              "objectives": [
+                "déclarer int price(int); dans fare.h protégé contre les inclusions multiples",
+                "inclure cet en-tête dans fare.cpp et main.cpp et définir la fonction dans fare.cpp seulement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp11-cmake",
+              "title": "Décrire des cibles",
+              "duration": 35,
+              "objectives": [
+                "distinguer configuration et construction dans un dossier séparé des sources",
+                "exprimer la dépendance de l’application envers la bibliothèque et son exigence C++20"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp11-ctest",
+              "title": "Rendre un échec visible",
+              "duration": 30,
+              "objectives": [
+                "écrire dans tests.cpp un main distinct qui renvoie un code non nul si le contrat est violé",
+                "introduire une faute de seuil, observer un échec, corriger puis reconstruire"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp11-recap",
+              "title": "Récapitulatif : du texte à la cible",
+              "duration": 25,
+              "objectives": [
+                "distinguer déclaration absente, définition manquante et test rouge",
+                "expliquer pourquoi ajouter un second main à la même cible échoue"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp11-projet-borne",
+              "title": "Mini-projet : la borne de paiement",
+              "duration": 75,
+              "objectives": [
+                "livrer le tarif, une interface et des tests partageant la même bibliothèque",
+                "reconstruire dans un dossier neuf puis suivre le mode d’emploi sans l’éditeur"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-12-diagnostic",
+          "title": "Module 12 — Enquêter sur un programme qui se trompe",
+          "description": "Un échec reproductible est une expérience. Réduis l’entrée, écris le résultat attendu et cherche la première divergence. Un comportement indéfini ne promet ni erreur visible ni résultat stable.",
+          "lessons": [
+            {
+              "id": "cpp12-reduction",
+              "title": "Réduire le cas",
+              "duration": 20,
+              "objectives": [
+                "isoler dans une fonction le défaut d’un calcul de maximum",
+                "produire le plus petit test qui échoue et expliquer pourquoi les essais précédents passaient"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp12-debogueur",
+              "title": "S’arrêter avant la faute",
+              "duration": 30,
+              "objectives": [
+                "compiler avec -g -O0, poser un point d’arrêt et examiner une variable dans un débogueur",
+                "remonter la pile d’appels et distinguer valeur erronée et origine de l’erreur"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp12-sanitizers",
+              "title": "Lire les outils de diagnostic",
+              "duration": 30,
+              "objectives": [
+                "distinguer un accès mémoire invalide signalé par AddressSanitizer d’un dépassement signé repéré par UBSan",
+                "relier un rapport à la première ligne de son propre code et réexécuter après correction"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp12-proprietes",
+              "title": "Tester une propriété",
+              "duration": 25,
+              "objectives": [
+                "comparer une fonction à une version de référence sur de petites entrées énumérées",
+                "vérifier que permuter les valeurs ne change pas le maximum et conserver le cas qui a révélé le défaut"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp12-recap",
+              "title": "Récapitulatif : choisir le bon outil",
+              "duration": 25,
+              "objectives": [
+                "choisir entre avertissement, débogueur, test et diagnostic mémoire pour quatre symptômes",
+                "distinguer accès invalide et calcul défini mais faux"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp12-projet-meteo",
+              "title": "Mini-projet : le bulletin météo impossible",
+              "duration": 60,
+              "objectives": [
+                "réparer un maximum initialisé à zéro et une moyenne qui divise deux entiers",
+                "fournir deux tests qui échouent séparément avant correction et passent ensuite"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-13-graphes",
+          "title": "Module 13 — Algorithmes, coût et chemins dans un graphe",
+          "description": "Une carte se représente par des sommets et des liaisons. Avec un coût identique par étape, explorer d’abord les voisins les plus proches permet de trouver un trajet avec un minimum d’étapes.",
+          "lessons": [
+            {
+              "id": "cpp13-complexite",
+              "title": "Compter les opérations",
+              "duration": 25,
+              "objectives": [
+                "distinguer croissance constante, logarithmique, linéaire et quadratique sur des tailles doublées",
+                "comparer recherche séquentielle et dichotomie en tenant compte du tri préalable"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp13-recursion",
+              "title": "Décomposer par récursion",
+              "duration": 30,
+              "objectives": [
+                "écrire un cas de base et montrer que chaque appel s’en rapproche",
+                "tracer les appels et les retours d’une somme récursive sur une tranche de trois valeurs"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp13-exploration",
+              "title": "Explorer sans tourner en rond",
+              "duration": 30,
+              "objectives": [
+                "représenter des voisins par une liste d’adjacence et comparer une pile à une file std::queue",
+                "marquer une case dès son entrée dans la file pour éviter les doublons"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp13-chemin",
+              "title": "Retrouver le chemin",
+              "duration": 30,
+              "objectives": [
+                "mémoriser le prédécesseur à la première découverte et reconstruire le trajet à rebours",
+                "justifier le coût en sommets et en arêtes et la limite du parcours en largeur sur un graphe pondéré"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp13-recap",
+              "title": "Récapitulatif : quelle structure choisir ?",
+              "duration": 30,
+              "objectives": [
+                "distinguer trouver une sortie et trouver la plus proche",
+                "expliquer pourquoi le compteur de pas n’est pas le nombre de cases visitées"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp13-projet-labyrinthe",
+              "title": "Mini-projet : sortir du labyrinthe",
+              "duration": 90,
+              "objectives": [
+                "trouver un chemin minimal sur une grille rectangulaire à quatre directions sans traverser #",
+                "refuser les grilles incohérentes et distinguer arrivée inaccessible et distance nulle"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-14-generiques",
+          "title": "Module 14 — Programmer pour plusieurs types",
+          "description": "Deux fonctions se ressemblent. Leur point commun est-il un type, une opération ou seulement leur apparence ? Généralise une fois le contrat connu et garde une erreur de compilation lisible.",
+          "lessons": [
+            {
+              "id": "cpp14-templates",
+              "title": "De la surcharge au modèle de fonction",
+              "duration": 25,
+              "objectives": [
+                "distinguer deux surcharges concrètes d’un template qui décrit une famille de fonctions",
+                "déduire le type choisi pour deux entiers puis expliquer un conflit entre int et double"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp14-concepts",
+              "title": "Exprimer les opérations nécessaires",
+              "duration": 30,
+              "objectives": [
+                "limiter une fonction aux types qui possèdent les opérations attendues avec un concept C++20",
+                "lire, dans un diagnostic de contrainte, le type reçu et la condition non satisfaite"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp14-constexpr",
+              "title": "Vérifier dès la compilation",
+              "duration": 25,
+              "objectives": [
+                "distinguer une expression constante d’un calcul effectué avec une entrée lue à l’exécution",
+                "écrire un static_assert pour une borne et un test ordinaire pour une autre"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp14-comparateur",
+              "title": "Paramétrer un comportement",
+              "duration": 30,
+              "objectives": [
+                "confier le choix du meilleur élément à un comparateur fourni par l’appelant",
+                "définir le modèle dans un en-tête visible lors de l’instanciation et le réutiliser sur deux types"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp14-recap",
+              "title": "Récapitulatif : quelles garanties ?",
+              "duration": 30,
+              "objectives": [
+                "prévoir ce qui se passe à la compilation, à l’édition de liens et à l’exécution",
+                "reconnaître une abstraction qui imposerait un ordre à un type qui n’en a pas besoin"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp14-projet-arbitre",
+              "title": "Mini-projet : un arbitre réutilisable",
+              "duration": 65,
+              "objectives": [
+                "retourner l’indice du premier meilleur candidat ou une absence pour une liste vide",
+                "sélectionner le plus petit temps puis le meilleur score avec la même fonction et deux critères"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-15-polymorphisme",
+          "title": "Module 15 — Composition et polymorphisme",
+          "description": "Un trajet peut coûter un forfait ou dépendre de la distance. Le calcul général reste stable ; la politique de prix varie. Le choix d’une représentation dépend du moment où l’on connaît les variantes.",
+          "lessons": [
+            {
+              "id": "cpp15-composition",
+              "title": "Commencer par la composition",
+              "duration": 25,
+              "objectives": [
+                "séparer les données d’un trajet de la politique qui lui donne un prix",
+                "passer une fonction ou une lambda à un calcul de total sans introduire de hiérarchie"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp15-virtuel",
+              "title": "Appeler une méthode virtuelle",
+              "duration": 30,
+              "objectives": [
+                "déclarer une interface abstraite et redéfinir une méthode avec override",
+                "prédire quelle implémentation est appelée via une référence à la base"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp15-possession",
+              "title": "Conserver le type réel",
+              "duration": 30,
+              "objectives": [
+                "expliquer la perte de la partie dérivée lors d’une copie vers une base concrète par valeur",
+                "stocker des politiques hétérogènes par std::unique_ptr<Fare> et justifier le destructeur virtuel"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp15-variantes",
+              "title": "Fermer la liste des variantes",
+              "duration": 30,
+              "objectives": [
+                "modéliser deux tarifs connus avec std::variant et std::visit",
+                "comparer le coût de modification pour ajouter un tarif ou une opération à chaque représentation"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp15-recap",
+              "title": "Récapitulatif : choisir le mécanisme le plus simple",
+              "duration": 30,
+              "objectives": [
+                "relier valeur, référence et possession à trois signatures de facturation",
+                "choisir entre paramètre générique, variante et interface selon le contrat"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp15-projet-mobilite",
+              "title": "Mini-projet : le comparateur de mobilité",
+              "duration": 70,
+              "objectives": [
+                "calculer les deux prix sur une distance entière de 0 à 100 km et présenter la meilleure offre ou l’égalité",
+                "introduire un tarif plafonné sans dupliquer la lecture ni la comparaison"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-16-performances",
+          "title": "Module 16 — Mesurer avant d’optimiser",
+          "description": "Coût théorique et temps observé répondent à deux questions différentes. Supprimer une copie peut aider ; changer d’algorithme peut faire bien plus. Une comparaison n’a de sens que si les versions rendent le même service.",
+          "lessons": [
+            {
+              "id": "cpp16-experience",
+              "title": "Définir l’expérience",
+              "duration": 25,
+              "objectives": [
+                "formuler une hypothèse réfutable et fixer les tailles, la distribution et le résultat attendu",
+                "choisir une recherche linéaire ou un index en incluant son coût de construction"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp16-capacite",
+              "title": "Estimer le travail caché",
+              "duration": 25,
+              "objectives": [
+                "compter les copies d’une collection passée par valeur au lieu d’une référence constante",
+                "comparer les changements de capacité d’un vecteur avec et sans réservation préalable"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp16-chronometre",
+              "title": "Chronométrer ce qui compte",
+              "duration": 30,
+              "objectives": [
+                "encadrer le seul travail mesuré avec std::chrono::steady_clock et exploiter son résultat après la mesure",
+                "comparer plusieurs répétitions en mode optimisé -O2 et indiquer la médiane, l’unité et la dispersion"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp16-recap",
+              "title": "Récapitulatif : une accélération crédible ?",
+              "duration": 25,
+              "objectives": [
+                "critiquer une comparaison où une seule version lit un fichier ou construit son index",
+                "relier réallocation, invalidation et capacité réservée"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp16-projet-guichet",
+              "title": "Mini-projet : le guichet des objets trouvés",
+              "duration": 75,
+              "objectives": [
+                "chercher des identifiants uniques dans 100 puis 10 000 fiches, avec et sans index",
+                "vérifier l’égalité des réponses et recommander une version pour une puis mille recherches"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-17-concurrence",
+          "title": "Module 17 — Concurrence et partage des données",
+          "description": "Deux tâches concurrentes ne finissent pas forcément dans l’ordre prévu. Si elles accèdent au même objet sans synchronisation et qu’au moins une écrit, des accès non atomiques en conflit peuvent entraîner un comportement indéfini.",
+          "lessons": [
+            {
+              "id": "cpp17-decoupage",
+              "title": "Découper avant de paralléliser",
+              "duration": 20,
+              "objectives": [
+                "définir une version séquentielle de référence et deux sous-problèmes indépendants",
+                "tracer les intervalles disjoints [0, mid) et [mid, n) pour zéro, un et cinq éléments"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp17-jthread",
+              "title": "Attendre la fin d’un travail",
+              "duration": 30,
+              "objectives": [
+                "lancer un std::jthread et expliquer quand il demande l’arrêt puis attend la fin du fil",
+                "garantir la durée de vie des objets capturés et lire un résultat après la jonction"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp17-courses",
+              "title": "Éviter une course de données",
+              "duration": 30,
+              "objectives": [
+                "décomposer un incrément partagé en lecture, calcul et écriture et montrer une mise à jour perdue sur papier",
+                "préférer deux compteurs locaux puis une réduction, ou protéger une opération composée par std::scoped_lock et un mutex"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp17-verrous",
+              "title": "Choisir les limites",
+              "duration": 30,
+              "objectives": [
+                "expliquer quand un compteur atomique suffit et pourquoi il ne protège pas une règle reliant deux objets",
+                "repérer deux verrous pris dans des ordres opposés et proposer un ordre commun"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp17-recap",
+              "title": "Récapitulatif : qu’est-ce qui garantit le résultat ?",
+              "duration": 30,
+              "objectives": [
+                "distinguer accès simultané en lecture et conflit d’écriture",
+                "expliquer pourquoi cent essais identiques ne prouvent pas la sûreté"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp17-projet-comptage",
+              "title": "Mini-projet : deux postes de comptage",
+              "duration": 75,
+              "objectives": [
+                "compter les valeurs au-dessus d’un seuil avec deux tranches en lecture seule et deux résultats indépendants",
+                "confronter le résultat à la référence et mesurer le coût de lancement"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-18-inference",
+          "title": "Module 18 — C++ et IA : faire tourner un modèle prédictif",
+          "description": "Comment estimer la durée d’un trajet en vélo ? Une régression linéaire associe une distance à une durée. Ajuster ses paramètres sur des exemples, c’est l’apprentissage. Les appliquer à un nouveau trajet, c’est l’inférence.",
+          "lessons": [
+            {
+              "id": "cpp18-donnees",
+              "title": "Séparer les données avant de commencer",
+              "duration": 25,
+              "objectives": [
+                "nommer la caractéristique km, la cible minutes et leurs unités",
+                "réserver des exemples pour l’évaluation et calculer la prédiction constante égale à la moyenne d’apprentissage"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp18-prediction",
+              "title": "Reconstituer la règle",
+              "duration": 25,
+              "objectives": [
+                "calculer sur papier la pente et l’ordonnée à l’origine de la droite qui passe par les trois observations alignées",
+                "distinguer les paramètres enregistrés de l’entrée fournie à chaque appel"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp18-ajustement",
+              "title": "Ajuster une droite sur des observations bruitées",
+              "duration": 35,
+              "objectives": [
+                "calculer les moyennes puis la pente par moindres carrés et en déduire la constante",
+                "signaler un ensemble vide ou des distances toutes égales"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp18-erreur",
+              "title": "Quantifier les erreurs",
+              "duration": 30,
+              "objectives": [
+                "calculer la moyenne des valeurs absolues des erreurs (MAE) et la comparer à celle de la référence",
+                "expliquer pourquoi un petit jeu d’essai et l’extrapolation limitent la conclusion"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp18-recap",
+              "title": "Récapitulatif : quelle preuve manque ?",
+              "duration": 30,
+              "objectives": [
+                "repérer une fuite de données entre ajustement et évaluation",
+                "retrouver l’effet d’une conversion mètres-kilomètres oubliée"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp18-projet-cycliste",
+              "title": "Mini-projet : le chronomètre du cycliste",
+              "duration": 75,
+              "objectives": [
+                "ajuster sur trois trajets puis prédire sur les deux réservés",
+                "retrouver les prédictions 14 et 17 et les MAE de 0,5 et 8 minutes"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-19-ia",
+          "title": "Module 19 — C++ à l’ère de l’IA : diriger et vérifier un assistant",
+          "description": "Une réponse plausible est une hypothèse. Écris d’abord ce que tu attends et un test qui pourrait donner tort à la réponse. Le module se fait aussi sans assistant externe : les propositions ci-dessous constituent les pièces à examiner.",
+          "lessons": [
+            {
+              "id": "cpp19-contrat",
+              "title": "Obtenir un indice sans déléguer la réflexion",
+              "duration": 25,
+              "objectives": [
+                "écrire un contrat avec standard, tailles, unités, propriété des données et cas d’erreur",
+                "demander un contre-exemple sans solution, puis prédire le résultat à la main"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp19-documentation",
+              "title": "Vérifier une API annoncée",
+              "duration": 25,
+              "objectives": [
+                "retrouver sur cppreference l’en-tête, la signature et le standard minimal d’une fonction",
+                "confronter la proposition au compilateur en C++20 et trouver un remplacement portable"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp19-audit",
+              "title": "Refuser une optimisation dangereuse",
+              "duration": 30,
+              "objectives": [
+                "repérer une vue pendante dans le code proposé et nommer le propriétaire détruit",
+                "proposer une correction par valeur et défendre ce choix face à une promesse de rapidité non mesurée"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp19-revue",
+              "title": "Relire une modification",
+              "duration": 30,
+              "objectives": [
+                "séparer changement de comportement et changement de style dans un diff",
+                "écrire indépendamment un test de régression puis accepter, corriger ou rejeter chaque changement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp19-recap",
+              "title": "Récapitulatif : refaire sans l’assistant",
+              "duration": 25,
+              "objectives": [
+                "expliquer sans notes l’erreur de durée de vie et le diagnostic de version",
+                "refaire un calcul inédit à la main avant de consulter la sortie"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp19-projet-expertise",
+              "title": "Mini-projet : la contre-expertise",
+              "duration": 60,
+              "objectives": [
+                "auditer « retourne total / count dans un double » pour deux entiers et une série vide",
+                "livrer un cas rouge, un correctif minimal, une preuve et un verdict motivé"
+              ],
+              "status": "todo"
+            }
+          ]
+        },
+        {
+          "id": "cpp-module-20-livraison",
+          "title": "Module 20 — Projet final : un prévisionniste de trajets en C++",
+          "description": "Livre un programme local qu’une autre personne peut construire et contredire. Réutilise le modèle du module 18 et le protocole de revue du module 19. Le logiciel lit des données fictives et ne dépend d’aucun service en ligne.",
+          "lessons": [
+            {
+              "id": "cpp20-acceptation",
+              "title": "Écrire le contrat avant le code",
+              "duration": 25,
+              "objectives": [
+                "définir la commande, les fichiers, les unités, les sorties et les erreurs avec des exemples d’acceptation",
+                "distinguer une entrée mal formée d’une prédiction simplement imprécise"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp20-composants",
+              "title": "Découper en composants",
+              "duration": 35,
+              "objectives": [
+                "séparer lecture validée, ajustement, prédiction et évaluation de l’affichage",
+                "justifier le propriétaire des trajets et la durée de chaque emprunt dans les signatures"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp20-tests",
+              "title": "Organiser les preuves",
+              "duration": 35,
+              "objectives": [
+                "automatiser avec CTest les cas nominal, vide, abscisses identiques, ligne invalide et erreur de fichier",
+                "comparer les résultats décimaux avec une tolérance justifiée et vérifier que le jeu d’essai n’influence pas la droite"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp20-changement",
+              "title": "Répondre à une demande de changement",
+              "duration": 30,
+              "objectives": [
+                "ajouter l’erreur absolue maximale en conservant les résultats existants",
+                "comparer ton propre calcul à une suggestion d’IA ou à cette proposition : « prendre la plus grande erreur signée »"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "cpp20-recap",
+              "title": "Récapitulatif : revue de livraison",
+              "duration": 30,
+              "objectives": [
+                "suivre une ligne du disque jusqu’au rapport et citer les tests de chaque étape",
+                "reproduire de mémoire un défaut, sa correction et la raison de ton verdict"
+              ],
+              "kind": "recap",
+              "status": "todo"
+            },
+            {
+              "id": "cpp20-projet-final",
+              "title": "Projet final : remettre les clés",
+              "duration": 90,
+              "objectives": [
+                "livrer sources, deux petits jeux de données, commandes de construction, tests et exemple de rapport",
+                "reconstruire à neuf puis défendre le modèle et ses limites sur un trajet inconnu"
+              ],
+              "status": "todo"
+            }
+          ]
+        }
+      ],
+      "sessions": [],
+      "memory": {
+        "lastSessionId": null,
+        "profile": [],
+        "skills": [],
+        "journal": [],
+        "nextFocus": "Commencer la leçon « Faire parler le terminal » du module 0.",
         "notes": ""
       }
     }

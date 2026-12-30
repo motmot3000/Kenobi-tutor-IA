@@ -9,7 +9,7 @@
   const PYTHON_BUILTINS = new Set("print len range str int float bool list dict set tuple input open sum min max enumerate zip type isinstance sorted abs round".split(" "));
   const TUTOR_ROLES = new Set(["tutor", "assistant", "kenobi"]);
   const LANGUAGE_LABELS = {
-    python: "Python", py: "Python", python3: "Python",
+    python: "Python", py: "Python", python3: "Python", cpp: "C++", "c++": "C++",
     text: "Sortie", txt: "Sortie", output: "Sortie", sortie: "Sortie", console: "Console", pycon: "Console",
     bash: "Terminal", sh: "Terminal", shell: "Terminal", zsh: "Terminal",
     json: "JSON", csv: "CSV", sql: "SQL", html: "HTML", css: "CSS", javascript: "JavaScript", js: "JavaScript",
@@ -985,6 +985,7 @@
   const COURSE_LANGUAGES = {
     python: { label: "Python", file: "exercice.py", runs: true },
     javascript: { label: "JavaScript", file: "exercice.js", runs: true },
+    cpp: { label: "C++", file: "exercice.cpp", runs: true },
     shell: { label: "Ligne de commande", file: "exercice.sh", runs: false },
     autre: { label: "Code", file: "exercice.txt", runs: false }
   };
@@ -1023,6 +1024,7 @@
     if (!tools.terminal) return { kind: "icon", value: "book" };
     if (tools.language === "python") return { kind: "text", value: ">>>" };
     if (tools.language === "javascript") return { kind: "text", value: "JS" };
+    if (tools.language === "cpp") return { kind: "text", value: "C++" };
     if (tools.language === "shell") {
       const git = /\bgit\b/.test(stripAccents(`${course?.id || ""} ${courseShort(course)}`).toLowerCase());
       return git ? { kind: "icon", value: "branch" } : { kind: "text", value: "$_" };
@@ -1274,6 +1276,7 @@
     manual: "exécution envoyée par lui depuis le terminal."
   };
   const NODE_TOOL = /^(?:node|nodejs|npm|npx|pnpm|yarn|deno|bun|tsx|ts-node)(?:\.exe|\.cmd)?$/i;
+  const CPP_TOOL = /^(?:g\+\+|clang\+\+|c\+\+|cmake|ctest)(?:\.exe)?$/i;
 
   function commandSegments(command) {
     return String(command || "").split(/&&|\|\||;|\|/).map((part) => part.trim()).filter(Boolean);
@@ -1306,6 +1309,7 @@
   // Which commands get a local status in the terminal bar.
   function isCourseCommand(command, language) {
     if (language === "python") return isPythonCommand(command);
+    if (language === "cpp") return commandSegments(command).some((part) => CPP_TOOL.test(programName(segmentWords(part)[0])));
     if (language === "javascript") {
       return commandSegments(command).some((segment) => {
         const words = segmentWords(segment);
@@ -1472,6 +1476,7 @@
   function fileLanguage(file) {
     const name = String(file || "");
     if (/\.py$/i.test(name)) return "python";
+    if (/\.(?:cpp|hpp|h)$/i.test(name)) return "cpp";
     if (/\.(?:js|mjs|cjs)$/i.test(name)) return "javascript";
     if (/\.sh$/i.test(name)) return "bash";
     return "text";
@@ -1542,7 +1547,8 @@
 
   const ATTACH_LIMITS = { files: 5, fileChars: 60000, totalChars: 100000, bytes: 512 * 1024 };
   const ATTACH_LANGUAGES = {
-    py: "python", pyw: "python", pyi: "python", json: "json", csv: "csv", tsv: "csv", sql: "sql", html: "html",
+    py: "python", pyw: "python", pyi: "python", cpp: "cpp", hpp: "cpp", h: "cpp",
+    json: "json", csv: "csv", tsv: "csv", sql: "sql", html: "html",
     htm: "html", css: "css", js: "javascript", mjs: "javascript", ts: "typescript", sh: "bash", ps1: "powershell",
     md: "markdown", yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", cfg: "ini", conf: "ini", xml: "xml",
     txt: "texte", log: "texte", rst: "texte"

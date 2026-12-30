@@ -535,9 +535,9 @@
   // The language follows the fence on the same line: with "\s", "C'est la chaîne…" after a fence without a language
   // would open the terminal of a theory course.
   const CODE = new RegExp(`\`\`\`[ \\t]*(python|py|bash|sh|shell|javascr${I}pt|js|sql|c|cpp|java|rust|go)${WORD_END}`, "iu");
-  const CODE_LANGUAGE = new RegExp(`\`\`\`[ \\t]*(python|py|bash|sh|shell|javascr${I}pt|js)${WORD_END}`, "iu");
+  const CODE_LANGUAGE = new RegExp(`\`\`\`[ \\t]*(python|py|bash|sh|shell|javascr${I}pt|js|cpp|c\\+\\+)${WORD_END}`, "iu");
   const LANGUAGE_NAMES = { py: "python", python: "python", js: "javascript", javascript: "javascript", bash: "shell",
-    sh: "shell", shell: "shell" };
+    sh: "shell", shell: "shell", cpp: "cpp", "c++": "cpp" };
   const MARKDOWN_SUFFIX = /\.(md|markdown|txt)(?=\n?$)/iu;
 
   function plain(value) {
@@ -633,17 +633,17 @@
   const NO_TERMINAL = /\b(?:sans (?:editeur ni )?terminal|pas de terminal|aucun terminal|theorique)\b/;
   const TOOL_WORD = new RegExp("\\b(python|javascript|node|js|bash|zsh|shell|powershell|git|linux|terminal|ligne de commande" +
     "|sql|java|rust|go|php|ruby|typescript|kotlin|swift|cpp)\\b");
-  const OTHER_LANGUAGES = new Set(["sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift", "cpp"]);
+  const OTHER_LANGUAGES = new Set(["sql", "java", "rust", "go", "php", "ruby", "typescript", "kotlin", "swift"]);
 
   // courses._tools_from_line: the terminal described by the "Langage et outils" line: all but "sans terminal" opens the
   // terminal, and the first tool named gives the language (as _tools: Git, ligne de commande, bash → shell).
   function toolsFromLine(value) {
-    const words = plain(value);
+    const words = plain(value.replace(/\bc\+\+(?:[0-9]{2})?/gi, "cpp "));
     if (NO_TERMINAL.test(words)) return { terminal: false, language: "", file: "" };
     const found = TOOL_WORD.exec(words);
     const word = found ? found[1] : "";
     let language;
-    if (word === "python") language = "python";
+    if (word === "python" || word === "cpp") language = word;
     else if (["javascript", "node", "js"].includes(word)) language = "javascript";
     else language = !word || OTHER_LANGUAGES.has(word) ? "autre" : "shell";
     return { terminal: true, language, file: DEFAULT_FILES[language] };
@@ -839,13 +839,14 @@
     const source = isDict(raw) ? raw : {};
     const terminal = flag(get(source, "terminal"));
     let language = strip(str(truthy(get(source, "language")) ? get(source, "language") : "")).toLowerCase();
-    const aliases = { bash: "shell", sh: "shell", zsh: "shell", git: "shell", js: "javascript", node: "javascript", py: "python" };
+    const aliases = { bash: "shell", sh: "shell", zsh: "shell", git: "shell", js: "javascript", node: "javascript", py: "python", "c++": "cpp" };
     if (hasOwn(aliases, language)) language = aliases[language];
     if (!terminal) return { terminal: false, language: "", file: "" };
     if (!LANGUAGES.includes(language)) language = "autre";
     let file = strip(str(truthy(get(source, "file")) ? get(source, "file") : ""));
     const suffix = file.includes(".") ? `.${file.slice(file.lastIndexOf(".") + 1).toLowerCase()}` : "";
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(file) || !EDITOR_SUFFIXES.has(suffix)) file = DEFAULT_FILES[language];
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(file) || !EDITOR_SUFFIXES.has(suffix) ||
+        (language === "cpp" && suffix !== ".cpp")) file = DEFAULT_FILES[language];
     return { terminal: true, language, file };
   }
 
