@@ -1354,6 +1354,16 @@ test("a sliding panel keeps the keyboard to itself, and is out of reach once clo
   assert.equal(wide.run("Boolean(document.getElementById('sidebar').inert || contextPanel.inert)"), false, "plain columns on a wide screen");
 });
 
+test("deleting a course is asked at the end of its plan, away from what one uses every day", async () => {
+  const app = await bootApp();
+  app.run("setView('overview')");
+  const html = app.html();
+  const header = html.slice(html.indexOf('<header class="course-heading">'), html.indexOf("</header>"));
+  assert.doesNotMatch(header, /delete-course/);
+  assert.ok(html.indexOf('data-action="delete-course"') > html.indexOf('class="module-list"'));
+  assert.match(html, /data-action="delete-course" data-course-id="python"><svg[^>]*>.*?<\/svg>Supprimer ce cours<\/button>/);
+});
+
 test("a new view is in place before anything else reads it, even while the page animates the change", async () => {
   let finish = null;
   const app = await bootApp({ landing: "home" });

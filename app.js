@@ -1022,7 +1022,6 @@ function renderOverview() {
         <div><h1 id="course-title">${e(currentCourse.title)}</h1><p>${e(currentCourse.description)}</p></div>
         <div class="course-heading-actions">
           ${hasDocument ? `<a class="button ghost" href="api/courses/source?courseId=${encodeURIComponent(currentCourse.id)}" target="_blank" rel="noopener" aria-label="Document du cours" title="Ouvrir le document Markdown du cours">${icon("file")}<span>Document</span></a>` : ""}
-          <button class="icon-button" type="button" data-action="delete-course" data-course-id="${e(currentCourse.id)}" aria-label="Supprimer ce cours" title="Supprimer ce cours">${icon("trash")}</button>
         </div>
       </header>
       ${renderGetStarted(currentCourse)}
@@ -1049,6 +1048,7 @@ function renderOverview() {
         <div class="section-heading"><h2 id="curriculum-title">Le plan du cours</h2><span>${plural(progress.total, "leçon")} · ${plural(currentCourse.modules.length, "module")}</span></div>
         <div class="module-list">${currentCourse.modules.map((module) => renderModule(module, progress.current)).join("")}</div>
       </section>
+      <footer class="course-foot"><button class="text-button" type="button" data-action="delete-course" data-course-id="${e(currentCourse.id)}">${icon("trash")}Supprimer ce cours</button></footer>
     </section>`;
 }
 
