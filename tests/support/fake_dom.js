@@ -39,7 +39,16 @@ function makeNode(tag, realm) {
     },
     isConnected: true, _html: "", classList: classSet(), __listeners: listeners,
     get innerHTML() { return this._html; },
-    set innerHTML(value) { this._html = String(value); appended.length = 0; subnodes.clear(); },
+    // The nodes that were inside leave the page, and the focus one of them held goes with it.
+    set innerHTML(value) {
+      this._html = String(value);
+      for (const child of [...appended, ...subnodes.values()]) {
+        if (child?.contains?.(realm?.focused)) realm.focused = null;
+        if (child && typeof child === "object") Object.assign(child, { isConnected: false, parentNode: null });
+      }
+      appended.length = 0;
+      subnodes.clear();
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       if (!listeners.get(type).includes(fn)) listeners.get(type).push(fn);
@@ -58,13 +67,16 @@ function makeNode(tag, realm) {
       return !ev.defaultPrevented;
     },
     querySelector(selector) {
-      if (!subnodes.has(selector)) subnodes.set(selector, makeNode(selector, realm));
+      if (!subnodes.has(selector)) subnodes.set(selector, Object.assign(makeNode(selector, realm), { parentNode: node }));
       return subnodes.get(selector);
     },
     querySelectorAll() { return []; },
     closest() { return null; },
     matches() { return false; },
-    contains() { return false; },
+    contains(other) {
+      for (let at = other; at; at = at.parentNode) if (at === node) return true;
+      return false;
+    },
     getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
     setAttribute(name, value) { attributes.set(name, String(value)); },
     removeAttribute(name) { attributes.delete(name); },
@@ -99,7 +111,7 @@ function createRealm({ fetch, globals = {}, matches = () => false } = {}) {
   const doc = makeNode("document", realm);
   doc.hidden = false;
   doc.visibilityState = "visible";
-  doc.activeElement = null;
+  Object.defineProperty(doc, "activeElement", { get: () => realm.focused || doc.body });
   doc.body = makeNode("body", realm);
   doc.documentElement = makeNode("html", realm);
   doc.head = makeNode("head", realm);

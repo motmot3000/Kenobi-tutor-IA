@@ -385,8 +385,26 @@ async function checkRemoteState() {
   }
 }
 
+// Drawing again replaces the element that holds the focus. The same one, told by its data, gets it back; when it is gone,
+// the message box takes over from the buttons of the message (not on a phone, whose keyboard would hide the reply), and
+// the page itself from anything else, so that Tab goes on from there and not from the top of the window.
+function keepFocus() {
+  const held = document.activeElement;
+  const root = [mainContent, contextPanel, document.getElementById("course-list")].find((panel) => panel !== held && panel.contains(held));
+  if (!root) return () => {};
+  const data = Object.entries(held.dataset).map(([key, value]) => `[data-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}="${CSS.escape(value)}"]`).join("");
+  const selector = held.id ? `#${CSS.escape(held.id)}` : data;
+  const writing = Boolean(held.closest(".composer")) && (!phoneScreen.matches || held.matches(":focus-visible"));
+  return () => {
+    if (held.isConnected) return;
+    const next = (selector && root.querySelector(selector)) || (writing && document.getElementById("message-input")) || (root === mainContent && mainContent);
+    if (next) next.focus({ preventScroll: true });
+  };
+}
+
 function render() {
   if (!state) return;
+  const giveFocusBack = keepFocus();
   const input = document.getElementById("message-input");
   const sameChat = currentView === "chat" && renderedChatSessionId === activeSessionId;
   const keepDraft = input && sameChat;
@@ -429,6 +447,7 @@ function render() {
       nextInput.setSelectionRange(draft.start, draft.end);
     }
   }
+  giveFocusBack();
   if (currentView === "chat") {
     // Another session, or a message just sent: back to the bottom. Otherwise the reader stays where he was.
     if (scrollChatAfterRender || !sameChat) chatPinned = true;

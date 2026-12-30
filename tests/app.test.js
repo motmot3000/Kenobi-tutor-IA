@@ -1249,6 +1249,34 @@ test("the verdict on an attempt is heard once, as soon as it is written", async 
   assert.deepEqual(played, ["success"]);
 });
 
+test("a redraw gives the focus back: to the same button, to the message box after « Envoyer », to the page otherwise", async () => {
+  const app = await bootApp();
+  const main = app.node("main-content");
+  const focused = (selector, data = {}) => {
+    const node = main.querySelector(selector);
+    Object.assign(node, { dataset: data, closest: (wanted) => (wanted === ".composer" && selector === ".send-button" ? node : null) });
+    node.focus();
+    return node;
+  };
+  focused("[data-action=\"quick\"][data-quick=\"hint\"]", { action: "quick", quick: "hint" });
+  app.run("render()");
+  assert.equal(app.realm.focused, main.querySelector("[data-action=\"quick\"][data-quick=\"hint\"]"), "the button drawn again");
+
+  focused(".send-button");
+  const sending = app.run("sendMessage('Bonjour')");
+  assert.equal(app.realm.focused, app.node("message-input"), "during the reply too");
+  await answer(app, "Bonjour.");
+  await sending;
+
+  app.node("message-input").focus();
+  app.run("render()");
+  assert.equal(app.realm.focused, app.node("message-input"));
+  const outside = app.node("model-button");
+  outside.focus();
+  app.run("render()");
+  assert.equal(app.realm.focused, outside, "a focus outside what is drawn is left alone");
+});
+
 test("a sliding panel keeps the keyboard to itself, and is out of reach once closed", async () => {
   const app = await bootApp({ matches: (query) => ["(max-width: 960px)", "(max-width: 760px)"].includes(query) });
   const inert = () => app.json(`Object.fromEntries(["#sidebar", ".main-shell", "#context-panel", ".topbar", ".primary-panel", ".terminal-drawer"]
