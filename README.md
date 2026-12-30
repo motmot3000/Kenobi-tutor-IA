@@ -186,13 +186,22 @@ Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 
 | Path | What it is |
 |---|---|
-| `index.html`, `styles.css`, `app.js`, `core.js`, `settings.js`, `call.js`, `terminal.js`, `editor.js`, `tour.js` | The interface |
+| `index.html`, `styles.css`, `config.js` | The page, its styles, and which version runs |
+| `app.js`, `core.js`, `settings.js`, `tour.js`, `sounds.js` | The interface: screens, logic without the page, dialogs, guided tour, sounds |
+| `call.js`, `vad.js`, `vad-worklet.js` | The voice call and its speech detection |
+| `terminal.js`, `editor.js` | The terminal and the code editor |
 | `browser/` | The web version's backend: API routes in the page, storage, vault, tutor, providers, voice |
-| `server.py`, `tutor.py`, `providers.py`, `courses.py`, `memory.py`, `settings.py`, `voice.py`, `gateway.py` | The self-hosted server (Python standard library) |
+| `server.py`, `state_store.py`, `memory.py`, `settings.py` | The self-hosted server (Python standard library): routes, saved state, course memory, settings |
+| `tutor.py`, `courses.py`, `providers.py` | The tutor, the course import, the AI providers |
+| `voice.py`, `voice_worker.py`, `speech_text.py`, `gateway.py` | The voice, the local voice process, what is said aloud, the gateway for outside call apps |
 | `terminal_bridge.py` | The terminal bridge (downloaded as `kenobi-terminal.py`) |
 | `voice_bridge.py` | The local voice bridge (downloaded as `kenobi-voice.py`) |
+| `account/` | « Mon compte », for a hosted version with accounts only: inactive in both versions above |
 | `data/` | The built-in courses: Python, Linux and Git (`default-state.json`, `plan-formation-*.md`) |
 | `courses/` | Community course library |
+| `assets/` | Pictures, fonts, xterm.js and TourGuide JS |
+| `scripts/` | `build_browser.py` (shared texts and constants), `build_site.py` (static site), `installer_voix.py` (local voice) |
+| `deploy/` | systemd units for the server and the terminal bridge |
 | `docs/` | Documentation |
 | `tests/` | Python and Node tests, including the parity tests between both versions |
 
