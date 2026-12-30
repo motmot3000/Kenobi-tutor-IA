@@ -7,10 +7,20 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_courses
+    from tests import hermetic  # noqa: F401
+
 import courses
 import providers
-from parity_helper import NODE, JsError, cpython_message, js_many, parse_moment
-from test_courses import ANALYSIS, DOCUMENT, REGRESSION_DOCUMENTS
+
+try:
+    from parity_helper import NODE, JsError, cpython_message, js_many, parse_moment
+    from test_courses import ANALYSIS, DOCUMENT, REGRESSION_DOCUMENTS
+except ImportError:  # run as tests.test_parity_courses
+    from tests.parity_helper import NODE, JsError, cpython_message, js_many, parse_moment
+    from tests.test_courses import ANALYSIS, DOCUMENT, REGRESSION_DOCUMENTS
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAN = (ROOT / "data" / "plan-formation-python.md").read_text(encoding="utf-8")

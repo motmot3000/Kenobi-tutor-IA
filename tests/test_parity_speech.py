@@ -5,6 +5,11 @@ import re
 import unicodedata
 import unittest
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_speech
+    from tests import hermetic  # noqa: F401
+
 import speech_text
 
 try:

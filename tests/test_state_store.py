@@ -5,6 +5,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_state_store
+    from tests import hermetic  # noqa: F401
+
 import state_store
 from state_store import DefaultPlan, StateStore
 

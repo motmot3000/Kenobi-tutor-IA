@@ -9,6 +9,11 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_tutor
+    from tests import hermetic  # noqa: F401
+
 import providers
 import tutor
 

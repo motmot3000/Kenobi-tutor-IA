@@ -17,6 +17,11 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_server
+    from tests import hermetic  # noqa: F401
+
 import providers
 import server
 import terminal_bridge

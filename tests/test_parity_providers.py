@@ -11,6 +11,11 @@ import random
 import unittest
 import urllib.error
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_providers
+    from tests import hermetic  # noqa: F401
+
 import providers
 
 try:

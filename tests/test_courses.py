@@ -5,6 +5,11 @@ import time
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_courses
+    from tests import hermetic  # noqa: F401
+
 import courses
 
 ROOT = Path(__file__).resolve().parent.parent

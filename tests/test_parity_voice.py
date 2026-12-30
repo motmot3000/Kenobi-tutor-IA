@@ -15,6 +15,11 @@ import urllib.error
 import wave
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_voice
+    from tests import hermetic  # noqa: F401
+
 import voice
 
 try:

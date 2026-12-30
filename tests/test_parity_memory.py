@@ -6,9 +6,19 @@ import random
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_memory
+    from tests import hermetic  # noqa: F401
+
 import memory
-from parity_helper import NODE, JsError, cpython_message, js_many
-from test_memory import former_python_state, sample_state
+
+try:
+    from parity_helper import NODE, JsError, cpython_message, js_many
+    from test_memory import former_python_state, sample_state
+except ImportError:  # run as tests.test_parity_memory
+    from tests.parity_helper import NODE, JsError, cpython_message, js_many
+    from tests.test_memory import former_python_state, sample_state
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT = json.loads((ROOT / "data" / "default-state.json").read_text(encoding="utf-8"))

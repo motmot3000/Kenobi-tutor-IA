@@ -39,7 +39,9 @@ for f in *.js browser/*.js; do node --check "$f"; done
 ```
 
 The tests never call a real service: `tests/stub_llm.py` is a fake AI provider (OpenAI and Anthropic protocols),
-and the voice is faked too. The terminal bridge tests start a real zsh and bash (and PowerShell 7 if it is in your
+and the voice is faked too. `tests/hermetic.py` makes sure of it: it forgets the provider keys and the `KENOBI_*`
+settings of your environment, and refuses any connection that would leave the computer. Every `test_*.py` imports it
+before Kenobi's own modules. The terminal bridge tests start a real zsh and bash (and PowerShell 7 if it is in your
 `PATH`). `tests/app.test.js` runs the real `app.js` under Node against a fake server and a minimal fake DOM
 (`tests/support/`): use it for what the page shell does. The continuous integration runs the same commands on every
 pull request, and the whole Python suite on Python 3.8, 3.9 and 3.12. The wording of CPython's own error messages

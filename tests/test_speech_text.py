@@ -4,6 +4,11 @@ The same cases as tests/speech.test.js for browser/speech.js; tests/test_parity_
 """
 import unittest
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_speech_text
+    from tests import hermetic  # noqa: F401
+
 import speech_text
 
 

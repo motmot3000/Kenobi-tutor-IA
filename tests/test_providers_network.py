@@ -16,6 +16,11 @@ import unittest
 import urllib.request
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_providers_network
+    from tests import hermetic  # noqa: F401
+
 import providers
 
 try:

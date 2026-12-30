@@ -12,6 +12,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_build_site
+    from tests import hermetic  # noqa: F401
+
 ROOT = Path(__file__).resolve().parent.parent
 NOT_COPIED = (".git", "tests", "runtime", "cloud", "private", "_site", "__pycache__", ".impeccable", "node_modules")
 

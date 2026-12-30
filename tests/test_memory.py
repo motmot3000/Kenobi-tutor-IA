@@ -3,6 +3,11 @@ import json
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_memory
+    from tests import hermetic  # noqa: F401
+
 from memory import (FORMER_LESSON_IDS, SKILL_LEVELS, StateValidationError, migrate_memory, offer_builtin_courses,
                     render_course_memory, sync_builtin_plan, validate_state)
 

@@ -20,6 +20,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_terminal_bridge
+    from tests import hermetic  # noqa: F401
+
 import terminal_bridge as bridge_module
 from terminal_bridge import (
     BridgeError,

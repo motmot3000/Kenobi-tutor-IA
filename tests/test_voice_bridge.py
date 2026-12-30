@@ -27,6 +27,11 @@ import wave
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_voice_bridge
+    from tests import hermetic  # noqa: F401
+
 import voice
 import voice_bridge as vb
 

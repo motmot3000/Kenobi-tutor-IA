@@ -18,6 +18,11 @@ import wave
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_voice
+    from tests import hermetic  # noqa: F401
+
 import speech_text
 import voice
 from settings import Settings

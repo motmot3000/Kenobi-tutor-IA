@@ -10,6 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_gateway
+    from tests import hermetic  # noqa: F401
+
 import gateway
 import providers
 from server import HOST, create_server

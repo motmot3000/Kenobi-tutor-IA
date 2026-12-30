@@ -2,6 +2,11 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_build_browser
+    from tests import hermetic  # noqa: F401
+
 import providers
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "build_browser.py"

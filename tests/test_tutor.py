@@ -7,6 +7,11 @@ import unittest
 from datetime import date
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_tutor
+    from tests import hermetic  # noqa: F401
+
 import providers
 import tutor
 from settings import Settings
