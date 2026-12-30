@@ -595,7 +595,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             base = typed or preset["baseUrl"]
         else:
             base = preset["baseUrl"]
-        key = str(wanted.get("apiKey") or "").strip()
+        key = settings_module._clean_key(wanted.get("apiKey"))
         if not key and saved["provider"] == preset["id"] and saved["baseUrl"] == base:
             key = saved["apiKey"]
         if not key and preset.get("env") and self.allow_env_keys:

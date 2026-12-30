@@ -509,6 +509,15 @@ class ServerTests(unittest.TestCase):
         status, _, raw = self.post("/api/settings/models", {"ai": {"provider": "mistral"}})
         self.assertEqual(status, 400)  # pas de clé : rien n'est demandé au fournisseur
 
+        # A key typed in the dialog follows the rule of a saved one before it goes into a header.
+        asked = len(self.stub.requests)
+        for key in ("k" * 513, "clé avec espaces", "k\r\nX-Autre: 1"):
+            with self.subTest(key=key[:20]):
+                status, _, raw = self.post("/api/settings/models",
+                                           {"ai": {"provider": "custom", "baseUrl": self.stub.base_url, "apiKey": key}})
+                self.assertEqual((status, "Clé d’API illisible" in json.loads(raw)["error"]), (400, True))
+        self.assertEqual(len(self.stub.requests), asked)
+
     def test_course_import_from_headings_then_with_the_model(self):
         status, _, raw = self.post("/api/courses/import", {"filename": "git.md", "markdown": COURSE_DOCUMENT})
         self.assertEqual(status, 200)
