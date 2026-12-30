@@ -14,6 +14,7 @@ from functools import cached_property
 from pathlib import Path
 
 import providers
+from memory import COURSE_ID_RE
 
 AGENT_NAME = "Kenobi"
 MAX_MESSAGE = 128000  # texte tapé (12 000) + fichiers joints (100 000) + pièces du terminal
@@ -931,6 +932,8 @@ def _norm(text):
 def course_document(course, data_dir, runtime_dir):
     """Le document Markdown du cours : celui de l'import, sinon le plan livré avec l'application."""
     course_id = str(course.get("id") or "")
+    if not COURSE_ID_RE.fullmatch(course_id):
+        return None  # a state edited by hand is served as it is: its ids are not paths
     candidates = []
     if runtime_dir:
         candidates.append(Path(runtime_dir) / course_id / "COURSE.md")

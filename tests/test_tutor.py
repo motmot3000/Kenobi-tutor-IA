@@ -203,6 +203,19 @@ class ContextTests(unittest.TestCase):
         context = tutor.build_context({"activeCourseId": "git", "courses": [course]}, "session-git")
         self.assertIn("Module : Premiers commits. Dépôt, index, commit.\n", context)
 
+    def test_the_document_of_a_course_never_leaves_its_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder) / "runtime"
+            for place in ("runtime/git", "ailleurs"):
+                (Path(folder) / place).mkdir(parents=True)
+                (Path(folder) / place / "COURSE.md").write_text("## Module 1\n\nTexte.\n", encoding="utf-8")
+            (Path(folder) / "plan-formation-x.md").write_text("## Module 1\n", encoding="utf-8")
+            self.assertEqual(tutor.course_document({"id": "git"}, None, runtime), runtime / "git" / "COURSE.md")
+            for course_id in ("../ailleurs", "git/../../ailleurs", str(Path(folder) / "ailleurs"), "Git", "git\n", "", None, 5, ".."):
+                with self.subTest(course_id=course_id):
+                    self.assertIsNone(tutor.course_document({"id": course_id}, runtime, runtime))
+            self.assertIsNone(tutor.course_document({"id": "/../../plan-formation-x"}, runtime / "git", None))
+
     def test_builtin_linux_and_git_courses_resolve_full_excerpts_and_shell_tools(self):
         state = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
         for course_id, expected_snippet in (("linux", "Linux à l'ère de l'IA"), ("git", "Git à l'ère de l'IA")):
