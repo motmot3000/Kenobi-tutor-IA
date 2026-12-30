@@ -11,7 +11,8 @@ const sidebarDrawer = window.matchMedia("(max-width: 760px)");
 const phoneScreen = window.matchMedia("(max-width: 560px)");
 // Under this width the terminal drawer is hidden (styles.css): no terminal on phones.
 const noTerminalScreen = window.matchMedia("(max-width: 760px)");
-noTerminalScreen.addEventListener?.("change", () => render());
+// Only the exercise cards depend on it.
+noTerminalScreen.addEventListener?.("change", () => redrawExercises());
 const settingsUi = window.KenobiSettings || null;
 const callUi = window.KenobiCall || null;
 const sounds = window.KenobiSounds || null;
@@ -1764,6 +1765,13 @@ function updateMessageNode(message) {
   const stick = chatPinned || isNearBottom();
   node.outerHTML = renderMessage(message, course()?.sessions.find((item) => item.messages.includes(message)));
   if (stick) pinChat();
+}
+
+function redrawExercises() {
+  const session = currentView === "chat" ? activeSession() : null;
+  for (const message of session?.messages || []) {
+    if (C.normalizeRole(message.role) === "tutor" && C.extractKenobiBlocks(message.content).blocks.some((block) => block.type === "exercice")) updateMessageNode(message);
+  }
 }
 
 function scheduleMessageUpdate(message) {

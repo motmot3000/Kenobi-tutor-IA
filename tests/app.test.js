@@ -837,6 +837,24 @@ test("nothing of the saved state reaches the page as markup", async () => {
   assert.match(app.html(), /Vérification n° 2&quot;/);
 });
 
+test("growing past the phone width redraws the exercise cards, not the whole page", async () => {
+  const listeners = [];
+  const narrow = { matches: true };
+  const app = await bootApp({ globals: { KenobiTerminal: terminalStub(), matchMedia: (query) => ({
+    get matches() { return query === "(max-width: 760px)" && narrow.matches; },
+    addEventListener: (type, fn) => { if (query === "(max-width: 760px)") listeners.push(fn); }, removeEventListener() {}
+  }) } });
+  tutorMessage(app, EXERCISE, "python");
+  app.run("render()");
+  assert.match(app.html(), /sur ordinateur/);
+  const node = app.node("main-content").querySelector('[data-message-id="message-test"]');
+  app.run("globalThis.renders = 0; { const whole = render; render = () => { renders += 1; whole(); }; }");
+  narrow.matches = false;
+  for (const listener of listeners) listener();
+  assert.match(node.outerHTML, /data-action="open-editor"/, "the card offers the editor again");
+  assert.equal(app.run("renders"), 0);
+});
+
 test("no terminal buttons for a course without terminal", async () => {
   const server = createServer();
   addCourse(server, "theorie", { tools: { terminal: false } });
