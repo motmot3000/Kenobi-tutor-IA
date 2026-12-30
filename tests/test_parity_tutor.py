@@ -763,6 +763,7 @@ def note_sessions():
 
 NOTE_MESSAGES = ["On commence", "[Exécution — tentative n° 2 pour la consigne en cours.]",
                  "[QCM — il a choisi « 1 » : ce n'est pas la bonne réponse, qui était « 2 ».]", "C’est parti !",
+                 "Je pense déjà savoir faire : fais-moi le cours en version express, puis teste-moi.",
                  "Une question", "[Appel vocal] je bloque", " [Exécution — tentative", "[QCM"]
 NOTE_TOOLS = [{"terminal": True, "language": "python", "file": "exercice.py"}, {"terminal": False, "language": "", "file": ""},
               {"terminal": 1, "language": "shell", "file": "exercice.sh"}]

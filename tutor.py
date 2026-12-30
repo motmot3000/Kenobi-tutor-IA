@@ -458,7 +458,7 @@ RECALL_NOTES = {
               "question:) ; ni cours, ni fiche, ni bloc kenobi-lecon ou kenobi-pret ; s'il a posé une question, "
               "réponds-y d'abord en une phrase"),
     "quiz": ("c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et "
-             "l'explication, ne les répète pas"),
+             "l'explication, ne les répète pas (si elle ne connaît pas la bonne réponse, dis-lui d'abord si c'est juste)"),
     "quiz_next": ("juste : un mot, puis la question suivante, sur une autre notion de la liste ; faux : une phrase sur "
                   "ce qui a pu le tromper, puis une seule question proche"),
     "attempt": ("c'est une tentative sur le petit exercice en cours : commence par le bloc ```kenobi-verdict (reussi, "
@@ -1323,9 +1323,10 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
                          "question:)")
     elif message.startswith("[QCM"):
         notes.append("c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et "
-                     "l'explication, ne les répète pas ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, "
-                     "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question "
-                     "sur la ligne question: du bloc)")
+                     "l'explication, ne les répète pas (si elle ne connaît pas la bonne réponse, dis-lui d'abord si c'est "
+                     "juste) ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, en une ou deux "
+                     "phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question sur la ligne "
+                     "question: du bloc)")
     elif not (contract and contract.get("objective")):
         started = False
         known = not revision and not module_recap  # a validated lesson and a recap sheet are short already

@@ -960,9 +960,10 @@
       }
     } else if (message.startsWith("[QCM")) {
       notes.push("c'est sa réponse à ton QCM : l'interface lui a déjà montré si c'est juste, la bonne réponse et " +
-        "l'explication, ne les répète pas ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, " +
-        "en une ou deux phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question " +
-        "sur la ligne question: du bloc)");
+        "l'explication, ne les répète pas (si elle ne connaît pas la bonne réponse, dis-lui d'abord si c'est " +
+        "juste) ; juste : félicite-le en quelques mots, puis la suite ; faux : dis simplement, en une ou deux " +
+        "phrases, ce qui a pu le tromper, puis un QCM proche pour vérifier (sa question sur la ligne " +
+        "question: du bloc)");
     } else if (!(contract && truthy(get(contract, "objective")))) {
       started = false;
       const express = truthy(revision);

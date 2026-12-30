@@ -338,6 +338,14 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("la suite peut être un QCM", tutor.turn_note(session, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools))
         self.assertEqual(tutor.replies_since_quiz({"messages": []}), 0)
 
+    def test_a_quiz_the_page_could_not_judge_is_judged_by_kenobi(self):
+        # core.js, formatQuizAnswer: the block had no readable right answer.
+        message = "[QCM — il a choisi « a ». L'interface ne connaît pas la bonne réponse : dis-lui si c'est juste.]"
+        session = {"contract": {"objective": "Lire", "criteria": []}, "messages": []}
+        expected = "(si elle ne connaît pas la bonne réponse, dis-lui d'abord si c'est juste)"
+        self.assertIn(expected, tutor.turn_note(session, message, TOOLS))
+        self.assertIn(expected, tutor.recall_note(session, message, TOOLS, {"items": ["a"]}))
+
     def test_an_open_instruction_is_never_solved_unasked(self):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         block = "```kenobi-exercice\nfichier: exercice.py\nattendu: 1, 2 et 3\n```"
