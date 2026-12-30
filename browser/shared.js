@@ -55,6 +55,9 @@
    "python"
   ],
   "FORMER_LESSON_IDS": {
+   "m2-parcours": "m2-deballage",
+   "m5-tests": "m3-pytest",
+   "m5-venv": "m3-venv",
    "m8-api-rest": "m10-api-web",
    "mimo-basics": "m0-premiers-pas",
    "mimo-classes": "m0-classes",

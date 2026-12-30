@@ -443,9 +443,68 @@ def former_python_state():
     }
 
 
+# Les modules du parcours Python refaits le 2026-12-30, tels qu'ils étaient avant.
+FORMER_MODULES = {
+    "module-1-penser": ("m1-decomposer", "m1-etat", "m1-conditions-boucles", "m1-erreurs", "m1-environnement", "m1-assert",
+                        "m1-recap", "m1-projet-duel"),
+    "module-2-algorithmes": ("m2-sequences", "m2-dictionnaires", "m2-mutation", "m2-parcours", "m2-complexite", "m2-recap",
+                             "m2-projet-exploration"),
+    "module-3-fonctions": ("m3-definir", "m3-retour", "m3-portee", "m3-decomposer", "m3-recursivite", "m3-recap",
+                           "m3-projet-quiz"),
+    "module-5-modules-tests": ("m5-modules", "m5-venv", "m5-tests", "m5-git", "m5-refactor", "m5-recap", "m5-projet-refactor"),
+}
+
+
+def state_before_the_rework(default, last_done):
+    """L'état d'un apprenant du plan d'avant le 2026-12-30, qui a validé toutes les leçons jusqu'à `last_done`."""
+    state = copy.deepcopy(default)
+    python = state["courses"][0]
+    for module in python["modules"]:
+        if module["id"] in FORMER_MODULES:
+            module["lessons"] = [{"id": lesson_id, "title": lesson_id, "duration": 20, "status": "todo"}
+                                 for lesson_id in FORMER_MODULES[module["id"]]]
+    lessons = [lesson for module in python["modules"] for lesson in module["lessons"]]
+    done = [lesson["id"] for lesson in lessons].index(last_done) + 1
+    for position, lesson in enumerate(lessons):
+        lesson["status"] = "done" if position < done else "current" if position == done else "todo"
+    return state
+
+
 class BuiltinPlanTests(unittest.TestCase):
     def setUp(self):
         self.default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+
+    def statuses(self, state):
+        return {lesson["id"]: lesson["status"] for module in state["courses"][0]["modules"] for lesson in module["lessons"]}
+
+    def test_a_reworked_module_starts_again_and_the_session_of_a_removed_lesson_ends(self):
+        state = state_before_the_rework(self.default, "m1-erreurs")
+        python = state["courses"][0]
+        entry = lambda id, lesson_id, status, **extra: {
+            "id": id, "title": id, "startedAt": "2026-12-23T17:00:00Z", "updatedAt": "2026-12-23T17:34:00Z", "duration": 0,
+            "status": status, "lessonId": lesson_id, "summary": "", "messages": [], **extra}
+        python["sessions"] = [entry("s-gone", "m1-environnement", "active"), entry("s-kept", "m1-projet-duel", "active"),
+                              entry("s-recall", "", "active", recallId="recall-1")]
+        self.assertTrue(sync_builtin_plan(state, self.default))
+        validate_state(state)
+        statuses = self.statuses(state)
+        self.assertEqual({statuses[lesson["id"]] for lesson in python["modules"][0]["lessons"]}, {"done"})
+        self.assertEqual([statuses[lesson["id"]] for lesson in python["modules"][1]["lessons"]],
+                         ["current"] + ["todo"] * (len(python["modules"][1]["lessons"]) - 1))
+        self.assertEqual({item["id"]: item["status"] for item in python["sessions"]},
+                         {"s-gone": "completed", "s-kept": "active", "s-recall": "active"})
+        self.assertFalse(sync_builtin_plan(state, self.default))
+
+    def test_a_lesson_added_to_a_finished_module_is_behind_but_a_moved_one_is_still_to_do(self):
+        # Modules 1 to 3 finished: their new lessons send nobody back. pytest and venv, which were ahead, in module 5, are
+        # now in module 3: they are still to do.
+        state = state_before_the_rework(self.default, "m3-projet-quiz")
+        self.assertTrue(sync_builtin_plan(state, self.default))
+        validate_state(state)
+        behind = [lesson for module in state["courses"][0]["modules"][:4] for lesson in module["lessons"]]
+        self.assertEqual([(lesson["id"], lesson["status"]) for lesson in behind if lesson["status"] != "done"],
+                         [("m3-venv", "current"), ("m3-pytest", "todo")])
+        self.assertFalse(sync_builtin_plan(state, self.default))
 
     def test_the_former_plan_takes_the_new_one_and_keeps_the_progress(self):
         state = former_python_state()

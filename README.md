@@ -33,7 +33,7 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Three full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
+- **Three full built-in courses to start from zero**: **Python** (14 modules, 129 lessons), **Linux** (9 modules, 61
   lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
   bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
   your AI write the course for you.

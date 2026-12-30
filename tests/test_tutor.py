@@ -80,7 +80,7 @@ class ContextTests(unittest.TestCase):
         for expected in (
             "dimanche 8 novembre 2026",
             "Apprenant : Camille — Débute en programmation.",
-            "0 leçon(s) validée(s) sur 99",
+            "0 leçon(s) validée(s) sur 129",
             "Leçon en cours : « Premiers pas : afficher, variables, lancer un script » (1/17 du module)",
             "Ce que la leçon doit lui apprendre :",
             "afficher du texte et des valeurs avec print()",
@@ -441,7 +441,7 @@ class CallTests(unittest.TestCase):
             "CONTEXTE DE L'APPEL",
             "Apprenant : Camille — Débute en programmation.",
             "Où il est dans l'application : la leçon « Types et comparaisons » du cours « Parcours Python",
-            "(1/99 leçons validées, prochaine leçon : « Types et comparaisons »)",
+            "(1/129 leçons validées, prochaine leçon : « Types et comparaisons »)",
             "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/17.",
             "Objectif annoncé dans la discussion : Comparer deux valeurs",
             "Dans le plan : avant, « Premiers pas : afficher, variables, lancer un script » ; ensuite,",

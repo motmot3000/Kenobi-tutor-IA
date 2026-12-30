@@ -8,7 +8,7 @@ from pathlib import Path
 
 import memory
 from parity_helper import NODE, JsError, cpython_message, js_many
-from test_memory import former_python_state, sample_state
+from test_memory import former_python_state, sample_state, state_before_the_rework
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT = json.loads((ROOT / "data" / "default-state.json").read_text(encoding="utf-8"))
@@ -449,6 +449,7 @@ class SyncParityTests(unittest.TestCase):
 
     def test_fixtures_and_renamed_lessons(self):
         cases = [(former_python_state(), DEFAULT), (copy.deepcopy(DEFAULT), DEFAULT), (sample_state(), DEFAULT),
+                 *((state_before_the_rework(DEFAULT, last), DEFAULT) for last in ("m1-erreurs", "m3-projet-quiz")),
                  (copy.deepcopy(DEMO), DEFAULT), ({"version": 1, "activeCourseId": "", "courses": []}, DEFAULT)]
         self.check(cases)
         self.assertTrue(py_sync(former_python_state(), DEFAULT)["changed"])

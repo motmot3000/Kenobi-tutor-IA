@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import courses
+import tutor
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -262,6 +263,18 @@ class BuiltInPlanTests(unittest.TestCase):
             headings = re.findall(r"^## (Module \d+ .*)$", re.sub(r"```.*?```", "", document, flags=re.S), re.M)
             with self.subTest(course=course["id"]):
                 self.assertEqual([module["title"] for module in course["modules"]], headings)
+
+    def test_the_tutor_receives_each_python_module_whole_with_its_lessons(self):
+        course = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"][0]
+        for number, module in enumerate(course["modules"]):
+            excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
+            rows = re.findall(r"^\| (\d+) \| (.+?) \|", excerpt, re.M)
+            lessons = [lesson["title"] for lesson in module["lessons"] if lesson.get("kind") != "recap"]
+            with self.subTest(module=module["id"]):
+                self.assertNotIn("[…]", excerpt)
+                self.assertEqual([int(row[0]) for row in rows], list(range(1, len(lessons) + 1)))
+                if number:  # the document shortens the titles of module 0
+                    self.assertEqual([row[1].replace("`", "") for row in rows], lessons)
 
     def test_the_documents_are_read_back_with_the_titles_of_the_plan(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
