@@ -186,6 +186,22 @@ class ContextTests(unittest.TestCase):
             tutor.build_context(state, "inconnue")
         self.assertEqual(caught.exception.status, 404)
 
+    def test_the_description_of_the_module_on_screen_reaches_the_tutor(self):
+        state = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        for course in state["courses"]:
+            course["sessions"] = [{"id": f"session-{course['id']}-{index}", "title": "x", "status": "active", "messages": [],
+                                   "lessonId": module["lessons"][0]["id"]} for index, module in enumerate(course["modules"])]
+            for index, module in enumerate(course["modules"]):
+                with self.subTest(course=course["id"], module=module["id"]):
+                    self.assertTrue(module["description"])
+                    context = tutor.build_context(state, f"session-{course['id']}-{index}", data_dir=DATA)
+                    self.assertIn(f"Module : {module['title']}. {module['description']}\n", context)
+        # An imported course has a fuller text for the tutor: it is the one he reads.
+        course = imported_course()
+        course["modules"][0]["description"] = "Une phrase pour l'écran."
+        context = tutor.build_context({"activeCourseId": "git", "courses": [course]}, "session-git")
+        self.assertIn("Module : Premiers commits. Dépôt, index, commit.\n", context)
+
     def test_builtin_linux_and_git_courses_resolve_full_excerpts_and_shell_tools(self):
         state = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
         for course_id, expected_snippet in (("linux", "Linux à l'ère de l'IA"), ("git", "Git à l'ère de l'IA")):

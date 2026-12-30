@@ -1041,7 +1041,8 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
     if recall is not None:
         lines += _recall_lines(course, session, recall)
     elif module and lesson:
-        brief = str(module.get("brief") or "").strip()
+        # Only an imported course has a brief: a built-in one gives the description the interface shows.
+        brief = str(module.get("brief") or "").strip() or str(module.get("description") or "").strip()
         lines.append(f"Module : {module.get('title')}.{' ' + brief if brief else ''}")
         lines.append(
             f"Leçon en cours : « {lesson.get('title')} » ({index + 1}/{len(module.get('lessons') or [])} du module"

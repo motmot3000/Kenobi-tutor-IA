@@ -666,7 +666,8 @@
     if (recall !== null) {
       lines.push(...recallLines(course, session, recall));
     } else if (truthy(module) && truthy(lesson)) {
-      const brief = strip(str(or(get(module, "brief"), "")));
+      // Only an imported course has a brief: a built-in one gives the description the interface shows.
+      const brief = strip(str(or(get(module, "brief"), ""))) || strip(str(or(get(module, "description"), "")));
       lines.push(`Module : ${str(get(module, "title"))}.${brief ? " " + brief : ""}`);
       lines.push(
         `Leçon en cours : « ${str(get(lesson, "title"))} » (${index + 1}/${iterate(get(module, "lessons")).length} du module` +
