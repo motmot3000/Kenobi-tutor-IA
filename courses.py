@@ -17,6 +17,7 @@ MAX_MODULES = 40
 MAX_LESSONS_PER_MODULE = 30
 MAX_LESSONS = 300
 ANALYSIS_TOKENS = 16000
+MAX_NESTING = 100  # niveaux d'une réponse du modèle : une structure de cours en a six
 LANGUAGES = ("python", "javascript", "shell", "autre")
 DEFAULT_FILES = {"python": "exercice.py", "javascript": "exercice.js", "shell": "exercice.sh", "autre": "exercice.txt"}
 _FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
@@ -465,6 +466,14 @@ def outline(markdown, filename=""):
 # ── Analyse par le modèle ───────────────────────────────────────────────────
 
 
+def _nested(value, levels):
+    """Vrai si la valeur a plus de `levels` niveaux. json et str() ont leur propre limite, qui change avec l'interpréteur et
+    finit en erreur interne."""
+    if not isinstance(value, (dict, list)):
+        return False
+    return levels == 0 or any(_nested(item, levels - 1) for item in (value.values() if isinstance(value, dict) else value))
+
+
 def parse_analysis(text):
     """L'objet JSON de la réponse du modèle, même entouré de texte ou de ```json."""
     source = str(text or "")
@@ -476,9 +485,9 @@ def parse_analysis(text):
     for candidate in candidates:
         try:
             value = json.loads(candidate)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(value, dict):
+        if isinstance(value, dict) and not _nested(value, MAX_NESTING):
             return value
     raise CourseError("La réponse du modèle n’est pas une structure de cours lisible.")
 

@@ -294,6 +294,7 @@ SCRIPTS = {
                                 '{"terminal": 1.0, "language": 0.0}, "modules": [{"title": 1.0, "description": 3.0e0, '
                                 '"lessons": [{"title": "L", "duration": 45.0, "objectives": [2.0, 0.0]}]}]}']},
     "array": {"chunks": ["[1, 2]"]},
+    "nested without end": {"chunks": ['{"title": ', "[" * 50000, "]" * 50000, "}"]},
     "lists-in-text-fields": {"chunks": [json.dumps({**ANALYSIS, "notes": ["consigne 1", "consigne 2"],
                                                     "goals": "un seul objectif", "description": ["a", 1.5]})]},
 }
@@ -319,6 +320,12 @@ ANSWERS = [
     '{"a": "\x1f"}', '{"a": -Infinity, "b": -NaN}', '{"a": infinity}', '{"title": "😀"}',
     "```json\n{\"title\": \"premier\"}\n```\n```json\n{\"title\": \"second\"}\n```",
     "\t```json  \n\n {\"title\": \"blancs\"} \n```", 12, ["liste"],
+]
+# At the limit of the nested levels, then past it: json.loads has its own limit, which changes with the version.
+NESTED_ANSWERS = [
+    '{"deep": ' + "[" * 99 + "]" * 99 + "}", '{"deep": ' + "[" * 100 + "]" * 100 + "}",
+    '{"deep": ' + '{"a":' * 5000 + "1" + "}" * 5001, '{"deep": ' + "[" * 200000,
+    '```json\n{"deep": ' + "[" * 300 + "]" * 300 + '}\n```',
 ]
 
 SLUG_VALUES = ["Git : les bases", "Écrire une fonction", "İstanbul ﬁ ß Æ ø Ł", "Ωμέγα", "😀 Émoji 🚀", "--déjà--",
@@ -398,8 +405,9 @@ class DocumentParityTests(unittest.TestCase):
 @unittest.skipUnless(NODE, "node absent")
 class AnalysisParityTests(unittest.TestCase):
     def test_model_answers_are_read_the_same_way(self):
-        answers = js_many([("test:courses_harness", "parseRepr", [text]) for text in ANSWERS], timeout=300)
-        for text, answer in zip(ANSWERS, answers):
+        texts = ANSWERS + NESTED_ANSWERS
+        answers = js_many([("test:courses_harness", "parseRepr", [text]) for text in texts], timeout=300)
+        for text, answer in zip(texts, answers):
             with self.subTest(answer=repr(text)[:60]):
                 expected = outcome(lambda: repr(courses.parse_analysis(text)))
                 if expected[0] == "ok":

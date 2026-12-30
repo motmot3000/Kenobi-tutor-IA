@@ -11,7 +11,7 @@
   const node = typeof module === "object" && module.exports;
   const Shared = node ? require("./shared.js") : root.KenobiShared;
   const {
-    MAX_DOCUMENT, MIN_DOCUMENT, MAX_MODULES, MAX_LESSONS_PER_MODULE, MAX_LESSONS, ANALYSIS_TOKENS, LANGUAGES,
+    MAX_DOCUMENT, MIN_DOCUMENT, MAX_MODULES, MAX_LESSONS_PER_MODULE, MAX_LESSONS, ANALYSIS_TOKENS, MAX_NESTING, LANGUAGES,
     DEFAULT_FILES, TEMPLATE, ANALYSIS_SYSTEM
   } = Shared.courses;
   // Extensions the terminal's editor can open (terminal_bridge.TEXT_SUFFIXES).
@@ -261,13 +261,15 @@
       `int() argument must be a string, a bytes-like object or a real number, not '${typeName(value)}'`);
   }
 
-  // json.loads: strict JSON plus NaN, Infinity and -Infinity; integers of more than 4300 digits are refused.
-  // Errors are ValueError, as json.JSONDecodeError is one.
+  // json.loads: strict JSON plus NaN, Infinity and -Infinity; integers of more than 4300 digits are refused, and so is
+  // a value of more than MAX_NESTING levels (courses._nested), before it fills the stack. Errors are ValueError, as
+  // json.JSONDecodeError is one.
   const NUMBER = /(-?(?:0|[1-9][0-9]*))(\.[0-9]+)?([eE][-+]?[0-9]+)?/y;
   const ESCAPES = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
 
   function loadJson(text) {
     let index = 0;
+    let depth = 0;
     const fail = (message) => {
       throw new PythonError("ValueError", `${message} (char ${index})`);
     };
@@ -363,8 +365,13 @@
     function parseValue() {
       const character = text[index];
       if (character === '"') return parseString();
-      if (character === "{") return parseObject();
-      if (character === "[") return parseArray();
+      if (character === "{" || character === "[") {
+        if (depth === MAX_NESTING) fail("Too many nested levels");
+        depth += 1;
+        const value = character === "{" ? parseObject() : parseArray();
+        depth -= 1;
+        return value;
+      }
       const words = [["null", null], ["true", true], ["false", false], ["NaN", NaN], ["Infinity", Infinity],
         ["-Infinity", -Infinity]];
       for (const [word, value] of words) {

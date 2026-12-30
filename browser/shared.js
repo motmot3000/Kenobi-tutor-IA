@@ -29,6 +29,7 @@
   "MAX_LESSONS": 300,
   "MAX_LESSONS_PER_MODULE": 30,
   "MAX_MODULES": 40,
+  "MAX_NESTING": 100,
   "MIN_DOCUMENT": 40,
   "TEMPLATE": "# Titre du cours\n\nUne ou deux phrases : à qui s'adresse le cours et ce qu'il permet de faire.\n\n**Niveau :** débutant\n**Langage et outils :** Python, dans l'éditeur et le terminal — ou JavaScript, ligne de commande, Git, SQL… ;\n« sans terminal » pour un cours d'informatique théorique\n\n## Objectifs du cours\n\nÀ la fin, l'apprenant sait :\n\n- faire ceci, dans telle situation ;\n- expliquer cela avec ses mots ;\n- produire tel résultat sans aide.\n\n## Module 1 — Titre du premier module\n\nCe que ce module apporte, en une ou deux phrases.\n\n### Leçon 1 — Titre de la leçon\n\n- Objectif : ce que l'apprenant sait faire à la fin de la leçon.\n- Notions : les notions abordées.\n- Exercice type : un exemple de tâche qui prouve que c'est acquis.\n\n### Leçon 2 — Titre de la leçon\n\n- Objectif : …\n- Notions : …\n\n## Module 2 — Titre du deuxième module\n\n### Leçon 1 — …\n\n## Évaluation\n\nComment savoir que le cours est réussi : un projet, une tâche nouvelle faite seul, des critères observables.\n",
   "_EDITOR_SUFFIXES": [

@@ -487,6 +487,18 @@ class ImportTests(unittest.TestCase):
     def tearDown(self):
         self.stub.close()
 
+    def test_an_answer_nested_without_end_is_unreadable_not_an_internal_error(self):
+        nested = lambda levels: '{"title": ' + "[" * (levels - 1) + "]" * (levels - 1) + "}"  # noqa: E731
+        self.assertEqual(list(courses.parse_analysis(nested(courses.MAX_NESTING))), ["title"])
+        for levels in (courses.MAX_NESTING + 1, 5000, 50000):
+            with self.subTest(levels=levels):
+                with self.assertRaisesRegex(courses.CourseError, "n’est pas une structure de cours lisible"):
+                    courses.parse_analysis(nested(levels))
+                self.stub.say(nested(levels))
+                course, notice = courses.import_course(DOCUMENT, "git.md", ai=self.stub.config())
+                self.assertEqual(course["source"]["analysis"], "titres")
+                self.assertIn("Structure tirée des titres du document.", notice)
+
     def test_the_plugged_model_reads_the_document(self):
         text = json.dumps(ANALYSIS)
         self.stub.say(text[:200], text[200:])
