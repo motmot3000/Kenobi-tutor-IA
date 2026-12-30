@@ -1954,15 +1954,19 @@ async function sendMessage(override, extra = {}) {
   if (!typed && !joined.length) return null;
   let text = typed;
   const stored = carriedBy(extra);
-  const parts = joined.map(C.formatAttachedFile);
   if (joined.length) {
     stored.files = joined.map(({ name, lines, chars }) => ({ name, lines, chars }));
-    drafts.delete(session.id);
-  }
-  if (parts.length) {
     stored.text = typed;
-    text = [typed, ...parts].filter(Boolean).join("\n\n");
+    text = [typed, ...joined.map(C.formatAttachedFile)].filter(Boolean).join("\n\n");
   }
+  const unplugged = Boolean(health && !health.agent?.configured);
+  const last = session.messages[session.messages.length - 1];
+  // No reply holds the buttons meanwhile: a second click would store the same message again.
+  if (unplugged && last?.content === text && C.normalizeRole(last.role) === "user") {
+    showToast("Ce message est déjà gardé. Branche un modèle d’IA dans les réglages pour que Kenobi réponde.");
+    return null;
+  }
+  if (joined.length) drafts.delete(session.id);
   const now = new Date().toISOString();
   session.messages.push({ id: extra.id || newId("message"), role: "user", createdAt: now, content: text, ...stored });
   session.updatedAt = now;
@@ -1973,7 +1977,7 @@ async function sendMessage(override, extra = {}) {
   }
   scrollChatAfterRender = true;
 
-  if (health && !health.agent?.configured) {
+  if (unplugged) {
     render();
     await persist();
     showToast("Message gardé. Branche un modèle d’IA dans les réglages pour que Kenobi réponde.");

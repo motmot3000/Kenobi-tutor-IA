@@ -53,6 +53,21 @@ test("a health answer without model still asks for one, and keeps the message", 
   assert.match(app.toastText(), /Branche un modèle/);
 });
 
+test("without a model, a message sent twice is kept once", async () => {
+  const unplugged = { mode: "server", agent: { configured: false, detail: "Aucun modèle." } };
+  const app = await bootApp({ control: { healthAnswer: unplugged } });
+  app.run("newSession()");
+  const first = app.run("sendMessage('Regarde mon terminal')");
+  assert.equal(await app.run("sendMessage('Regarde mon terminal')"), null, "a double click");
+  await first;
+  assert.equal(await app.run("sendMessage('Regarde mon terminal')"), null, "and later");
+  assert.match(app.toastText(), /déjà gardé.*Branche un modèle/);
+  assert.deepEqual(app.json("activeSession().messages.map((item) => item.content)"), ["Regarde mon terminal"]);
+  await app.run("sendMessage('Autre chose')");
+  assert.equal(app.json("activeSession().messages.length"), 2);
+  assert.match(app.toastText(), /^Message gardé/);
+});
+
 test("a second click on « Envoyer » neither stops nor repeats the reply", async () => {
   const app = await bootApp();
   const sending = app.run("sendMessage('Explique-moi les boucles')");
@@ -846,6 +861,19 @@ test("a file read slowly joins the session it was dropped in, never the one open
   await back;
   assert.match(app.control.chatStreams[1].body.message, /de-a\.py[\s\S]*a = 1/);
   assert.deepEqual(chips(app), [], "sent once");
+});
+
+test("a one-click answer leaves the files waiting for the next message", async () => {
+  const app = await bootApp();
+  const file = slowFile("note.py");
+  file.finish("x = 1");
+  app.realm.sandbox.files = [file];
+  await app.run("addFiles(files)");
+  const sending = app.run("sendQuickReply('On continue')");
+  await answer(app, "Bien.");
+  await sending;
+  assert.doesNotMatch(app.control.chatStreams[0].body.message, /note\.py/);
+  assert.deepEqual(chips(app), ["note.py"]);
 });
 
 test("files read at the same time are all kept, within the limits", async () => {
