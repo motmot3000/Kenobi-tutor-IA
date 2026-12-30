@@ -456,6 +456,17 @@ def context_cases():
          lambda s: course_of(s)["modules"][0]["lessons"][1].update(objectives=[None, 0, "", "  ok  "]), {}),
         ("module brief and title of any type",
          lambda s: course_of(s)["modules"][0].update(brief=5, title=None), {}),
+        ("line breaks in every text of the course",
+         lambda s: (course_of(s).update(title="Git\nligne", goals=["but\r\nligne", "\n", " a \u2028 b "]),
+                    course_of(s)["modules"][0].update(title="Module\x0bligne", brief="Bref.\n\n  Suite\x85fin."),
+                    course_of(s)["modules"][0]["lessons"][1].update(title="Leçon\nligne", objectives=["objectif\n- autre", "\x1c"]),
+                    course_of(s)["modules"][1]["lessons"][0].update(title="Suivante\n"),
+                    course_of(s)["sessions"][1].update(title="Avant\nligne", summary="Résumé\u2029ligne"),
+                    set_contract({"objective": "But\nligne", "criteria": ["critère\nligne"]})(s),
+                    set_memory(nextFocus="Suite\nligne", notes="Note\n\nligne", facts=["fait\nligne"], profile=["profil\nligne"],
+                               skills=[{"name": "notion\nligne", "level": "fragile", "note": "note\nligne"},
+                                       {"name": "acquise\nligne", "level": "acquis"}],
+                               journal=[{"title": "Faite\nligne", "date": "2026\n11", "note": "note\nligne"}])(s)), {}),
         ("module description without brief",
          lambda s: (course_of(s)["modules"][0].pop("brief"), course_of(s)["modules"][0].update(description=" Les bases. ")), {}),
         ("module description and empty brief",
@@ -1315,6 +1326,8 @@ def call_parity_state():
                                 for n, lesson_id in enumerate(["git-0301"] * 8 + ["git-0101", "git-0102", None])]
     git["sessions"][0]["contract"] = CONTRACT
     git["sessions"][0]["messages"].append(say("Encore.\n\n```kenobi-lecon\nobjectif: Refaire\n```", error=True))
+    git["modules"][2].update(title="Fusionner\nligne")
+    git["modules"][2]["lessons"][0].update(title="Résoudre\n un conflit", objectives=["un\nobjectif"])
     git["sessions"].append(session("session-git-4", "git-0102", [say("**Ce qu'on va faire** : vieux.\n\n```kenobi-lecon\nobjectif: a\n```")],
                                    status="completed", updated="2026-11-10T10:00:00Z", summary="Vieux.", title="Vieux"))
     git["sessions"].append(session("session-git-5", "git-0201", [say("x" * 2600 + "\n\n```kenobi-lecon\nobjectif: b\n```"),
