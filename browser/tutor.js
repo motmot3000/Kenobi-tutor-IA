@@ -1156,7 +1156,8 @@
     const message = strip(str(or(get(payload, "message"), "")));
     if (!message) throw new ChatError(400, "Message vide.");
     if (size(message) > T.MAX_MESSAGE) {
-      throw new ChatError(413, "Message trop long (128 000 caractères au plus, fichiers joints compris).");
+      const limit = String(T.MAX_MESSAGE).replace(/\B(?=(?:\d{3})+$)/g, " ");
+      throw new ChatError(413, `Message trop long (${limit} caractères au plus, fichiers joints compris).`);
     }
     const sessionId = str(or(get(payload, "sessionId"), ""));
     if (!SESSION_SAFE.test(sessionId)) throw new ChatError(400, "Identifiant de séance invalide.");

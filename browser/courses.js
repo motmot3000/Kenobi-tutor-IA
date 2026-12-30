@@ -487,7 +487,8 @@
     if (content.includes("\ufffd")) throw new CourseError("Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau.");
     if (length(strip(content)) < MIN_DOCUMENT) throw new CourseError("Document trop court pour en tirer un cours.");
     if (length(content) > MAX_DOCUMENT) {
-      throw new CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.");
+      const limit = String(MAX_DOCUMENT).replace(/\B(?=(?:\d{3})+$)/g, " ");
+      throw new CourseError(`Document trop long (${limit} caractères au plus) : découpe-le en plusieurs cours.`);
     }
     return content;
   }

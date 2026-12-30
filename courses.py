@@ -217,7 +217,8 @@ def check_document(markdown):
     if len(text.strip()) < MIN_DOCUMENT:
         raise CourseError("Document trop court pour en tirer un cours.")
     if len(text) > MAX_DOCUMENT:
-        raise CourseError("Document trop long (300 000 caractères au plus) : découpe-le en plusieurs cours.")
+        limit = f"{MAX_DOCUMENT:,}".replace(",", " ")
+        raise CourseError(f"Document trop long ({limit} caractères au plus) : découpe-le en plusieurs cours.")
     return text
 
 

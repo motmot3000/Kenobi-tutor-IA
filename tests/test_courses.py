@@ -4,6 +4,7 @@ import re
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import hermetic  # noqa: F401  (no real key, no real service)
@@ -246,6 +247,12 @@ class OutlineTests(unittest.TestCase):
             with self.subTest(bad=str(bad)[:12]):
                 with self.assertRaises(courses.CourseError):
                     courses.check_document(bad)
+
+    def test_the_limit_told_is_the_one_checked(self):
+        with self.assertRaisesRegex(courses.CourseError, r"\(300 000 caractères au plus\)"):
+            courses.check_document("x" * (courses.MAX_DOCUMENT + 1))
+        with mock.patch.object(courses, "MAX_DOCUMENT", 1200), self.assertRaisesRegex(courses.CourseError, r"\(1 200 caractères"):
+            courses.check_document("x" * 1201)
 
     def test_a_file_that_is_not_utf8_is_refused_with_a_clear_message(self):
         windows_1252 = "# Première leçon\n\nUn cours écrit en Windows-1252.\n".encode("cp1252").decode("utf-8", "replace")

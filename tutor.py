@@ -1503,7 +1503,8 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, p
     if not message:
         raise ChatError(400, "Message vide.")
     if len(message) > MAX_MESSAGE:
-        raise ChatError(413, "Message trop long (128 000 caractères au plus, fichiers joints compris).")
+        limit = f"{MAX_MESSAGE:,}".replace(",", " ")
+        raise ChatError(413, f"Message trop long ({limit} caractères au plus, fichiers joints compris).")
     session_id = str(payload.get("sessionId") or "")
     if not _SESSION_SAFE.fullmatch(session_id):
         raise ChatError(400, "Identifiant de séance invalide.")

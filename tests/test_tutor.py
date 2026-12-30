@@ -756,6 +756,9 @@ class ReplyTests(unittest.TestCase):
                 with self.assertRaises(tutor.ChatError) as caught:
                     list(tutor.stream_reply(real_state(), payload, settings=self.settings))
                 self.assertEqual(caught.exception.status, status)
+        self.assertEqual(caught.exception.message, "Message trop long (128 000 caractères au plus, fichiers joints compris).")
+        with mock.patch.object(tutor, "MAX_MESSAGE", 1500), self.assertRaisesRegex(tutor.ChatError, r"\(1 500 caractères au plus"):
+            list(tutor.stream_reply(real_state(), payload, settings=self.settings))  # the sentence follows the limit
         self.assertEqual(self.stub.chat_requests(), [])
 
     def test_without_model_the_person_is_sent_to_the_settings(self):
