@@ -42,7 +42,7 @@ function makeNode(tag, realm) {
     set innerHTML(value) { this._html = String(value); appended.length = 0; subnodes.clear(); },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      if (!listeners.get(type).includes(fn)) listeners.get(type).push(fn);
     },
     removeEventListener(type, fn) {
       const list = listeners.get(type) || [];

@@ -33,15 +33,23 @@ function saveState(server, init) {
   return jsonResponse({ ok: true, tag: String(server.tag) }, { tag: String(server.tag) });
 }
 
-// Long delays run fast: 10 s and more (the request limit) in 250 ms, 1.5 s and more (the copy label, the stop
-// button, the toast) in 150 ms; short ones keep their length.
-const fastTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 10000 ? 250 : ms >= 1500 ? 150 : ms, ...args);
-// The polling intervals of the page must not keep the test process alive.
-const quietInterval = (fn, ms, ...args) => {
-  const timer = setInterval(fn, ms, ...args);
+// What the page waits for on its own (its polling, a save to try again) must not keep the test process alive.
+const quiet = (timer) => {
   timer.unref?.();
   return timer;
 };
+// Long delays run fast: 10 s and more (the request limit) in 250 ms, 1.5 s and more (the copy label, the stop
+// button, the toast) in 150 ms; short ones keep their length.
+const fastTimeout = (fn, ms, ...args) => (ms >= 1500 ? quiet(setTimeout(fn, ms >= 10000 ? 250 : 150, ...args)) : setTimeout(fn, ms, ...args));
+const quietInterval = (fn, ms, ...args) => quiet(setInterval(fn, ms, ...args));
+
+// A promise of the page that a test waits for keeps the process alive until it settles.
+function awaited(value) {
+  if (typeof value?.then !== "function") return value;
+  const alive = setInterval(() => {}, 1000);
+  value.then(() => clearInterval(alive), () => clearInterval(alive));
+  return value;
+}
 
 // The page opens on the home page. Most tests are about a course: they start where « Reprendre » leads, in the
 // session in progress, or on the plan when there is none. `landing: "home"` keeps the page as it opened.
@@ -64,6 +72,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     memory: { status: 200, body: "# Mémoire du cours\n\nCe que Kenobi sait." }, memoryHeld: null, memoryFails: false,
     // The failures a browser reports in English (offline) or a proxy in HTML (a status with no JSON in it).
     offlinePosts: false, htmlPosts: false, stateFails: false, chatOffline: false,
+    // A save refused with this answer: { status, error } (no `error`: an answer that is not Kenobi's).
+    refusePosts: null,
     // The Content-Length that the answer to GET api/state announces (none by default).
     stateLength: null, ...start
   };
@@ -80,6 +90,7 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
       if (control.htmlPosts) return Promise.resolve({ ...jsonResponse({}, { status: 502 }), json: async () => { throw new SyntaxError("Unexpected token '<'"); } });
       if (control.holdPosts) return new Promise((resolve) => control.heldPosts.push(resolve));
       if (control.failPosts) return Promise.resolve(jsonResponse({ error: "Disque plein." }, { status: 500 }));
+      if (control.refusePosts) return Promise.resolve(jsonResponse({ error: control.refusePosts.error }, { status: control.refusePosts.status }));
       return Promise.resolve(saveState(server, init));
     }
     if (method === "GET" && url === "api/health") {
@@ -122,7 +133,7 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     log,
     server,
     control,
-    run: (code) => evaluate(realm, code),
+    run: (code) => awaited(evaluate(realm, code)),
     // The value of an expression, copied out of the page's realm so that deepEqual compares plain objects.
     json: (code) => JSON.parse(evaluate(realm, `JSON.stringify(${code})`)),
     count: (request) => log.filter((line) => line === request).length,
@@ -149,4 +160,4 @@ function settingsStub(asked = []) {
   };
 }
 
-module.exports = { bootApp, createServer, addCourse, terminalStub, settingsStub, sleep, sseResponse, jsonResponse, clone, demoState };
+module.exports = { bootApp, createServer, addCourse, terminalStub, settingsStub, quiet, sleep, sseResponse, jsonResponse, clone, demoState };

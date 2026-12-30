@@ -43,12 +43,21 @@ let memoryText = "";
 let memoryError = "";
 let memoryRequest = 0;
 let saveQueue = Promise.resolve();
+// Every change asks for a save: how many did, and how many of them the saved state holds.
+let changes = 0;
+let savedChanges = 0;
+const hasUnsaved = () => savedChanges < changes;
+// A save that failed is tried again after this delay, which grows from one try to the next.
+const RETRY_FIRST_MS = 5000;
+const RETRY_LONGEST_MS = 30000;
+let retryDelay = RETRY_FIRST_MS;
+let retryTimer = null;
+// Why the last save failed, as the learner was told: it is only said again if it changes.
+let saveFailure = "";
 let toastTimer = null;
 let flashTimer = null;
 // Button that opened the sliding panel now open: the focus returns to it on close.
 let panelOpener = null;
-// A background save that failed was already announced: the next ones stay quiet until a save succeeds.
-let saveFailureShown = false;
 let scrollChatAfterRender = false;
 // The conversation is read from its bottom: it stays there through every redraw and resize, unless the learner
 // scrolls up to read; sending a message brings it back down.
@@ -255,27 +264,50 @@ function announceRemote({ changed, messages, added, removed }) {
 
 // One attempt to save the state as it is now; false when the saved state has changed elsewhere.
 async function postState() {
+  const included = changes;
   const snapshot = snapshotState();
   const headers = { "Content-Type": "application/json" };
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
   const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
   if (response.status === 409 && data.conflict) return false;
-  if (!response.ok) throw C.httpError(response, data);
+  if (!response.ok) {
+    // The server says it in its own words; a proxy in front of it does not.
+    const tooHeavy = response.status === 413 && !data.error;
+    const error = tooHeavy ? new Error("Ton parcours est trop lourd pour être enregistré : supprime un cours dont tu n’as plus besoin.") : C.httpError(response, data);
+    throw Object.assign(error, { status: response.status });
+  }
   if (data.tag) stateTag = data.tag;
   syncedState = snapshot;
+  savedChanges = included;
   return true;
 }
 
 // A save refused because another page has just saved is merged with it, then sent again.
 const SAVE_ATTEMPTS = 3;
 
-// Resolves to true once the state is saved, false when the save failed (the queue goes on either way).
-function persist({ silent = false } = {}) {
+// Something changed: asks for a save. Resolves to true once the state is saved, false when the save failed.
+function persist() {
   if (!state) return saveQueue;
   const timestamp = new Date().toISOString();
   state.updatedAt = timestamp;
   if (course()) course().updatedAt = timestamp;
+  if (!hasUnsaved()) window.addEventListener("beforeunload", confirmLeaving);
+  changes += 1;
+  return save();
+}
+
+// The browser asks before it closes the page: only while something is not saved.
+function confirmLeaving(event) {
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+// A turn of the save queue, which goes on whether it succeeds or not. The state is read when the turn comes: changes
+// that waited together leave together.
+function save() {
   saveQueue = saveQueue.then(async () => {
+    if (!hasUnsaved()) return true;
+    clearTimeout(retryTimer);
     saveStatus.textContent = "Enregistrement…";
     saveStatus.className = "save-status is-saving";
     try {
@@ -288,20 +320,37 @@ function persist({ silent = false } = {}) {
       saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
       saveStatus.removeAttribute("title");
-      saveFailureShown = false;
+      saveFailure = "";
+      retryDelay = RETRY_FIRST_MS;
+      if (!hasUnsaved()) window.removeEventListener("beforeunload", confirmLeaving);
       return true;
     } catch (error) {
+      // Refused for what it is (too heavy, not valid), the same state would be refused again: it waits for a change,
+      // or for the learner to come back to the page.
+      const refused = error.status >= 400 && error.status < 500 && ![408, 409, 429].includes(error.status);
+      const reason = C.userMessage(error);
+      const told = refused ? reason : `${reason} Kenobi réessaie aussi tout seul.`;
       saveStatus.textContent = "Échec de l’enregistrement";
       saveStatus.className = "save-status is-error";
       // Under 1180 px the bar only shows a mark: the reason stays in its tooltip once the toast is gone.
-      const reason = C.userMessage(error);
-      saveStatus.title = reason;
-      if (!silent || !saveFailureShown) showToast(`Modification conservée à l’écran, mais non enregistrée : ${reason}`);
-      saveFailureShown = true;
+      saveStatus.title = told;
+      if (reason !== saveFailure) showToast(`Modification conservée à l’écran, mais non enregistrée : ${told}`);
+      saveFailure = reason;
+      if (!refused) {
+        retryTimer = setTimeout(save, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, RETRY_LONGEST_MS);
+      }
       return false;
     }
   });
   return saveQueue;
+}
+
+// Back on the page, or online again: what is not saved goes at once, and takes in what changed elsewhere on its way.
+function catchUp() {
+  if (!hasUnsaved()) return checkRemoteState();
+  retryDelay = RETRY_FIRST_MS;
+  return save();
 }
 
 // Looks for a newer saved state while the page is visible (a call through the voice gateway, another tab).
@@ -1565,7 +1614,7 @@ function showCourse(courseId) {
   if (state.activeCourseId !== courseId) {
     leaveCourse();
     state.activeCourseId = courseId;
-    persist({ silent: true });
+    persist();
   }
   return true;
 }
@@ -2381,11 +2430,13 @@ async function init() {
       onShowReply: showLatestReply
     });
     render();
-    persist({ silent: true });
+    persist();
     setInterval(async () => { if (await refreshHealth()) render(); }, 60000);
     setInterval(checkRemoteState, 5000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRemoteState(); });
-    window.addEventListener("focus", checkRemoteState);
+    // Leaving the page counts too: on a phone it may never come back.
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("focus", catchUp);
+    window.addEventListener("online", catchUp);
     window.addEventListener("kenobi:toast", (event) => showToast(String(event.detail || "")));
     // Online version: the first name changed in « Mon compte » is the one Kenobi uses.
     window.addEventListener("kenobi:profile", () => {

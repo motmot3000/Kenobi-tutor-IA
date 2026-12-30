@@ -1,7 +1,7 @@
 // The page shell (app.js) run under Node against a fake server: see tests/support/.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { bootApp, createServer, addCourse, terminalStub, settingsStub, sleep, clone } = require("./support/app_harness.js");
+const { bootApp, createServer, addCourse, terminalStub, settingsStub, quiet, sleep, clone } = require("./support/app_harness.js");
 
 // Lets pending promises and zero-delay timers run.
 const settle = () => sleep(15);
@@ -446,6 +446,94 @@ test("a save that gets no answer fails after a delay and the next one goes throu
   assert.equal(app.count("POST api/state"), 3, "the startup save, the one that hung, the one that went through");
 });
 
+const savedTick = (app) => app.server.state.courses[0].modules.flatMap((module) => module.lessons).find((item) => item.id === "lists").status;
+
+test("a save that failed is tried again on its own, less and less often, and says it once", async () => {
+  // A hundred times faster than the page thinks: the gaps between two tries keep their proportions.
+  const app = await bootApp({ globals: { setTimeout: (fn, ms, ...args) => quiet(setTimeout(fn, ms / 100, ...args)) } });
+  const tries = [];
+  app.control.failPosts = true;
+  const log = app.log.push.bind(app.log);
+  app.log.push = (line) => { if (line === "POST api/state") tries.push(performance.now()); return log(line); };
+  app.run("toggleLesson('lists')");
+  await sleep(10);
+  assert.match(app.toastText(), /non enregistrée\s: Disque plein\. Kenobi réessaie aussi tout seul\./);
+  app.run("toast.querySelector('span').textContent = ''");
+  await sleep(480);
+  assert.ok(tries.length >= 4, `${tries.length} tries`);
+  const gaps = tries.slice(1, 4).map((time, index) => time - tries[index]);
+  assert.ok(gaps[1] > gaps[0] && gaps[2] > gaps[1], `growing gaps: ${gaps.map(Math.round).join(", ")} ms`);
+  assert.equal(app.toastText(), "", "one message, not one per try");
+  assert.match(app.node("save-status").textContent, /Échec/, "the bar keeps saying it");
+
+  app.control.failPosts = false;
+  await sleep(350);
+  assert.equal(savedTick(app), "done", "the change is saved without a gesture");
+  assert.equal(app.node("save-status").textContent, "Enregistré localement");
+  const settled = tries.length;
+  await sleep(350);
+  assert.equal(tries.length, settled, "and nothing more is sent");
+});
+
+test("coming back to the page or online saves at once what is not saved yet", async () => {
+  for (const back of ["window.dispatchEvent({ type: 'online' })", "window.dispatchEvent({ type: 'focus' })", "document.dispatchEvent({ type: 'visibilitychange' })"]) {
+    const app = await bootApp();
+    app.control.offlinePosts = true;
+    app.run("toggleLesson('lists')");
+    await settle();
+    assert.equal(savedTick(app), "todo");
+    app.control.offlinePosts = false;
+    app.run(back);
+    await settle();
+    assert.equal(savedTick(app), "done", back);
+  }
+});
+
+test("leaving the page asks for a confirmation only while something is not saved", async () => {
+  const app = await bootApp();
+  const leave = () => app.run("window.dispatchEvent({ type: 'beforeunload' })");
+  assert.equal(leave(), true, "everything is saved");
+  app.control.failPosts = true;
+  app.run("toggleLesson('lists')");
+  assert.equal(leave(), false, "a save in progress is not saved yet");
+  await settle();
+  assert.equal(leave(), false, "nor is a save that failed");
+  app.control.failPosts = false;
+  await app.run("persist()");
+  assert.equal(leave(), true);
+});
+
+test("a state refused as it is says what to do and is not sent again and again", async () => {
+  const app = await bootApp();
+  app.control.refusePosts = { status: 413, error: "Ton parcours est trop lourd : supprime un cours." };
+  assert.equal(await app.run("persist()"), false);
+  assert.match(app.toastText(), /non enregistrée\s: Ton parcours est trop lourd : supprime un cours\.$/, "the words of the server, no promise to try again");
+  const sent = app.count("POST api/state");
+  await sleep(400);
+  assert.equal(app.count("POST api/state"), sent);
+  assert.equal(app.run("window.dispatchEvent({ type: 'beforeunload' })"), false, "it is still not saved");
+
+  app.control.refusePosts = { status: 413 };
+  await app.run("persist()");
+  assert.match(app.toastText(), /trop lourd pour être enregistré.*supprime un cours/, "a proxy that answers without a word");
+  app.control.refusePosts = null;
+  assert.equal(await app.run("persist()"), true);
+});
+
+test("changes made while a save is on its way go together in the next one", async () => {
+  const app = await bootApp();
+  app.control.holdPosts = true;
+  const first = app.run("persist()");
+  await settle();
+  const last = app.run("(() => { persist(); toggleLesson('lists'); return persist(); })()");
+  app.control.holdPosts = false;
+  const before = app.count("POST api/state");
+  assert.equal(await first, false, "the held one gives up");
+  assert.equal(await last, true);
+  assert.equal(app.count("POST api/state") - before, 1);
+  assert.equal(savedTick(app), "done");
+});
+
 test("a large state gets the time it needs to travel, when it is sent and when it is read", async () => {
   const delays = [];
   const recorded = (fn, ms, ...args) => {
@@ -517,7 +605,7 @@ test("a copy the browser refuses tells what to do, not what the browser said", a
 test("the check for a newer state does not wait for ever behind a hung save", async () => {
   const app = await bootApp();
   app.control.holdPosts = true;
-  app.run("persist({ silent: true })");
+  app.run("persist()");
   const check = app.run("checkRemoteState()");
   await sleep(400);
   await check;
