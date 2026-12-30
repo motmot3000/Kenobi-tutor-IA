@@ -23,10 +23,11 @@ const SAVED_LABEL = window.KENOBI_BACKEND === "cloud" ? "Enregistré sur ton com
 const QUICK_ACTIONS = C.QUICK_ACTIONS;
 
 let state = null;
-// Version tag of the saved state this page last read or wrote (see fetchState).
+// The saved state this page last read or wrote: its version tag, and its text, from which both this page's changes and
+// those saved elsewhere are told (see adoptSavedState).
 let stateTag = null;
+let syncedState = "";
 let checkingRemote = false;
-const removedCourses = new Set();
 let health = null;
 // The last health check got no answer. The page keeps the previous answer then: a request that fails says nothing
 // about whether a model is plugged.
@@ -213,94 +214,60 @@ function snapshotState() {
 }
 
 // The saved state carries a version tag. It can change elsewhere: a call through the voice gateway adds its turns
-// to the session, another tab saves. This page then merges what it does not have yet instead of overwriting it.
+// to the session, another tab saves. This page then takes those changes in instead of overwriting them.
 async function fetchState() {
-  const { response, data } = await fetchWithin("api/state", { cache: "no-store" });
-  if (!response.ok) throw C.httpError(response, data);
-  stateTag = (response.headers.get("ETag") || "").replace(/"/g, "") || null;
-  return data;
+  const { response, data: body } = await fetchWithin("api/state", { cache: "no-store" }, (answer) => answer.text());
+  let saved = null;
+  try {
+    saved = JSON.parse(body);
+  } catch {
+    /* Not a state (a proxy answering in HTML): the error below says so. */
+  }
+  if (!response.ok || !saved) throw C.httpError(response, saved);
+  return { saved, body, tag: (response.headers.get("ETag") || "").replace(/"/g, "") || null };
 }
 
-// The courses the saved state had when this page last read or wrote it. One that the saved state no longer has was
-// deleted elsewhere; a course this page has just added is not in the set yet, and is kept.
-let syncedCourses = new Set();
-
-// Messages and sessions that only the saved state has join this page's state, in time order; this page stays the
-// authority for everything else (lessons, memory, contracts). A course deleted elsewhere leaves this page too:
-// saving it again would bring it back. Returns the number of messages added and of courses dropped.
-function mergeRemoteState(remote) {
-  let added = 0;
-  let removed = 0;
-  if (Array.isArray(remote?.courses)) {
-    const remoteIds = new Set(remote.courses.map((item) => item.id));
-    for (const local of state.courses.filter((item) => !remoteIds.has(item.id) && syncedCourses.has(item.id))) {
-      const onScreen = course()?.id === local.id;
-      state.courses = state.courses.filter((item) => item !== local);
-      removed += 1;
-      if (onScreen) {
-        leaveCourse();
-        if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
-        state.activeCourseId = state.courses[0]?.id || "";
-      }
-    }
-    syncedCourses = remoteIds;
+// Joins to this page's state what was saved elsewhere since the version they both come from. Only ever called on a state
+// read in the save queue: behind a save of this page, an older answer would pass for changes that undo it.
+function adoptSavedState({ saved, body, tag }) {
+  const onScreen = course()?.id;
+  const news = C.mergeStates(JSON.parse(syncedState), state, saved);
+  syncedState = body;
+  stateTag = tag;
+  if (news.removed.includes(onScreen)) {
+    leaveCourse();
+    if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
   }
-  for (const remoteCourse of remote?.courses || []) {
-    const local = state.courses.find((item) => item.id === remoteCourse.id);
-    if (!local) {
-      if (!removedCourses.has(remoteCourse.id)) {
-        state.courses.push(remoteCourse);
-        added += 1;
-      }
-      continue;
-    }
-    for (const remoteSession of remoteCourse.sessions || []) {
-      const session = local.sessions.find((item) => item.id === remoteSession.id);
-      if (!session) {
-        local.sessions.push(remoteSession);
-        added += Math.max(1, (remoteSession.messages || []).length);
-        continue;
-      }
-      const known = new Set(session.messages.map((message) => message.id));
-      const fresh = (remoteSession.messages || []).filter((message) => message?.id && !known.has(message.id));
-      if (!fresh.length) continue;
-      const pending = session.messages.filter((message) => message.pending);
-      const settled = session.messages.filter((message) => !message.pending).concat(fresh);
-      settled.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
-      session.messages = settled.concat(pending);
-      if (String(remoteSession.updatedAt || "") > String(session.updatedAt || "")) session.updatedAt = remoteSession.updatedAt;
-      added += fresh.length;
-    }
-  }
-  return { added, removed };
+  if (!state.courses.some((item) => item.id === state.activeCourseId)) state.activeCourseId = state.courses[0]?.id || "";
+  return news;
 }
 
-function announceRemote({ added, removed }) {
-  if (!added && !removed) return;
+function announceRemote({ changed, messages, added, removed }) {
+  if (!changed) return;
   render();
+  if (currentView === "memory" && course()) loadMemory();
   const notes = [];
-  if (added) notes.push(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
-  if (removed) notes.push(removed > 1 ? `${removed} cours ont été supprimés ailleurs (autre onglet ou appareil).` : "Un cours a été supprimé ailleurs (autre onglet ou appareil).");
-  showToast(notes.join(" "));
+  if (messages) notes.push(messages > 1 ? `${messages} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
+  if (added.length) notes.push(added.length > 1 ? `${added.length} cours ont été ajoutés ailleurs (autre onglet ou appareil).` : "Un cours a été ajouté ailleurs (autre onglet ou appareil).");
+  if (removed.length) notes.push(removed.length > 1 ? `${removed.length} cours ont été supprimés ailleurs (autre onglet ou appareil).` : "Un cours a été supprimé ailleurs (autre onglet ou appareil).");
+  if (notes.length) showToast(notes.join(" "));
 }
 
-async function postState(snapshot) {
+// One attempt to save the state as it is now; false when the saved state has changed elsewhere.
+async function postState() {
+  const snapshot = snapshotState();
   const headers = { "Content-Type": "application/json" };
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
   const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
-  if (response.status === 409 && data.conflict) return { conflict: true };
+  if (response.status === 409 && data.conflict) return false;
   if (!response.ok) throw C.httpError(response, data);
   if (data.tag) stateTag = data.tag;
-  return { conflict: false };
+  syncedState = snapshot;
+  return true;
 }
 
-// One attempt to save the state as it is now; the courses sent become the ones the saved state is known to have.
-async function saveSnapshot() {
-  const courseIds = state.courses.map((item) => item.id);
-  const outcome = await postState(snapshotState());
-  if (!outcome.conflict) syncedCourses = new Set(courseIds);
-  return outcome;
-}
+// A save refused because another page has just saved is merged with it, then sent again.
+const SAVE_ATTEMPTS = 3;
 
 // Resolves to true once the state is saved, false when the save failed (the queue goes on either way).
 function persist({ silent = false } = {}) {
@@ -312,13 +279,12 @@ function persist({ silent = false } = {}) {
     saveStatus.textContent = "Enregistrement…";
     saveStatus.className = "save-status is-saving";
     try {
-      // Taken now, not when persist() was called: a merge may have happened in between.
-      let outcome = await saveSnapshot();
-      if (outcome.conflict) {
-        announceRemote(mergeRemoteState(await fetchState()));
-        outcome = await saveSnapshot();
-        if (outcome.conflict) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant");
+      let saved = await postState();
+      for (let attempt = 1; !saved && attempt < SAVE_ATTEMPTS; attempt += 1) {
+        announceRemote(adoptSavedState(await fetchState()));
+        saved = await postState();
       }
+      if (!saved) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant.");
       saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
       saveStatus.removeAttribute("title");
@@ -345,11 +311,12 @@ async function checkRemoteState() {
   try {
     await saveQueue;
     const { tag } = await requestJson("api/state/tag");
-    if (tag && stateTag && tag !== stateTag) {
-      const merged = mergeRemoteState(await fetchState());
-      announceRemote(merged);
-      if (merged.added) persist({ silent: true });
-    }
+    if (!tag || !stateTag || tag === stateTag) return;
+    const reading = saveQueue.then(async () => {
+      if (tag !== stateTag) announceRemote(adoptSavedState(await fetchState()));
+    });
+    saveQueue = reading.catch(() => false);
+    await reading;
   } catch {
     /* Server unreachable for a moment: the next check will tell. */
   } finally {
@@ -1642,7 +1609,6 @@ async function deleteCourse(courseId) {
   });
   if (!confirmed) return;
   leaveCourse();
-  removedCourses.add(courseId);
   state.courses = state.courses.filter((item) => item.id !== courseId);
   state.activeCourseId = state.courses[0]?.id || "";
   await persist();
@@ -2387,15 +2353,16 @@ async function handleSettingsSaved(info) {
 async function init() {
   applyLayout();
   try {
-    [state, health, settingsInfo] = await Promise.all([
+    const [opened, ...rest] = await Promise.all([
       fetchState(),
       requestJson("api/health"),
       requestJson("api/settings").catch(() => null)
     ]);
+    [health, settingsInfo] = rest;
+    ({ saved: state, body: syncedState, tag: stateTag } = opened);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
     // A memory that already holds enough weak notions (an older course, a backup) gets its recalls at once.
     for (const item of state.courses) C.syncRecalls(item);
-    syncedCourses = new Set(state.courses.map((item) => item.id));
     saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
     updateAgentIndicator();

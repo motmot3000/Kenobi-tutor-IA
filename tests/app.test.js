@@ -337,6 +337,102 @@ test("a course added here and not saved yet survives the merge of a newer state"
   assert.deepEqual(server.state.courses.map((item) => item.id), ["python", "cours-b", "cours-c"]);
 });
 
+// What the other tab does while this one stays open: a lesson validated, and Kenobi's reading of it in the memory.
+const VALIDATE_ELSEWHERE = `(() => {
+  const session = course().sessions.find((item) => item.id === "session-functions-1");
+  C.completeLesson(course(), session);
+  C.recordJournal(course(), session);
+  C.upsertSkill(course().memory, { name: "return", level: "solide", note: "du premier coup" }, { today: "2026-12-30" });
+  course().memory.profile = ["Profil relu."];
+})()`;
+const progressOf = (state) => {
+  const [python] = state.courses;
+  const lesson = python.modules.flatMap((module) => module.lessons).find((item) => item.id === "functions-write");
+  return {
+    lesson: lesson.status, profile: python.memory.profile, journal: python.memory.journal.map((entry) => entry.id),
+    skill: python.memory.skills.find((item) => item.name === "return")?.level
+  };
+};
+const VALIDATED = { lesson: "done", profile: ["Profil relu."], journal: ["loops", "functions-write"], skill: "solide" };
+
+test("a lesson validated in another tab is never undone by this one, whichever way it saves", async () => {
+  // 1. A message came with the validation: the tab merges it and saves at once.
+  const first = await twoTabs();
+  first.tabB.run(VALIDATE_ELSEWHERE);
+  first.tabB.run("course().sessions[0].messages.push({ id: 'm-b', role: 'user', createdAt: '2026-12-30T10:00:00.000Z', content: 'Depuis B' })");
+  await first.tabB.run("persist()");
+  await first.tabA.run("checkRemoteState()");
+  await first.tabA.run("saveQueue");
+  assert.deepEqual(progressOf(first.server.state), VALIDATED);
+  assert.match(first.tabA.toastText(), /message est arrivé d’ailleurs/);
+
+  // 2. Nothing but the validation: the tab reads it, then saves something of its own.
+  const second = await twoTabs();
+  second.tabB.run(VALIDATE_ELSEWHERE);
+  await second.tabB.run("persist()");
+  second.tabA.run("setView('overview')");
+  await second.tabA.run("checkRemoteState()");
+  assert.match(second.tabA.html(), /Rouvrir la leçon Écrire une fonction/, "the plan on screen shows the lesson validated");
+  second.tabA.run("course().memory.nextFocus = 'Depuis A.'");
+  await second.tabA.run("persist()");
+  assert.deepEqual(progressOf(second.server.state), VALIDATED);
+  assert.equal(second.server.state.courses[0].memory.nextFocus, "Depuis A.");
+
+  // 3. The tab saves without having read anything: the save is refused, merged, then sent again.
+  const third = await twoTabs();
+  third.tabB.run(VALIDATE_ELSEWHERE);
+  await third.tabB.run("persist()");
+  third.tabA.run("course().memory.nextFocus = 'Depuis A.'");
+  assert.equal(await third.tabA.run("persist()"), true);
+  assert.deepEqual(progressOf(third.server.state), VALIDATED);
+  assert.equal(third.server.state.courses[0].memory.nextFocus, "Depuis A.");
+  assert.deepEqual(progressOf(third.tabA.json("state")), VALIDATED, "and the tab shows what it saved");
+});
+
+test("a reply being written survives what another tab saves meanwhile", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  const sending = tabA.run("sendMessage('Une question')");
+  await settle();
+  tabA.control.chatStreams[0].event("delta", { text: "Le début" });
+  tabB.run(VALIDATE_ELSEWHERE);
+  await tabB.run("persist()");
+  await tabA.run("checkRemoteState()");
+  tabA.control.chatStreams[0].event("delta", { text: " et la fin." });
+  tabA.control.chatStreams[0].event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  tabA.control.chatStreams[0].end();
+  assert.equal((await sending).content, "Le début et la fin.");
+  await tabA.run("saveQueue");
+  const messages = server.state.courses[0].sessions[0].messages;
+  assert.deepEqual(messages.slice(-2).map((item) => [item.role, item.content]), [["user", "Une question"], ["tutor", "Le début et la fin."]]);
+  assert.deepEqual(progressOf(server.state), VALIDATED);
+});
+
+test("a course deleted here, then imported again in another tab, shows up here", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  await tabA.run("deleteCourse('cours-b')");
+  await tabB.run("checkRemoteState()");
+  tabB.run("addCourse({ ...JSON.parse(JSON.stringify(state.courses[0])), id: 'cours-b', title: 'Cours B', sessions: [] })");
+  await tabB.run("saveQueue");
+  await tabA.run("checkRemoteState()");
+  assert.deepEqual(courseIds(tabA), ["python", "cours-b"]);
+  assert.match(tabA.toastText(), /Un cours a été ajouté ailleurs/);
+  await tabA.run("persist()");
+  assert.deepEqual(server.state.courses.map((item) => item.id), ["python", "cours-b"]);
+});
+
+test("the answer to a check never arrives behind a save of this page", async () => {
+  const { server, tabA, tabB } = await twoTabs();
+  tabB.run(VALIDATE_ELSEWHERE);
+  await tabB.run("persist()");
+  const check = tabA.run("checkRemoteState()");
+  tabA.run("course().memory.nextFocus = 'Depuis A.'; persist()");
+  await check;
+  await tabA.run("saveQueue");
+  assert.equal(tabA.json("course().memory.nextFocus"), "Depuis A.", "an older answer does not undo what was just saved");
+  assert.equal(server.state.courses[0].memory.nextFocus, "Depuis A.");
+  assert.deepEqual(progressOf(server.state), VALIDATED);
+});
+
 test("a save that gets no answer fails after a delay and the next one goes through", async () => {
   const app = await bootApp();
   app.control.holdPosts = true;

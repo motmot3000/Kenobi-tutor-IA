@@ -56,7 +56,8 @@ const OPEN_COURSE = `(() => {
   render();
 })()`;
 
-async function bootApp({ backend = "server", server = createServer(), matches, globals = {}, control: start = {}, landing = "course" } = {}) {
+// `answer(url, init)` takes the place of the fake server for the requests it answers (it returns null for the others).
+async function bootApp({ backend = "server", server = createServer(), matches, globals = {}, control: start = {}, landing = "course", answer = () => null } = {}) {
   const log = [];
   const control = {
     healthFails: false, healthAnswer: null, holdPosts: false, heldPosts: [], failPosts: false, chatStreams: [], chatStatus: 200,
@@ -69,6 +70,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
   const fetch = (url, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     log.push(`${method} ${url}`);
+    const answered = answer(url, init);
+    if (answered) return answered;
     if (method === "GET" && url === "api/state" && control.stateFails) return Promise.reject(new TypeError("Failed to fetch"));
     if (method === "GET" && url === "api/state") return Promise.resolve(jsonResponse(clone(server.state), { tag: String(server.tag), length: control.stateLength }));
     if (method === "GET" && url === "api/state/tag") return Promise.resolve(jsonResponse({ tag: String(server.tag) }));
