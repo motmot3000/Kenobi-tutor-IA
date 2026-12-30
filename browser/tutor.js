@@ -336,6 +336,7 @@
   // tutor.py, read_blocks): what the learner sees is what Kenobi believes he sees. The tables come from shared.js.
 
   const MULTI_FIELDS = new Set(T.MULTI_FIELDS);
+  const KNOWN_FIELDS = new Set(Object.values(T.FIELD_ALIASES));
   const VERDICT_REGEXES = T.VERDICT_PATTERNS.map(([name, pattern]) => [name, new RegExp(pattern)]);
   const ACCENTS = /[\u0300-\u036f]/g;
   // The name of the block is read as a whole word: a long line of letters cannot make the match quadratic.
@@ -356,10 +357,17 @@
     for (const raw of str(or(body, "")).split("\n")) {
       const line = strip(raw);
       if (!line) continue;
-      const pair = FIELD_LINE.exec(line.replace(LIST_MARK, ""));
+      const text = line.replace(LIST_MARK, "");
+      const pair = FIELD_LINE.exec(text);
+      let key = "";
       if (pair) {
-        let key = strip(stripAccents(pair[1]).toLowerCase()).replace(FIELD_SEPARATORS, "_");
+        key = strip(stripAccents(pair[1]).toLowerCase()).replace(FIELD_SEPARATORS, "_");
         key = hasOwn(T.FIELD_ALIASES, key) ? T.FIELD_ALIASES[key] : key;
+      }
+      // In an open list a bullet is an item, « : » or not, unless it names another field of the block.
+      if (lastMulti && text !== line && !KNOWN_FIELDS.has(key)) {
+        fields[lastMulti].push(text);
+      } else if (pair) {
         const value = strip(pair[2]);
         if (MULTI_FIELDS.has(key)) {
           if (!hasOwn(fields, key)) fields[key] = [];
@@ -369,8 +377,6 @@
           fields[key] = value;
           lastMulti = null;
         }
-      } else if (lastMulti && LIST_MARK.test(line)) {
-        fields[lastMulti].push(line.replace(LIST_MARK, ""));
       }
     }
     return fields;

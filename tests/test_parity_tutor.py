@@ -1044,7 +1044,20 @@ BLOCK_TEXTS = [
     "😀 ```kenobi-pret\nbouton: 😀\n```", "```kenobi-pret\n```\n```kenobi-pret", "```kenobi-qcm\n```kenobi-pret\n```",
     "```kenobi-" + "a" * 5000, "```kenobi-pret" + " " * 3000, "```kenobi-pret\n" + "x: " * 2000 + "\n```",
     "```kenobi-exercice\nattendu: " + "é" * 50 + "\n```", "```kenobi-exercice\n" + "ab: 1\n" * 3 + "```", 42, ["a"],
+    # A bullet holding « : » in an open list: an item, unless it names a field.
+    "```kenobi-bilan\nacquis:\n- Boucle for : itérer sur une liste\n- Lecture d'une erreur\n* Écrire une fonction\nà revoir:\n"
+    "- Portée : locale ou globale\nrésumé: séance courte\n```",
+    "```kenobi-qcm\nchoix:\n- A : une liste\n- B : un dictionnaire\nréponse: 2\n```",
+    "```kenobi-memoire\nretenir: un fait simple\n- Note libre : un fait\n- un autre fait derrière\n```",
+    "```kenobi-bilan\n- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien\n```",
+    "```kenobi-bilan\nacquis:\n- statut: acquise\n```",
 ]
+
+# Every short sequence of these lines is a block body: what one reader makes of a line depends on the lines before it.
+BODY_LINES = ["acquis:", "acquis: a", "statut: b", "Note libre : c", "- d", "- Boucle for : e", "* A : f", "- statut: g",
+              "- à revoir : h", "texte"]
+BODY_TEXTS = ["```kenobi-bilan\n" + "\n".join(lines) + "\n```"
+              for length in (1, 2, 3) for lines in itertools.product(BODY_LINES, repeat=length)]
 
 
 class BlockParityTests(ParityTest):
@@ -1053,6 +1066,11 @@ class BlockParityTests(ParityTest):
         expected = [outcome(tutor.read_blocks, text) for text in BLOCK_TEXTS]
         self.assertSame(labels, expected, [call("readBlocks", text) for text in BLOCK_TEXTS])
         self.assertGreater(len([item for item in expected if item["ok"] and item["value"][1]]), 15)
+
+    def test_the_lines_of_a_block_are_read_the_same_in_any_order(self):
+        self.assertGreater(self.assertSame([f"readBlocks {text!r}" for text in BODY_TEXTS],
+                                           [outcome(tutor.read_blocks, text) for text in BODY_TEXTS],
+                                           [call("readBlocks", text) for text in BODY_TEXTS]), 1000)
 
     def test_verdicts_are_read_the_same(self):
         words = ["reussi", "Réussi", "RÉUSSIE", "ok", "OK.", "juste", "correct", "valide", "presque", "Presque !", "pas-encore",
@@ -1101,6 +1119,10 @@ class CoreParityTests(ParityTest):
         expected = [plain(tutor.read_blocks(text)) for text in texts]
         self.assertSame([f"blocks {text!r:.60}" for text in texts], expected, [(CORE, "blocks", [text]) for text in texts])
         self.assertGreater(len(texts), 30)
+
+    def test_the_lines_of_a_block_are_the_same_in_any_order(self):
+        self.assertSame([f"blocks {text!r}" for text in BODY_TEXTS], [plain(tutor.read_blocks(text)) for text in BODY_TEXTS],
+                        [(CORE, "blocks", [text]) for text in BODY_TEXTS])
 
     def test_an_instruction_is_open_for_both_or_for_neither(self):
         labels, expected, calls = [], [], []

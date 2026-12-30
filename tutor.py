@@ -815,6 +815,7 @@ _OPEN_BLOCK = re.compile(r"```[ \t]*kenobi[-_](?![\s\S]*?```)")
 # La valeur ne franchit pas un saut de ligne isolé (\r, U+2028, U+2029) : le « . » de JavaScript, donc celui de core.js.
 _FIELD_LINE = re.compile(r"^([A-Za-zÀ-ÿ_ -]{2,30}?)\s*:\s*([^\n\r\u2028\u2029]*)$")
 _LIST_MARK = re.compile(r"^[-*•]\s+")
+_KNOWN_FIELDS = frozenset(FIELD_ALIASES.values())
 _VERDICT_REGEXES = tuple((name, re.compile(pattern)) for name, pattern in VERDICT_PATTERNS)
 
 
@@ -829,10 +830,15 @@ def _block_fields(body):
         line = raw.strip()
         if not line:
             continue
-        pair = _FIELD_LINE.match(_LIST_MARK.sub("", line, count=1))
+        text = _LIST_MARK.sub("", line, count=1)
+        pair, key = _FIELD_LINE.match(text), ""
         if pair:
             key = re.sub(r"[\s-]+", "_", _strip_accents(pair.group(1)).lower().strip())
             key = FIELD_ALIASES.get(key, key)
+        # In an open list a bullet is an item, « : » or not, unless it names another field of the block.
+        if last_multi and text != line and key not in _KNOWN_FIELDS:
+            fields[last_multi].append(text)
+        elif pair:
             value = pair.group(2).strip()
             if key in MULTI_FIELDS:
                 fields.setdefault(key, [])
@@ -842,8 +848,6 @@ def _block_fields(body):
             else:
                 fields[key] = value
                 last_multi = None
-        elif last_multi and _LIST_MARK.match(line):
-            fields[last_multi].append(_LIST_MARK.sub("", line, count=1))
     return fields
 
 

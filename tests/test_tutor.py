@@ -678,6 +678,23 @@ class BlockReadingTests(unittest.TestCase):
                                                                             "Sortie juste", "incomplet", "", "bof")],
                          ["reussi", "reussi", "presque", "pas-encore", "pas-encore", "sortie-juste", "sortie-juste", None, None])
 
+    def test_a_bullet_of_an_open_list_stays_an_item_even_when_it_holds_a_colon(self):
+        def fields(kind, body):
+            return tutor.read_blocks(f"```kenobi-{kind}\n{body}\n```")[1][0]["fields"]
+
+        bilan = fields("bilan", "statut: acquise\nacquis:\n- Boucle for : itérer sur une liste\n- Lecture d'une erreur\n"
+                                "à revoir:\n- Portée : locale ou globale\nrésumé: séance courte")
+        self.assertEqual(bilan, {"statut": "acquise", "acquis": ["Boucle for : itérer sur une liste", "Lecture d'une erreur"],
+                                 "a_revoir": ["Portée : locale ou globale"], "resume": "séance courte"})
+        self.assertEqual(fields("qcm", "choix:\n- A : une liste\n- B : un dictionnaire\nréponse: 2"),
+                         {"choix": ["A : une liste", "B : un dictionnaire"], "reponse": "2"})
+        # Nothing after such a bullet is lost: the list stays open.
+        self.assertEqual(fields("memoire", "retenir: un fait simple\n- Note libre : un fait\n- un autre fait derrière"),
+                         {"retenir": ["un fait simple", "Note libre : un fait", "un autre fait derrière"]})
+        # A bullet that names another field of the block still starts that field.
+        self.assertEqual(fields("bilan", "- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien"),
+                         {"statut": "acquise", "acquis": ["écrit une boucle"], "a_revoir": ["portée"], "resume": "bien"})
+
     def test_the_same_expected_output_in_another_file_is_a_new_instruction(self):
         again = "\n\n```kenobi-exercice\nfichier: {}\nattendu: 1, 2 et 3\n```"
         session = {"messages": [says(BLOCK), ATTEMPT, verdict_reply("reussi", more=again.format("autre.py"))]}
