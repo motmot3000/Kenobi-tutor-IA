@@ -5,6 +5,8 @@
 - [ ] `python3 scripts/build_browser.py --check`
 - [ ] `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'`
 - [ ] `node --test tests/*.test.js`
+- [ ] `for f in *.js browser/*.js account/*.js; do node --check "$f"; done`
+- [ ] `python3 scripts/build_site.py --out /tmp/site` (a file of the page added, renamed or removed)
 - [ ] Tried in a browser (which one, web or self-hosted version):
 
 **Both versions**

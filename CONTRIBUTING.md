@@ -35,7 +35,8 @@ To test without spending anything, plug a local model (Ollama, LM Studio…) in 
 python3 scripts/build_browser.py --check     # browser/shared.js is up to date
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 node --test tests/*.test.js
-for f in *.js browser/*.js; do node --check "$f"; done
+for f in *.js browser/*.js account/*.js; do node --check "$f"; done
+python3 scripts/build_site.py --out /tmp/site # the static site builds
 ```
 
 The tests never call a real service: `tests/stub_llm.py` is a fake AI provider (OpenAI and Anthropic protocols),
@@ -44,9 +45,10 @@ settings of your environment, and refuses any connection that would leave the co
 before Kenobi's own modules. The terminal bridge tests start a real zsh and bash (and PowerShell 7 if it is in your
 `PATH`). `tests/app.test.js` runs the real `app.js` under Node against a fake server and a minimal fake DOM
 (`tests/support/`): use it for what the page shell does. The continuous integration runs the same commands on every
-pull request, and the whole Python suite on Python 3.8, 3.9 and 3.12. The wording of CPython's own error messages
-changes with the version: the parity tests bring them to one text (`cpython_message` in `tests/parity_helper.py`), so
-never compare such a message exactly.
+pull request, and the whole Python suite on Python 3.8, 3.9 and 3.12. Without Node.js, zsh, PowerShell or numpy, the
+tests that need them are skipped on your computer; the continuous integration has them all. The wording of CPython's
+own error messages changes with the version: the parity tests bring them to one text (`cpython_message` in
+`tests/parity_helper.py`), so never compare such a message exactly.
 
 ## The one rule of this code base: two versions, one behaviour
 
