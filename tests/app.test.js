@@ -1298,6 +1298,17 @@ test("the card of a QCM the interface cannot judge says where Kenobi answered", 
   assert.doesNotMatch(card(), /Réponse envoyée/);
 });
 
+test("the layout chosen in another tab is followed", async () => {
+  const app = await bootApp();
+  const layout = (value) => app.run(`localStorage.setItem(LAYOUT_KEY, '${JSON.stringify(value)}'); window.dispatchEvent({ type: "storage", key: LAYOUT_KEY })`);
+  layout({ sidebar: "rail", context: false });
+  assert.deepEqual(app.json("[...['sidebar-rail', 'context-hidden'].map((name) => document.body.classList.contains(name))]"), [true, true]);
+  app.run("handleAction({ dataset: { action: 'toggle-sidebar' } })");
+  assert.deepEqual(app.json("JSON.parse(localStorage.getItem(LAYOUT_KEY))"), { sidebar: "open", context: false }, "and is not written over");
+  app.run("localStorage.setItem(START_KEY, '1'); window.dispatchEvent({ type: 'storage', key: START_KEY })");
+  assert.equal(app.run("currentView"), "chat");
+});
+
 test("a redraw gives the focus back: to the same button, to the message box after « Envoyer », to the page otherwise", async () => {
   const app = await bootApp();
   const main = app.node("main-content");

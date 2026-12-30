@@ -98,6 +98,16 @@ function applyLayout({ store = false } = {}) {
   }
   window.dispatchEvent(new Event("resize"));
 }
+
+// Chosen in another tab: followed here, or the next change made in this one would undo it.
+window.addEventListener("storage", ({ key }) => {
+  if (key === LAYOUT_KEY || key === null) {
+    Object.assign(layout, readLayout());
+    applyLayout();
+    window.dispatchEvent(new Event("resize"));
+  }
+  if (key === START_KEY || key === null) render();
+});
 const capitalize = (text) => String(text || "").replace(/^\s*\p{Ll}/u, (letter) => letter.toUpperCase());
 
 // A request that never gets an answer must not freeze the save queue or the check for a newer state: it fails
