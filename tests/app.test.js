@@ -122,6 +122,37 @@ test("a reply that stops coming gives the page back, with a message", { timeout:
   assert.equal((await talking).content, "Une boucle répète.");
 });
 
+test("a reply that breaks off keeps what was written, says why, and can be asked again", async () => {
+  const app = await bootApp();
+  const sending = app.run("sendMessage('Explique')");
+  await settle();
+  const written = "Une **boucle** répète du code.\n\n```kenobi-exercice\nattendu: bonjour\n```";
+  app.control.chatStreams[0].event("delta", { text: written });
+  app.control.chatStreams[0].event("error", { message: "Le modèle ne répond plus.", status: 504 });
+  const reply = await sending;
+  assert.equal(reply.error, true);
+  assert.equal(reply.content, written);
+  const html = app.run("renderMessage(activeSession().messages.at(-1), activeSession())");
+  assert.match(html, /Une <strong>boucle<\/strong> répète du code/);
+  assert.match(html, /La réponse de Kenobi a été coupée\. Le modèle ne répond plus\./);
+  assert.match(html, /data-action="retry-message"/);
+  assert.doesNotMatch(html, /exercise-card|is-error/, "its blocks count for nothing, and the text is not an error");
+  assert.equal(app.run("C.openTask(activeSession())"), null);
+  assert.equal(app.server.state.courses[0].sessions[0].messages.at(-1).content, written, "it is saved with the session");
+
+  const closed = app.run("sendMessage('Encore')");
+  await settle();
+  app.control.chatStreams[1].event("delta", { text: "Une boucle" });
+  app.control.chatStreams[1].end();
+  await closed;
+  assert.match(app.html(), /Une boucle<\/p><div class="tool-status" role="note">La réponse de Kenobi a été coupée\.<\/div>/, "said once");
+
+  app.run("retryMessage(activeSession().messages.at(-1).id)");
+  await answer(app, "Une boucle répète.", { index: 2 });
+  assert.deepEqual(app.json("activeSession().messages.slice(-2).map((item) => [item.role, item.content, item.error])"),
+    [["user", "Encore", null], ["tutor", "Une boucle répète.", null]]);
+});
+
 test("the page waits for a model that is slow to start longer than its server does", async () => {
   const python = fs.readFileSync(path.join(__dirname, "../providers.py"), "utf8");
   const deadline = Number(/^def stream_chat\([^)]*timeout=(\d+)/m.exec(python)[1]) * 1000;

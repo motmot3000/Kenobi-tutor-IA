@@ -1302,7 +1302,7 @@ function renderMessage(message, session) {
   else if (message.firstToken) meta.push(`<span class="meta-subtle" title="Premier mot après ${e(C.formatSeconds(message.firstToken))}, réponse complète en ${e(C.formatSeconds(message.elapsed))}">${e(C.formatSeconds(message.elapsed || message.firstToken))}</span>`);
   if (message.stopped) meta.push(`<span class="meta-subtle">interrompu</span>`);
   return `
-    <article class="message is-tutor ${message.pending ? "is-pending" : ""} ${message.error ? "is-error" : ""}" data-message-id="${e(message.id)}">
+    <article class="message is-tutor ${message.pending ? "is-pending" : ""} ${message.error && !message.failure ? "is-error" : ""}" data-message-id="${e(message.id)}">
       <span class="message-avatar" aria-hidden="true"><img src="assets/kenobi.svg" alt="" width="32" height="32"></span>
       <div class="message-body">
         <div class="message-meta"><strong>Kenobi</strong>${spoken}${time}${meta.join("")}</div>
@@ -1312,7 +1312,10 @@ function renderMessage(message, session) {
 }
 
 function renderTutorContent(message, session) {
-  if (message.error) return `<p>${e(message.content)}</p><button class="text-button" type="button" data-action="retry-message" data-message-id="${e(message.id)}">${icon("repeat")}Réessayer</button>`;
+  if (message.error) {
+    const said = message.failure ? `${renderRich(C.extractKenobiBlocks(message.content).text)}<div class="tool-status" role="note">${e(message.failure)}</div>` : `<p>${e(message.content)}</p>`;
+    return `${said}<button class="text-button" type="button" data-action="retry-message" data-message-id="${e(message.id)}">${icon("repeat")}Réessayer</button>`;
+  }
   // Kenobi thinking: a speech bubble with three dots next to his face, like a chat partner typing.
   if (message.pending && !message.content) {
     return `<div class="thinking" role="status"><span class="typing-bubble" aria-hidden="true"><i></i><i></i><i></i></span><span class="thinking-label">${e(message.status || "Kenobi réfléchit…")}</span></div>`;
@@ -1765,6 +1768,8 @@ async function readAnswer(body, signal, onEvent) {
   }
 }
 
+const CUT_SHORT = "La réponse de Kenobi a été coupée.";
+
 async function streamReply(session, reply, text, controller) {
   let finished = false;
   await readAnswer({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed" }, controller.signal, ({ type, data }) => {
@@ -1782,7 +1787,7 @@ async function streamReply(session, reply, text, controller) {
     scheduleMessageUpdate(reply);
     return finished;
   });
-  if (!finished) throw new Error("La réponse de Kenobi a été coupée.");
+  if (!finished) throw new Error(CUT_SHORT);
   if (!reply.content.trim()) throw new Error("Kenobi a renvoyé une réponse vide.");
 }
 
@@ -2003,7 +2008,9 @@ async function sendMessage(override, extra = {}) {
     } else {
       reply.error = true;
       const reason = C.userMessage(error);
-      reply.content = error.notSaved ? reason : `Kenobi n’a pas pu répondre : ${reason}`;
+      // What was already written stays, with the reason beside it.
+      if (reply.content.trim()) reply.failure = reason === CUT_SHORT ? reason : `${CUT_SHORT} ${reason}`;
+      else reply.content = error.notSaved ? reason : `Kenobi n’a pas pu répondre : ${reason}`;
       if (!error.notSaved) showToast(reason);
     }
   } finally {
