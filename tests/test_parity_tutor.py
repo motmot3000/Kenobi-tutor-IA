@@ -151,7 +151,7 @@ def py_run(kind, state, payload, options, script):
             mock.patch.object(tutor.providers, "complete", complete), \
             mock.patch.object(tutor, "date", fixed_date(options.get("today") or TODAY.isoformat())):
         write_document(folder, state, str(payload.get("sessionId") or ""), options.get("documentText"))
-        flags = {"voice": options.get("voice", False), "phone": options.get("phone", False)}
+        flags = {"phone": options.get("phone", False)}
         try:
             if kind == "chat":
                 return plain({"result": tutor.chat(state, payload, settings=settings, runtime_dir=folder, **flags),
@@ -942,15 +942,13 @@ class NoteParityTests(ParityTest):
             calls.append(call("phoneNote", session_value))
             for message in NOTE_MESSAGES:
                 for tools in NOTE_TOOLS:
-                    for voice in (False, True):
-                        for revision in (False, True):
-                            for module_recap in (False, True):
-                                labels.append(f"turnNote {session_label} | {message} | {tools['language']} | voice={voice} | "
-                                              f"revision={revision} | moduleRecap={module_recap}")
-                                expected.append(outcome(tutor.turn_note, session_value, message, tools, voice, revision,
-                                                        module_recap))
-                                calls.append(call("turnNote", session_value, message, tools, voice, revision, module_recap))
-        self.assertGreater(self.assertSame(labels, expected, calls), 1600)
+                    for revision in (False, True):
+                        for module_recap in (False, True):
+                            labels.append(f"turnNote {session_label} | {message} | {tools['language']} | "
+                                          f"revision={revision} | moduleRecap={module_recap}")
+                            expected.append(outcome(tutor.turn_note, session_value, message, tools, revision, module_recap))
+                            calls.append(call("turnNote", session_value, message, tools, revision, module_recap))
+        self.assertGreater(self.assertSame(labels, expected, calls), 1000)
 
     def test_recall_note(self):
         rappel = "Fini.\n\n```kenobi-rappel\nresultat: reussie\nrevu: git commit | ok\n```"
@@ -972,11 +970,10 @@ class NoteParityTests(ParityTest):
                             "[Exécution — tentative n° 1 pour la consigne en cours.]", "Une question"):
                 for tools in NOTE_TOOLS:
                     for pack in packs:
-                        for voice in (False, True):
-                            labels.append(f"recallNote {session_label} | {message} | {tools['language']} | {pack} | {voice}")
-                            expected.append(outcome(tutor.recall_note, value, message, tools, pack, voice))
-                            calls.append(call("recallNote", value, message, tools, pack, voice))
-        self.assertGreater(self.assertSame(labels, expected, calls), 500)
+                        labels.append(f"recallNote {session_label} | {message} | {tools['language']} | {pack}")
+                        expected.append(outcome(tutor.recall_note, value, message, tools, pack))
+                        calls.append(call("recallNote", value, message, tools, pack))
+        self.assertGreater(self.assertSame(labels, expected, calls), 400)
 
     def test_open_task_awaited_start_and_quiz_count(self):
         labels, expected, calls = [], [], []
@@ -1170,13 +1167,13 @@ def stream_cases():
         ("normal turn", real, {"sessionId": "session-a", "message": "Voici ma réponse", "terminal": "coach"}, {}, reply),
         ("normal turn with the plan", real, {"sessionId": "session-a", "message": "Et ensuite ?", "terminal": "silent"},
          {"documentText": PLAN}, reply),
-        ("voice turn", real, {"sessionId": "session-a", "message": "[Appel vocal] c'est quoi une variable"},
-         {"voice": True}, reply),
-        ("voice turn without name", real, {"sessionId": "session-b", "message": "[Appel vocal] je suis prêt"},
-         {"voice": True, "learner": {"name": "  ", "about": ""}}, reply),
+        ("phone turn", real, {"sessionId": "session-a", "message": "[Appel vocal] c'est quoi une variable"},
+         {"phone": True}, reply),
+        ("phone turn without name", real, {"sessionId": "session-b", "message": "[Appel vocal] je suis prêt"},
+         {"phone": True, "learner": {"name": "  ", "about": ""}}, reply),
         ("phone turn, lesson start", real, {"sessionId": "session-a", "message": "Salut Kenobi"}, {"phone": True}, reply),
         ("phone turn with contract", real, {"sessionId": "session-b", "message": "On continue ?"},
-         {"phone": True, "voice": True, "learner": {"name": "$& Léa", "about": ""}}, reply),
+         {"phone": True, "learner": {"name": "$& Léa", "about": ""}}, reply),
         ("attempt in the git course", git, {"sessionId": "session-git-1",
                                             "message": "[Exécution — tentative n° 1 pour la consigne en cours.]\n$ git commit",
                                             "terminal": "coach"}, {"documentText": GIT_DOC}, reply),
@@ -1220,8 +1217,6 @@ def stream_cases():
          {"today": None}, reply),
         ("memory update", real, {"sessionId": "session-b", "message": "[Interface — leçon validée.]\n- QCM : 2 réponses.",
                                  "purpose": "memory"}, {}, {"deltas": ["```kenobi-memoire\nprofil: x\n```"]}),
-        ("memory update, voice turns have none", real, {"sessionId": "session-a", "message": "[Appel vocal] salut",
-                                                        "purpose": "memory"}, {"voice": True}, reply),
         ("memory update, phone turns have none", real, {"sessionId": "session-a", "message": "Salut", "purpose": "memory"},
          {"phone": True}, reply),
         ("memory update, long digest", real, {"sessionId": "session-b", "message": "d" * (tutor.MEMORY_DIGEST_LIMIT + 5),

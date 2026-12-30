@@ -483,13 +483,6 @@ RECALL_QUESTIONS = 8  # réponses de Kenobi dans une révision avant de lui dema
 RECALL_ITEMS_SHOWN = 8
 RECALL_LEVELS = {"difficulte": "en difficulté", "fragile": "fragile"}
 
-VOICE_RULES = """[Appel vocal : {name} te parle au micro et t'entend ; il ne lit pas pendant que tu parles.
-Réponds comme au téléphone : une à trois phrases courtes, la réponse dès le premier mot, sans formule d'attente.
-Pas de Markdown, de gras, de liste ni de lien. Du code ? Mets-le dans un bloc de code : il s'affiche à l'écran et
-n'est pas lu ; dis seulement que tu l'affiches. Si ce que tu as entendu est incohérent sur un point important,
-fais répéter : la transcription se trompe parfois sur les mots de code. Les blocs kenobi-… restent permis à la
-fin : ils ne sont pas lus ; pour un QCM, dis aussi sa question à voix haute.]"""
-
 # Appel venu d'une ligne vocale extérieure (application d'appel, téléphone) : ni discussion, ni éditeur, ni carte.
 PHONE_RULES = """[Appel téléphonique : {name} t'appelle depuis une ligne vocale, sans écran. Il t'entend mais ne voit
 ni la discussion, ni l'éditeur, ni les cartes. Conversation orale sur le cours : explique, interroge à l'oral, réponds
@@ -1290,7 +1283,7 @@ def phone_note(session):
             "sans bloc ni code.]")
 
 
-def turn_note(session, message, tools, voice=False, revision=False, module_recap=False):
+def turn_note(session, message, tools, revision=False, module_recap=False):
     """Rappels glissés à la fin du message courant, là où le modèle les suit le mieux. Jamais enregistrés.
     `revision` : la leçon est déjà validée, son cours est un cours express. `module_recap` : c'est le récapitulatif du
     module, dont l'ouverture est une fiche récapitulative et dont les exercices sont vifs."""
@@ -1299,7 +1292,7 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
     contract = session.get("contract") if isinstance(session.get("contract"), dict) else None
     attempt = re.match(r"\[Exécution — tentative(?: n° (\d+))?", message)
     quiz_due = replies_since_quiz(session) >= QUIZ_EVERY
-    length = "une à trois phrases" if voice else "1 à 4 lignes hors code"
+    length = "1 à 4 lignes hors code"
     # Une tentative ou une réponse à un QCM est jugée avec ou sans contrat : le contrat manque aussi quand Kenobi a
     # oublié le bloc kenobi-lecon, et la consigne de début de leçon ne vaut que pour une leçon pas commencée.
     if attempt:
@@ -1330,8 +1323,7 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
     elif not (contract and contract.get("objective")):
         started = False
         known = not revision and not module_recap  # a validated lesson and a recap sheet are short already
-        length = ("cinq à huit phrases, le code affiché à l'écran" if voice
-                  else "5 à 8 lignes hors code" if revision
+        length = ("5 à 8 lignes hors code" if revision
                   else "10 à 20 lignes hors code" + (", 5 à 8 s'il dit déjà savoir" if known else ""))
         express = " express, la leçon est déjà validée" if revision else ""
         if module_recap:
@@ -1373,14 +1365,13 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
     return f"[Interface — rappels pour cette réponse ({length}) : " + " ; ".join(notes) + ".]"
 
 
-def recall_note(session, message, tools, recall, voice=False):
+def recall_note(session, message, tools, recall):
     """Rappels d'un tour de révision à la demande, à la place de turn_note : ni cours ni contrat, une question vive à
     la fois, puis la conclusion et le bloc kenobi-rappel. Après un nombre de réponses qui dépend du nombre de notions,
     Kenobi est invité à conclure : la révision doit rester courte."""
     replies = _replies(session)
     names = [name for name in (recall.get("items") if isinstance(recall.get("items"), list) else [])
              if isinstance(name, str) and name.strip()]
-    length = "une à trois phrases" if voice else "1 à 3 lignes hors code"
     notes = []
     if any(block["type"] == "rappel" for reply in replies for block in _blocks_of(reply)):
         notes.append(RECALL_NOTES["closed"])
@@ -1402,7 +1393,7 @@ def recall_note(session, message, tools, recall, voice=False):
                 notes.append(RECALL_NOTES["practice"])
             if replies:
                 notes.append(RECALL_NOTES["end"])
-    return f"[Interface — rappels pour cette réponse ({length}) : " + " ; ".join(notes) + ".]"
+    return "[Interface — rappels pour cette réponse (1 à 3 lignes hors code) : " + " ; ".join(notes) + ".]"
 
 
 def _remember(ok, message=""):
@@ -1445,15 +1436,13 @@ def _payload_day(payload):
     return None
 
 
-def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, voice=False, phone=False, cancel=None,
-                 today=None):
+def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, phone=False, cancel=None, today=None):
     """Génère les évènements de la réponse : ('delta', {text}) puis ('done', {...}).
 
-    `voice` : tour de l'appel de l'application (l'écran reste visible). `phone` : tour d'une ligne vocale
-    extérieure, sans écran (gateway.py) ; il implique `voice`. `today` : la date du jour, sinon celle que la page
-    envoie dans la charge utile (`today`), sinon celle de la machine.
+    `phone` : tour d'une ligne vocale extérieure, sans écran (gateway.py). L'appel de l'application ne passe pas ici :
+    il est à part de la séance (stream_call_reply). `today` : la date du jour, sinon celle que la page envoie dans la
+    charge utile (`today`), sinon celle de la machine.
     """
-    voice = voice or phone
     message = str(payload.get("message") or "").strip()
     if not message:
         raise ChatError(400, "Message vide.")
@@ -1467,7 +1456,7 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, v
     if not ai["configured"]:
         raise ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.")
     learner = stored["learner"]
-    if payload.get("purpose") == "memory" and not voice:
+    if payload.get("purpose") == "memory" and not phone:
         # La leçon vient d'être validée : le tour met la mémoire à jour, il n'entre pas dans la séance.
         system = build_memory_system(state, session_id, learner=learner, today=today or _payload_day(payload))
         _course, session = find_session(state, session_id)
@@ -1484,18 +1473,17 @@ def stream_reply(state, payload, *, settings, data_dir=None, runtime_dir=None, v
     if phone:
         note = phone_note(session)
     elif recall is not None:
-        note = recall_note(session, message, course_tools(course), recall, voice)
+        note = recall_note(session, message, course_tools(course), recall)
     else:
-        note = turn_note(session, message, course_tools(course), voice,
+        note = turn_note(session, message, course_tools(course),
                          revision=bool(lesson and lesson.get("status") == "done"),
                          module_recap=bool(lesson and lesson.get("kind") == "recap"))
-    if voice:
+    if phone:
         name = (learner.get("name") or "").strip() or "ton élève"
-        rules = PHONE_RULES if phone else VOICE_RULES
-        history[-1]["content"] = rules.replace("{name}", name) + "\n" + history[-1]["content"]
+        history[-1]["content"] = PHONE_RULES.replace("{name}", name) + "\n" + history[-1]["content"]
     if note:
         history[-1]["content"] += "\n\n" + note
-    yield from _stream_model(ai, system, history, VOICE_OUTPUT_TOKENS if voice else MAX_OUTPUT_TOKENS, cancel)
+    yield from _stream_model(ai, system, history, VOICE_OUTPUT_TOKENS if phone else MAX_OUTPUT_TOKENS, cancel)
 
 
 def _stream_model(ai, system, history, max_tokens, cancel):

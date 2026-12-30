@@ -235,7 +235,6 @@ class HistoryTests(unittest.TestCase):
         for expected in ("c'est le cours", "sans exercice ni question de rappel", "kenobi-lecon puis ```kenobi-pret",
                          "(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)"):
             self.assertIn(expected, opening)
-        self.assertIn("cinq à huit phrases", tutor.turn_note({"messages": []}, "[Appel vocal] on y va", tools, voice=True))
         session = {"contract": {"objective": "Lire", "criteria": []}}
         free = tutor.turn_note(session, "Une question", tools)
         self.assertIn("kenobi-exercice", free)
@@ -357,7 +356,6 @@ class HistoryTests(unittest.TestCase):
         note = tutor.turn_note(session, "C'est quoi range ?", tools)
         self.assertIn("sans écrire le code attendu", note)
         self.assertIn("seulement s'il le demande explicitement", note)
-        self.assertIn("sans écrire le code attendu", tutor.turn_note(session, "[Appel vocal] je bloque", tools, voice=True))
         # Une tentative garde son propre rappel.
         self.assertNotIn("sans écrire le code attendu", tutor.turn_note(session, "[Exécution — tentative n° 1 pour la consigne en cours.]", tools))
         # Un verdict que rien ne demandait ne clôt rien ; « presque » non plus ; le bloc redit n'ouvre rien.
@@ -564,13 +562,16 @@ class ReplyTests(unittest.TestCase):
         self.assertIn("[Interface — rappels", body["messages"][-1]["content"])
         self.assertTrue(tutor.status(self.settings)["connected"])
 
-    def test_voice_turn_adds_the_spoken_rules_for_this_turn_only(self):
+    def test_a_phone_turn_adds_the_spoken_rules_for_this_turn_only(self):
         self.stub.say("Oui.")
         list(tutor.stream_reply(real_state(), {"sessionId": "session-a", "message": "[Appel vocal] c'est quoi une variable"},
-                                settings=self.settings, data_dir=DATA, voice=True))
-        last = self.stub.chat_requests()[0]["body"]["messages"][-1]["content"]
-        self.assertTrue(last.startswith("[Appel vocal : Camille te parle au micro"))
+                                settings=self.settings, data_dir=DATA, phone=True))
+        body = self.stub.chat_requests()[0]["body"]
+        last = body["messages"][-1]["content"]
+        self.assertTrue(last.startswith("[Appel téléphonique : Camille t'appelle depuis une ligne vocale"))
         self.assertIn("[Appel vocal] c'est quoi une variable", last)
+        self.assertIn("[Interface — appel téléphonique (cinq à huit phrases) : début de leçon", last)
+        self.assertEqual(body.get("max_tokens") or body.get("max_completion_tokens"), tutor.VOICE_OUTPUT_TOKENS)
 
     def test_a_call_turn_is_answered_apart_from_the_session(self):
         self.stub.say("Une liste garde ", "des valeurs dans l'ordre.")
@@ -759,7 +760,6 @@ class BlockReadingTests(unittest.TestCase):
         self.assertNotIn("début de leçon", quiz)
         # Une leçon pas commencée : toujours le cours.
         self.assertIn("début de leçon : c'est le cours", tutor.turn_note({"messages": []}, "On commence", TOOLS))
-        self.assertIn("(une à trois phrases)", tutor.turn_note(session, "[Exécution — tentative n° 1]", TOOLS, voice=True))
 
     def test_a_validated_lesson_is_a_short_course(self):
         note = tutor.turn_note({"messages": []}, "On commence", TOOLS, revision=True)
@@ -767,8 +767,6 @@ class BlockReadingTests(unittest.TestCase):
         self.assertIn("cours express, la leçon est déjà validée", note)
         self.assertNotIn("10 à 20 lignes", note)
         self.assertIn("(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)", tutor.turn_note({"messages": []}, "On commence", TOOLS))
-        self.assertIn("(cinq à huit phrases, le code affiché à l'écran)",
-                      tutor.turn_note({"messages": []}, "On commence", TOOLS, voice=True, revision=True))
 
     def test_the_open_instruction_stays_in_the_context_beyond_the_history_window(self):
         state = real_state()
@@ -1013,10 +1011,10 @@ class MemoryUpdateTests(unittest.TestCase):
         body = self.stub.chat_requests()[-1]["body"]
         self.assertIn("BLOCS POUR L'INTERFACE", body["messages"][0]["content"])
         self.assertIn("[Interface — rappels", body["messages"][-1]["content"])
-        # The spoken turns have no such purpose.
+        # The phone turns have no such purpose.
         list(tutor.stream_reply(real_state(), {"sessionId": "session-a", "message": "[Appel vocal] salut", "purpose": "memory"},
-                                settings=self.settings, data_dir=DATA, voice=True))
-        self.assertIn("[Appel vocal : Camille", self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"])
+                                settings=self.settings, data_dir=DATA, phone=True))
+        self.assertIn("[Appel téléphonique : Camille", self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"])
 
     def test_the_turn_is_refused_like_any_other_without_model_or_session(self):
         for payload, status in (({"sessionId": "inconnue"}, 404), ({"message": "  "}, 400), ({"sessionId": "x"}, 400)):

@@ -451,8 +451,7 @@
     "^(pas|non|rate|echec|incorrect|faux)"
    ]
   ],
-  "VOICE_OUTPUT_TOKENS": 1200,
-  "VOICE_RULES": "[Appel vocal : {name} te parle au micro et t'entend ; il ne lit pas pendant que tu parles.\nRéponds comme au téléphone : une à trois phrases courtes, la réponse dès le premier mot, sans formule d'attente.\nPas de Markdown, de gras, de liste ni de lien. Du code ? Mets-le dans un bloc de code : il s'affiche à l'écran et\nn'est pas lu ; dis seulement que tu l'affiches. Si ce que tu as entendu est incohérent sur un point important,\nfais répéter : la transcription se trompe parfois sur les mots de code. Les blocs kenobi-… restent permis à la\nfin : ils ne sont pas lus ; pour un QCM, dis aussi sa question à voix haute.]"
+  "VOICE_OUTPUT_TOKENS": 1200
  },
  "voice": {
   "ELEVEN_API": "https://api.elevenlabs.io",

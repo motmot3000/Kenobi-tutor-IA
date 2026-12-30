@@ -117,7 +117,7 @@ test("a turn changes neither the state nor the saved messages", async () => {
   const value = state();
   const copy = JSON.parse(JSON.stringify(value));
   const providers = { async *streamChat() { yield ["done", {}]; } };
-  await drain(Tutor.streamReply(value, { sessionId: "session-1", message: "Encore" }, { ai: AI, providers, voice: true, learner: { name: "Léa" } }));
+  await drain(Tutor.streamReply(value, { sessionId: "session-1", message: "Encore" }, { ai: AI, providers, phone: true, learner: { name: "Léa" } }));
   assert.deepEqual(value, copy);
 });
 

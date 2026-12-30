@@ -927,15 +927,14 @@
   // Reminders appended to the current message, where the model follows them best. Never saved. `revision`: the lesson
   // is already validated, its course is an express course. `moduleRecap`: the recap of the module, which opens with a
   // recap sheet and goes on with quick exercises.
-  function turnNote(session, message, tools, voice = false, revision = false, moduleRecap = false) {
+  function turnNote(session, message, tools, revision = false, moduleRecap = false) {
     const notes = [];
     let started = true;
     const contract = isDict(get(session, "contract")) ? get(session, "contract") : null;
     const attempt = message.match(/^\[Exécution — tentative(?: n° (\d+))?/);
     const quizDue = repliesSinceQuiz(session) >= T.QUIZ_EVERY;
-    const spoken = truthy(voice);
     const terminal = truthy(get(tools, "terminal"));
-    let length = spoken ? "une à trois phrases" : "1 à 4 lignes hors code";
+    let length = "1 à 4 lignes hors code";
     // An attempt or a reply to a QCM is judged with or without a contract: it is missing too when Kenobi forgot the
     // kenobi-lecon block, and the start-of-lesson reminder only holds for a lesson not started yet.
     if (attempt) {
@@ -968,7 +967,7 @@
       started = false;
       const express = truthy(revision);
       const known = !express && !truthy(moduleRecap); // a validated lesson and a recap sheet are short already
-      length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code"
+      length = express ? "5 à 8 lignes hors code"
         : "10 à 20 lignes hors code" + (known ? ", 5 à 8 s'il dit déjà savoir" : "");
       const expressText = express ? " express, la leçon est déjà validée" : "";
       if (truthy(moduleRecap)) {
@@ -1018,11 +1017,10 @@
   // Reminders of a recall turn, in place of turnNote (tutor.recall_note): neither course nor contract, one quick
   // question at a time, then the conclusion and the kenobi-rappel block. After a number of replies that depends on
   // the number of notions, Kenobi is asked to conclude: a recall stays short.
-  function recallNote(session, message, tools, recall, voice = false) {
+  function recallNote(session, message, tools, recall) {
     const answers = replies(session);
     const names = (Array.isArray(get(recall, "items")) ? get(recall, "items") : [])
       .filter((name) => typeof name === "string" && strip(name));
-    const length = truthy(voice) ? "une à trois phrases" : "1 à 3 lignes hors code";
     const notes = [];
     if (answers.some((reply) => blocksOf(reply).some((block) => block.type === "rappel"))) {
       notes.push(T.RECALL_NOTES.closed);
@@ -1043,7 +1041,7 @@
         if (answers.length) notes.push(T.RECALL_NOTES.end);
       }
     }
-    return `[Interface — rappels pour cette réponse (${length}) : ` + notes.join(" ; ") + ".]";
+    return "[Interface — rappels pour cette réponse (1 à 3 lignes hors code) : " + notes.join(" ; ") + ".]";
   }
 
   // ── Model call ──────────────────────────────────────────────────────────────
@@ -1105,15 +1103,13 @@
   }
 
   // The reply events: ["delta", {text}] then ["done", {mode: "api", ...}]; errors are ChatError.
-  // `voice`: a turn of the in-app call (the screen stays visible). `phone`: a turn of an outside voice line, with no
-  // screen (gateway.py); it implies `voice`. `signal` (AbortSignal) stops the reply (ChatError 499). `today`: the
-  // date of the day, else the one the page sends in the payload (`today`), else the local date.
+  // `phone`: a turn of an outside voice line, with no screen (gateway.py). The in-app call does not come here: it is
+  // apart from the session (streamCallReply). `signal` (AbortSignal) stops the reply (ChatError 499). `today`: the date
+  // of the day, else the one the page sends in the payload (`today`), else the local date.
   async function* streamReply(state, payload, {
-    ai = null, learner = null, voice = false, phone = false, signal = undefined, documentText = null, today = null,
-    providers = null,
+    ai = null, learner = null, phone = false, signal = undefined, documentText = null, today = null, providers = null,
   } = {}) {
     const byPhone = truthy(phone);
-    const spoken = truthy(voice) || byPhone;
     const message = strip(str(or(get(payload, "message"), "")));
     if (!message) throw new ChatError(400, "Message vide.");
     if (size(message) > T.MAX_MESSAGE) {
@@ -1124,7 +1120,7 @@
     if (!ai || !truthy(ai.configured)) {
       throw new ChatError(409, "Aucun modèle d’IA n’est branché : ouvre les réglages pour brancher une clé d’API.");
     }
-    if (get(payload, "purpose") === "memory" && !spoken) {
+    if (get(payload, "purpose") === "memory" && !byPhone) {
       // The lesson has just been validated: this turn updates the memory, it does not enter the session.
       const memorySystem = buildMemorySystem(state, sessionId, { learner, today: truthy(today) ? today : payloadDay(payload) });
       const [, memorySession] = findSession(state, sessionId);
@@ -1141,16 +1137,16 @@
     // What follows holds for this turn only: the saved history keeps the message as it was written.
     const recall = sessionRecall(course, session);
     const note = byPhone ? phoneNote(session)
-      : recall !== null ? recallNote(session, message, courseTools(course), recall, spoken)
-      : turnNote(session, message, courseTools(course), spoken, truthy(lesson) && get(lesson, "status") === "done",
+      : recall !== null ? recallNote(session, message, courseTools(course), recall)
+      : turnNote(session, message, courseTools(course), truthy(lesson) && get(lesson, "status") === "done",
         truthy(lesson) && get(lesson, "kind") === "recap");
     const current = history[history.length - 1];
-    if (spoken) {
+    if (byPhone) {
       const name = strip(str(or(get(learner, "name"), ""))) || "ton élève";
-      current.content = replaceAll(byPhone ? T.PHONE_RULES : T.VOICE_RULES, "{name}", name) + "\n" + current.content;
+      current.content = replaceAll(T.PHONE_RULES, "{name}", name) + "\n" + current.content;
     }
     if (note) current.content += "\n\n" + note;
-    yield* streamModel(ai, system, history, spoken ? T.VOICE_OUTPUT_TOKENS : T.MAX_OUTPUT_TOKENS, signal, providers);
+    yield* streamModel(ai, system, history, byPhone ? T.VOICE_OUTPUT_TOKENS : T.MAX_OUTPUT_TOKENS, signal, providers);
   }
 
   async function* streamModel(ai, system, history, maxTokens, signal, providers) {
