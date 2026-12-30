@@ -352,3 +352,38 @@ test("comments, unnamed events and data that is not JSON do not stop the reading
   assert.deepEqual(read(": ping\n\ndata: {\"a\": 1}\n\nevent: delta\ndata: <html>\n\nevent: delta\ndata: {\"b\":\ndata: 2}\n\nevent: done\n"),
     [{ type: "message", data: { a: 1 } }, { type: "delta", data: { b: 2 } }]);
 });
+
+// A session where everything happens: instructions said again, attempts, verdicts, QCM answered or not, two replies in a
+// row, a reply that failed, one being written.
+function busySession() {
+  let id = 0;
+  const say = (role, content, extra = {}) => ({ id: `m${(id += 1)}`, role, createdAt: "2026-12-30T10:00:00.000Z", content, ...extra });
+  const task = (expected, file = "") => `Essaie.\n\n\`\`\`kenobi-exercice\n${file ? `fichier: ${file}\n` : ""}attendu: ${expected}\n\`\`\``;
+  const verdict = (result, more = "") => `\`\`\`kenobi-verdict\nresultat: ${result}\n\`\`\`\nVoilà.${more}`;
+  const quiz = "Quoi ?\n\n```kenobi-qcm\nquestion: Quoi ?\nchoix: a\nchoix: b\nreponse: 1\n```";
+  const run = { run: { status: "error" }, reason: "exercise" };
+  return { id: "s", status: "active", messages: [
+    say("tutor", quiz), say("user", "a", { qcm: { messageId: "m1", choice: "a", correct: true } }),
+    say("tutor", task("bonjour", "a.py")), say("user", "Voilà", run), say("tutor", verdict("pas-encore", `\n\n${task("bonjour")}`)),
+    say("user", "Voilà", { attempt: 2 }), say("tutor", verdict("reussi", `\n\n${task("au revoir")}`)),
+    say("user", "Une question"), say("tutor", verdict("reussi")), say("tutor", quiz),
+    say("user", "Voilà", run), say("tutor", "Kenobi n’a pas pu répondre.", { error: true }), say("tutor", verdict("sortie-juste")),
+    say("user", "Voilà", run), say("tutor", `${verdict("reussi")}\n\n${task("la suite")}`, { pending: true })
+  ] };
+}
+
+test("a session read in one pass says what each message would say on its own", () => {
+  const session = busySession();
+  const reading = C.readSession(session);
+  assert.equal(reading.latestQuiz, C.latestQuiz(session));
+  assert.ok(reading.answering.size > 2 && reading.tasks.size === 2 && reading.quizAnswers.size === 1, "the session has something to say");
+  for (const { id, role, content, pending, error } of session.messages) {
+    assert.deepEqual(reading.tasks.get(id) || null, C.taskState(session, id), id);
+    assert.equal(reading.quizAnswers.get(id) || null, C.quizAnswer(session, id), id);
+    if (role !== "tutor") continue;
+    assert.equal(reading.answering.has(id), C.answersAttempt(session, id), id);
+    const block = C.extractKenobiBlocks(content).blocks.find((item) => item.type === "exercice");
+    if (block && !pending && !error) assert.equal(!reading.tasks.has(id), C.repeatsOpenTask(session, id, block.fields), `${id}: said again`);
+  }
+  assert.deepEqual(C.readSession(null), { tasks: new Map(), answering: new Set(), quizAnswers: new Map(), latestQuiz: null });
+});

@@ -1734,6 +1734,29 @@
     };
   }
 
+  // ── A whole session at once ────────────────────────────────────────────────
+
+  // What drawing a session asks message after message (taskState, answersAttempt, quizAnswer, latestQuiz), read in one
+  // pass: each of them reads the whole session again. A settled message whose instruction is not in `tasks` only says
+  // again the one already open (repeatsOpenTask).
+  function readSession(session) {
+    const reading = {
+      tasks: new Map(sessionTasks(session).map((task) => [task.messageId, task])),
+      answering: new Set(),
+      quizAnswers: new Map(),
+      latestQuiz: latestQuiz(session)
+    };
+    let asked = null;
+    for (const message of Array.isArray(session?.messages) ? session.messages : []) {
+      if (normalizeRole(message.role) === "user") {
+        asked = message;
+        const quiz = message.qcm?.messageId;
+        if (quiz && !reading.quizAnswers.has(quiz)) reading.quizAnswers.set(quiz, message);
+      } else if (carriesAttempt(asked)) reading.answering.add(message.id);
+    }
+    return reading;
+  }
+
   // ── Server-sent events ─────────────────────────────────────────────────────
 
   // Reads a stream of events piece by piece: each call returns the events that end with this piece, { type, data }, their
@@ -2129,6 +2152,7 @@
     BRIDGE_PROTOCOL_MIN,
     clientOs,
     bridgeLaunch,
+    readSession,
     eventReader,
     mergeStates
   };

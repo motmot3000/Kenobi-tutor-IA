@@ -837,6 +837,26 @@ test("nothing of the saved state reaches the page as markup", async () => {
   assert.match(app.html(), /Vérification n° 2&quot;/);
 });
 
+test("drawing a conversation reads each message a few times, however long it is", async () => {
+  const app = await bootApp();
+  const readsOf = (count) => {
+    // Each exchange brings an instruction, an attempt, a verdict and a QCM: all that asks about the rest of the session.
+    let reads = 0;
+    const content = "```kenobi-verdict\nresultat: pas-encore\n```\nEncore.\n\n```kenobi-exercice\nattendu: N\n```\n\n```kenobi-qcm\nchoix: a\nchoix: b\nreponse: 1\n```";
+    app.realm.sandbox.long = Array.from({ length: count }, (_, index) => {
+      const base = { id: `m${index}`, createdAt: "2026-12-30T10:00:00.000Z", role: index % 2 ? "tutor" : "user", ...(index % 2 ? {} : { attempt: 1 }) };
+      return Object.defineProperty(base, "content", { enumerable: true, get() { reads += 1; return index % 2 ? content.replace("N", `résultat ${index}`) : "Voilà"; } });
+    });
+    app.run("activeSession().messages = long; render()");
+    reads = 0;
+    app.run("render()");
+    return reads / count;
+  };
+  const [short, long] = [readsOf(40), readsOf(400)];
+  assert.ok(long < 6, `${long.toFixed(1)} readings of each message`);
+  assert.ok(long <= short * 1.2, `${short.toFixed(1)}, then ${long.toFixed(1)} in a session ten times longer`);
+});
+
 test("growing past the phone width redraws the exercise cards, not the whole page", async () => {
   const listeners = [];
   const narrow = { matches: true };

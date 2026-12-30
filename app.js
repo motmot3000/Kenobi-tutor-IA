@@ -241,6 +241,7 @@ async function fetchState() {
 function adoptSavedState({ saved, body, tag }) {
   const onScreen = course()?.id;
   const news = C.mergeStates(JSON.parse(syncedState), state, saved);
+  drawn.reading = null;
   syncedState = body;
   stateTag = tag;
   if (news.removed.includes(onScreen)) {
@@ -1348,6 +1349,17 @@ function renderMessage(message, session) {
     </article>`;
 }
 
+// The session being drawn, read once for all its messages (C.readSession), until one joins or leaves it or a reply ends.
+let drawn = { session: null, key: "", reading: null };
+
+function readingOf(session) {
+  const messages = session?.messages || [];
+  const last = messages[messages.length - 1];
+  const key = `${messages.length} ${last?.id} ${Boolean(last?.pending)}`;
+  if (!drawn.reading || drawn.session !== session || drawn.key !== key) drawn = { session, key, reading: C.readSession(session) };
+  return drawn.reading;
+}
+
 function renderTutorContent(message, session) {
   if (message.error) {
     const said = message.failure ? `${renderRich(C.extractKenobiBlocks(message.content).text)}<div class="tool-status" role="note">${e(message.failure)}</div>` : `<p>${e(message.content)}</p>`;
@@ -1360,7 +1372,7 @@ function renderTutorContent(message, session) {
   const { text, blocks, pending } = C.extractKenobiBlocks(message.content);
   // The verdict on a run comes first, as a card in its colour: what works or not, and how to fix it. After a
   // success, only Kenobi's first paragraph stays in the card; what follows (the next step) comes after it.
-  const verdict = C.answersAttempt(session, message.id) ? C.replyVerdict(message.content) : null;
+  const verdict = readingOf(session).answering.has(message.id) ? C.replyVerdict(message.content) : null;
   let html = "";
   if (verdict) {
     const [inside, after] = verdict === "reussi" ? C.firstParagraph(C.stripVerdictLead(text)) : [C.stripVerdictLead(text), ""];
@@ -1402,8 +1414,9 @@ function renderQuiz(block, message, session) {
   const quiz = C.quizOf(block.fields, message.id);
   if (!quiz) return "";
   const question = C.quizPrompt(quiz, C.extractKenobiBlocks(message.content).text);
-  const answer = session ? C.quizAnswer(session, message.id) : null;
-  const latest = session ? C.latestQuiz(session) === message.id : false;
+  const { quizAnswers, latestQuiz } = readingOf(session);
+  const answer = quizAnswers.get(message.id) || null;
+  const latest = latestQuiz === message.id;
   const open = Boolean(!answer && !message.pending && latest);
   const chosen = answer?.qcm?.choice;
   const options = quiz.options.map((option, index) => {
@@ -1459,9 +1472,9 @@ function renderBlock(block, message, session) {
       </section>`;
   }
   if (block.type === "exercice") {
-    if (C.repeatsOpenTask(session, message.id, fields)) return "";
+    const task = message.pending ? null : readingOf(session).tasks.get(message.id) || null;
+    if (message.pending ? C.repeatsOpenTask(session, message.id, fields) : session && !task) return "";
     const file = fields.fichier || C.courseTools(course()).file || "exercice.py";
-    const task = session && !message.pending ? C.taskState(session, message.id) : null;
     const done = Boolean(task?.done);
     const attempts = task?.attempts || 0;
     const tools = C.courseTools(course());
