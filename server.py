@@ -616,16 +616,31 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Cours ───────────────────────────────────────────────────────────────
 
+    def _taken_course_ids(self, document):
+        """The ids a new course cannot take: those of the state, those of the trash, and those of the other documents kept
+        by an import (a course joins the state when the page saves it). The same document finds its folder back. Called
+        under `state_lock`."""
+        space = self.space
+        taken = {course.get("id") for course in space.load_state().get("courses") or []}
+        trash = space.trash_dir()
+        if trash.is_dir():
+            taken |= {entry.name.rsplit("-", 2)[0] for entry in trash.iterdir()}
+        return taken | {path.parent.name for path in space.runtime_dir.glob("*/COURSE.md") if path.read_bytes() != document}
+
+    def _keep_document(self, course, document):
+        with self.space.state_lock:
+            # Again: an analysis lasts, and another import may have taken the id meanwhile.
+            course["id"] = courses._unique(course["id"], self._taken_course_ids(document), 24)
+            _atomic_write(self.space.runtime_dir / course["id"] / "COURSE.md", document)
+
     def _post_course_import(self):
         """Importe un cours Markdown : flux SSE progress, puis done {course, notice} ou error."""
         payload = self._read_json_body()
         filename = str(payload.get("filename") or "cours.md")[:120]
         text = courses.check_document(payload.get("markdown"))
-        state = self.space.load_state()
-        existing = {course.get("id") for course in state.get("courses") or []}
-        trash = self.space.runtime_dir / "corbeille"
-        if trash.is_dir():
-            existing |= {entry.name.rsplit("-", 2)[0] for entry in trash.iterdir()}
+        document = text.encode("utf-8")
+        with self.space.state_lock:
+            existing = self._taken_course_ids(document)
         ai = self.space.settings.ai() if payload.get("useAi", True) else None
         emit = self._start_stream()
         last = [0.0]
@@ -640,7 +655,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             emit("progress", {"stage": "analysis" if analysed else "outline", "chars": len(text),
                               "model": ai["model"] if analysed else ""})
             course, notice = courses.import_course(text, filename, ai=ai, existing_ids=existing, on_progress=on_progress)
-            _atomic_write(self.space.runtime_dir / course["id"] / "COURSE.md", text.encode("utf-8"))
+            self._keep_document(course, document)
             emit("done", {"course": course, "notice": notice})
         except (courses.CourseError, providers.ProviderError) as error:
             self._emit_quietly(emit, {"message": getattr(error, "message", str(error)), "status": 400})

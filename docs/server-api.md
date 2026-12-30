@@ -80,7 +80,8 @@ serve:
 ## Courses
 
 - `POST api/courses/import` `{filename, markdown, useAi?}` (≤ 300 000 characters) → events `progress {stage,
-  received?}`, then `done {course, notice}` or `error`. The document is kept; the course enters the state when the
+  received?}`, then `done {course, notice}` or `error`. The document is kept at once, under an id that no course of
+  the state or of the trash has, nor another document kept this way (**server**); the course enters the state when the
   page saves it.
 - `POST api/courses/write` `{wish}` (10 to 4 000 characters: what the learner wants to learn) → events `delta {text}`
   (the course document as the plugged model writes it), then `done {markdown, model, elapsed, truncated}` or `error`.

@@ -554,6 +554,45 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("## Objectifs du cours", raw.decode("utf-8"))
 
+    def imported(self, markdown):
+        status, _, raw = self.post("/api/courses/import", {"filename": "git.md", "markdown": markdown})
+        kind, data = sse_events(raw)[-1]
+        self.assertEqual((status, kind), (200, "done"), data)
+        return data["course"]
+
+    def document(self, course):
+        return (self.data_dir / "runtime" / course["id"] / "COURSE.md").read_text(encoding="utf-8")
+
+    def test_an_import_never_takes_the_place_of_a_document_not_saved_yet(self):
+        other = COURSE_DOCUMENT.replace("Un cours court", "Un autre cours")
+        first, second = self.imported(COURSE_DOCUMENT), self.imported(other)  # the page adds them when it saves
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual((self.document(first), self.document(second)), (COURSE_DOCUMENT, other))
+        # Given up then imported again: the same document finds its folder back, they do not pile up.
+        self.assertEqual(self.imported(COURSE_DOCUMENT)["id"], first["id"])
+        self.assertEqual(len(list((self.data_dir / "runtime").glob("*/COURSE.md"))), 2)
+
+    def test_two_imports_at_the_same_time_do_not_share_their_id(self):
+        other = COURSE_DOCUMENT.replace("Un cours court", "Un autre cours")
+        both_analysed = threading.Barrier(2, timeout=5)
+        real, found = server.courses.import_course, {}
+
+        def import_course(*args, **options):
+            result = real(*args, **options)
+            both_analysed.wait()  # an analysis lasts: each one started from the same list of ids
+            return result
+
+        with mock.patch.object(server.courses, "import_course", import_course):
+            threads = [threading.Thread(target=lambda text=text: found.update({text: self.imported(text)})) for text in (COURSE_DOCUMENT, other)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10)
+        self.assertEqual({text: self.document(course) for text, course in found.items()}, {COURSE_DOCUMENT: COURSE_DOCUMENT, other: other})
+        state = sample_state()
+        state["courses"] += found.values()
+        self.assertEqual(self.post_json(state)[0], 200)  # two courses of the state, each with its document
+
     def test_a_removed_course_goes_to_the_trash_with_its_memory(self):
         state = sample_state()
         extra = json.loads(json.dumps(state["courses"][0]))
