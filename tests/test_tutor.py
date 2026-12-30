@@ -232,8 +232,8 @@ class HistoryTests(unittest.TestCase):
     def test_turn_note_reminds_the_right_block(self):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         opening = tutor.turn_note({"messages": []}, "On commence", tools)
-        for expected in ("c'est le cours", "sans exercice ni question de rappel", "même s'il dit connaître déjà",
-                         "kenobi-lecon puis ```kenobi-pret", "(10 à 20 lignes hors code)"):
+        for expected in ("c'est le cours", "sans exercice ni question de rappel", "kenobi-lecon puis ```kenobi-pret",
+                         "(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)"):
             self.assertIn(expected, opening)
         self.assertIn("cinq à huit phrases", tutor.turn_note({"messages": []}, "[Appel vocal] on y va", tools, voice=True))
         session = {"contract": {"objective": "Lire", "criteria": []}}
@@ -246,6 +246,22 @@ class HistoryTests(unittest.TestCase):
         theory = tutor.turn_note(session, "Une question", {"terminal": False, "language": "", "file": ""})
         self.assertNotIn("kenobi-exercice", theory)
         self.assertIn("kenobi-boutons", theory)
+
+    def test_a_learner_who_says_he_knows_gets_the_express_course_then_a_check(self):
+        """The button, the reminder of the turn and the persona ask for the same thing."""
+        page = (ROOT / "app.js").read_text(encoding="utf-8")
+        message = re.search(r'knownPrompt = "([^"]+)"', page).group(1)
+        self.assertRegex(message, "déjà savoir.*le cours en version express, puis teste-moi")
+        note = tutor.turn_note({"messages": []}, message, TOOLS)
+        self.assertIn("en version express s'il dit déjà savoir (le premier exercice le vérifiera)", note)
+        persona = " ".join(tutor.PERSONA.split())
+        self.assertIn("5 à 8 lignes, si la leçon est déjà validée ou s'il dit déjà savoir", persona)
+        self.assertIn("S'il a dit déjà savoir, ce premier exercice est la vérification", persona)
+        self.assertIn("Le dire ne valide rien", persona)
+        for text in (note, persona):
+            self.assertNotIn("même s'il dit", text, "the whole course is never imposed on him")
+        # A validated lesson already has the express course: the exception would say it twice.
+        self.assertNotIn("déjà savoir", tutor.turn_note({"messages": []}, message, TOOLS, revision=True))
 
     def test_what_can_be_clicked_is_not_asked_in_writing(self):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
@@ -615,7 +631,7 @@ class ReplyTests(unittest.TestCase):
         self.assertIn("(5 à 8 lignes hors code)", last)
         self.assertNotIn("10 à 20 lignes", last)
         list(tutor.stream_reply(real_state(), {"sessionId": "session-a", "message": "On commence"}, settings=self.settings, data_dir=DATA))
-        self.assertIn("(10 à 20 lignes hors code)", self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"])
+        self.assertIn("(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)", self.stub.chat_requests()[-1]["body"]["messages"][-1]["content"])
 
 
 TOOLS = {"terminal": True, "language": "python", "file": "exercice.py"}
@@ -724,7 +740,7 @@ class BlockReadingTests(unittest.TestCase):
         self.assertIn("(5 à 8 lignes hors code)", note)
         self.assertIn("cours express, la leçon est déjà validée", note)
         self.assertNotIn("10 à 20 lignes", note)
-        self.assertIn("(10 à 20 lignes hors code)", tutor.turn_note({"messages": []}, "On commence", TOOLS))
+        self.assertIn("(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)", tutor.turn_note({"messages": []}, "On commence", TOOLS))
         self.assertIn("(cinq à huit phrases, le code affiché à l'écran)",
                       tutor.turn_note({"messages": []}, "On commence", TOOLS, voice=True, revision=True))
 

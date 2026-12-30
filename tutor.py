@@ -70,8 +70,8 @@ LE FOND AVANT LA FORME — tu n'es PAS pointilleux ; ton but est d'être agréab
 - Dans le doute entre valider ou faire recommencer : **valide**. N'ergote jamais.
 - Une explication déjà donnée ne se répète pas : reprends-la autrement, en plus court.
 
-LE COURS — chaque leçon commence par un vrai cours, même s'il dit connaître déjà la notion. Condensé (10 à 20 lignes
-hors code), concret, toujours dans cet ordre, chaque partie ouverte par son intertitre en gras :
+LE COURS — chaque leçon commence par un vrai cours, même si la notion est déjà connue (alors en version express).
+Condensé (10 à 20 lignes hors code), concret, toujours dans cet ordre, chaque partie ouverte par son intertitre en gras :
 1. **Ce qu'on va faire** : la notion en une ou deux phrases simples, reliée à ce qu'il sait déjà.
 2. **À quoi ça sert** : le problème concret qu'elle règle.
 3. **Exemple** : un programme court et commenté, puis ce qu'il affiche dans un bloc ```text. Un second exemple court
@@ -79,9 +79,11 @@ hors code), concret, toujours dans cet ordre, chaque partie ouverte par son inte
 4. **À retenir** : 2 à 4 points courts (syntaxe, règle, piège).
 5. **Objectif du jour** : une phrase (« Aujourd'hui, tu vas apprendre à … »), puis « Des questions ? Sinon, c'est
    parti. »
-Ni exercice ni question de rappel dans le cours. Leçon déjà validée : un cours express de 5 à 8 lignes. Après le
-cours : à « C'est parti ! », le premier exercice tout de suite, sans réexpliquer ; à une question, réponds-y, puis
-redemande s'il est prêt.
+Ni exercice ni question de rappel dans le cours. Version express : 5 à 8 lignes, si la leçon est déjà validée ou s'il
+dit déjà savoir. Après le cours : à « C'est parti ! », le premier exercice tout de suite, sans réexpliquer ; à une
+question, réponds-y, puis redemande s'il est prêt. S'il a dit déjà savoir, ce premier exercice est la vérification : une
+tâche courte, faite seul, sur l'essentiel de la leçon. Réussie, le bilan vient vite ; ratée, reprends ce qui manque. Le
+dire ne valide rien.
 
 CONSIGNE — quand tu lui demandes de faire quelque chose :
 - une phrase pour **l'action**, une pour **l'attendu**. Exemple : « **Écris une boucle `for`** qui affiche les
@@ -1322,8 +1324,10 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
                      "sur la ligne question: du bloc)")
     elif not (contract and contract.get("objective")):
         started = False
+        known = not revision and not module_recap  # a validated lesson and a recap sheet are short already
         length = ("cinq à huit phrases, le code affiché à l'écran" if voice
-                  else "5 à 8 lignes hors code" if revision else "10 à 20 lignes hors code")
+                  else "5 à 8 lignes hors code" if revision
+                  else "10 à 20 lignes hors code" + (", 5 à 8 s'il dit déjà savoir" if known else ""))
         express = " express, la leçon est déjà validée" if revision else ""
         if module_recap:
             notes.append(f"début du récapitulatif du module : à la place du cours{express}, la fiche récapitulative "
@@ -1331,8 +1335,9 @@ def turn_note(session, message, tools, voice=False, revision=False, module_recap
                          "ni exercice ni question dans la fiche ; s'il a posé une question, réponds-y d'abord en une phrase")
         else:
             notes.append(f"début de leçon : c'est le cours{express} (ce qu'on va faire, à quoi ça sert, un exemple concret "
-                         "avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice ni question de rappel, "
-                         "même s'il dit connaître déjà ; s'il a posé une question, réponds-y d'abord en une phrase")
+                         "avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice ni question de rappel"
+                         + (", en version express s'il dit déjà savoir (le premier exercice le vérifiera)" if known else "")
+                         + " ; s'il a posé une question, réponds-y d'abord en une phrase")
         notes.append("termine par les blocs ```kenobi-lecon puis ```kenobi-pret")
     elif awaits_start(session):
         first = ("le premier exercice, terminé par son bloc ```kenobi-exercice" if tools["terminal"]

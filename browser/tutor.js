@@ -966,7 +966,9 @@
     } else if (!(contract && truthy(get(contract, "objective")))) {
       started = false;
       const express = truthy(revision);
-      length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code" : "10 à 20 lignes hors code";
+      const known = !express && !truthy(moduleRecap); // a validated lesson and a recap sheet are short already
+      length = spoken ? "cinq à huit phrases, le code affiché à l'écran" : express ? "5 à 8 lignes hors code"
+        : "10 à 20 lignes hors code" + (known ? ", 5 à 8 s'il dit déjà savoir" : "");
       const expressText = express ? " express, la leçon est déjà validée" : "";
       if (truthy(moduleRecap)) {
         notes.push(`début du récapitulatif du module : à la place du cours${expressText}, la fiche récapitulative ` +
@@ -975,7 +977,8 @@
       } else {
         notes.push(`début de leçon : c'est le cours${expressText} (ce qu'on va faire, ` +
           "à quoi ça sert, un exemple concret avec sa sortie, à retenir, l'objectif du jour), condensé, sans exercice " +
-          "ni question de rappel, même s'il dit connaître déjà ; s'il a posé une question, réponds-y d'abord en une phrase");
+          "ni question de rappel" + (known ? ", en version express s'il dit déjà savoir (le premier exercice le vérifiera)" : "") +
+          " ; s'il a posé une question, réponds-y d'abord en une phrase");
       }
       notes.push("termine par les blocs ```kenobi-lecon puis ```kenobi-pret");
     } else if (awaitsStart(session)) {
