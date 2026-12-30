@@ -70,7 +70,8 @@ course stay readable between sessions and exportable as Markdown.
   exercise is noted at once.
 - A recap (« Récapitulatif ») at the end of each module, just before its project: a condensed sheet of the module, then quick
   questions on every lesson (QCM, short questions, small programs), starting with what the memory notes as fragile.
-  No review ever interrupts a lesson.
+  The portfolio that ends the Python course has none, nor an imported module of fewer than three lessons. No review ever
+  interrupts a lesson.
 - On-demand reviews (« Révisions »), never compulsory: once three notions of a course are fragile or in difficulty,
   they make a review of 5 to 10 minutes, listed with its modules and notions. Quick questions only (QCM, short
   questions, tiny programs); about 80 % right closes it and the notions come back as acquired, otherwise it stays as it

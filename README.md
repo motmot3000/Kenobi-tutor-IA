@@ -22,7 +22,7 @@ mais… »** in orange when the output is right but the instruction is not quite
 red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask.
 After each validated lesson it reads the lesson again and updates what it knows of you: how you learn, and every notion
 marked solid, acquired, fragile or in difficulty. Each module ends with a recap, quick questions on the whole module,
-just before its project.
+just before its project (the portfolio that ends the Python course has none).
 
 You bring the AI: paste an API key from Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek or Groq, or use a
 model running on your own computer (Ollama, LM Studio…). There is no Kenobi account and no Kenobi server: your key
