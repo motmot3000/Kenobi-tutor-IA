@@ -518,6 +518,10 @@ def context_cases():
         ("skills over the limit",
          set_memory(skills=[{"name": f"{level} {n}", "level": level} for level in ("acquis", "solide", "fragile", "difficulte")
                             for n in range(70)]), {}),
+        ("skills of the lesson, of its module and of others",
+         set_memory(skills=[{"name": f"{level} {n}", "level": level, "lessonId": lesson_id}
+                            for level in ("fragile", "acquis", "difficulte")
+                            for n, lesson_id in enumerate(["git-0301"] * 9 + ["git-0101", None, 5, ["git-0102"], "absent", "git-0102", ""])]), {}),
         ("skills not a list", set_memory(skills=None), {}),
         ("skills a string", set_memory(skills="abc"), {}),
         ("skills a dict", set_memory(skills={"a": 1}), {}),
@@ -1307,6 +1311,8 @@ def call_parity_state():
     one written in capitals and too long, one still pending)."""
     state = synthetic()
     git = state["courses"][0]
+    git["memory"]["skills"] += [{"name": f"notion {n}", "level": "fragile", "lessonId": lesson_id}
+                                for n, lesson_id in enumerate(["git-0301"] * 8 + ["git-0101", "git-0102", None])]
     git["sessions"][0]["contract"] = CONTRACT
     git["sessions"][0]["messages"].append(say("Encore.\n\n```kenobi-lecon\nobjectif: Refaire\n```", error=True))
     git["sessions"].append(session("session-git-4", "git-0102", [say("**Ce qu'on va faire** : vieux.\n\n```kenobi-lecon\nobjectif: a\n```")],

@@ -660,10 +660,24 @@ def _skill_text(skill):
     return text
 
 
-def _memory_lines(memory, *, full=False):
+def _nearest_first(skills, module, lesson):
+    """Les notions de la leçon, puis celles de son module, puis les autres, chaque groupe dans l'ordre de la mémoire (la plus
+    récente d'abord) : la liste montrée est coupée, et ce sont les seules que la leçon peut faire travailler."""
+    around = [item.get("id") for item in (module or {}).get("lessons") or [] if isinstance(item, dict)]
+
+    def distance(skill):
+        noted = skill.get("lessonId")
+        if not isinstance(noted, str) or noted not in around:
+            return 2
+        return 0 if noted == (lesson or {}).get("id") else 1
+
+    return sorted(skills, key=distance)
+
+
+def _memory_lines(memory, module=None, lesson=None, *, full=False):
     """La mémoire du parcours telle que Kenobi la relit : profil, notions par niveau, ce qu'il a retenu, prochaine étape et
     notes. `full` : le tour qui met la mémoire à jour, qui doit voir beaucoup plus de notions."""
-    skills = [skill for skill in memory.get("skills") or [] if isinstance(skill, dict)]
+    skills = _nearest_first([skill for skill in memory.get("skills") or [] if isinstance(skill, dict)], module, lesson)
     shown, names = (SKILLS_SHOWN_FULL, NAMES_SHOWN_FULL) if full else (SKILLS_SHOWN, NAMES_SHOWN)
     profile = [str(item).strip() for item in memory.get("profile") or [] if str(item).strip()]
     lines = [
@@ -1080,7 +1094,7 @@ def build_context(state, session_id, *, learner=None, data_dir=None, runtime_dir
             lines.append(f"- Attendu : {task['expected']}")
         if task["text"]:
             lines += ["- Énoncé :", *_data_block(task["text"])]
-    lines += ["", *_memory_lines(memory)]
+    lines += ["", *_memory_lines(memory, module, lesson)]
     recent = [
         item for item in sorted(course.get("sessions") or [], key=lambda value: str(value.get("updatedAt")), reverse=True)
         if item.get("id") != session_id and item.get("status") == "completed" and item.get("summary")
@@ -1149,7 +1163,7 @@ def build_memory_system(state, session_id, *, learner=None, today=None):
     if contract and contract.get("objective"):
         lines.append(f"Contrat de la leçon : {contract['objective']}")
         lines.append(_bullets(contract.get("criteria"), "(aucun critère noté)"))
-    lines += ["", *_memory_lines(memory, full=True)]
+    lines += ["", *_memory_lines(memory, module, lesson, full=True)]
     journal = [entry for entry in memory.get("journal") or [] if isinstance(entry, dict)]
     if journal:
         lines.append("- Leçons déjà faites, les plus récentes d'abord : " + " ; ".join(
@@ -1699,7 +1713,7 @@ def build_call_context(state, place, *, learner=None, data_dir=None, runtime_dir
             lines.append(f"Prochaine leçon du plan : « {upcoming.get('title')} » — module "
                          f"« {(upcoming_module or {}).get('title')} ».")
     memory = course.get("memory") or {}
-    lines += ["", *_memory_lines(memory)]
+    lines += ["", *_memory_lines(memory, module, lesson)]
     recent = [
         item for item in sorted(course.get("sessions") or [], key=lambda value: str(value.get("updatedAt")), reverse=True)
         if item.get("status") == "completed" and item.get("summary")

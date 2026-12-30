@@ -832,6 +832,23 @@ class BlockReadingTests(unittest.TestCase):
         self.assertEqual(tutor._bullets(["a", "b", "c"], "rien", limit=3), "  - a\n  - b\n  - c")
         self.assertEqual(tutor._bullets(["a", "b", "c"], "rien", limit=2), "  - a\n  - b\n  - … et 1 autre")
 
+    def test_the_weak_notions_of_the_lesson_and_of_its_module_are_never_the_ones_cut(self):
+        state = real_state()
+        course = state["courses"][0]
+        own, sibling = course["modules"][0]["lessons"][0]["id"], course["modules"][0]["lessons"][4]["id"]
+        elsewhere = course["modules"][2]["lessons"][0]["id"]
+        # The memory keeps the newest first: those of this lesson are the oldest here.
+        course["memory"]["skills"] = [{"name": f"ailleurs {index}", "level": "fragile", "lessonId": elsewhere} for index in range(10)] + [
+            {"name": "du module", "level": "fragile", "lessonId": sibling}, {"name": "sans leçon", "level": "fragile"},
+            {"name": "de la leçon", "level": "fragile", "lessonId": own}]
+        context = tutor.build_context(state, "session-a", data_dir=DATA, today=date(2026, 11, 8))
+        self.assertIn("- Notions fragiles :\n  - de la leçon\n  - du module\n  - ailleurs 0\n", context)
+        self.assertIn("  - ailleurs 5\n  - … et 5 autres\n", context)
+        call = tutor.build_call_context(state, {"view": "lesson", "courseId": "python", "lessonId": own}, data_dir=DATA)
+        self.assertIn("- Notions fragiles :\n  - de la leçon\n  - du module\n  - ailleurs 0\n", call)
+        plan = tutor.build_call_context(state, {"view": "course", "courseId": "python"}, data_dir=DATA)
+        self.assertIn("- Notions fragiles :\n  - ailleurs 0\n", plan, "no lesson on screen: the newest first")
+
     def test_a_huge_message_leaves_room_for_the_last_exchanges(self):
         session = {"messages": [{"role": "user", "content": "Écris une boucle."}, {"role": "tutor", "content": BLOCK}]}
         for size in (100, 90000, 95000, 128000):

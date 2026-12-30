@@ -522,10 +522,24 @@
     return result;
   }
 
+  // The skills of the lesson, then those of its module, then the others, each group in the order of the memory (the newest
+  // first): the list shown is cut, and they are the only ones the lesson can work on (tutor._nearest_first).
+  function nearestFirst(skills, module, lesson) {
+    const around = iterate(get(module, "lessons")).filter(isDict).map((item) => get(item, "id"));
+    const distance = (skill) => {
+      const noted = get(skill, "lessonId");
+      if (typeof noted !== "string" || !around.includes(noted)) return 2;
+      return noted === get(lesson, "id") ? 0 : 1;
+    };
+    return skills.map((skill, index) => [distance(skill), index, skill])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      .map((entry) => entry[2]);
+  }
+
   // The memory of the course as Kenobi rereads it (tutor._memory_lines). `full`: the turn that updates the memory, which
   // has to see many more skills.
-  function memoryLines(memory, full = false) {
-    const skills = iterate(get(memory, "skills")).filter(isDict);
+  function memoryLines(memory, module = null, lesson = null, full = false) {
+    const skills = nearestFirst(iterate(get(memory, "skills")).filter(isDict), module, lesson);
     const [shown, names] = full ? [T.SKILLS_SHOWN_FULL, T.NAMES_SHOWN_FULL] : [T.SKILLS_SHOWN, T.NAMES_SHOWN];
     const profile = iterate(get(memory, "profile")).map((item) => strip(str(item))).filter(Boolean);
     const lines = [
@@ -705,7 +719,7 @@
       if (task.expected) lines.push(`- Attendu : ${task.expected}`);
       if (task.text) lines.push("- Énoncé :", ...dataBlock(task.text));
     }
-    lines.push("", ...memoryLines(memory));
+    lines.push("", ...memoryLines(memory, module, lesson));
     const recent = sortedByDescendingKey(iterate(get(course, "sessions")), (item) => str(get(item, "updatedAt")))
       .filter((item) => !equal(get(item, "id"), sessionId) && get(item, "status") === "completed" && truthy(get(item, "summary")))
       .slice(0, 2);
@@ -774,7 +788,7 @@
       lines.push(`Contrat de la leçon : ${str(get(contract, "objective"))}`);
       lines.push(bullets(get(contract, "criteria"), "(aucun critère noté)"));
     }
-    lines.push("", ...memoryLines(memory, true));
+    lines.push("", ...memoryLines(memory, module, lesson, true));
     const journal = iterate(get(memory, "journal")).filter(isDict);
     if (journal.length) {
       lines.push("- Leçons déjà faites, les plus récentes d'abord : " + journal.slice(-T.JOURNAL_SHOWN).reverse().map((entry) =>
@@ -1362,7 +1376,7 @@
       }
     }
     const memory = or(get(course, "memory"), {});
-    lines.push("", ...memoryLines(memory));
+    lines.push("", ...memoryLines(memory, module, lesson));
     const recent = sortedByDescendingKey(iterate(get(course, "sessions")), (item) => str(get(item, "updatedAt")))
       .filter((item) => get(item, "status") === "completed" && truthy(get(item, "summary")))
       .slice(0, 3);
