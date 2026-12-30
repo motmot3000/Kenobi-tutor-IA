@@ -813,6 +813,70 @@ test("a memory that cannot be read again leaves the lesson validated and says wh
   assert.match(unplugged.toastText(), /Leçon validée/);
 });
 
+// A file whose reading ends when the test says so.
+const slowFile = (name) => {
+  let finish;
+  const read = new Promise((resolve) => { finish = resolve; });
+  return { name, size: 10, text: () => read, finish };
+};
+const chips = (app) => [...app.run("renderAttachments(activeSession())").matchAll(/<strong>([^<]+)<\/strong>/g)].map((match) => match[1]);
+
+test("a file read slowly joins the session it was dropped in, never the one opened since", async () => {
+  const app = await bootApp();
+  const [first, second] = [slowFile("de-a.py"), slowFile("de-b.py")];
+  app.realm.sandbox.files = { first, second };
+  const sessionA = app.run("activeSessionId");
+  const readingA = app.run("addFiles([files.first])");
+  app.run("newSession()");
+  const readingB = app.run("addFiles([files.second])");
+  second.finish("b = 2");
+  await readingB;
+  first.finish("a = 1");
+  await readingA;
+  assert.deepEqual(chips(app), ["de-b.py"]);
+  const sending = app.run("sendMessage('Regarde')");
+  await answer(app, "Vu.");
+  await sending;
+  assert.doesNotMatch(app.control.chatStreams[0].body.message, /de-a\.py/);
+
+  app.run(`openSession(${JSON.stringify(sessionA)})`);
+  assert.deepEqual(chips(app), ["de-a.py"], "it waits in its own session");
+  const back = app.run("sendMessage('Et celui-ci')");
+  await answer(app, "Vu aussi.", { index: 1 });
+  await back;
+  assert.match(app.control.chatStreams[1].body.message, /de-a\.py[\s\S]*a = 1/);
+  assert.deepEqual(chips(app), [], "sent once");
+});
+
+test("files read at the same time are all kept, within the limits", async () => {
+  const app = await bootApp();
+  const files = ["1.py", "2.py", "3.py", "4.py", "5.py", "6.py"].map(slowFile);
+  app.realm.sandbox.files = files;
+  const reading = app.run("Promise.all(files.map((file) => addFiles([file])))");
+  for (const file of [...files].reverse()) file.finish("x = 1");
+  await reading;
+  assert.equal(chips(app).length, 5, "five files at most, whatever the order they are read in");
+  assert.match(app.toastText(), /5 fichiers au plus/);
+
+  const again = slowFile("6.py");
+  app.realm.sandbox.files = [again];
+  app.run("dropDraft(sessionDrafts(activeSession())[0].id)");
+  const last = app.run("addFiles(files)");
+  again.finish("x = 2");
+  await last;
+  assert.equal(chips(app).filter((name) => name === "6.py").length, 1, "the same name replaces the older reading");
+});
+
+test("the files waiting in a deleted course leave with it", async () => {
+  const app = await bootApp({ globals: { KenobiSettings: settingsStub() } });
+  const file = slowFile("note.py");
+  app.realm.sandbox.files = [file];
+  file.finish("x = 1");
+  await app.run("addFiles(files)");
+  await app.run("deleteCourse('python')");
+  assert.equal(app.run("drafts.size"), 0);
+});
+
 const memoryReply = (stream, profile) => {
   stream.event("delta", { text: `\`\`\`kenobi-memoire\nprofil: ${profile}\n\`\`\`` });
   stream.event("done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });

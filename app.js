@@ -66,9 +66,8 @@ let chatPinned = true;
 let streaming = null;
 let pendingFrame = 0;
 const terminal = window.KenobiTerminal || null;
-// Files explicitly attached to the next message of this session.
-let draftFiles = [];
-let draftSessionId = null;
+// Files explicitly attached to the next message of a session, by session.
+const drafts = new Map();
 let dragDepth = 0;
 const e = C.escapeHtml;
 const icon = (name, className = "") => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -248,6 +247,7 @@ function adoptSavedState({ saved, body, tag }) {
     if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
   }
   if (!state.courses.some((item) => item.id === state.activeCourseId)) state.activeCourseId = state.courses[0]?.id || "";
+  if (news.removed.length) forgetGoneCourses();
   return news;
 }
 
@@ -1608,6 +1608,12 @@ function leaveCourse() {
   memoryRequest += 1;
 }
 
+// What this page kept aside for courses that have left the state, deleted here or elsewhere.
+function forgetGoneCourses() {
+  const sessions = new Set(state.courses.flatMap((item) => item.sessions.map((session) => session.id)));
+  for (const id of drafts.keys()) if (!sessions.has(id)) drafts.delete(id);
+}
+
 // Puts a course on screen; false when it is not in the state any more.
 function showCourse(courseId) {
   if (!state.courses.some((item) => item.id === courseId)) return false;
@@ -1660,6 +1666,7 @@ async function deleteCourse(courseId) {
   leaveCourse();
   state.courses = state.courses.filter((item) => item.id !== courseId);
   state.activeCourseId = state.courses[0]?.id || "";
+  forgetGoneCourses();
   await persist();
   setView("overview");
   showToast(window.KENOBI_BACKEND === "browser" ? "Cours supprimé. Une copie est gardée dans ce navigateur." : "Cours supprimé. Une copie est dans la corbeille des données.");
@@ -1824,7 +1831,7 @@ function applyReplyBlocks(message, session) {
 }
 
 function sessionDrafts(session) {
-  return session && draftSessionId === session.id ? draftFiles : [];
+  return drafts.get(session?.id) || [];
 }
 
 function renderAttachments(session) {
@@ -1837,19 +1844,16 @@ function updateAttachments() {
   if (slot) slot.innerHTML = renderAttachments(currentView === "chat" ? activeSession() : null);
 }
 
-// Files from the learner's computer, read here and sent with the next message (text files only, within the limits).
+// Files from the learner's computer, read here and sent with the next message (text files only, within the limits) of the
+// session they were given to: another one may be on screen once they are read.
 async function addFiles(list) {
   const session = currentView === "chat" ? activeSession() : null;
   if (!session) return showToast("Ouvre une séance pour joindre un fichier.");
-  if (draftSessionId !== session.id) {
-    draftFiles = [];
-    draftSessionId = session.id;
-  }
+  const others = (name) => sessionDrafts(session).filter((draft) => draft.name !== name);
   const problems = [];
   for (const item of Array.from(list || [])) {
     const name = C.cleanFileName(item.name);
-    const others = draftFiles.filter((draft) => draft.name !== name);
-    const problem = C.attachmentProblem({ name, size: item.size }, others);
+    let problem = C.attachmentProblem({ name, size: item.size }, others(name));
     if (problem) {
       problems.push(problem);
       continue;
@@ -1861,17 +1865,20 @@ async function addFiles(list) {
       problems.push(`${name} : lecture impossible.`);
       continue;
     }
-    const result = C.readAttachment(name, text, others);
+    // Files may have joined or left the message during the reading.
+    problem = C.attachmentProblem({ name, size: item.size }, others(name));
+    const result = problem ? { error: problem } : C.readAttachment(name, text, others(name));
     if (result.error) problems.push(result.error);
-    else draftFiles = [...others, { id: newId("file"), ...result.file }];
+    else drafts.set(session.id, [...others(name), { id: newId("file"), ...result.file }]);
   }
   updateAttachments();
   if (problems.length) showToast(problems.join(" "));
-  document.getElementById("message-input")?.focus({ preventScroll: true });
+  if (activeSession() === session) document.getElementById("message-input")?.focus({ preventScroll: true });
 }
 
 function dropDraft(fileId) {
-  draftFiles = draftFiles.filter((item) => item.id !== fileId);
+  const session = activeSession();
+  if (session) drafts.set(session.id, sessionDrafts(session).filter((item) => item.id !== fileId));
   updateAttachments();
 }
 
@@ -1947,7 +1954,7 @@ async function sendMessage(override, extra = {}) {
   const parts = joined.map(C.formatAttachedFile);
   if (joined.length) {
     stored.files = joined.map(({ name, lines, chars }) => ({ name, lines, chars }));
-    draftFiles = [];
+    drafts.delete(session.id);
   }
   if (parts.length) {
     stored.text = typed;
