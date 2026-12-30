@@ -799,6 +799,44 @@ test("no terminal buttons on a phone, where the drawer is hidden: the card says 
   assert.match(runCard, /sur ordinateur/);
 });
 
+// A backup file can hold anything: every value of the state ends with markup, the ones that should be numbers included.
+const MARKUP = "\"'><img src=x onerror=alert(1)>";
+const poisoned = (value) => Array.isArray(value) ? value.map(poisoned)
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "role" ? item : poisoned(item)]))
+  : typeof value === "string" || typeof value === "number" ? `${value}${MARKUP}` : value;
+
+test("nothing of the saved state reaches the page as markup", async () => {
+  const at = "2026-12-30T10:00:00.000Z";
+  const said = (id, role, extra) => ({ id, role, createdAt: at, content: `Message ${id}`, ...extra });
+  const server = createServer();
+  const [python] = server.state.courses;
+  python.goals = ["Écrire un programme"];
+  python.memory.recalls = [{ id: "recall-1", number: 1, items: python.memory.skills.slice(0, 3).map((skill) => skill.name), attempts: 1, triedAt: "2026-12-29", status: "todo" }];
+  python.sessions[0].messages = [
+    said("run", "user", { reason: "exercise", run: { cmd: "python3 a.py", file: "a.py", lesson: "functions-write", status: "error", errorType: "NameError", errorLine: 3, errorMessage: "x", exit: 1, attempt: 1 } }),
+    said("check", "user", { attempt: 2 }),
+    said("files", "user", { text: "Regarde", files: [{ name: "a.py", lines: 3, chars: 12 }] }),
+    said("quiz", "tutor", { content: "Quoi ?\n\n```kenobi-qcm\nquestion: Quoi ?\nchoix: a\nchoix: b\nreponse: 1\nexplication: ainsi\n```" }),
+    said("picked", "user", { qcm: { messageId: `quiz${MARKUP}`, choice: "a", correct: true } }),
+    said("cut", "tutor", { error: true, failure: "Coupée." }),
+    said("blocks", "tutor", { elapsed: 2, firstToken: 1, content: "Voilà.\n\n```kenobi-lecon\nobjectif: Boucler\ncritere: Sans aide\n```\n\n```kenobi-exercice\nfichier: b.py\nattendu: 3\n```\n\n```kenobi-memoire\nretenir: Un fait\n```\n\n```kenobi-bilan\nstatut: acquise\nacquis: Boucler\nprochaine_etape: Lire\n```" })
+  ];
+  const poison = poisoned(server.state);
+  // Whole sessions are told apart by these words.
+  poison.courses[0].sessions.forEach((session, index) => { session.status = index ? "completed" : "active"; });
+  poison.courses[0].memory.recalls[0].status = "todo";
+  poison.courses[0].memory.skills.forEach((skill) => { skill.level = "fragile"; });
+  const app = await bootApp({ server: createServer(poison), landing: "home", globals: { KenobiTerminal: terminalStub() } });
+  app.run("activeSessionId = course().sessions[0].id");
+  for (const view of ["home", "recalls", "overview", "sessions", "memory", "chat"]) {
+    app.run(`setView("${view}")`);
+    const drawn = `${app.html()}${app.node("context-panel").innerHTML}${app.node("course-list").innerHTML}`;
+    assert.doesNotMatch(drawn, /<img src=x/, view);
+  }
+  assert.match(app.html(), /data-action="goto-line"/, "the link to the line of the error is drawn");
+  assert.match(app.html(), /Vérification n° 2&quot;/);
+});
+
 test("no terminal buttons for a course without terminal", async () => {
   const server = createServer();
   addCourse(server, "theorie", { tools: { terminal: false } });

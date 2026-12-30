@@ -1040,10 +1040,10 @@ function renderModule(module, next) {
         ${icon("chevron")}
       </summary>
       <ol class="lesson-list">${module.lessons.map((lesson) => `
-        <li class="lesson-row is-${lesson.status}">
+        <li class="lesson-row is-${e(lesson.status)}">
           <button class="lesson-check" type="button" data-action="toggle-lesson" data-lesson-id="${e(lesson.id)}" aria-label="${lesson.status === "done" ? `Rouvrir la leçon ${e(lesson.title)}` : `Marquer ${e(lesson.title)} comme validée`}">${icon("check")}</button>
           <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "recap" ? `<span class="lesson-tag" title="Récapitulatif du module, avant son projet" aria-hidden="true">${icon("flag")}</span>` : ""}</button>
-          <span class="lesson-duration">${lesson.duration} min</span>
+          <span class="lesson-duration">${e(lesson.duration)} min</span>
         </li>`).join("")}</ol>
     </details>`;
 }
@@ -1224,7 +1224,7 @@ function shortCommand(command) {
 function renderRunPill(run) {
   const label = e(C.runLabel(run, run.exit));
   if (!terminal || !run.errorLine || !run.file || !run.lesson || currentLesson()?.id !== run.lesson) return `<span class="run-pill">${label}</span>`;
-  return `<button class="run-pill is-link" type="button" data-action="goto-line" data-file="${e(run.file)}" data-line="${run.errorLine}" data-lesson="${e(run.lesson)}" title="Voir la ligne ${run.errorLine} dans l’éditeur">${label}${icon("arrow")}</button>`;
+  return `<button class="run-pill is-link" type="button" data-action="goto-line" data-file="${e(run.file)}" data-line="${e(run.errorLine)}" data-lesson="${e(run.lesson)}" title="Voir la ligne ${e(run.errorLine)} dans l’éditeur">${label}${icon("arrow")}</button>`;
 }
 
 // What Kenobi received with the learner's words: run, editor file or joined files.
@@ -1262,7 +1262,7 @@ function renderCheckMessage(message, time) {
   return `
     <article class="message is-user is-run" data-message-id="${e(message.id)}">
       <div class="message-body">
-        <div class="message-meta"><strong>${e(learnerName())}</strong><span class="meta-subtle">Vérification n° ${message.attempt}</span>${time}</div>
+        <div class="message-meta"><strong>${e(learnerName())}</strong><span class="meta-subtle">Vérification n° ${e(message.attempt)}</span>${time}</div>
         <section class="run-card is-ok"><div class="run-card-head">${icon("terminal")}<code>${label}</code></div>${receivedDetails(message.content)}</section>
       </div>
     </article>`;
