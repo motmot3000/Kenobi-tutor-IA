@@ -373,6 +373,31 @@ test("a module folded or unfolded by hand keeps its state when a lesson is ticke
   assert.doesNotMatch(moduleTag(app.html(), "python\\/data-structures"), /\sopen/, "folded again by hand");
 });
 
+test("a lesson ticked in the plan closes its session in progress, and a slip undone at once gives it back", async () => {
+  const app = await bootApp();
+  const session = () => app.json("course().sessions.find((item) => item.id === 'session-functions-1')");
+  app.run("setView('overview'); toggleLesson('functions-write')");
+  assert.equal(session().status, "completed");
+  assert.ok(session().validatedAt);
+  assert.match(app.toastText(), /séance en cours est close/);
+  assert.equal(app.json("C.resumePoint(state).session"), null, "« Reprendre » leads to the next lesson");
+  assert.equal(app.json("C.resumePoint(state).lesson.id"), "functions-return");
+  app.run("openSession('session-functions-1')");
+  assert.match(app.node("topbar-sub").textContent, /^Leçon validée/);
+
+  app.run("setView('overview'); toggleLesson('functions-write')");
+  assert.equal(session().status, "active", "the box was ticked by mistake");
+  assert.equal(session().validatedAt, undefined);
+  assert.equal(app.json("C.resumePoint(state).session.id"), "session-functions-1");
+  await app.run("saveQueue");
+  assert.equal(app.server.state.courses[0].sessions[0].status, "active");
+
+  // Ticked again, and another lesson started since: the slip is old, the session stays closed.
+  app.run("toggleLesson('functions-write'); startLesson('functions-return'); toggleLesson('functions-write')");
+  assert.equal(session().status, "completed");
+  assert.equal(app.json("course().sessions.filter((item) => item.status === 'active').length"), 1);
+});
+
 test("a module choice belongs to its course", async () => {
   const server = createServer();
   addCourse(server, "cours-b");

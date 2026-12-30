@@ -1618,18 +1618,35 @@ function newSession() {
   persist();
 }
 
+// The last box ticked in the plan and the sessions it closed: a slip undone at once gives them back.
+let ticked = { lesson: null, closed: [] };
+
 function toggleLesson(lessonId) {
   const currentCourse = course();
-  for (const module of currentCourse.modules) {
-    const target = module.lessons.find((item) => item.id === lessonId);
-    if (target) target.status = target.status === "done" ? "todo" : "done";
+  const lesson = currentCourse.modules.flatMap((module) => module.lessons).find((item) => item.id === lessonId);
+  if (!lesson) return;
+  const running = currentCourse.sessions.filter((item) => item.status === "active" && !item.recallId);
+  if (lesson.status !== "done") {
+    // No session in progress on a validated lesson: « Reprendre » would lead back to it.
+    lesson.status = "done";
+    ticked = { lesson, closed: running.filter((item) => item.lessonId === lessonId) };
+    for (const session of ticked.closed) Object.assign(session, { status: "completed", validatedAt: new Date().toISOString() });
+  } else {
+    lesson.status = "todo";
+    if (ticked.lesson === lesson && !running.length) {
+      for (const session of ticked.closed) {
+        session.status = "active";
+        delete session.validatedAt;
+      }
+    }
+    ticked = { lesson: null, closed: [] };
   }
   C.normalizeCourseProgress(currentCourse);
   render();
   // The plan is drawn again: the keyboard focus goes back to the box that was just ticked.
   mainContent.querySelector(`[data-action="toggle-lesson"][data-lesson-id="${CSS.escape(lessonId)}"]`)?.focus({ preventScroll: true });
   persist();
-  showToast("Plan du cours mis à jour.");
+  showToast(ticked.closed.length ? "Leçon validée : sa séance en cours est close." : "Plan du cours mis à jour.");
 }
 
 // ── Cours ───────────────────────────────────────────────────────────────────
