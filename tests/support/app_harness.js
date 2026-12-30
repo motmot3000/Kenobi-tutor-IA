@@ -43,11 +43,11 @@ const quiet = (timer) => {
 const fastTimeout = (fn, ms, ...args) => (ms >= 1500 ? quiet(setTimeout(fn, ms >= 10000 ? 250 : 150, ...args)) : setTimeout(fn, ms, ...args));
 const quietInterval = (fn, ms, ...args) => quiet(setInterval(fn, ms, ...args));
 
-// A promise of the page that a test waits for keeps the process alive until it settles.
+// A promise of the page that a test waits for keeps the process alive until it settles, ten seconds at most.
 function awaited(value) {
   if (typeof value?.then !== "function") return value;
-  const alive = setInterval(() => {}, 1000);
-  value.then(() => clearInterval(alive), () => clearInterval(alive));
+  const alive = setTimeout(() => {}, 10000);
+  value.then(() => clearTimeout(alive), () => clearTimeout(alive));
   return value;
 }
 

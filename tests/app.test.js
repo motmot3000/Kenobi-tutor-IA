@@ -1,6 +1,8 @@
 // The page shell (app.js) run under Node against a fake server: see tests/support/.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { bootApp, createServer, addCourse, terminalStub, settingsStub, quiet, sleep, clone } = require("./support/app_harness.js");
 
 // Lets pending promises and zero-delay timers run.
@@ -81,6 +83,55 @@ test("a reply that takes long can still be stopped", async () => {
   const reply = await sending;
   assert.equal(reply.stopped, true);
   assert.equal(reply.content, "_Réponse interrompue._");
+});
+
+test("a reply that stops coming gives the page back, with a message", { timeout: 5000 }, async () => {
+  const app = await bootApp();
+  const silent = app.run("sendMessage('Explique-moi les boucles')");
+  await settle();
+  const reply = await silent;
+  assert.equal(reply.error, true);
+  assert.match(reply.content, /Pas de réponse\s: vérifie ta connexion/);
+  assert.equal(app.run("isBusy()"), false, "the learner can write again");
+  assert.equal(reply.stopped, undefined, "the learner did not stop it");
+
+  // Each piece that arrives gives it time again: 3 × 120 ms is longer than the 250 ms of a silence.
+  const talking = app.run("sendMessage('Encore')");
+  await settle();
+  const stream = app.control.chatStreams[1];
+  for (const text of ["Une ", "boucle ", "répète."]) {
+    stream.event("delta", { text });
+    await sleep(120);
+  }
+  stream.event("done", { elapsed: 0.4, firstToken: 0.1, mode: "test" });
+  assert.equal((await talking).content, "Une boucle répète.");
+});
+
+test("the page waits for a model that is slow to start longer than its server does", async () => {
+  const python = fs.readFileSync(path.join(__dirname, "../providers.py"), "utf8");
+  const deadline = Number(/^def stream_chat\([^)]*timeout=(\d+)/m.exec(python)[1]) * 1000;
+  const silence = Number(/^READ_TIMEOUT = (\d+)/m.exec(python)[1]) * 1000;
+  const app = await bootApp();
+  assert.ok(app.run("SILENCE_BEFORE_ANSWER_MS") > deadline, "the server ends a request without an answer itself");
+  assert.ok(app.run("SILENCE_WHILE_ANSWERING_MS") > silence, "and a model that goes quiet halfway");
+});
+
+test("a stream whose line ends arrive in two pieces is read whole, by the conversation and by the memory", async () => {
+  const app = await bootApp();
+  const cut = (stream, type, data) => { for (const piece of [`event: ${type}\r`, `\ndata: ${JSON.stringify(data)}\r`, "\n\r", "\n"]) stream.raw(piece); };
+  const sending = app.run("sendMessage('Bonjour')");
+  await settle();
+  cut(app.control.chatStreams[0], "delta", { text: "Bonjour à toi." });
+  cut(app.control.chatStreams[0], "done", { elapsed: 0.1, firstToken: 0.1, mode: "test" });
+  app.control.chatStreams[0].end();
+  assert.equal((await sending).content, "Bonjour à toi.");
+
+  app.run("validateLesson(activeSessionId)");
+  await settle();
+  cut(app.control.chatStreams[1], "delta", { text: "```kenobi-memoire\nprofil: Lit bien les erreurs.\n```" });
+  app.control.chatStreams[1].end();
+  await settle();
+  assert.deepEqual(app.json("course().memory.profile"), ["Lit bien les erreurs."]);
 });
 
 test("another session keeps « Envoyer » while a reply is written, and a refusal says why", async () => {

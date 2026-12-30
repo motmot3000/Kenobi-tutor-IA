@@ -1734,6 +1734,44 @@
     };
   }
 
+  // ── Server-sent events ─────────────────────────────────────────────────────
+
+  // Reads a stream of events piece by piece: each call returns the events that end with this piece, { type, data }, their
+  // data read as JSON (an event whose data is not JSON is dropped). A line ends with \n, \r\n or \r, and a piece can
+  // stop anywhere, between the two characters of a \r\n included.
+  function eventReader() {
+    let buffer = "";
+    let halfEnd = false;
+    return (text) => {
+      const piece = String(text ?? "");
+      if (!piece) return [];
+      buffer += (halfEnd && piece.startsWith("\n") ? piece.slice(1) : piece).replace(/\r\n?/g, "\n");
+      halfEnd = piece.endsWith("\r");
+      const events = [];
+      let end;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        const event = parseEvent(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+        if (event) events.push(event);
+      }
+      return events;
+    };
+  }
+
+  function parseEvent(raw) {
+    let type = "message";
+    const data = [];
+    for (const line of raw.split("\n")) {
+      if (line.startsWith("event:")) type = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    try {
+      return data.length ? { type, data: JSON.parse(data.join("\n")) } : null;
+    } catch {
+      return null;
+    }
+  }
+
   // ── Several pages, one saved state ─────────────────────────────────────────
   // Two tabs, a phone or a call through the voice gateway can save while a page holds changes of its own. Both started
   // from the same saved state, the common ancestor: each side's changes are read against it, and the saved ones join
@@ -2091,6 +2129,7 @@
     BRIDGE_PROTOCOL_MIN,
     clientOs,
     bridgeLaunch,
+    eventReader,
     mergeStates
   };
 });

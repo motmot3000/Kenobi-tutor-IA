@@ -179,7 +179,8 @@ function jsonResponse(data, { status = 200, tag = null, length = null } = {}) {
   };
 }
 
-// A server-sent stream driven by the test: event() adds one event, end() closes. An abort rejects the pending read.
+// A server-sent stream driven by the test: event() adds one event, raw() a piece cut anywhere, end() closes. An abort
+// rejects the pending read.
 function sseResponse(signal) {
   const encoder = new TextEncoder();
   const queue = [];
@@ -204,6 +205,7 @@ function sseResponse(signal) {
   return {
     response: { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}), body: { getReader: () => reader } },
     event(type, data) { deliver({ done: false, value: encoder.encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }); },
+    raw(text) { deliver({ done: false, value: encoder.encode(text) }); },
     end() { deliver({ done: true, value: undefined }); }
   };
 }

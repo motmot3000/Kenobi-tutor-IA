@@ -333,3 +333,22 @@ test("random changes on both sides lose nothing, double nothing, and settle once
     assert.deepEqual(other, page);
   }
 });
+
+test("server-sent events are read whatever the line ends and wherever the pieces are cut", () => {
+  const events = [["delta", { text: "Bonjour\u00a0: é" }], ["delta", { text: "deux\nlignes" }], ["done", { elapsed: 1.5 }]];
+  for (const end of ["\n", "\r\n", "\r"]) {
+    const stream = events.map(([type, data]) => `event: ${type}${end}data: ${JSON.stringify(data)}${end}${end}`).join("");
+    for (const size of [1, 2, 3, 7, stream.length]) {
+      const read = C.eventReader();
+      const seen = [];
+      for (let at = 0; at < stream.length; at += size) seen.push(...read(stream.slice(at, at + size)), ...read(""));
+      assert.deepEqual(seen.map((event) => [event.type, event.data]), events, `${JSON.stringify(end)}, pieces of ${size}`);
+    }
+  }
+});
+
+test("comments, unnamed events and data that is not JSON do not stop the reading", () => {
+  const read = C.eventReader();
+  assert.deepEqual(read(": ping\n\ndata: {\"a\": 1}\n\nevent: delta\ndata: <html>\n\nevent: delta\ndata: {\"b\":\ndata: 2}\n\nevent: done\n"),
+    [{ type: "message", data: { a: 1 } }, { type: "delta", data: { b: 2 } }]);
+});

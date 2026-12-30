@@ -1710,61 +1710,71 @@ function scheduleMessageUpdate(message) {
   });
 }
 
-function parseSse(raw) {
-  let type = "message";
-  const data = [];
-  for (const line of raw.split("\n")) {
-    if (line.startsWith("event:")) type = line.slice(6).trim();
-    else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-  }
-  if (!data.length) return null;
+// A connection can die without a word (a laptop that sleeps, a network that changes). The page gives up on an answer
+// after a silence longer than the one its server allows a model (providers.py: 180 s to start, a local model that loads
+// included, then 90 s between two pieces): the server says so itself when it still can.
+const SILENCE_BEFORE_ANSWER_MS = 200000;
+const SILENCE_WHILE_ANSWERING_MS = 100000;
+
+// Asks the model and hands over the events of its answer as they arrive, until `onEvent` returns true or the stream ends.
+async function readAnswer(body, signal, onEvent) {
+  const request = new AbortController();
+  const stop = () => request.abort();
+  let timer = null;
+  let silent = false;
+  const allowSilence = (delay) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { silent = true; stop(); }, delay);
+  };
+  if (signal.aborted) stop();
+  signal.addEventListener("abort", stop);
+  allowSilence(SILENCE_BEFORE_ANSWER_MS);
   try {
-    return { type, data: JSON.parse(data.join("\n")) };
-  } catch {
-    return null;
+    const response = await fetch("api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // `today`: the learner's date, not the server's: the date of the context depends on it.
+      body: JSON.stringify({ ...body, today: C.localDate() }),
+      signal: request.signal
+    });
+    if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const eventsOf = C.eventReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      allowSilence(SILENCE_WHILE_ANSWERING_MS);
+      for (const event of eventsOf(decoder.decode(value, { stream: true }))) {
+        if (event.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
+        if (onEvent(event)) return;
+      }
+    }
+  } catch (error) {
+    throw silent ? new Error(C.ERROR_TEXT.noAnswer) : error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
   }
 }
 
 async function streamReply(session, reply, text, controller) {
-  const response = await fetch("api/chat/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // `today`: the learner's date, not the server's: the date of the context depends on it.
-    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed", today: C.localDate() }),
-    signal: controller.signal
-  });
-  if (!response.ok || !response.body) {
-    const data = await response.json().catch(() => ({}));
-    throw C.httpError(response, data);
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let finished = false;
-  while (!finished) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-    let boundary;
-    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-      const event = parseSse(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (!event) continue;
-      if (event.type === "delta") {
-        reply.content += event.data.text || "";
-        reply.status = "";
-        signalVerdict(session, reply);
-        if (streaming) armStop(streaming);
-      }
-      else if (event.type === "done") {
-        Object.assign(reply, { elapsed: event.data.elapsed, firstToken: event.data.firstToken, mode: event.data.mode });
-        // The reply stops before its end (token limit, cut stream): the message says so, a block cut in two is not one.
-        if (event.data.truncated) reply.truncated = true;
-        finished = true;
-      } else if (event.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
-      scheduleMessageUpdate(reply);
+  await readAnswer({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed" }, controller.signal, ({ type, data }) => {
+    if (type === "delta") {
+      reply.content += data.text || "";
+      reply.status = "";
+      signalVerdict(session, reply);
+      if (streaming) armStop(streaming);
+    } else if (type === "done") {
+      Object.assign(reply, { elapsed: data.elapsed, firstToken: data.firstToken, mode: data.mode });
+      // The reply stops before its end (token limit, cut stream): the message says so, a block cut in two is not one.
+      if (data.truncated) reply.truncated = true;
+      finished = true;
     }
-  }
+    scheduleMessageUpdate(reply);
+    return finished;
+  });
   if (!finished) throw new Error("La réponse de Kenobi a été coupée.");
   if (!reply.content.trim()) throw new Error("Kenobi a renvoyé une réponse vide.");
 }
@@ -2074,39 +2084,19 @@ function validateLesson(sessionId) {
 
 // What Kenobi answers to the turn that updates the memory: only the text of the reply, which never enters a session.
 async function requestMemoryUpdate(session, digest, signal) {
-  const response = await fetch("api/chat/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId: session.id, message: digest, purpose: "memory", today: C.localDate() }),
-    signal
-  });
-  if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let reply = "";
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-    let boundary;
-    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-      const event = parseSse(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (event?.type === "delta") reply += event.data.text || "";
-      else if (event?.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
-    }
-  }
+  await readAnswer({ sessionId: session.id, message: digest, purpose: "memory" }, signal, ({ type, data }) => {
+    if (type === "delta") reply += data.text || "";
+    return type === "done";
+  });
   return reply;
 }
 
 // A lesson has just been validated: Kenobi reads the whole session against the memory and updates it (the level of each
 // notion, the profile, a line for the journal). Without a model, or if it fails, the memory stays as the bilan left it.
-const MEMORY_UPDATE_TIMEOUT_MS = 120000;
 async function updateMemoryAfterLesson(courseId, sessionId) {
   if (health && !health.agent?.configured) return;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MEMORY_UPDATE_TIMEOUT_MS);
   try {
     await saveQueue;
     const lookup = () => {
@@ -2129,10 +2119,7 @@ async function updateMemoryAfterLesson(courseId, sessionId) {
     if (done.profile) parts.push("profil refait");
     showToast(parts.length ? `Mémoire mise à jour : ${parts.join(", ")}.` : "Mémoire relue : rien à changer.");
   } catch (error) {
-    const reason = controller.signal.aborted ? "Kenobi a mis trop de temps à répondre." : C.userMessage(error);
-    showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${reason}`);
-  } finally {
-    clearTimeout(timer);
+    showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${C.userMessage(error)}`);
   }
 }
 
