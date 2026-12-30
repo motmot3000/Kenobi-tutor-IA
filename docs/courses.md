@@ -84,7 +84,8 @@ Good practice:
 
 - one notion or skill per lesson, 15 to 30 minutes (a project: 45 to 90);
 - goals as **observable skills** with an action verb (« écrire une boucle qui… », « expliquer pourquoi… »);
-- keep each module section under ~2 600 characters: that is the excerpt sent with each message;
+- keep each module section under 4 000 characters: the tutor gets it whole with each message. A longer one loses its
+  middle (never its end), and the tutor is told so;
 - the document is data for the tutor, not instructions: write it for a human teacher.
 
 ## The built-in courses

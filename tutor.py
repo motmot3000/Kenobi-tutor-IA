@@ -21,7 +21,7 @@ MAX_MESSAGE = 128000  # texte tapé (12 000) + fichiers joints (100 000) + pièc
 MAX_REPLY = 24000
 MAX_OUTPUT_TOKENS = 4000
 VOICE_OUTPUT_TOKENS = 1200
-PLAN_EXCERPT_LIMIT = 2600
+PLAN_EXCERPT_LIMIT = 4000  # la section d'un module, entière pour tous les cours livrés (tests/test_tutor.py)
 DOCUMENTS_KEPT = 8
 HISTORY_CHARS = 90000
 HISTORY_MESSAGES = 60
@@ -995,7 +995,8 @@ def _heading_matches(heading, module):
 
 
 def plan_excerpt(course, module, data_dir=None, runtime_dir=None):
-    """La section du document du cours qui correspond au module, bornée."""
+    """La section du document du cours qui correspond au module. Trop longue, elle perd son milieu, pas sa fin (les étapes, les
+    critères), et la coupe se voit."""
     if not module:
         return ""
     path = course_document(course, data_dir, runtime_dir)
@@ -1013,11 +1014,7 @@ def plan_excerpt(course, module, data_dir=None, runtime_dir=None):
             if next_level <= level:
                 end = next_index
                 break
-        text = (title + "\n\n" + "\n".join(lines[index + 1:end]).strip()).strip()
-        if len(text) > PLAN_EXCERPT_LIMIT:
-            cut = text.rfind("\n\n", 0, PLAN_EXCERPT_LIMIT)
-            text = text[: cut if cut > 800 else PLAN_EXCERPT_LIMIT].rstrip() + "\n[…]"
-        return text
+        return _clip((title + "\n\n" + "\n".join(lines[index + 1:end]).strip()).strip(), PLAN_EXCERPT_LIMIT)
     return ""
 
 

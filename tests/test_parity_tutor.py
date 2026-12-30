@@ -634,8 +634,8 @@ def context_cases():
          "## Avant\n   ```python\n## Après\n   ```\n## Après\n\nVu.\n```\n## Après\n"),
         ("long section with paragraphs", {"source": "Module 2 — Long"}, long_doc("x" * 95, 60)),
         ("long section without break", {"source": "Module 2 — Long"},
-         "## Module 2 — Long\n\n" + "y" * 3000 + "\n\n## Fin\n"),
-        ("long section with emoji", {"source": "Module 2 — Long"}, long_doc("😀" * 60, 60)),
+         "## Module 2 — Long\n\n" + "y" * 5000 + "\n\n## Fin\n"),
+        ("long section with emoji", {"source": "Module 2 — Long"}, long_doc("😀" * 60, 90)),
         ("long section with trailing spaces", {"source": "Module 2 — Long"}, long_doc("z" * 90 + "   ", 60)),
         ("heading levels", {"source": "Niveau 3"},
          "# A\n### Niveau 3\nun\n#### Plus bas\ndeux\n### Même niveau\ntrois\n"),
@@ -899,7 +899,7 @@ class PromptParityTests(ParityTest):
     def test_plan_excerpt_and_headings(self):
         labels, expected, calls = [], [], []
         documents = {"plan": PLAN, "git": GIT_DOC, "git crlf": GIT_DOC.replace("\n", "\r\n"), "empty": "",
-                     "long": long_doc("😀" * 60, 60), "separators": "# a\x0cb\x1d# c\u2029## d\n\n#\te #\n"}
+                     "long": long_doc("😀" * 60, 90), "separators": "# a\x0cb\x1d# c\u2029## d\n\n#\te #\n"}
         modules = [{"id": f"module-{n}", "title": "x"} for n in (0, 1, 2, 3, 6, 10, 13, 21)] + [
             {"source": "Module 1 — Premiers commits"}, {"id": "git-m03", "title": "Fusionner : les conflits !"},
             {"source": "Module 2 — Long"}, {"title": "Module 0 — Les bases de Python"}, {}, None,

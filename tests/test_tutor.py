@@ -203,6 +203,30 @@ class ContextTests(unittest.TestCase):
         context = tutor.build_context({"activeCourseId": "git", "courses": [course]}, "session-git")
         self.assertIn("Module : Premiers commits. Dépôt, index, commit.\n", context)
 
+    def test_every_module_of_the_built_in_courses_reaches_the_tutor_whole(self):
+        for course in json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"]:
+            document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
+            sections = {part.split("\n", 1)[0].strip(): part.strip() for part in re.split(r"^##? ", document, flags=re.M)}
+            for module in course["modules"]:
+                with self.subTest(course=course["id"], module=module["id"]):
+                    title, body = sections[module["title"]].split("\n", 1)
+                    self.assertEqual(tutor.plan_excerpt(course, module, data_dir=DATA), f"{title}\n\n{body.strip()}",
+                                     f"section of {len(sections[title])} characters, limit {tutor.PLAN_EXCERPT_LIMIT}")
+
+    def test_a_section_over_the_limit_keeps_its_end_and_says_it_is_cut(self):
+        steps = "\n".join(f"- étape {index} : " + "x" * 60 for index in range(100))
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "git").mkdir()
+            (Path(folder) / "git" / "COURSE.md").write_text(
+                f"# Git\n\n## Module 1 — Premiers commits\n\nLe début.\n\n{steps}\n\nGrille d'évaluation : la fin.\n\n## Module 2\n",
+                encoding="utf-8")
+            course = imported_course()
+            excerpt = tutor.plan_excerpt(course, course["modules"][0], runtime_dir=folder)
+        self.assertTrue(excerpt.startswith("Module 1 — Premiers commits\n\nLe début.\n\n- étape 0 :"))
+        self.assertTrue(excerpt.endswith("Grille d'évaluation : la fin."))
+        self.assertIn("\n[… passage coupé par l'interface …]\n", excerpt)
+        self.assertLessEqual(len(excerpt), tutor.PLAN_EXCERPT_LIMIT)
+
     def test_the_document_of_a_course_never_leaves_its_folder(self):
         with tempfile.TemporaryDirectory() as folder:
             runtime = Path(folder) / "runtime"
@@ -230,15 +254,10 @@ class ContextTests(unittest.TestCase):
             paths[-1].write_text("# Autre titre\n", encoding="utf-8")
             self.assertEqual(tutor._headings(paths[-1])[1], [(0, 1, "Autre titre")])
 
-    def test_builtin_linux_and_git_courses_resolve_full_excerpts_and_shell_tools(self):
+    def test_builtin_linux_and_git_courses_have_their_document_and_shell_tools(self):
         state = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
         for course_id, expected_snippet in (("linux", "Linux à l'ère de l'IA"), ("git", "Git à l'ère de l'IA")):
             course = next(item for item in state["courses"] if item["id"] == course_id)
-            for module in course["modules"]:
-                excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
-                with self.subTest(course=course_id, module=module["id"]):
-                    self.assertTrue(excerpt)
-                    self.assertNotIn("[…]", excerpt)
             last_module = course["modules"][-1]
             self.assertIn(expected_snippet, tutor.plan_excerpt(course, last_module, data_dir=DATA))
             first_lesson = course["modules"][0]["lessons"][0]

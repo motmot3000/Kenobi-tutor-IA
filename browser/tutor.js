@@ -482,8 +482,9 @@
     return Boolean(normalized) && normalized === norm(get(module, "title"));
   }
 
-  // The section of the course document that matches the module, bounded. `documentText` is the content of the
-  // course's Markdown document (Python: COURSE.md of the import, or data/plan-formation-<id>.md), or null.
+  // The section of the course document that matches the module. Too long, it loses its middle, not its end (the steps, the
+  // criteria), and the cut shows. `documentText` is the content of the course's Markdown document (Python: COURSE.md of
+  // the import, or data/plan-formation-<id>.md), or null.
   function planExcerpt(course, module, documentText) {
     if (!truthy(module) || typeof documentText !== "string") return "";
     const lines = splitLines(documentText);
@@ -498,14 +499,7 @@
           break;
         }
       }
-      let text = strip(title + "\n\n" + strip(lines.slice(index + 1, end).join("\n")));
-      if (size(text) > T.PLAN_EXCERPT_LIMIT) {
-        const head = slice(text, 0, T.PLAN_EXCERPT_LIMIT);
-        const found = head.lastIndexOf("\n\n");
-        const cut = found < 0 ? -1 : size(head.slice(0, found));
-        text = rstrip(slice(text, 0, cut > 800 ? cut : T.PLAN_EXCERPT_LIMIT)) + "\n[…]";
-      }
-      return text;
+      return clip(strip(title + "\n\n" + strip(lines.slice(index + 1, end).join("\n"))), T.PLAN_EXCERPT_LIMIT);
     }
     return "";
   }
