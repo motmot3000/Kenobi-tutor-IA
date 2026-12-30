@@ -97,7 +97,7 @@ test("the page opens on the home page: a greeting, the lesson to take up, every 
   assert.equal(app.run("currentView"), "home");
   assert.equal(app.node("main-content").dataset.screen, "home");
   const html = app.html();
-  assert.match(html, /<h1 id="home-title">Bon(jour|soir)<\/h1>/);
+  assert.match(html, /<h1 id="home-title">Bon(jour|soir), voici où tu en es<\/h1>/, "without a first name, the title still says what the page is");
   assert.match(html, /Tu en es à « Écrire une fonction », leçon 7 sur 18 du cours Python\. Dernière séance le 2 nov\./);
   assert.doesNotMatch(html, /\.\.<\/p>/, "an abbreviated month ends the sentence once");
   assert.match(html, /<h2 id="home-resume-title">Écrire une fonction<\/h2>/);
@@ -211,6 +211,7 @@ test("a learner who has not started reads that everything is ready", async () =>
   for (const module of state.courses[0].modules) for (const item of module.lessons) item.status = "todo";
   state.courses[0].modules[0].lessons[0].status = "current";
   const app = await bootApp({ server: createServer(state), landing: "home" });
+  assert.match(app.html(), /<h1 id="home-title">Bon(jour|soir), bienvenue dans Kenobi<\/h1>/);
   assert.match(app.html(), /Tout est prêt pour ta première leçon/);
   assert.match(app.html(), /data-action="resume-course" data-course-id="python">Commencer la leçon/);
 });

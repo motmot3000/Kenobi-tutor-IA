@@ -723,11 +723,12 @@ function renderHome() {
   const point = C.resumePoint(state);
   const summary = C.learningSummary(state);
   const name = settingsInfo?.learner?.name?.trim();
+  const title = name ? e(name) : summary.sessions || summary.done ? "voici où tu en es" : "bienvenue dans Kenobi";
   return `
     <section class="home-view" aria-labelledby="home-title">
       <header class="home-hello">
         <img class="home-mascot" src="assets/kenobi-mascotte.svg" alt="" width="84" height="84">
-        <div><h1 id="home-title">${C.greeting()}${name ? `, ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
+        <div><h1 id="home-title">${C.greeting()}, ${title}</h1><p>${homeSentence(point, summary)}</p></div>
       </header>
       ${renderGetStarted(course())}
       <div class="home-now">${renderHomeResume(point)}${renderHomeRecalls()}</div>
