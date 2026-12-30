@@ -134,11 +134,11 @@ def is_known_host(name):
         return True
     except ValueError:
         pass
-    if name == "localhost" or name.endswith((".localhost", ".local", ".ts.net")):
-        return True
     if name == socket.gethostname().lower() or name in _extra_host_names():
         return True
-    return "." not in name and HOST_LABEL.fullmatch(name) is not None
+    if not all(HOST_LABEL.fullmatch(label) for label in name.split(".")):
+        return False
+    return "." not in name or name.endswith((".localhost", ".local", ".ts.net"))
 
 
 class KenobiServer(ThreadingHTTPServer, StateStore):

@@ -869,7 +869,7 @@ class ServerTests(unittest.TestCase):
     def test_the_host_of_this_computer_is_accepted_under_all_its_names(self):
         machine = socket.gethostname().lower()
         for name in ("127.0.0.1", "localhost", "[::1]", "192.168.1.220", "[fd7a:115c:a1e0::1]", "LocalHost.",
-                     machine, f"{machine}.local", "salon.local", "minix.tail1234.ts.net", "minix-de-tom", "kenobi"):
+                     machine, f"{machine}.local", "salon.local", "_kenobi._tcp.local", "minix.tail1234.ts.net", "minix-de-tom", "kenobi"):
             with self.subTest(host=name):
                 status, _, _ = self.request("GET", "/api/health", headers={"Host": f"{name}:{self.port}"})
                 self.assertEqual(status, 200)
@@ -881,7 +881,8 @@ class ServerTests(unittest.TestCase):
 
     def test_known_hosts_are_decided_by_name_not_by_prefix(self):
         for name in ("evil.test", "kenobi.example.org", "127.0.0.1.evil.test", "localhost.evil.test", "local.evil.test",
-                     "x.ts.net.evil.test", "x.local.evil.test", "evil.test.", "", ":", "a b", "é", "kenobi/x"):
+                     "x.ts.net.evil.test", "x.local.evil.test", "evil.test.", "", ":", "a b", "é", "kenobi/x",
+                     'x".local', "a b.local", "é.local", "a/b.ts.net", "a..local", ".local", ".ts.net", "ts.net", "<b>.localhost"):
             with self.subTest(host=name):
                 self.assertFalse(server.is_known_host(name))
         with mock.patch.dict(os.environ, {"KENOBI_ALLOWED_HOSTS": " Kenobi.Example.org, other.test:8443 ,"}):
