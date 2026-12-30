@@ -28,9 +28,10 @@ import voice as voice_module
 
 HOST = os.environ.get("KENOBI_HOST", "127.0.0.1")
 DEFAULT_PORT = 8192
-MAX_STATE_BYTES = 16 * 1024 * 1024  # la conversation garde les fichiers joints aux messages
+MAX_STATE_BYTES = 64 * 1024 * 1024  # tout le parcours : la conversation garde les fichiers joints aux messages
+MAX_BODY_BYTES = 16 * 1024 * 1024  # any other request
 # A refused body is still read (and dropped) up to this size after the 413, so that the client can read it.
-MAX_DISCARD_BYTES = 64 * 1024 * 1024
+MAX_DISCARD_BYTES = 2 * MAX_STATE_BYTES
 PROJECT_ROOT = Path(__file__).resolve().parent
 BRIDGE_PATH = PROJECT_ROOT / "terminal_bridge.py"
 VERSION = "0.8.0"
@@ -477,7 +478,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _post_state(self):
         expected = (self.headers.get("If-Match") or "").strip().strip('"') or None
-        tag = self.space.save_state(self._read_json_body(), expected)
+        too_big = (f"Ton parcours dépasse {_size_label(MAX_STATE_BYTES)} et ne s’enregistre plus. Supprime un cours dont tu "
+                   "n’as plus besoin : une copie part à la corbeille, et le reste s’enregistre.")
+        tag = self.space.save_state(self._read_json_body(MAX_STATE_BYTES, too_big), expected)
         self._send_json(200, {"ok": True, "tag": tag}, {"ETag": f'"{tag}"'})
 
     # ── Passerelle vocale (lignes d'appel extérieures) ──────────────────────
@@ -791,7 +794,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Corps des requêtes ──────────────────────────────────────────────────
 
-    def _read_body(self, limit):
+    def _read_body(self, limit, too_big=None):
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             raise ApiError(411, "Content-Length requis.")
@@ -804,7 +807,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if length > limit:
             self.close_connection = True
             self.unread_body = length  # dropped once the 413 is sent, see _discard_unread
-            raise ApiError(413, f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
+            raise ApiError(413, too_big or f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
         try:
             body = self.rfile.read(length)
         except socket.timeout as error:
@@ -834,11 +837,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _read_json_body(self, limit=MAX_STATE_BYTES):
+    def _read_json_body(self, limit=MAX_BODY_BYTES, too_big=None):
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             raise ApiError(415, "Content-Type application/json requis.")
-        body = self._read_body(limit)
+        body = self._read_body(limit, too_big)
         try:
             value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant,
                                parse_float=_json_float)

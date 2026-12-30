@@ -26,7 +26,7 @@ import providers
 import server
 import terminal_bridge
 import voice
-from server import HOST, MAX_STATE_BYTES, VERSION, create_server
+from server import HOST, MAX_BODY_BYTES, MAX_STATE_BYTES, VERSION, create_server
 
 try:
     from stub_llm import StubLLM
@@ -376,18 +376,26 @@ class ServerTests(unittest.TestCase):
         self.assertIn("error", json.loads(body))
         self.assertFalse((self.data_dir / "runtime" / "state.json").exists())
 
-    def test_body_over_two_mebibytes_is_rejected(self):
-        status, _, body = self.request(
-            "POST",
-            "/api/state",
-            headers={
-                "Content-Type": "application/json",
-                "Content-Length": str(MAX_STATE_BYTES + 1),
-            },
-        )
+    def test_a_body_over_the_limit_of_its_route_is_rejected(self):
+        for path, limit, words in (("/api/state", MAX_STATE_BYTES, ("64 Mio", "Supprime un cours", "corbeille")),
+                                   ("/api/chat", MAX_BODY_BYTES, ("16 Mio",)), ("/api/courses/import", MAX_BODY_BYTES, ("16 Mio",))):
+            with self.subTest(path=path):
+                status, _, body = self.request("POST", path, headers={"Content-Type": "application/json",
+                                                                      "Content-Length": str(limit + 1)})
+                self.assertEqual(status, 413)
+                for word in words:  # a learner whose state no longer fits is told what to do
+                    self.assertIn(word, json.loads(body)["error"])
 
-        self.assertEqual(status, 413)
-        self.assertIn("error", json.loads(body))
+    def test_a_state_past_what_the_other_routes_accept_is_still_saved(self):
+        state = sample_state()
+        messages = state["courses"][0]["sessions"][0]["messages"]
+        for index in range(9):
+            messages.append({**messages[0], "id": f"file-{index}", "content": "é" * (1024 * 1024)})
+        body = json.dumps(state, ensure_ascii=False).encode("utf-8")
+        self.assertGreater(len(body), MAX_BODY_BYTES)
+        status, _, raw = self.request("POST", "/api/state", body=body, headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 200, raw[:200])
+        self.assertEqual(json.loads(self.request("GET", "/api/state")[2]), state)
 
     def test_only_expected_static_files_are_served(self):
         expected = {
@@ -1063,11 +1071,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads(repair('"x\\ud83d"')), "x\ufffd")
 
     def test_a_refused_body_still_gets_its_413(self):
-        message = "Le corps de la requête ne doit pas dépasser 16 Mio."
+        message = ("Ton parcours dépasse 64 Mio et ne s’enregistre plus. Supprime un cours dont tu n’as plus besoin\u00a0: une copie "
+                   "part à la corbeille, et le reste s’enregistre.")
         big = b" " * (MAX_STATE_BYTES + 1)
-        for attempt in range(2):  # the whole body is sent before the answer is read, as a page's fetch does
-            status, _, raw = self.request("POST", "/api/state", body=big, headers={"Content-Type": "application/json"})
-            self.assertEqual((status, json.loads(raw)["error"]), (413, message))
+        for path, expected in (("/api/state", message), ("/api/chat", "Le corps de la requête ne doit pas dépasser 16 Mio.")):
+            # The whole body is sent before the answer is read, as a page's fetch does.
+            status, _, raw = self.request("POST", path, body=big, headers={"Content-Type": "application/json"})
+            self.assertEqual((status, json.loads(raw)["error"]), (413, expected))
         # Announced and never sent: answered at once, the connection is not held for it.
         started = time.monotonic()
         status, _, raw = self.request("POST", "/api/state", headers={"Content-Type": "application/json",
