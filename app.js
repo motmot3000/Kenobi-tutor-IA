@@ -813,46 +813,74 @@ function renderRecallStart(session) {
     </div>`;
 }
 
+const recallOutcome = (session, fields) => C.recallOutcome(C.sessionRecall(courseOf(session) || course(), session)
+  || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
+
+// How a recall session ended, as it was then: { messageId, passed, items }, null while it goes on. Its pack goes on
+// without it (tried again, passed another day), its notions too. A session closed before the result was kept with it is
+// read again from the reply that closed it.
+function recallEnd(session) {
+  if (session.status === "active") return null;
+  if (session.recallResult) return session.recallResult;
+  for (const message of session.messages) {
+    if (C.normalizeRole(message.role) !== "tutor" || message.pending || message.error) continue;
+    const fields = C.extractKenobiBlocks(message.content).blocks.map(C.recallFields).find(Boolean);
+    if (fields) return { messageId: message.id, ...recallOutcome(session, fields) };
+  }
+  return null;
+}
+
+// Where the pack of a session that did not pass stands now: still to do, passed since, or gone with its notions.
+function recallSince(session) {
+  const owner = courseOf(session) || course();
+  if (C.sessionRecall(owner, session)?.status === "done") return "passed";
+  return C.pendingRecalls(owner).some((recall) => recall.id === session.recallId) ? "todo" : "gone";
+}
+
+const renderRecallMarks = (items) => `<ul class="recall-marks">${items.map((item) => `<li class="${item.ok === true ? "is-ok" : item.ok === false ? "is-miss" : ""}">${icon(item.ok === true ? "check" : "repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`).join("")}</ul>`;
+
 // The end of a recall in the conversation: passed, or to be tried again another day, notion by notion.
 function renderRecallResult(fields, message, session) {
-  const recall = C.sessionRecall(courseOf(session) || course(), session);
-  const outcome = C.recallOutcome(recall || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
-  const mark = (item) => item.ok === true ? `<li class="is-ok">${icon("check")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`
-    : `<li class="${item.ok === false ? "is-miss" : ""}">${icon("repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`;
+  const end = recallEnd(session);
+  const outcome = end?.messageId === message.id ? end : recallOutcome(session, fields);
   const title = outcome.passed ? "Révision réussie" : "À refaire un autre jour";
+  const note = outcome.passed ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
+    : message.pending || recallSince(session) === "todo" ? "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."
+    : recallSince(session) === "passed" ? "Elle a quitté ta liste : tu l’as réussie depuis."
+    : "Elle a quitté ta liste : ses notions ont progressé depuis.";
   return `
-    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
+    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
       <p class="verdict-title"><span class="verdict-mark" aria-hidden="true">${icon(outcome.passed ? "check" : "repeat")}</span><strong>${title}</strong></p>
       <div class="verdict-text">
-        ${outcome.items.length ? `<ul class="recall-marks">${outcome.items.map(mark).join("")}</ul>` : ""}
-        <p class="card-note">${outcome.passed
-          ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
-          : "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."}</p>
+        ${outcome.items.length ? renderRecallMarks(outcome.items) : ""}
+        <p class="card-note">${note}</p>
         ${message.pending ? "" : `<div class="card-actions"><button class="button secondary" type="button" data-view="recalls">${icon("repeat")}Révisions</button><button class="button ghost" type="button" data-action="go-home">Accueil</button></div>`}
       </div>
     </section>`;
 }
 
 // Under a closed recall, above the input: how it ended, and the way back to the list.
-function renderRecallNotice(currentCourse, session) {
-  const passed = C.sessionRecall(currentCourse, session)?.status === "done";
-  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${passed ? "Révision réussie." : "Révision à refaire un autre jour."} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
+function renderRecallNotice(session) {
+  const passed = Boolean(recallEnd(session)?.passed);
+  const said = passed ? "Révision réussie." : { todo: "Révision à refaire un autre jour.", passed: "Révision à refaire ce jour-là, réussie depuis.", gone: "Révision à refaire ce jour-là : ses notions ont progressé depuis." }[recallSince(session)];
+  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${said} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
 }
 
-// The lesson panel during a recall: what is being reviewed.
+// The lesson panel during a recall: what is being reviewed, or what was.
 function renderRecallContext(session) {
   const currentCourse = course();
   const recall = C.sessionRecall(currentCourse, session);
-  const details = recall ? C.recallDetails(currentCourse, C.pendingRecalls(currentCourse).find((item) => item.id === recall.id) || recall) : null;
-  const done = recall?.status === "done";
+  const end = recallEnd(session);
+  const details = recall && !end ? C.recallDetails(currentCourse, C.pendingRecalls(currentCourse).find((item) => item.id === recall.id) || recall) : null;
   return `<div class="context-head"><h2>${session.status === "active" ? "Révision en cours" : "Révision terminée"}</h2>
     <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le panneau">${icon("close")}</button></div>
     <section class="context-lesson">
       <span>${e(C.courseShort(currentCourse))}</span>
       <h3>${e(session.title)}</h3>
-      ${details && !done ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
+      ${details ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
     </section>
-    ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">${done ? "Revu" : "À revoir"}</h3>
+    ${end?.items.length ? `<h3 class="path-heading">Revu</h3>${renderRecallMarks(end.items)}` : ""}
+    ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">À revoir</h3>
     <ul class="recall-notions" aria-labelledby="recall-heading">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}`;
 }
 
@@ -1131,7 +1159,7 @@ function renderChat(session) {
       </div>
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
-        ${session.recallId && session.status !== "active" ? renderRecallNotice(currentCourse, session) : ""}
+        ${session.recallId && session.status !== "active" ? renderRecallNotice(session) : ""}
         ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.filter((action) => !session.recallId || action.id !== "bilan").map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
         ${renderComposer(session, tools)}
       </div>
@@ -1812,9 +1840,13 @@ function applyReplyBlocks(message, session) {
   for (const block of C.extractKenobiBlocks(message.content).blocks) {
     if (session.recallId && ["rappel", "bilan", "lecon"].includes(block.type)) {
       // A recall has no contract and no bilan: its end closes its pack, or leaves it as it is.
-      const result = block.type === "lecon" ? null : C.applyRecall(currentCourse, session, C.recallFields(block));
-      if (result) notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
-      if (result && !result.passed) notes.icon = "repeat";
+      const fields = C.recallFields(block);
+      const result = fields ? C.applyRecall(currentCourse, session, fields) : null;
+      if (result) {
+        session.recallResult = { messageId: message.id, passed: result.passed, items: recallOutcome(session, fields).items };
+        notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
+        if (!result.passed) notes.icon = "repeat";
+      }
     } else if (block.type === "lecon" && block.fields.objectif) {
       session.contract = { objective: block.fields.objectif, criteria: block.fields.critere || [] };
     } else if (block.type === "bilan") {

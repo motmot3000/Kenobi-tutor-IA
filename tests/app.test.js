@@ -1064,6 +1064,50 @@ test("sharing a run submits the executed file and output as a single graded atte
   assert.equal(app.run("C.openTask(activeSession())"), null);
 });
 
+// A course with a review of four weak notions, tried through the page.
+const NOTIONS = ["Écrire une boucle for", "Comparer avec ==", "Lire une trace d'erreur", "Découper une chaîne"];
+function serverWithReview() {
+  const server = createServer();
+  const { memory } = server.state.courses[0];
+  memory.skills = NOTIONS.map((name) => ({ name, level: "fragile" }));
+  memory.recalls = [{ id: "recall-1-1", number: 1, madeAt: "2026-12-17", items: [...NOTIONS], attempts: 0, status: "todo" }];
+  return server;
+}
+async function review(app, closing) {
+  app.run("startRecall('python', 'recall-1-1')");
+  const sending = app.run("sendMessage('Commençons la révision.')");
+  await answer(app, closing, { index: app.control.chatStreams.length });
+  await sending;
+  return app.run("activeSessionId");
+}
+
+test("a past review shows what it covered then, whatever became of its notions since", async () => {
+  const app = await bootApp({ server: serverWithReview() });
+  const missed = await review(app, `On la refera.\n\n\`\`\`kenobi-rappel\nresultat: a-refaire\nrevu: ${NOTIONS[0]} | ok\nrevu: ${NOTIONS[1]} | a-revoir\n\`\`\``);
+  const passed = await review(app, "Tout est revenu.\n\n```kenobi-rappel\nresultat: reussie\n```");
+  const open = (id) => { app.run(`openSession(${JSON.stringify(id)})`); return app.html(); };
+  assert.match(open(passed), /Révision réussie[\s\S]*closed-notice"[\s\S]*Révision réussie\./);
+
+  const checkMissed = (when) => {
+    const html = open(missed);
+    assert.match(html, /recall-result is-near" aria-label="Résultat de la révision\s: À refaire un autre jour"/, when);
+    assert.match(html, /is-ok"><svg[^>]*>.*?<\/svg><span>Écrire une boucle for/, when);
+    assert.match(html, /is-miss"><svg[^>]*>.*?<\/svg><span>Comparer avec ==/, when);
+    assert.equal((html.match(/recall-marks[\s\S]*?<\/ul>/)[0].match(/<li/g) || []).length, 4, `${when}: the four notions of the pack`);
+    assert.doesNotMatch(html, /Elle reste dans ta liste|Révision réussie\./, when);
+    assert.match(html, /réussie depuis/, when);
+    assert.match(app.node("context-panel").innerHTML, /Révision terminée[\s\S]*Comparer avec ==/, when);
+  };
+  checkMissed("passed since");
+  app.run("course().memory.recalls[0].items = ['Découper une chaîne']; C.removeSkill(course().memory, 'Comparer avec ==')");
+  checkMissed("the pack changed");
+  assert.equal(app.server.state.courses[0].sessions.find((item) => item.id === missed).recallResult.passed, false, "kept with the session");
+
+  // Reviews made before the result was kept: read again from the reply that closed them.
+  app.run(`course().memory.recalls[0].items = ${JSON.stringify(NOTIONS)}; for (const item of course().sessions) delete item.recallResult`);
+  checkMissed("an older review");
+});
+
 test("the course panel follows validation across modules without past sessions or reviews", async () => {
   const app = await bootApp();
   const panel = () => app.run("renderContext()");
