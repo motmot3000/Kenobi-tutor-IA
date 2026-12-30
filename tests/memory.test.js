@@ -27,6 +27,21 @@ test("validation returns the same object and throws StateValidationError", () =>
     error.detail === "state.activeCourseId doit désigner un cours existant.");
 });
 
+test("a number that JSON cannot write is refused, then repaired where it is only shown", () => {
+  for (const value of [NaN, Infinity, -Infinity]) {
+    const state = readDefault();
+    const course = state.courses[0];
+    course.sessions.push({ id: "s1", title: "", startedAt: "", updatedAt: "", duration: value, status: "active", lessonId: "",
+      summary: "", messages: [] });
+    course.memory.recalls = [{ id: "r1", items: [], number: value, attempts: value }];
+    assert.throws(() => Memory.validateState(state), { name: "StateValidationError" });
+    assert.equal(Memory.migrateMemory(state), true);
+    assert.equal(course.sessions[0].duration, 0);
+    assert.deepEqual(course.memory.recalls, [{ id: "r1", items: [] }]);
+    assert.equal(Memory.validateState(state), state);
+  }
+});
+
 test("the synchronised plan shares nothing with the default state", () => {
   const defaults = readDefault();
   const snapshot = JSON.stringify(defaults);

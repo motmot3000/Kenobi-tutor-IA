@@ -6,7 +6,10 @@ import re
 import unicodedata
 
 
-COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
+COURSE_ID_RE = re.compile(r"[a-z0-9-]{1,100}")  # it names a folder
+# Any other id of the state: what the application writes (« m0-boucles », « session-1793… », « message-<uuid> ») and, with
+# some room, what a hand-written state may hold. Nothing that closes an HTML attribute, breaks a line or climbs a folder.
+ITEM_ID_RE = re.compile(r"(?!\.)[^\x00-\x1f\x7f<>\"'&`/\\]{1,200}")
 LESSON_STATUSES = {"done", "current", "todo", "review"}
 # Niveaux d'une notion suivie dans la mémoire, du plus fragile au plus solide : le rang est la position.
 SKILL_LEVELS = ("difficulte", "fragile", "acquis", "solide")
@@ -135,14 +138,19 @@ def _string(value, path, *, nonempty=False):
     return value
 
 
+def _is_number(value):
+    """A number both versions read the same: finite (JSON writes neither NaN nor the infinities), at most 2**53 in size."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -2 ** 53 <= value <= 2 ** 53
+
+
 def _duration(value, path):
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+    if not isinstance(value, str) and not _is_number(value):
         raise _invalid("type", path, f"{path} doit être une chaîne ou un nombre.")
     return value
 
 
 def _number(value, path):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _is_number(value):
         raise _invalid("type", path, f"{path} doit être un nombre.")
     return value
 
@@ -159,6 +167,13 @@ def _required_string(mapping, key, path, *, nonempty=False):
     if key not in mapping:
         raise _invalid("missing", f"{path}.{key}", f"{path}.{key} est requis.")
     return _string(mapping[key], f"{path}.{key}", nonempty=nonempty)
+
+
+def _required_id(mapping, path):
+    value = _required_string(mapping, "id", path, nonempty=True)
+    if not ITEM_ID_RE.fullmatch(value):
+        raise _invalid("characters", f"{path}.id", f"{path}.id contient un caractère interdit ou dépasse 200 caractères.")
+    return value
 
 
 def validate_state(state):
@@ -181,7 +196,7 @@ def validate_state(state):
         _mapping(course, path)
         course_id = _required_string(course, "id", path, nonempty=True)
         if not COURSE_ID_RE.fullmatch(course_id):
-            raise _invalid("characters", f"{path}.id", f"{path}.id ne peut contenir que les caractères a-z, 0-9 et -.")
+            raise _invalid("characters", f"{path}.id", f"{path}.id ne peut contenir que les caractères a-z, 0-9 et - (100 au plus).")
         course_ids.append(course_id)
         for key in ("title", "description"):
             _required_string(course, key, path)
@@ -201,7 +216,7 @@ def validate_state(state):
         for module_index, module in enumerate(modules):
             module_path = f"{path}.modules[{module_index}]"
             _mapping(module, module_path)
-            _required_string(module, "id", module_path, nonempty=True)
+            _required_id(module, module_path)
             for key in ("title", "description"):
                 _required_string(module, key, module_path)
             for key in ("brief", "source"):
@@ -213,7 +228,7 @@ def validate_state(state):
             for lesson_index, lesson in enumerate(lessons):
                 lesson_path = f"{module_path}.lessons[{lesson_index}]"
                 _mapping(lesson, lesson_path)
-                _required_string(lesson, "id", lesson_path, nonempty=True)
+                _required_id(lesson, lesson_path)
                 _required_string(lesson, "title", lesson_path)
                 if "objectives" in lesson:
                     _string_list(lesson["objectives"], f"{lesson_path}.objectives")
@@ -233,7 +248,7 @@ def validate_state(state):
         for session_index, session in enumerate(sessions):
             session_path = f"{path}.sessions[{session_index}]"
             _mapping(session, session_path)
-            _required_string(session, "id", session_path, nonempty=True)
+            _required_id(session, session_path)
             for key in (
                 "title",
                 "startedAt",
@@ -254,7 +269,7 @@ def validate_state(state):
             for message_index, message in enumerate(messages):
                 message_path = f"{session_path}.messages[{message_index}]"
                 _mapping(message, message_path)
-                _required_string(message, "id", message_path, nonempty=True)
+                _required_id(message, message_path)
                 for key in ("role", "createdAt", "content"):
                     _required_string(message, key, message_path)
 
@@ -304,7 +319,7 @@ def validate_state(state):
             for entry_index, entry in enumerate(journal):
                 entry_path = f"{path}.memory.journal[{entry_index}]"
                 _mapping(entry, entry_path)
-                _required_string(entry, "id", entry_path, nonempty=True)
+                _required_id(entry, entry_path)
                 _required_string(entry, "title", entry_path)
                 _required_string(entry, "date", entry_path, nonempty=True)
                 if "note" in entry:
@@ -316,7 +331,7 @@ def validate_state(state):
             for recall_index, recall in enumerate(recalls):
                 recall_path = f"{path}.memory.recalls[{recall_index}]"
                 _mapping(recall, recall_path)
-                _required_string(recall, "id", recall_path, nonempty=True)
+                _required_id(recall, recall_path)
                 if "items" not in recall:
                     raise _invalid("missing", f"{recall_path}.items", f"{recall_path}.items est requis.")
                 _string_list(recall["items"], f"{recall_path}.items")
@@ -449,7 +464,7 @@ def migrate_memory(state):
     """Les mémoires d'avant le profil (listes « acquis » et « à revoir », révisions espacées J+N) deviennent des notions
     avec un niveau : une révision encore au premier pas est fragile, une révision déjà réussie (J+7, J+21) est acquise, et
     la lecture la plus fragile l'emporte. Les anciennes clés disparaissent, on peut donc l'appeler à chaque lecture et à
-    chaque écriture. Ne lève jamais d'erreur. Renvoie True si l'état a changé."""
+    chaque écriture ; `_clean_state` passe en même temps. Ne lève jamais d'erreur. Renvoie True si l'état a changé."""
     courses = state.get("courses") if isinstance(state, dict) else None
     if not isinstance(courses, list):
         return False
@@ -474,6 +489,97 @@ def migrate_memory(state):
         for key in LEGACY_MEMORY_KEYS:
             memory.pop(key, None)
         changed = True
+    return _clean_state(state) or changed
+
+
+def _is_mapping(value):
+    return isinstance(value, dict)
+
+
+def _is_list(value):
+    return isinstance(value, list)
+
+
+def _is_number_or_none(value):
+    return value is None or _is_number(value)
+
+
+SESSION_STATUSES = ("active", "completed")
+MESSAGE_ROLES = ("user", "tutor", "assistant", "kenobi")  # the last three are Kenobi (tutor.py, core.js)
+_FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # a file name the terminal bridge opens
+_DURATION_TEXT = re.compile(r"[^\x00-\x1f\x7f<>\"&]{0,40}")  # « 20 min », in a hand-written state
+# Optional fields, by the type the application writes: the numbers the page shows, the objects and lists it walks through.
+_MESSAGE_FIELDS = {"attempt": _is_number, "elapsed": _is_number_or_none, "firstToken": _is_number_or_none,
+                   "run": _is_mapping, "qcm": _is_mapping, "files": _is_list}
+_RUN_FIELDS = {"attempt": _is_number, "exit": _is_number_or_none, "errorLine": _is_number_or_none,
+               "durationMs": _is_number_or_none}
+_RECALL_FIELDS = {"number": _is_number, "attempts": _is_number}
+
+
+def _mappings(value):
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _keep_typed(mapping, fields):
+    """Removes the fields of `mapping` that do not hold what the application writes there. True if one went."""
+    stray = [key for key, accepts in fields.items() if key in mapping and not accepts(mapping[key])]
+    for key in stray:
+        del mapping[key]
+    return bool(stray)
+
+
+def _clean_duration(item):
+    value = item.get("duration", 0)
+    if _is_number(value) or isinstance(value, str) and _DURATION_TEXT.fullmatch(value):
+        return False
+    item["duration"] = 0
+    return True
+
+
+def _clean_message(message):
+    changed = _keep_typed(message, _MESSAGE_FIELDS)
+    if isinstance(message.get("role"), str) and message["role"].lower() not in MESSAGE_ROLES:
+        message["role"] = "user"  # as the interface and the tutor read it
+        changed = True
+    if "run" in message:
+        changed |= _keep_typed(message["run"], _RUN_FIELDS)
+    if "files" in message and len(_mappings(message["files"])) < len(message["files"]):
+        message["files"] = _mappings(message["files"])
+        changed = True
+    return changed
+
+
+def _clean_session(session):
+    changed = _clean_duration(session) | _keep_typed(session, {"contract": _is_mapping})
+    changed |= _keep_typed(session.get("contract", {}), {"criteria": _is_list})
+    if isinstance(session.get("status"), str) and session["status"] not in SESSION_STATUSES:
+        session["status"] = "completed"  # as the interface reads anything but « active »
+        changed = True
+    for message in _mappings(session.get("messages")):
+        changed |= _clean_message(message)
+    return changed
+
+
+def _clean_state(state):
+    """Puts back in order the secondary fields that the page shows, or the tutor reads, as they are: durations, status of
+    a session and its contract, author, counters and run of a message, numbers of a recall, file of the tools. The
+    application writes nothing else there: an odd value comes from a file edited by hand or from a forged backup, and must
+    not cost the learner the rest. Never raises. Returns True if the state changed."""
+    changed = False
+    for course in _mappings(state.get("courses") if isinstance(state, dict) else None):
+        tools = course.get("tools")
+        file = tools.get("file") if isinstance(tools, dict) else None
+        if isinstance(file, str) and file and not _FILE_RE.fullmatch(file):
+            tools["file"] = ""  # the default file of the language takes its place
+            changed = True
+        for module in _mappings(course.get("modules")):
+            for lesson in _mappings(module.get("lessons")):
+                changed |= _clean_duration(lesson)
+        for session in _mappings(course.get("sessions")):
+            changed |= _clean_session(session)
+        memory = course.get("memory")
+        for recall in _mappings(memory.get("recalls") if isinstance(memory, dict) else None):
+            changed |= _keep_typed(recall, _RECALL_FIELDS)
     return changed
 
 

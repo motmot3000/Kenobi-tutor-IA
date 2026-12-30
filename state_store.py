@@ -6,17 +6,16 @@ Partagé par le serveur auto-hébergé (server.py, un seul apprenant) et la vers
 
 import hashlib
 import json
+import math
 import os
-import re
 import shutil
 import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
 
-from memory import migrate_memory, offer_builtin_courses, render_course_memory, sync_builtin_plan, validate_state
-
-COURSE_ID_RE = re.compile(r"[a-z0-9-]+")
+from memory import (COURSE_ID_RE, migrate_memory, offer_builtin_courses, render_course_memory, sync_builtin_plan,
+                    validate_state)
 
 
 class ApiError(Exception):
@@ -32,6 +31,17 @@ class StateConflict(Exception):
     def __init__(self, tag):
         super().__init__("conflict")
         self.tag = tag
+
+
+def _finite(text):
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def _read_json(data):
+    """The JSON of a state file. A number JSON cannot write back (NaN, 1e999: a file edited by hand) is read as nothing:
+    the page could not read it, and no save would pass any more."""
+    return json.loads(data.decode("utf-8"), parse_constant=_finite, parse_float=_finite)
 
 
 def state_tag(data):
@@ -125,7 +135,7 @@ class StateStore:
             atomic_write(self.state_path, default_data, self.file_mode)
         raw = self.state_path.read_bytes()
         try:
-            state = json.loads(raw.decode("utf-8"))
+            state = _read_json(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise ApiError(500, "Le fichier d’état ne contient pas un JSON valide.") from error
         if self._course_ids is None and isinstance(state, dict):
@@ -172,7 +182,7 @@ class StateStore:
 
     def _stored_builtin_courses(self):
         try:
-            stored = json.loads(self.state_path.read_text(encoding="utf-8"))
+            stored = _read_json(self.state_path.read_bytes())
         except (OSError, ValueError):
             return None
         offered = stored.get("builtinCourses") if isinstance(stored, dict) else None
@@ -235,7 +245,7 @@ class StateStore:
     def _removed_courses(self, removed):
         """Les cours qui vont quitter l'état, tels que le fichier enregistré les contient encore."""
         try:
-            previous = json.loads(self.state_path.read_text(encoding="utf-8"))
+            previous = _read_json(self.state_path.read_bytes())
         except (OSError, ValueError):
             return []
         courses = previous.get("courses") if isinstance(previous, dict) else None

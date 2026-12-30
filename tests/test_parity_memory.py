@@ -15,18 +15,18 @@ import memory
 
 try:
     from parity_helper import NODE, JsError, cpython_message, js_many
-    from test_memory import former_python_state, sample_state
+    from test_memory import former_python_state, sample_state, written_by_the_application
 except ImportError:  # run as tests.test_parity_memory
     from tests.parity_helper import NODE, JsError, cpython_message, js_many
-    from tests.test_memory import former_python_state, sample_state
+    from tests.test_memory import former_python_state, sample_state, written_by_the_application
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT = json.loads((ROOT / "data" / "default-state.json").read_text(encoding="utf-8"))
 DEMO = json.loads((ROOT / "tests" / "fixtures" / "demo-state.json").read_text(encoding="utf-8"))
 DELETE = object()
 # Values put in place of every node of a state; "\x1c" and "\x85" are spaces for Python, "\ufeff" is not.
-REPLACEMENTS = (None, True, False, 0, 1, 2.5, -3, "", " ", "\x1c", "\x85", "\u00a0", "\ufeff", "x", "done", "Python",
-                [], ["x"], [1], [None], {}, {"a": 1})
+REPLACEMENTS = (None, True, False, 0, 1, 2.5, -3, 1e300, "", " ", "\x1c", "\x85", "\u00a0", "\ufeff", "x", "done", "Python",
+                "../x", '<b title="', [], ["x"], [1], [None], {}, {"a": 1})
 
 
 def rich_state():
@@ -101,6 +101,10 @@ def targeted_states():
             course["id"] = course_id
             state["activeCourseId"] = course_id if isinstance(course_id, str) else "python"
         states.append(with_course(change))
+    for item_id in ("m0-boucles", "s1", "leçon 1", "x" * 200, "x" * 201, "\U0001F600" * 200, "\U0001F600" * 201, "a\nb", "a\n", "a\x7f",
+                    "a\u2028b", ".", "..", "a..b", "a/b", "a\\b", "a'b", "a`b", "a&b", "a<b", "a>b", 'a"b', "a.b:c_d-e", "\x85a"):
+        for path in (("modules", 0), ("modules", 0, "lessons", 1), ("sessions", 1), ("sessions", 1, "messages", 0), ("memory", "journal", 0)):
+            states.append(mutated(sample_state(), ("courses", 0, *path, "id"), item_id))
     for version in (1, 2, "1", True, 2.5, None, 0, DELETE, 1.0, 1e0, False, 1.5):
         states.append(mutated(sample_state(), ("version",), version))
     duplicate = sample_state()
@@ -111,7 +115,7 @@ def targeted_states():
         states.append({"version": 1, "activeCourseId": active, "courses": []})
     for status in ("done", "current", "todo", "review", "finished", "Done", " done", "", None):
         states.append(mutated(sample_state(), ("courses", 0, "modules", 1, "lessons", 1, "status"), status))
-    for value in (20, 2.5, -1, "20 min", "", True, False, None, [], {}, DELETE):
+    for value in (20, 2.5, -1, 2 ** 53, 2 ** 53 + 2, -2 ** 60, 1e300, "20 min", "", True, False, None, [], {}, DELETE):
         states.append(mutated(sample_state(), ("courses", 0, "modules", 0, "lessons", 1, "duration"), value))
         states.append(mutated(sample_state(), ("courses", 0, "sessions", 1, "duration"), value))
     for value in (DELETE, None, "session-new", "", 1, [], True):
@@ -566,6 +570,13 @@ def migrate_cases():
         course["memory"].update(acquired=[f"acquis {rng.randint(0, 4)}" for _ in range(rng.randint(0, 4))],
                                 toReview=[f"Acquis {rng.randint(0, 4)} " for _ in range(rng.randint(0, 3))])
         cases.append(state)
+    # Every value of a session, its messages, the tools, a lesson and a recall, replaced by each odd one.
+    base = written_by_the_application()
+    course = base["courses"][0]
+    course["memory"] = {"recalls": [{"id": "r", "items": [], "number": 1, "attempts": 0}]}
+    course["modules"], course["sessions"] = course["modules"][:1], course["sessions"][1:]
+    odd = REPLACEMENTS + (DELETE, "active", "completed", "Tutor", "USER", "x.py\ny", "20 min", "x" * 40, "x" * 41, "\U0001F600" * 41, "a" * 65)
+    cases += [mutated(base, path, value) for path in paths(base) for value in odd if len(path) > 2]
     return cases
 
 

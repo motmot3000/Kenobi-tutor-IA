@@ -11,8 +11,9 @@
   const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES,
     SKILL_LEVELS, SKILL_TITLES, LEGACY_MEMORY_KEYS, RECALL_STATUSES } = Shared.memory;
   const LESSON_STATUSES = Shared.memory.LESSON_STATUSES;
-  // memory.COURSE_ID_RE is used with fullmatch: anchored here.
-  const COURSE_ID_RE = /^[a-z0-9-]+$/;
+  // memory.COURSE_ID_RE and memory.ITEM_ID_RE are used with fullmatch: anchored here.
+  const COURSE_ID_RE = /^[a-z0-9-]{1,100}$/;
+  const ITEM_ID_RE = /^(?!\.)[^\x00-\x1f\x7f<>"'&`\/\\]{1,200}$/u;
 
   // `message` is a sentence for the person who imports or saves the backup; `detail` keeps the technical path
   // (« state.courses doit être un tableau. »), for the logs.
@@ -307,13 +308,16 @@
     return value;
   }
 
+  // A number both versions read the same (memory._is_number): finite, at most 2**53 in size.
+  const isNumber = (value) => typeof value === "number" && Math.abs(value) <= 2 ** 53;
+
   function duration(value, path) {
-    if (typeof value !== "string" && typeof value !== "number") fail("type", path, `${path} doit être une chaîne ou un nombre.`);
+    if (typeof value !== "string" && !isNumber(value)) fail("type", path, `${path} doit être une chaîne ou un nombre.`);
     return value;
   }
 
   function number(value, path) {
-    if (typeof value !== "number") fail("type", path, `${path} doit être un nombre.`);
+    if (!isNumber(value)) fail("type", path, `${path} doit être un nombre.`);
     return value;
   }
 
@@ -326,6 +330,12 @@
   function requiredString(object, key, path, nonempty = false) {
     if (!hasOwn(object, key)) fail("missing", `${path}.${key}`, `${path}.${key} est requis.`);
     return string(object[key], `${path}.${key}`, nonempty);
+  }
+
+  function requiredId(object, path) {
+    const value = requiredString(object, "id", path, true);
+    if (!ITEM_ID_RE.test(value)) fail("characters", `${path}.id`, `${path}.id contient un caractère interdit ou dépasse 200 caractères.`);
+    return value;
   }
 
   /** Validates the whole state and returns it unchanged; throws StateValidationError. */
@@ -342,7 +352,7 @@
       const path = `state.courses[${courseIndex}]`;
       mapping(course, path);
       const courseId = requiredString(course, "id", path, true);
-      if (!COURSE_ID_RE.test(courseId)) fail("characters", `${path}.id`, `${path}.id ne peut contenir que les caractères a-z, 0-9 et -.`);
+      if (!COURSE_ID_RE.test(courseId)) fail("characters", `${path}.id`, `${path}.id ne peut contenir que les caractères a-z, 0-9 et - (100 au plus).`);
       courseIds.push(courseId);
       for (const key of ["title", "description"]) requiredString(course, key, path);
       if (hasOwn(course, "updatedAt")) string(course.updatedAt, `${path}.updatedAt`);
@@ -359,7 +369,7 @@
       modules.forEach((module, moduleIndex) => {
         const modulePath = `${path}.modules[${moduleIndex}]`;
         mapping(module, modulePath);
-        requiredString(module, "id", modulePath, true);
+        requiredId(module, modulePath);
         for (const key of ["title", "description"]) requiredString(module, key, modulePath);
         for (const key of ["brief", "source"]) {
           if (hasOwn(module, key)) string(module[key], `${modulePath}.${key}`);
@@ -369,7 +379,7 @@
         lessons.forEach((lesson, lessonIndex) => {
           const lessonPath = `${modulePath}.lessons[${lessonIndex}]`;
           mapping(lesson, lessonPath);
-          requiredString(lesson, "id", lessonPath, true);
+          requiredId(lesson, lessonPath);
           requiredString(lesson, "title", lessonPath);
           if (hasOwn(lesson, "objectives")) stringList(lesson.objectives, `${lessonPath}.objectives`);
           if (hasOwn(lesson, "kind")) string(lesson.kind, `${lessonPath}.kind`);
@@ -387,7 +397,7 @@
       sessions.forEach((session, sessionIndex) => {
         const sessionPath = `${path}.sessions[${sessionIndex}]`;
         mapping(session, sessionPath);
-        requiredString(session, "id", sessionPath, true);
+        requiredId(session, sessionPath);
         for (const key of ["title", "startedAt", "updatedAt", "status", "lessonId", "summary"]) {
           requiredString(session, key, sessionPath);
         }
@@ -399,7 +409,7 @@
         messages.forEach((message, messageIndex) => {
           const messagePath = `${sessionPath}.messages[${messageIndex}]`;
           mapping(message, messagePath);
-          requiredString(message, "id", messagePath, true);
+          requiredId(message, messagePath);
           for (const key of ["role", "createdAt", "content"]) requiredString(message, key, messagePath);
         });
       });
@@ -447,7 +457,7 @@
         journal.forEach((entry, entryIndex) => {
           const entryPath = `${path}.memory.journal[${entryIndex}]`;
           mapping(entry, entryPath);
-          requiredString(entry, "id", entryPath, true);
+          requiredId(entry, entryPath);
           requiredString(entry, "title", entryPath);
           requiredString(entry, "date", entryPath, true);
           if (hasOwn(entry, "note")) string(entry.note, `${entryPath}.note`);
@@ -459,7 +469,7 @@
         recalls.forEach((recall, recallIndex) => {
           const recallPath = `${path}.memory.recalls[${recallIndex}]`;
           mapping(recall, recallPath);
-          requiredString(recall, "id", recallPath, true);
+          requiredId(recall, recallPath);
           if (!hasOwn(recall, "items")) fail("missing", `${recallPath}.items`, `${recallPath}.items est requis.`);
           stringList(recall.items, `${recallPath}.items`);
           if (hasOwn(recall, "status") && !RECALL_STATUSES.includes(string(recall.status, `${recallPath}.status`))) {
@@ -636,8 +646,8 @@
 
   /** The memories from before the profile (« acquired » and « to review » lists, spaced reviews J+N) become skills
    * with a level: a review still at its first step is fragile, a review already passed (J+7, J+21) is acquired, and the
-   * more fragile reading wins. The old keys go away, so it can run at every read and every write. Never throws. Mutates
-   * `state`; returns true if it changed (see memory.migrate_memory). */
+   * more fragile reading wins. The old keys go away, so it can run at every read and every write; cleanState goes with
+   * it. Never throws. Mutates `state`; returns true if it changed (see memory.migrate_memory). */
   function migrateMemory(state) {
     const courses = isDict(state) ? state.courses : null;
     if (!Array.isArray(courses)) return false;
@@ -658,6 +668,81 @@
       memory.skills = skills;
       for (const key of LEGACY_MEMORY_KEYS) delete memory[key];
       changed = true;
+    }
+    return cleanState(state) || changed;
+  }
+
+  // The same rules and the same fields as memory.py, from SESSION_STATUSES to _clean_state.
+  const SESSION_STATUSES = ["active", "completed"];
+  const MESSAGE_ROLES = ["user", "tutor", "assistant", "kenobi"];
+  const FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+  const DURATION_TEXT = /^[^\x00-\x1f\x7f<>"&]{0,40}$/u;
+  const isNumberOrNone = (value) => isNone(value) || isNumber(value);
+  const MESSAGE_FIELDS = { attempt: isNumber, elapsed: isNumberOrNone, firstToken: isNumberOrNone, run: isDict, qcm: isDict,
+    files: Array.isArray };
+  const RUN_FIELDS = { attempt: isNumber, exit: isNumberOrNone, errorLine: isNumberOrNone, durationMs: isNumberOrNone };
+  const RECALL_FIELDS = { number: isNumber, attempts: isNumber };
+
+  const mappings = (value) => (Array.isArray(value) ? value.filter(isDict) : []);
+
+  // Removes the fields of `object` that do not hold what the application writes there. True if one went.
+  function keepTyped(object, fields) {
+    const stray = Object.keys(fields).filter((key) => hasOwn(object, key) && !fields[key](object[key]));
+    for (const key of stray) delete object[key];
+    return stray.length > 0;
+  }
+
+  function cleanDuration(object) {
+    const value = get(object, "duration", 0);
+    if (isNumber(value) || (typeof value === "string" && DURATION_TEXT.test(value))) return false;
+    object.duration = 0;
+    return true;
+  }
+
+  function cleanMessage(message) {
+    let changed = keepTyped(message, MESSAGE_FIELDS);
+    if (typeof message.role === "string" && !MESSAGE_ROLES.includes(message.role.toLowerCase())) {
+      message.role = "user"; // as the interface and the tutor read it
+      changed = true;
+    }
+    if (hasOwn(message, "run")) changed = keepTyped(message.run, RUN_FIELDS) || changed;
+    if (hasOwn(message, "files") && mappings(message.files).length < message.files.length) {
+      message.files = mappings(message.files);
+      changed = true;
+    }
+    return changed;
+  }
+
+  function cleanSession(session) {
+    let changed = cleanDuration(session);
+    changed = keepTyped(session, { contract: isDict }) || changed;
+    changed = keepTyped(get(session, "contract", {}), { criteria: Array.isArray }) || changed;
+    if (typeof session.status === "string" && !SESSION_STATUSES.includes(session.status)) {
+      session.status = "completed"; // as the interface reads anything but « active »
+      changed = true;
+    }
+    for (const message of mappings(session.messages)) changed = cleanMessage(message) || changed;
+    return changed;
+  }
+
+  // Puts back in order the secondary fields that the page shows, or the tutor reads, as they are (memory._clean_state):
+  // an odd value comes from a file edited by hand or from a forged backup, and must not cost the learner the rest.
+  // Never throws. Mutates `state`; returns true if it changed.
+  function cleanState(state) {
+    let changed = false;
+    for (const course of mappings(isDict(state) ? state.courses : null)) {
+      const file = isDict(course.tools) ? course.tools.file : null;
+      if (typeof file === "string" && file && !FILE_RE.test(file)) {
+        course.tools.file = ""; // the default file of the language takes its place
+        changed = true;
+      }
+      for (const module of mappings(course.modules)) {
+        for (const lesson of mappings(module.lessons)) changed = cleanDuration(lesson) || changed;
+      }
+      for (const session of mappings(course.sessions)) changed = cleanSession(session) || changed;
+      for (const recall of mappings(isDict(course.memory) ? course.memory.recalls : null)) {
+        changed = keepTyped(recall, RECALL_FIELDS) || changed;
+      }
     }
     return changed;
   }

@@ -4,6 +4,7 @@ import base64
 import binascii
 import ipaddress
 import json
+import math
 import mimetypes
 import os
 import re
@@ -83,6 +84,11 @@ VOICE_TERMS = {
 
 def _reject_json_constant(value):
     raise ValueError(f"Valeur JSON non standard : {value}")
+
+
+def _json_float(text):
+    value = float(text)
+    return value if math.isfinite(value) else _reject_json_constant(text)  # 1e999 is read as an infinity
 
 
 def _repair_surrogates(text):
@@ -834,7 +840,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(415, "Content-Type application/json requis.")
         body = self._read_body(limit)
         try:
-            value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant)
+            value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant,
+                               parse_float=_json_float)
         except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise ApiError(400, "Corps JSON invalide.") from error
         if not isinstance(value, dict):

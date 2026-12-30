@@ -86,6 +86,25 @@ class StateStoreTests(unittest.TestCase):
         self.assertEqual([course["id"] for course in written["courses"]], ["python"])
         self.assertTrue((self.runtime / "git" / "MEMORY.md").is_file())
 
+    def test_a_number_json_cannot_write_does_not_lock_the_learner_out(self):
+        # A state.json edited by hand: the page could not read NaN, and every save would then fail.
+        course = self.state["courses"][0]
+        course["memory"]["recalls"] = [{"id": "r", "items": [], "number": 7, "attempts": 8}]
+        course["sessions"][0]["duration"] = 9
+        course["sessions"][0]["messages"][0]["elapsed"] = 6
+        written = json.dumps(self.state)
+        for value, odd in ((7, "NaN"), (8, "1e999"), (9, "-Infinity"), (6, "Infinity")):
+            self.assertEqual(written.count(f": {value}"), 1)
+            written = written.replace(f": {value}", f": {odd}")
+        self.store.state_path.write_text(written, encoding="utf-8")
+        state = self.store.load_state()
+        json.dumps(state, allow_nan=False)  # what the page receives is JSON
+        self.assertEqual(state["courses"][0]["memory"]["recalls"], [{"id": "r", "items": []}])
+        self.assertEqual(state["courses"][0]["sessions"][0]["duration"], 0)
+        self.assertIsNone(state["courses"][0]["sessions"][0]["messages"][0]["elapsed"])
+        self.store.save_state(state)
+        self.assertNotIn("NaN", self.store.state_path.read_text(encoding="utf-8"))
+
     def test_the_folder_is_synced_once_the_file_is_in_place(self):
         target = self.root / "ecrit" / "fichier.json"
         seen = []
