@@ -1268,6 +1268,24 @@ test("every view opens on its own title, with nothing above it, and names only w
   }
 });
 
+test("« Bien démarrer » can be hidden without a model too, and leaves the way to plug one", async () => {
+  const app = await bootApp({ control: { healthAnswer: UNPLUGGED } });
+  for (const view of ["overview", "home"]) {
+    app.run(`setView("${view}")`);
+    assert.match(app.html(), /class="get-started"[\s\S]*data-action="hide-start">Masquer/, view);
+  }
+  app.run("handleAction({ dataset: { action: 'hide-start' } })");
+  for (const view of ["overview", "home"]) {
+    app.run(`setView("${view}")`);
+    assert.doesNotMatch(app.html(), /class="get-started"/, view);
+    assert.match(app.html(), /class="setup-banner"/, view);
+  }
+  app.control.healthAnswer = null;
+  await app.run("refreshHealth()");
+  app.run("render()");
+  assert.doesNotMatch(app.html(), /get-started|setup-banner/);
+});
+
 test("a redraw gives the focus back: to the same button, to the message box after « Envoyer », to the page otherwise", async () => {
   const app = await bootApp();
   const main = app.node("main-content");

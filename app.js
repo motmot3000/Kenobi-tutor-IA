@@ -952,8 +952,7 @@ function renderGetStarted(currentCourse) {
   const started = state.courses.some((item) => item.sessions.length);
   let hidden = false;
   try { hidden = localStorage.getItem(START_KEY) === "1"; } catch { /* private mode */ }
-  if (connected && (started || hidden)) return "";
-  if (!connected && !started && hidden) return renderSetupBanner();
+  if (hidden || (connected && started)) return renderSetupBanner();
   const step = (done, number, title, text, action) => `
     <li class="start-step ${done ? "is-done" : ""}">
       <span class="start-mark" aria-hidden="true">${done ? icon("check") : number}</span>
@@ -965,7 +964,7 @@ function renderGetStarted(currentCourse) {
     <section class="get-started" aria-labelledby="start-title">
       <div class="get-started-head">
         <div><h2 id="start-title">Bien démarrer avec Kenobi</h2><p>Deux étapes pour ta première leçon ; le reste quand tu veux.</p></div>
-        <div class="get-started-links"><button class="text-button" type="button" data-action="open-welcome">${icon("quiz")}Comment ça marche</button>${connected ? `<button class="text-button" type="button" data-action="hide-start">Masquer</button>` : ""}</div>
+        <div class="get-started-links"><button class="text-button" type="button" data-action="open-welcome">${icon("quiz")}Comment ça marche</button><button class="text-button" type="button" data-action="hide-start">Masquer</button></div>
       </div>
       <ol class="start-steps">
         ${step(connected, 1, "Branche ton IA", connected ? `Branchée : ${model}.` : "Choisis un fournisseur (Mistral, OpenAI, Anthropic, Google, OpenRouter…), colle ta clé d’API, choisis un modèle rapide.",
