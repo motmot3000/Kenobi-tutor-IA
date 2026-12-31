@@ -1451,21 +1451,23 @@
     };
   }
 
-  // How many times a digit is followed by a letter: a drawn value has some, a word or a numbered name (`python3`,
+  // How many times a letter follows a digit: a random value has some, a word or a numbered name (`python3`,
   // `layoutVersion2`) has none.
-  const draws = (value) => (value.match(/\d[A-Za-z]/g) || []).length;
+  const randomness = (value) => (value.match(/\d[A-Za-z]/g) || []).length;
   const isQuoted = (prefix) => /["']$/.test(prefix);
 
   // Under a secret name, a long value is a secret even without a digit. A short one may be what the exercise is about
-  // (`mot_de_passe = "python3"`): only a drawn one is, printed on a screen or given to a token or an API key.
+  // (`mot_de_passe = "python3"`): only a random one is, printed on a screen or given to a token or an API key.
   function isSecret(prefix, value) {
     if (value.length >= 16) return isQuoted(prefix) || !ATTRIBUTE_PATH.test(value);
-    return draws(value) > 0 && (isQuoted(prefix) ? /^(?:api|token)/i : /:[ \t]*$/).test(prefix);
+    return randomness(value) > 0 && (isQuoted(prefix) ? /^(?:api|token)/i : /:[ \t]*$/).test(prefix);
   }
 
-  // « key » and « clé » name many other things: only a long drawn value is a secret, and without quotes it can be the name
-  // of a variable (`key = sha256OfTheFile`).
-  const isDrawnKey = (prefix, value) => draws(value) >= (isQuoted(prefix) ? 1 : 2);
+  // « key » and « clé » name many other things: only a long random value is a secret, and without quotes it can be the
+  // name of a variable (`key = sha256OfTheFile`).
+  const isRandomKey = (prefix, value) => randomness(value) >= (isQuoted(prefix) ? 1 : 2);
+  // « Bearer authentication » is a phrase, unless it follows « Authorization: ».
+  const isBearer = (prefix, value) => /^authorization/i.test(prefix) || !/^[a-z]+$/.test(value);
 
   // The generic masking pass. When `found` is an array, it also receives each secret taken out, as written.
   function redactSecrets(text, found) {
@@ -1477,11 +1479,11 @@
     let value = String(text ?? "");
     for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, hide);
     return value
-      .replace(BEARER, hideIf((prefix, secret) => /^a/i.test(prefix) || !/^[a-z]+$/.test(secret)))
+      .replace(BEARER, hideIf(isBearer))
       .replace(URL_PASSWORD, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
       .replace(PHRASE_ASSIGNMENT, (whole, prefix, quote, phrase) => (SENTENCE.test(phrase) ? whole : prefix + hide(phrase)))
       .replace(SECRET_ASSIGNMENT, hideIf(isSecret))
-      .replace(KEY_ASSIGNMENT, hideIf(isDrawnKey));
+      .replace(KEY_ASSIGNMENT, hideIf(isRandomKey));
   }
 
   function maskSecrets(text) {
