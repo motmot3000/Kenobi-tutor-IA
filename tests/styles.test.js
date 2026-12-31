@@ -102,10 +102,36 @@ test("the numbers of the welcome steps are text in the ink colour", () => {
 });
 
 test("checkboxes, radios and file inputs of the dialogs keep the global focus outline", () => {
-  assert.ok(!/\.sheet-dialog :is\(input, select, textarea\):focus-visible/.test(STYLES));
   const focus = /\.sheet-dialog :where\(([^)]*\)?[^)]*)\):focus-visible/.exec(STYLES);
   assert.ok(focus, "focus rule of the text fields");
   assert.ok(!/checkbox|radio|file/.test(focus[1]));
+});
+
+// Every rule, those of the media queries included: [selector, declarations].
+const RULES = [...STYLES.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, block]) => [selector.trim(), block]);
+
+test("the line around a field reaches 3:1 with the field and with what surrounds it", () => {
+  const term = (name) => new RegExp(`--${name}:\\s*([^;]+);`).exec(rule(STYLES, ".terminal-drawer"))[1];
+  const mixed = (color, over) => `#${rgb(color).channels.map((channel, index) => Math.round(channel * rgb(color).alpha + rgb(over).channels[index] * (1 - rgb(color).alpha)).toString(16).padStart(2, "0")).join("")}`;
+  const light = { "var(--control-line)": ["#ffffff", ["#ffffff", "var(--panel)", "var(--bg)"]] };
+  // The step that holds the pairing field, cream at 3 % over the rail; then the two themes of the terminal.
+  const dark = { [term("term-control-line")]: ["#10142a", ["#10142a", "#171c2e", mixed("rgba(255, 247, 240, 0.03)", "#171c2e"), "#232627"]] };
+  for (const [line, [field, around]] of Object.entries({ ...light, ...dark })) {
+    for (const surface of around) assert.ok(contrast(mixed(line, field), surface) >= 3, `${line} on ${surface}: ${contrast(mixed(line, field), surface).toFixed(2)}`);
+  }
+  const drawn = (start, token) => RULES.some(([selector, block]) => selector.startsWith(start) && declaration(block, "border") === `1px solid var(--${token})`);
+  for (const field of [".composer", ".file-new input", ".sheet-dialog :where(input[type=\"text\"]", ".lesson-check"]) assert.ok(drawn(field, "control-line"), field);
+  assert.ok(drawn(".plug-code input", "term-control-line"));
+});
+
+test("a field that has the focus shows it with a ring, never by hiding the outline alone", () => {
+  const ring = (selector) => rule(STYLES, selector);
+  assert.equal(declaration(ring(".composer:not(.is-drop):has(textarea:focus-visible)"), "outline"), "2px solid var(--blue)");
+  assert.equal(declaration(ring(".plug-code input:focus-visible"), "outline"), "2px solid var(--accent)");
+  assert.ok(contrast("var(--accent)", "#171c2e") >= 3);
+  // What takes the outline away: the box that shows it instead is around the field, or it is no control at all.
+  const silent = RULES.filter(([, block]) => /(^|[;\s])outline:\s*(0|none)/.test(block)).map(([selector]) => selector);
+  assert.deepEqual(silent, [".primary-panel:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
 });
 
 test("a toast never takes a click and does not sit over the input", () => {

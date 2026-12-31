@@ -25,6 +25,8 @@
   --muted: #545b6c;
   --line: rgba(23, 28, 46, 0.10);
   --line-strong: rgba(23, 28, 46, 0.18);
+  /* What draws a control: a field, a round box to tick. 3:1 at least on every light surface; the lines above only separate. */
+  --control-line: rgba(23, 28, 46, 0.5);
   --accent: #ffa959;
   --accent-light: #fff0dc;
   --accent-ink: #171c2e;
@@ -92,7 +94,7 @@ button { color: inherit; }
 button, [popovertarget] { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.55; }
 button, a, input, textarea, summary { -webkit-tap-highlight-color: transparent; }
-button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, [popovertarget]:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, [popovertarget]:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
 }
@@ -254,7 +256,7 @@ textarea { caret-color: var(--blue); }
 .lesson-list { margin: 0 0 13px 39px; padding: 0 0 0 17px; border-left: 1px solid var(--line); list-style: none; }
 .lesson-row { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 45px; padding: 5px 6px 5px 0; border-radius: 7px; }
 .lesson-row.is-current { background: var(--blue-soft); }
-.lesson-check { display: grid; place-items: center; width: 23px; height: 23px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: transparent; }
+.lesson-check { display: grid; place-items: center; width: 23px; height: 23px; padding: 0; border: 1px solid var(--control-line); border-radius: 50%; background: var(--surface); color: transparent; }
 .lesson-check:hover { border-color: var(--blue); color: var(--blue); }
 .lesson-check .icon { width: 12px; height: 12px; }
 .lesson-row.is-done .lesson-check { border-color: var(--blue); background: var(--blue); color: var(--surface); }
@@ -415,9 +417,12 @@ textarea { caret-color: var(--blue); }
 .quick-actions::-webkit-scrollbar { display: none; }
 .quick-action { flex: 0 0 auto; min-height: 28px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: var(--ink-soft); font-size: var(--text-xs); transition: border-color 150ms var(--ease), color 150ms var(--ease); }
 .quick-action:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
-.composer { padding: 6px 6px 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); transition: border-color 160ms, box-shadow 160ms; }
+.composer { padding: 6px 6px 6px 8px; border: 1px solid var(--control-line); border-radius: var(--radius); background: var(--surface); transition: border-color 160ms, box-shadow 160ms; }
 .composer-row { display: flex; align-items: flex-end; gap: 6px; }
 .composer:focus-within { border-color: var(--blue); box-shadow: 0 8px 24px oklch(0.30 0.05 165 / 0.08); }
+/* In a text field, by click or by keyboard, the focus is a ring right against the field, in place of its line. The box
+   around the message plays the field. */
+.composer:not(.is-drop):has(textarea:focus-visible) { border-color: transparent; outline: 2px solid var(--blue); }
 .composer textarea { display: block; flex: 1; min-width: 0; min-height: 36px; max-height: 240px; resize: none; padding: 7px 4px 6px; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: var(--text-md); line-height: 1.45; }
 .composer textarea::placeholder { color: var(--muted); opacity: 1; }
 .composer-tools { display: flex; align-items: center; gap: 1px; padding-bottom: 2px; }
@@ -597,6 +602,7 @@ textarea { caret-color: var(--blue); }
   --term-bg: #171c2e;
   --term-head: #20283f;
   --term-line: rgba(255, 247, 240, 0.12);
+  --term-control-line: rgba(255, 247, 240, 0.42);
   --editor-mono: "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", "SFMono-Regular", Consolas, monospace;
   position: relative;
   z-index: 2;
@@ -712,6 +718,7 @@ textarea { caret-color: var(--blue); }
 .editor-input::placeholder { color: rgba(184, 192, 212, 0.7); -webkit-text-fill-color: rgba(184, 192, 212, 0.7); opacity: 1; }
 .editor-input::selection { background: rgba(255, 169, 89, 0.3); -webkit-text-fill-color: transparent; }
 .code-editor.is-readonly .editor-input { cursor: progress; }
+.code-editor:has(.editor-input:focus-visible) .editor-gutter { border-right-color: var(--accent); }
 
 .term-overlay { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(23, 28, 46, 0.94); }
 .term-overlay-card { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 46ch; text-align: center; }
@@ -731,8 +738,8 @@ textarea { caret-color: var(--blue); }
 .file-choice[aria-current="true"] .icon:last-child { color: var(--blue); }
 .file-empty { padding: 8px; color: var(--muted); font-size: var(--text-xs); }
 .file-new { display: flex; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.file-new input { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: var(--text-xs) var(--mono); }
-.file-new input:focus { border-color: var(--blue); outline: none; }
+.file-new input { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); color: var(--ink); font: var(--text-xs) var(--mono); }
+.file-new input:focus-visible { border-color: transparent; outline-offset: 0; }
 .file-new .button { min-height: 34px; }
 .file-error { margin-top: 8px; color: var(--danger); font-size: var(--text-xs); line-height: 1.45; }
 .terminal-menu { width: 248px; padding: 6px; }
@@ -811,9 +818,9 @@ textarea { caret-color: var(--blue); }
 .plug-command .icon { width: 13px; height: 13px; }
 .plug-note { color: var(--rail-muted); font-size: var(--text-xs); line-height: 1.5; }
 .plug-code { display: flex; gap: 8px; }
-.plug-code input { flex: 1; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--term-line); border-radius: 9px; background: #10142a; color: var(--rail-text); font: var(--text-xs) var(--editor-mono); transition: border-color 150ms var(--ease); }
+.plug-code input { flex: 1; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--term-control-line); border-radius: 9px; background: #10142a; color: var(--rail-text); font: var(--text-xs) var(--editor-mono); transition: border-color 150ms var(--ease); }
 .plug-code input::placeholder { color: rgba(184, 192, 212, 0.7); }
-.plug-code input:focus { border-color: var(--accent); outline: none; }
+.plug-code input:focus-visible { border-color: transparent; outline: 2px solid var(--accent); outline-offset: 0; }
 .plug-code .button { min-height: 36px; }
 .plug-error { color: #ff9e93; font-size: var(--text-xs); }
 .plug-panel .button.secondary { border-color: var(--term-line); background: rgba(255, 247, 240, 0.06); color: var(--rail-text); }
@@ -1117,10 +1124,10 @@ textarea { caret-color: var(--blue); }
 .field-hint { color: var(--muted); font-size: var(--text-xs); line-height: 1.5; }
 .field-hint a, .sheet-note a { color: var(--blue); }
 .field-hint [data-tone="error"], .field-hint[data-tone="error"] { color: var(--danger); }
-.sheet-dialog :where(input[type="text"], input[type="url"], input[type="password"], select, textarea) { width: 100%; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: var(--text-base); transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease); }
+.sheet-dialog :where(input[type="text"], input[type="url"], input[type="password"], select, textarea) { width: 100%; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: var(--text-base); transition: border-color 150ms var(--ease); }
 .sheet-dialog textarea { padding: 9px 12px; resize: vertical; line-height: 1.5; }
-/* Text fields only: checkboxes, radios and file inputs keep the global blue outline (the halo is 1.2:1). */
-.sheet-dialog :where(input[type="text"], input[type="url"], input[type="password"], select, textarea):focus-visible { border-color: var(--blue); outline: 0; box-shadow: 0 0 0 3px var(--blue-soft); }
+/* Text fields only: checkboxes, radios and file inputs keep the global outline, at a distance. */
+.sheet-dialog :where(input[type="text"], input[type="url"], input[type="password"], select, textarea):focus-visible { border-color: transparent; outline-offset: 0; }
 .sheet-dialog ::placeholder { color: var(--muted); opacity: 1; }
 .field-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .field-row > :first-child { flex: 1; min-width: 0; }
