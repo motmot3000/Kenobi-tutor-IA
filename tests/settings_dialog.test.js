@@ -14,7 +14,7 @@ test("nothing of the settings, of a provider or of a backup reaches the dialog a
   const eleven = { hasKey: true, voice: "v1", voiceName: "Léa", model: "m" };
   const variants = {
     "the server": [publicInfo({ ai: { provider: "custom" }, voice: { elevenlabs: eleven } }), "server"],
-    "the web version, not paired": [webInfo({ voice: { local: { ...local, paired: false }, elevenlabs: eleven }, vault: { mode: "passphrase", locked: true } }), "browser"],
+    "the web version, not paired": [webInfo({ ai: { provider: "custom", unconfirmed: true }, voice: { local: { ...local, paired: false, unconfirmed: true }, elevenlabs: eleven }, vault: { mode: "passphrase", locked: true } }), "browser"],
     "the web version, a paired bridge": [webInfo({ voice: { local: { ...local, paired: true } } }), "browser"],
     "the web version, another speech server": [webInfo({ voice: { local: { ...local, paired: true, bridge: false } } }), "browser"]
   };
@@ -596,6 +596,32 @@ test("« Oublier toutes les clés » also unplugs the terminal and the voice bri
     assert.deepEqual(order, answer === "no" ? [] : unplugged ? ["vault", "terminal"] : ["vault"]);
     assert.match(doc.getElementById("vault-status").textContent, answer === "no" ? /^$/ : unplugged ? /^Clés oubliées/ : /Refus du test/);
   }
+});
+
+test("an address that a backup brought is told where it is to be saved, until it is", async () => {
+  const waiting = webInfo({
+    ai: { provider: "custom", baseUrl: "https://inconnu.test/v1", unconfirmed: true },
+    voice: { local: { voice: "pierre", url: "https://voix.test", paired: false, unconfirmed: true } }
+  });
+  const confirmed = webInfo({ ai: { ...waiting.ai, unconfirmed: false } });
+  const { settings, doc } = mount({ payload: waiting, backend: "browser", routes: {
+    "api/settings": (method) => json(200, method === "POST" ? confirmed : waiting), "api/settings/test": () => json(200, { model: "m", firstToken: 1 })
+  } });
+  await settings.open("ai");
+  await tick();
+  const told = /L’adresse <code>([^<]+)<\/code> vient d’une sauvegarde importée/;
+  assert.equal(panelHtml(doc).match(told)?.[1], "https://inconnu.test/v1");
+  tabButton(doc, "voice").click();
+  assert.equal(panelHtml(doc).match(told)?.[1], "https://voix.test");
+  assert.ok("open" in q(doc, ".voice-custom").attrs, "the field to type it again is in sight");
+  tabButton(doc, "ai").click();
+  choose(doc.getElementById("ai-provider"), "ollama");
+  assert.doesNotMatch(panelHtml(doc), told, "another provider has its own address");
+  choose(doc.getElementById("ai-provider"), "custom");
+  doc.getElementById("ai-model").value = "m";
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick();
+  assert.doesNotMatch(panelHtml(doc), told);
 });
 
 test("the message names what is missing: the address, not a key the service does not ask for", async () => {

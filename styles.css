@@ -1128,6 +1128,7 @@ textarea { caret-color: var(--blue); }
 .sheet-status[data-tone="error"] { color: var(--danger); }
 .sheet-warning { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--accent-light); color: #6b3a0f; font-size: var(--text-sm); line-height: 1.5; }
 .sheet-warning.is-error { background: var(--danger-soft); color: var(--danger); }
+.sheet-warning span { min-width: 0; overflow-wrap: anywhere; }
 .sheet-warning .icon, .sheet-note .icon { flex: 0 0 auto; width: 15px; height: 15px; margin-top: 3px; }
 .sheet-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; color: var(--muted); font-size: var(--text-xs); line-height: 1.55; }
 .sheet-note strong { color: var(--ink-soft); font-weight: 650; }

@@ -284,6 +284,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
   }
 
+  // An address that a backup file brought (`unconfirmed`): nothing goes there until the learner saves it.
+  const importedAddress = (address, advice) => `<p class="sheet-warning">${icon("info")}<span>L’adresse <code>${e(address)}</code> vient d’une sauvegarde importée : ${advice}. Rien n’y est envoyé avant.</span></p>`;
+
   function renderProviderFields() {
     const box = $("ai-provider-fields");
     if (!box) return;
@@ -299,6 +302,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const hasKey = same && info.ai.hasKey;
     const parts = [];
     if (current.editableUrl) {
+      if (same && info.ai.unconfirmed) parts.push(importedAddress(info.ai.baseUrl, "vérifie-la, puis enregistre-la"));
       parts.push(field(`<label for="ai-base">Adresse de l’API</label>`,
         `<input id="ai-base" type="url" autocomplete="off" spellcheck="false" value="${e(same ? info.ai.baseUrl : current.baseUrl)}" placeholder="${cloud() ? "https://api.exemple.com/v1" : "http://127.0.0.1:11434/v1"}">`,
         "L’adresse qui se termine par /v1 : Ollama, LM Studio, llama.cpp, une passerelle…"));
@@ -448,7 +452,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <li><strong>Colle le code</strong> qu’il affiche sous « Code à coller dans Kenobi » : il sert une seule fois. Le pont peut aussi ouvrir Kenobi déjà branché.</li>
       </ol>
       ${field(`<label for="voice-local-code">Code du pont vocal</label>`, `<input id="voice-local-code" type="password" autocomplete="off" spellcheck="false" placeholder="8196-…">`)}
-      <details class="voice-custom"><summary>Un autre serveur vocal compatible OpenAI</summary>
+      ${local.unconfirmed ? importedAddress(local.url, "si c’est bien celle de ton serveur vocal, saisis-la de nouveau ci-dessous") : ""}
+      <details class="voice-custom" ${local.unconfirmed ? "open" : ""}><summary>Un autre serveur vocal compatible OpenAI</summary>
         ${field(`<label for="voice-local-url">Adresse</label>`, `<input id="voice-local-url" type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8000">`, "Un serveur qui répond à /v1/audio/transcriptions et /v1/audio/speech (Speaches, LocalAI…).")}
         ${field(`<label for="voice-local-token">Clé (facultative)</label>`, `<input id="voice-local-token" type="password" autocomplete="off" spellcheck="false">`)}
         ${serverNameFields(local)}
