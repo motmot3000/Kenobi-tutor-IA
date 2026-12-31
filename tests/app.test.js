@@ -1324,17 +1324,28 @@ test("the layout chosen in another tab is followed", async () => {
 test("a redraw gives the focus back: to the same button, to the message box after « Envoyer », to the page otherwise", async () => {
   const app = await bootApp();
   const main = app.node("main-content");
-  const focused = (selector, data = {}) => {
+  // Three « Copier » in the page, before and after it is drawn again: the fake page tells them apart by their rank.
+  main.querySelectorAll = (selector) => [0, 1, 2].map((rank) => main.querySelector(`${selector} ${rank}`));
+  const focused = (selector, data, place = "") => {
     const node = main.querySelector(selector);
-    Object.assign(node, { dataset: data, closest: (wanted) => (wanted === ".composer" && selector === ".send-button" ? node : null) });
+    Object.assign(node, { dataset: data, closest: (wanted) => (wanted === place ? node : null) });
     node.focus();
     return node;
   };
-  focused("[data-action=\"quick\"][data-quick=\"hint\"]", { action: "quick", quick: "hint" });
+  focused("[data-action=\"copy-code\"] 1", { action: "copy-code" });
   app.run("render()");
-  assert.equal(app.realm.focused, main.querySelector("[data-action=\"quick\"][data-quick=\"hint\"]"), "the button drawn again");
+  assert.equal(app.realm.focused, main.querySelector("[data-action=\"copy-code\"] 1"), "the same one of the three buttons, drawn again");
 
-  focused(".send-button");
+  // « Un indice » is drawn again too, but it waits for the reply: the message box takes over, as after « Envoyer ».
+  const [hint, hintData] = ["[data-action=\"quick\"][data-quick=\"hint\"]", { action: "quick", quick: "hint" }];
+  focused(`${hint} 0`, hintData, ".composer-wrap");
+  const drawAgain = main.querySelectorAll;
+  main.querySelectorAll = (selector) => drawAgain(selector).map((node) => Object.assign(node, { disabled: !node.dataset.action }));
+  app.run("render()");
+  assert.equal(app.realm.focused, app.node("message-input"));
+  main.querySelectorAll = drawAgain;
+
+  focused(".send-button", {}, ".composer-wrap");
   const sending = app.run("sendMessage('Bonjour')");
   assert.equal(app.realm.focused, app.node("message-input"), "during the reply too");
   await answer(app, "Bonjour.");
