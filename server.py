@@ -765,6 +765,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                 audio = base64.b64decode(raw, validate=True)
             except (binascii.Error, ValueError) as error:
                 raise ApiError(400, "Enregistrement illisible.") from error
+            voice_module.check_wav(audio)  # refused with its own status, before the stream answers 200
         else:
             text = str(payload.get("text") or "").strip()
             if not text:
