@@ -43,6 +43,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   let pollTimer = 0;
   let importState = null; // {name, text, lines, course, notice, running, controller, stage, received, error}
   let confirmResolve = null;
+  let ready = false;      // the settings of this opening have arrived: nothing is drawn from those of the last one
   let drafts = {};        // what was typed in each tab and not saved yet, by tab
   let shownTab = "";      // the tab whose HTML is in the panel
   const pending = new Map(); // requests in flight: key → { selector of its button, ticket }
@@ -662,22 +663,24 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
+  // The dialog opens or closes: what was typed in it goes away, and so does an answer still awaited by the last opening.
+  function forgetPanel() {
+    ready = false;
+    drafts = {};
+    shownTab = "";
+    return turn("opening");
+  }
+
   // `discard` names a panel whose typed values have just been saved: they are not carried over.
   function renderPanel({ discard = "" } = {}) {
     const body = $("settings-body");
-    if (!body || !info) return;
+    if (!body || !ready) return;
     const panel = tab === "voice" ? "voice" : tab === "profile" ? "profile" : tab === "data" && web() ? "data" : "ai";
     const focused = focusedKey();
     if (shownTab && shownTab !== discard) drafts[shownTab] = typedValues();
     delete drafts[discard];
     body.innerHTML = panel === "voice" ? renderVoice() : panel === "profile" ? renderProfile() : panel === "data" ? renderData() : renderAi();
     shownTab = panel;
-    document.querySelectorAll("#settings-dialog [role=tab]").forEach((button) => {
-      const selected = button.dataset.tab === tab;
-      button.setAttribute("aria-selected", String(selected));
-      button.tabIndex = selected ? 0 : -1;
-    });
-    body.setAttribute("aria-labelledby", `settings-tab-${tab}`);
     const typed = drafts[panel];
     if (typed) putValues(typed); // the provider comes back first: the fields below depend on it
     if (panel === "ai") renderProviderFields();
@@ -692,8 +695,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   function selectTab(name, { focus = false } = {}) {
     tab = name;
+    document.querySelectorAll("#settings-dialog [role=tab]").forEach((button) => {
+      const selected = button.dataset.tab === tab;
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      if (selected && focus) button.focus();
+    });
+    $("settings-body").setAttribute("aria-labelledby", `settings-tab-${tab}`);
     renderPanel();
-    if (focus) document.querySelector(`#settings-dialog [role=tab][data-tab="${name}"]`)?.focus();
   }
 
   // The selected tab is the only stop of the Tab key; the arrow keys, Home and End move from one tab to another.
@@ -714,9 +723,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function openSettings(wanted) {
     const dialog = $("settings-dialog");
-    tab = ["ai", "voice", "profile", "data"].includes(wanted) ? wanted : "ai";
-    drafts = {};
-    shownTab = "";
+    const last = forgetPanel();
     forgetModels(); // the key they were asked for may only have been typed
     dialog.innerHTML = `
       <div class="sheet-head"><h2 id="settings-title">Réglages</h2><button class="icon-button" type="button" data-settings="close" aria-label="Fermer les réglages">${icon("close")}</button></div>
@@ -727,12 +734,16 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <button type="button" role="tab" id="settings-tab-data" aria-controls="settings-body" data-tab="data" ${window.KENOBI_BACKEND === "browser" ? "" : "hidden"}>${icon("download")}Données</button>
       </div>
       <div class="sheet-body" id="settings-body" role="tabpanel" tabindex="-1" autofocus><div class="loading-state"><span class="loading-line"></span><span class="loading-line short"></span></div></div>`;
+    selectTab(["ai", "voice", "profile", "data"].includes(wanted) ? wanted : "ai");
     if (!dialog.open) dialog.showModal();
     try {
-      [info, voiceStatus] = await Promise.all([requestJson("api/settings"), requestJson("api/voice/status")]);
+      const [, status] = await Promise.all([load(), requestJson("api/voice/status")]);
+      if (!last()) return;
+      voiceStatus = status;
+      ready = true;
       renderPanel();
     } catch (error) {
-      $("settings-body").innerHTML = `<p class="sheet-warning">${icon("info")}<span>${e(C.userMessage(error))}</span></p>`;
+      if (last()) $("settings-body").innerHTML = `<p class="sheet-warning">${icon("info")}<span>${e(C.userMessage(error))}</span></p>`;
     }
   }
 
@@ -1194,9 +1205,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     settingsDialog.addEventListener("keydown", handleTabKeys);
     settingsDialog.addEventListener("input", handleSettingsInput);
     settingsDialog.addEventListener("close", () => {
+      if (settingsDialog.open) return; // the browser says it late: the dialog may be open again
       clearTimeout(pollTimer);
-      drafts = {};
-      shownTab = "";
+      forgetPanel();
     });
     importDialog.addEventListener("click", handleImportClick);
     importDialog.addEventListener("change", (event) => { if (event.target.id === "import-file") takeFile(event.target.files[0]); });

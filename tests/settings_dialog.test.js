@@ -400,6 +400,52 @@ test("two saves in a row: a slow first answer does not undo the second", async (
   assert.deepEqual([settings.info().ai.model, settings.info().voice.engine], ["modele-choisi", "mistral"]);
 });
 
+const named = (name) => publicInfo({ learner: { name, about: "" } });
+
+test("opened twice in a row, the dialog shows what the last opening read", async () => {
+  for (const older of [() => json(200, named("Ancien")), () => json(500, { error: "Illisible." })]) {
+    const gates = [later(), later()];
+    let asked = 0;
+    const { settings, doc } = mount({ routes: { "api/settings": () => gates[asked++].promise } });
+    settings.open("profile");
+    settings.open("profile");
+    await tick();
+    gates[1].release(json(200, named("Nouveau")));
+    await tick();
+    gates[0].release(older());
+    await tick();
+    assert.equal(doc.getElementById("learner-name")?.value, "Nouveau");
+    assert.equal(settings.info().learner.name, "Nouveau");
+  }
+});
+
+test("closed then opened at once, the dialog is not emptied by the late « close » of the browser", async () => {
+  const { settings, doc } = mount();
+  const dialog = doc.getElementById("settings-dialog");
+  await settings.open("profile");
+  dialog.open = false;
+  settings.open("profile");
+  dialog.dispatch("close");
+  await tick();
+  assert.equal(doc.getElementById("learner-name")?.value, "Ada");
+});
+
+test("a tab chosen while the settings are read again waits for them", async () => {
+  const again = later();
+  const answers = [json(200, named("Ancien")), again.promise];
+  const { settings, doc } = mount({ routes: { "api/settings": () => answers.shift() } });
+  await settings.open("ai");
+  doc.getElementById("settings-dialog").close();
+  settings.open("ai");
+  await tick();
+  tabButton(doc, "profile").click();
+  assert.deepEqual(["ai", "profile"].map((name) => tabButton(doc, name).attrs["aria-selected"]), ["false", "true"], "the choice is shown at once");
+  assert.ok(!doc.getElementById("learner-name"), "nothing is drawn from the last opening");
+  again.release(json(200, named("Nouveau")));
+  await tick();
+  assert.equal(doc.getElementById("learner-name").value, "Nouveau");
+});
+
 test("the message names what is missing: the address, not a key the service does not ask for", async () => {
   const custom = publicInfo({ ai: { provider: "custom", label: "Autre", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
   const missingAddress = { ...custom, ai: { ...custom.ai, model: "m" } };
