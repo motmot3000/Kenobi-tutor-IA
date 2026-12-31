@@ -149,6 +149,53 @@ test("a title keeps the hash glued to its last word, and drops a closing sequenc
   assert.equal(C.renderMarkdown("#Pas un titre"), "<p>#Pas un titre</p>");
 });
 
+test("a quote holds paragraphs, lists, code and other quotes, and ends with its marks", () => {
+  assert.equal(C.renderMarkdown("Avant\n> a\n> b\n> > c\n> d\nAprès"),
+    "<p>Avant</p><blockquote><p>a<br>b</p><blockquote><p>c</p></blockquote><p>d</p></blockquote><p>Après</p>");
+  assert.equal(C.renderMarkdown(">a\n\n> b"), "<blockquote><p>a</p></blockquote><blockquote><p>b</p></blockquote>");
+  assert.equal(C.renderMarkdown("> - un\n>   suite\n> - deux\n- trois"), "<blockquote><ul><li>un<br>suite</li><li>deux</li></ul></blockquote><ul><li>trois</li></ul>");
+  assert.equal(C.renderMarkdown("> | a | b |\n> |---|---|\n> | 1 | 2 |\n| 3 | 4 |").match(/<tr>/g).length, 2, "the table ends with the quote");
+  const code = (source) => {
+    const seen = [];
+    return [C.renderMarkdown(source, { code: (content) => { seen.push(content); return "<pre></pre>"; } }), ...seen];
+  };
+  assert.deepEqual(code("> ```\n> > 1\n> ```\n> fin"), ["<blockquote><pre></pre><p>fin</p></blockquote>", "> 1"], "a mark inside the code is code");
+  assert.deepEqual(code("> ```\n> x = 1\nFin"), ["<blockquote><pre></pre></blockquote><p>Fin</p>", "x = 1"], "code never closed stops with the quote");
+  assert.deepEqual(code("```\n> x\n```"), ["<pre></pre>", "> x"]);
+});
+
+test("quotes nest a few levels at most: what is quoted deeper stays readable, in one pass", () => {
+  const nested = (levels, inside) => "<blockquote>".repeat(levels) + inside + "</blockquote>".repeat(levels);
+  assert.equal(C.renderMarkdown(">".repeat(6) + " Bonjour"), nested(6, "<p>Bonjour</p>"));
+  assert.equal(C.renderMarkdown(">".repeat(7) + " a\n" + ">".repeat(9) + " b\n> c"), "<blockquote>" + nested(5, "<p>a</p><p>b</p>") + "<p>c</p></blockquote>");
+  assert.equal(C.renderMarkdown(["```", "x = 1", "```", "- un", "- deux"].map((line) => ">".repeat(40) + line).join("\n"), { code: (content) => `<pre>${content}</pre>` }),
+    nested(6, "<pre>x = 1</pre><ul><li>un</li><li>deux</li></ul>"));
+  // A line of marks, or many deep lines: neither the call stack nor the memory pays for the depth.
+  assert.equal(C.renderMarkdown(">".repeat(200000) + "Bonjour"), nested(6, "<p>Bonjour</p>"));
+  assert.equal(C.renderMarkdown("> ".repeat(100000) + "Bonjour"), nested(6, "<p>Bonjour</p>"));
+  const start = Date.now();
+  assert.equal(C.renderMarkdown(Array(200).fill("> ".repeat(5000) + "x").join("\n")), nested(6, `<p>${Array(200).fill("x").join("<br>")}</p>`));
+  assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`);
+});
+
+test("no line and no table makes the rendering explode", () => {
+  const many = 100000;
+  const spaces = " ".repeat(many);
+  const start = Date.now();
+  assert.equal(C.renderMarkdown("[".repeat(many)), `<p>${"[".repeat(many)}</p>`);
+  assert.equal(C.renderMarkdown("[a](https://b".repeat(10000)), `<p>${"[a](https://b".repeat(10000)}</p>`);
+  assert.equal(C.renderMarkdown(`# a${spaces}b`), `<h3>a${spaces}b</h3>`);
+  assert.equal(C.renderMarkdown(`|\n${spaces}x`), `<p>|<br>${spaces}x</p>`);
+  assert.equal(C.renderMarkdown(`|\n--${spaces}x`), `<p>|<br>--${spaces}x</p>`);
+  assert.equal(C.renderMarkdown(`\`\`\`\n\na${"\n".repeat(many)}b\n\n\`\`\``, { code: (content) => content }), `a${"\n".repeat(many)}b`);
+  // A wide head over short rows: one empty cell stands for all those that are missing.
+  const wide = C.renderMarkdown(`${"|a".repeat(5000)}|\n|--|\n${"|1|2|\n".repeat(5000)}`);
+  assert.ok(wide.length < 1000000, `${wide.length} characters`);
+  assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+  assert.match(C.renderMarkdown("| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |"),
+    /<tbody><tr><td>1<\/td><td colspan="2"><\/td><\/tr><tr><td>1<\/td><td>2<\/td><td>3<\/td><\/tr><\/tbody>/);
+});
+
 test("emphasis never reaches the address of a link", () => {
   const html = C.renderMarkdown("[lien](https://a.com/__init__.py) et __init__ puis [**gras**](https://a.com/_x_/y_z_) ou [`code`](https://a.com/*a*b*)");
   assert.match(html, /<a href="https:\/\/a\.com\/__init__\.py" target="_blank" rel="noopener noreferrer">lien<\/a> et <strong>init<\/strong>/);
@@ -156,6 +203,8 @@ test("emphasis never reaches the address of a link", () => {
   assert.match(html, /<a href="https:\/\/a\.com\/\*a\*b\*" [^>]*><code>code<\/code><\/a>/);
   assert.doesNotMatch(html, /href="[^"]*<(?:strong|em)/);
   assert.match(C.renderMarkdown("[a & b](https://a.com/?x=1&y=\"2\")"), /<a href="https:\/\/a\.com\/\?x=1&amp;y=&quot;2&quot;"/);
+  // A bracket opened before the link is not part of its text; an address may hold brackets.
+  assert.match(C.renderMarkdown("[voir [ici](https://a.com/?x[]=1&y[0]=2)"), /^<p>\[voir <a href="https:\/\/a\.com\/\?x\[\]=1&amp;y\[0\]=2" [^>]*>ici<\/a><\/p>$/);
 });
 
 test("markdown keeps snake_case identifiers and sends fences to the code renderer", () => {

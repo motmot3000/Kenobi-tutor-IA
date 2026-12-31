@@ -117,13 +117,14 @@
   }
 
   // Inline Markdown on escaped text: code spans and safe links are set aside first (emphasis must never edit an
-  // address, so only the text of a link gets emphasis), then emphasis, then everything is put back.
+  // address, so only the text of a link gets emphasis), then emphasis, then everything is put back. The text of a link
+  // stops at the next « [ » and its address at the next « ]( »: a line full of openings is not read again from each.
   function inlineMarkdown(value) {
     const spans = [];
     const keep = (html) => `\u0000${spans.push(html) - 1}\u0000`;
     let html = escapeHtml(value)
       .replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${code}</code>`))
-      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+      .replace(/\[([^[\]\n]+)\]\((https?:\/\/(?:[^\s)\]]|\](?!\())+)\)/g, (_, label, url) =>
         `${keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">`)}${label}${keep("</a>")}`);
     html = html
       .replace(/\*\*([^*\n](?:[^*\n]|\*(?!\*))*?)\*\*/g, "<strong>$1</strong>")
@@ -150,86 +151,105 @@
     return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
   }
 
-  function isTableStart(lines, index) {
-    if (index + 1 >= lines.length) return false;
-    return /\|/.test(lines[index]) && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[index + 1]);
+  const TABLE_RULE = /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$/;
+  const LIST_ITEM = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(\S.*|)$/;
+  // Each quote narrows its text, and a browser gives up on very deep pages: past this depth, quotes no longer nest.
+  const QUOTE_DEPTH = 6;
+
+  // Takes the quote marks off the start of a line, `most` at most: [how many came off, what they quote].
+  function unquote(line, most = Infinity) {
+    const mark = /\s*>\s?/y;
+    let depth = 0;
+    let from = 0;
+    while (depth < most && mark.test(line)) {
+      depth += 1;
+      from = mark.lastIndex;
+    }
+    return [depth, line.slice(from)];
   }
 
-  // Small, safe Markdown renderer for tutor messages (escape first, never trust HTML).
+  // Small, safe Markdown renderer for tutor messages (escape first, never trust HTML). One pass over the lines: a quote
+  // inside a quote is a greater depth, not another call.
   function renderMarkdown(source, options = {}) {
     const renderCode = options.code || defaultCodeRenderer;
     const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
     const out = [];
+    let depth = 0;
     let paragraph = [];
     const flush = () => {
       if (!paragraph.length) return;
       out.push(`<p>${inlineMarkdown(paragraph.join("\n")).replace(/\n/g, "<br>")}</p>`);
       paragraph = [];
     };
+    const quoteTo = (wanted) => {
+      if (wanted === depth) return;
+      flush();
+      const steps = Math.min(wanted, QUOTE_DEPTH) - Math.min(depth, QUOTE_DEPTH);
+      out.push((steps > 0 ? "<blockquote>" : "</blockquote>").repeat(Math.abs(steps)));
+      depth = wanted;
+    };
+    // A line as the quotes now open read it; null past the end, or where one of them stops.
+    const quoted = (at) => {
+      const [found, text] = at < lines.length ? unquote(lines[at], depth) : [];
+      return found === depth ? text : null;
+    };
     let index = 0;
+    let next;
     while (index < lines.length) {
-      const line = lines[index];
+      const [marks, line] = unquote(lines[index]);
+      quoteTo(marks);
       const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)[^\n]*$/);
       if (fence) {
         flush();
         const marker = fence[1];
         const body = [];
         index += 1;
-        while (index < lines.length && !lines[index].trim().startsWith(marker)) {
-          body.push(lines[index]);
+        while ((next = quoted(index)) !== null && !next.trim().startsWith(marker)) {
+          body.push(next);
           index += 1;
         }
-        index += 1;
-        out.push(renderCode(body.join("\n").replace(/^\n+|\n+$/g, ""), fence[2] || ""));
+        if (next !== null) index += 1;
+        while (body.length && !body[body.length - 1]) body.pop();
+        out.push(renderCode(body.slice(body.findIndex(Boolean)).join("\n"), fence[2] || ""));
         continue;
       }
       if (!line.trim()) { flush(); index += 1; continue; }
-      const heading = line.match(/^\s*(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
+      const heading = line.match(/^\s*(#{1,6})\s+(\S.*)$/);
       if (heading) {
         flush();
         const level = heading[1].length <= 2 ? 3 : 4;
-        out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+        out.push(`<h${level}>${inlineMarkdown(heading[2].trimEnd().replace(/^(.*\S)\s+#+$/, "$1"))}</h${level}>`);
         index += 1;
         continue;
       }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); out.push("<hr>"); index += 1; continue; }
-      if (/^\s*>/.test(line)) {
+      if (line.includes("|") && TABLE_RULE.test((quoted(index + 1) || "").trim())) {
         flush();
-        const quote = [];
-        while (index < lines.length && /^\s*>/.test(lines[index])) {
-          quote.push(lines[index].replace(/^\s*>\s?/, ""));
-          index += 1;
-        }
-        out.push(`<blockquote>${renderMarkdown(quote.join("\n"), options)}</blockquote>`);
-        continue;
-      }
-      if (isTableStart(lines, index)) {
-        flush();
-        const head = splitTableRow(lines[index]);
+        const head = splitTableRow(line);
         index += 2;
         const rows = [];
-        while (index < lines.length && /\|/.test(lines[index]) && lines[index].trim()) {
-          rows.push(splitTableRow(lines[index]));
+        while ((next = quoted(index)) !== null && next.includes("|")) {
+          rows.push(splitTableRow(next));
           index += 1;
         }
-        out.push(`<div class="table-wrap"><table><thead><tr>${head.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${head.map((_, column) => `<td>${inlineMarkdown(row[column] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+        // One empty cell stands for all those a short row does not have.
+        const cells = (row) => row.slice(0, head.length).map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join("")
+          + (row.length < head.length ? `<td colspan="${head.length - row.length}"></td>` : "");
+        out.push(`<div class="table-wrap"><table><thead><tr>${head.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cells(row)}</tr>`).join("")}</tbody></table></div>`);
         continue;
       }
-      const item = line.match(/^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/);
+      const item = line.match(LIST_ITEM);
       if (item) {
         flush();
         const ordered = /\d/.test(item[2]);
         const start = ordered ? parseInt(item[2], 10) : 1;
         const items = [];
-        while (index < lines.length) {
-          const current = lines[index].match(/^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/);
-          if (current && /\d/.test(current[2]) === ordered) {
-            items.push([current[3]]);
-            index += 1;
-          } else if (items.length && lines[index].trim() && /^\s{2,}\S/.test(lines[index]) && !/^\s*(`{3,}|~{3,})/.test(lines[index])) {
-            items[items.length - 1].push(lines[index].trim());
-            index += 1;
-          } else break;
+        while ((next = quoted(index)) !== null) {
+          const current = next.match(LIST_ITEM);
+          if (current && /\d/.test(current[2]) === ordered) items.push([current[3]]);
+          else if (items.length && /^\s{2,}\S/.test(next) && !/^\s*(`{3,}|~{3,})/.test(next)) items[items.length - 1].push(next.trim());
+          else break;
+          index += 1;
         }
         const tag = ordered ? "ol" : "ul";
         const startAttribute = ordered && start !== 1 ? ` start="${start}"` : "";
@@ -240,6 +260,7 @@
       index += 1;
     }
     flush();
+    quoteTo(0);
     return out.join("");
   }
 
