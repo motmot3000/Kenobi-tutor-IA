@@ -134,6 +134,18 @@ test("a field that has the focus shows it with a ring, never by hiding the outli
   assert.deepEqual(silent, [".primary-panel:focus, .primary-panel h1:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
 });
 
+test("no text is drawn under 12 px", () => {
+  // A size in em shrinks with the text around it: it needs a floor, max(…). The call writes in 14 px, its code in 12.3 px.
+  const small = RULES.filter(([selector, block]) => {
+    const size = declaration(block, "font-size") || declaration(block, "font")?.replace(/^\d+ /, "").split(/[ /]/)[0] || "";
+    const [, value, unit] = /^([\d.]+)(px|rem|em)$/.exec(resolve(size)) || [];
+    return value && selector !== ".call-text code:not(pre code)" && value * { px: 1, rem: 16, em: 12 }[unit] < 12;
+  }).map(([selector]) => selector);
+  assert.deepEqual(small, []);
+  assert.equal(parseFloat(TOKENS["text-2xs"]) * 16, 12);
+  assert.match(rule(STYLES, ".message-text code:not(pre code)"), /font: max\(0\.88em, var\(--text-2xs\)\)/);
+});
+
 const TOUCH = "@media (pointer: coarse), (max-width: 760px) {";
 
 test("what one taps is 44 px under a finger: it grows, or answers around its drawn size", () => {
