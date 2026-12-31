@@ -256,11 +256,17 @@ class LocalVoice:
 
     @staticmethod
     def _read(process, replies):
+        """Queues the JSON objects a process writes, one per line, then None when it ends."""
         try:
             for line in process.stdout:
                 if len(line) > 65536:
                     break
-                replies.put(json.loads(line))
+                try:
+                    reply = json.loads(line)
+                except ValueError:
+                    continue  # a library that writes on the standard output
+                if isinstance(reply, dict):
+                    replies.put(reply)
         except (ValueError, OSError):
             pass
         finally:
@@ -328,7 +334,7 @@ class LocalVoice:
             reply = self.replies.get(timeout=timeout)
         except queue.Empty:
             raise VoiceError("La voix locale ne répond pas.", 504) from None
-        if not isinstance(reply, dict):
+        if reply is None:
             raise VoiceError("La voix locale s’est arrêtée.", 503)
         return reply
 

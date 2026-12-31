@@ -429,6 +429,13 @@ class LocalWorkerTests(unittest.TestCase):
             self.manager.local.speak("Bonjour.")
         self.assertIn("n’a pas démarré", caught.exception.message)
 
+    def test_what_a_library_prints_is_not_a_reply(self):
+        noisy = QUIET_WORKER.replace("import json, sys", "import json, sys\nprint('chargement…\\n12', flush=True)")
+        self.worker(noisy.replace("    request =", "    print('[warning]', flush=True)\n    request ="))
+        self.assertEqual(self.manager.local.speak("Bonjour.")[1], "audio/wav")
+        with self.assertRaises(voice.NothingToSay):
+            self.manager.local.speak("...")
+
     def test_a_text_without_sound_is_nothing_to_say_not_a_failure(self):
         self.worker(QUIET_WORKER)
         with self.assertRaises(voice.NothingToSay) as caught:
