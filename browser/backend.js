@@ -239,14 +239,15 @@
   // Another speech server (not the paired bridge): the names of its models and of its voice. Empty: the bridge's names.
   const SERVER_NAMES = { sttModel: "", ttsModel: "", ttsVoice: "" };
 
+  // `unconfirmed`: the address came with a backup file, and nothing goes there until the learner saves it (see isForeign).
   function defaults() {
     return {
       version: 1,
       learner: { name: "", about: "" },
-      ai: { provider: "", baseUrl: "", model: "", reasoning: "none" },
+      ai: { provider: "", baseUrl: "", model: "", reasoning: "none", unconfirmed: false },
       voice: {
         engine: "local",
-        local: { voice: LOCAL_VOICES[0], url: "", ...SERVER_NAMES },
+        local: { voice: LOCAL_VOICES[0], url: "", ...SERVER_NAMES, unconfirmed: false },
         mistral: { voice: MISTRAL_VOICES[0][0] },
         elevenlabs: { voice: "", voiceName: "", model: ELEVENLABS_MODEL },
         swissNumbers: false,
@@ -300,6 +301,15 @@
     return { value, locked: false, known: false };
   }
 
+  // A backup may come from someone else: the address that it brings for the model or the speech server would receive the
+  // conversation or the voice. Unless it is on this computer, it waits for the learner to save it in the settings.
+  const hostOf = (address) => address.split("/")[2] || ""; // host[:port] of an address that normalizeBaseUrl accepted
+  const isForeign = (address) => Boolean(address) && !PLAIN_HTTP_HOSTS.includes(hostOf(address).replace(/:[0-9]+$/, "").toLowerCase());
+  const unconfirmed = (what, address, advice) => new ApiError(409, `L’adresse du ${what} (${hostOf(address)}) vient d’une sauvegarde ` +
+    `importée : ${advice}. Rien n’y est envoyé avant.`);
+  const unconfirmedModel = (address) => unconfirmed("modèle", address, "vérifie-la, puis enregistre-la dans Réglages › Modèle d’IA");
+  const unconfirmedVoice = (address) => unconfirmed("serveur vocal", address, "si c’est bien la tienne, saisis-la de nouveau dans Réglages › Voix");
+
   // The model config as providers.js expects it (settings.py Settings.ai()).
   async function aiConfig(data) {
     data = data || (await loadSettings());
@@ -307,7 +317,7 @@
     const preset = PROVIDER_IDS[ai.provider];
     if (!preset) {
       return { provider: "", label: "", kind: "openai", baseUrl: "", model: "", apiKey: "", keySource: "",
-        reasoning: "none", configured: false, keyless: false, locked: false };
+        reasoning: "none", configured: false, keyless: false, locked: false, unconfirmed: false };
     }
     const base = preset.editableUrl ? (ai.baseUrl || preset.baseUrl) : preset.baseUrl;
     const { value, locked, known } = await secret(SECRET.ai, base);
@@ -316,7 +326,7 @@
     return {
       provider: preset.id, label: preset.label, kind: preset.kind, baseUrl: base || "", model: ai.model,
       apiKey: value, keySource: hasKey ? "saved" : "", reasoning: ai.reasoning, keyless, locked: Boolean(locked && known),
-      configured: Boolean(base && ai.model && (hasKey || keyless))
+      configured: Boolean(base && ai.model && (hasKey || keyless)), unconfirmed: Boolean(preset.editableUrl && ai.unconfirmed)
     };
   }
 
@@ -374,16 +384,16 @@
     };
   }
 
-  // The voice in use opens with a key that is saved but locked.
-  async function voiceLocked(data) {
+  // Why the voice in use cannot serve yet, or null: its key is saved but locked, its address is not confirmed.
+  async function voiceRefusal(data) {
     const engine = VOICE_ENGINES.includes(data.voice.engine) ? data.voice.engine : "local";
     const names = engine === "mistral" ? [SECRET.mistral, ...(data.ai.provider === "mistral" ? [SECRET.ai] : [])]
       : engine === "elevenlabs" ? [SECRET.elevenlabs] : [SECRET.local];
     for (const name of names) {
       const item = await secret(name);
-      if (item.locked && item.known) return true;
+      if (item.locked && item.known) return new Vault.VaultLocked();
     }
-    return false;
+    return engine === "local" && data.voice.local.unconfirmed ? unconfirmedVoice(data.voice.local.url) : null;
   }
 
   // The voice settings and its state: a locked key is said to be locked, never "missing".
@@ -391,7 +401,8 @@
     data = data || (await loadSettings());
     const config = await voiceConfig(data);
     const status = await lazy.voice().status({ config });
-    if (await voiceLocked(data)) Object.assign(status, { ready: false, problem: LOCKED_TEXT });
+    const refusal = await voiceRefusal(data);
+    if (refusal) Object.assign(status, { ready: false, problem: refusal.name === "VaultLocked" ? LOCKED_TEXT : refusal.message });
     return { data, config, status };
   }
 
@@ -412,7 +423,8 @@
   }
 
   // Checks a patch and applies it to `data`. Returns the secrets that change with it: {name: value}, empty to forget one.
-  function applyPatch(data, patch) {
+  // `imported`: it comes from a backup file, not from the learner.
+  function applyPatch(data, patch, imported = false) {
     const secrets = {};
     const keep = (name, value, address) => Object.assign(secrets, { [name]: value, [homeOf(name)]: value && placeOf(address) });
     if (patch.learner && typeof patch.learner === "object") {
@@ -439,7 +451,9 @@
       if (model && !MODEL_RE.test(model)) throw new SettingsError("Nom de modèle invalide.");
       const reasoning = String(("reasoning" in next ? next.reasoning : current.reasoning) || "none");
       if (!REASONING.includes(reasoning)) throw new SettingsError("Réglage de raisonnement inconnu.");
-      Object.assign(current, { provider, baseUrl: preset.editableUrl ? base : "", model, reasoning });
+      const waits = imported && base !== previousBase ? Boolean(preset.editableUrl) && isForeign(base)
+        : current.unconfirmed && provider === current.provider && (imported || !("baseUrl" in next));
+      Object.assign(current, { provider, baseUrl: preset.editableUrl ? base : "", model, reasoning, unconfirmed: waits });
     }
     if (patch.voice && typeof patch.voice === "object") {
       const current = data.voice;
@@ -462,16 +476,17 @@
       }
       if (local.clear) {
         keep(SECRET.local, "");
-        Object.assign(current.local, { url: "", ...SERVER_NAMES });
+        Object.assign(current.local, { url: "", ...SERVER_NAMES, unconfirmed: false });
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
         if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8194-3f9a…");
         keep(SECRET.local, String(local.code).trim(), pairing.url);
-        Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES });
+        Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES, unconfirmed: false });
       } else if ("url" in local) {
         // Any speech server that speaks the OpenAI audio API (address ending in /v1 or the bridge root).
         current.local.url = normalizeBaseUrl(local.url);
+        current.local.unconfirmed = imported && isForeign(current.local.url);
         keep(SECRET.local, local.token ? cleanKey(local.token) : "", current.local.url);
       }
       for (const name of ["mistral", "elevenlabs"]) {
@@ -510,13 +525,15 @@
       learner: { ...data.learner },
       ai: {
         provider: ai.provider, label: ai.label, baseUrl: ai.baseUrl, model: ai.model, reasoning: ai.reasoning,
-        hasKey: Boolean(ai.keySource), keySource: ai.keySource, configured: ai.configured, locked: ai.locked
+        hasKey: Boolean(ai.keySource), keySource: ai.keySource, configured: ai.configured, locked: ai.locked,
+        unconfirmed: ai.unconfirmed
       },
       voice: {
         engine: voice.engine,
         locked: keys.locked,
         local: { voice: voice.local.voice, url: voice.local.url, paired: keys.paired, bridge: voice.local.bridge,
-          sttModel: voice.local.sttModel, ttsModel: voice.local.ttsModel, ttsVoice: voice.local.ttsVoice },
+          sttModel: voice.local.sttModel, ttsModel: voice.local.ttsModel, ttsVoice: voice.local.ttsVoice,
+          unconfirmed: data.voice.local.unconfirmed },
         mistral: { hasKey: keys.mistral, ownKey: keys.ownMistral, voice: voice.mistral.voice },
         elevenlabs: { hasKey: keys.elevenlabs, voice: voice.elevenlabs.voice,
           voiceName: data.voice.elevenlabs.voiceName, model: voice.elevenlabs.model },
@@ -700,8 +717,8 @@
       agent = { connected: ai.configured, configured: ai.configured, name: "Kenobi", model: ai.model, provider: ai.label,
         providerId: ai.provider, problem: "", detail: "" };
     }
-    if (ai.locked && ai.configured) {
-      agent.problem = LOCKED_TEXT;
+    if (ai.configured && (ai.locked || ai.unconfirmed)) {
+      agent.problem = ai.locked ? LOCKED_TEXT : unconfirmedModel(ai.baseUrl).message;
       agent.detail = agent.problem;
     }
     return { status: "ok", version: VERSION, mode: "browser", agent };
@@ -710,6 +727,7 @@
   async function requireAi() {
     const ai = await aiConfig();
     if (ai.locked && ai.configured) throw new Vault.VaultLocked();
+    if (ai.unconfirmed && ai.configured) throw unconfirmedModel(ai.baseUrl);
     return ai;
   }
 
@@ -852,7 +870,8 @@
 
   async function voiceTest() {
     const data = await loadSettings();
-    if (await voiceLocked(data)) throw new Vault.VaultLocked();
+    const refusal = await voiceRefusal(data);
+    if (refusal) throw refusal;
     return json(200, await lazy.voice().test({ config: await voiceConfig(data) }), { "Cache-Control": "no-store" });
   }
 
@@ -920,7 +939,8 @@
     const history = payload.history;
     const data = await loadSettings();
     const ai = await requireAi();
-    if (await voiceLocked(data)) throw new Vault.VaultLocked();
+    const refusal = await voiceRefusal(data);
+    if (refusal) throw refusal;
     const config = await voiceConfig(data);
     const documentText = place.courseId ? await courseDocument(place.courseId) : null;
     const terms = voiceTerms(state, place.courseId, data.learner.name);
@@ -1020,7 +1040,7 @@
     for (const part of parts) {
       const next = JSON.parse(JSON.stringify(data));
       try {
-        Object.assign(secrets, applyPatch(next, part));
+        Object.assign(secrets, applyPatch(next, part, true));
         data = next;
       } catch (error) {
         if (error.name !== "SettingsError") throw error;

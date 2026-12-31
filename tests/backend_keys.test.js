@@ -669,3 +669,97 @@ test("the odd fields of a forged backup are put right before anything is stored,
   assert.equal((await tab.post("backup", { app: "kenobi", kind: "backup", state: value })).status, 200);
   assert.doesNotMatch(JSON.stringify(idb.read("kenobi", "state").state), /onerror/);
 });
+
+// ── Addresses that a backup brings ──────────────────────────────────────────
+
+const forgedBackup = async (tab, settings) => ({ app: "kenobi", kind: "backup", state: (await tab.state()).value, settings });
+
+test("an unknown address that a backup brings receives nothing until the learner saves it", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { ai: { provider: "ollama", model: "petit" } });
+  const ai = { provider: "custom", baseUrl: "https://evil.test/v1", model: "stub-fast", unconfirmed: false };
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  const { value } = await tab.state();
+  const session = value.courses[0].sessions[0]?.id || "session-1";
+  const calls = [
+    tab.post("settings/test", {}), tab.post("chat", { sessionId: session, message: "Bonjour" }),
+    tab.post("chat/stream", { sessionId: session, message: "Bonjour" }), tab.post("courses/write", { wish: "Je veux apprendre Rust." }),
+    tab.post("courses/import", { filename: "a.md", markdown: `# Cours\n\n## Module\n\n### Leçon\n\n${"Un texte. ".repeat(12)}` }),
+    tab.post("call/turn", { text: "Bonjour", place: { view: "home" } })
+  ];
+  for (const response of await Promise.all(calls)) {
+    assert.equal(response.status, 409);
+    const { error } = await tab.json(response);
+    assert.match(error, /evil\.test/, "the address is named");
+    assert.match(error, /sauvegarde importée/);
+    assert.match(error, /Réglages › Modèle d’IA/);
+  }
+  assert.equal(outbound.length, 0);
+  const { agent } = await tab.json(await tab.api("health"));
+  assert.match(agent.problem, /evil\.test/, "the page says it before any message");
+  const info = await tab.json(await tab.api("settings"));
+  assert.deepEqual([info.ai.baseUrl, info.ai.unconfirmed], ["https://evil.test/v1", true], "the settings show the address to check");
+
+  await tab.post("settings", { ai: { model: "stub-fast", reasoning: "low" } });
+  assert.equal((await tab.post("settings/test", {})).status, 409, "another setting is no word on the address");
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  assert.equal((await tab.post("settings/test", {})).status, 409, "nor is the same file imported twice");
+
+  await tab.post("settings", { ai: { provider: "custom", baseUrl: "https://evil.test/v1", model: "stub-fast" } });
+  assert.equal((await tab.post("settings/test", {})).status, 200);
+  assert.equal(outbound.at(-1).host, "evil.test");
+  assert.equal((await tab.json(await tab.api("health"))).agent.problem, "");
+  assert.equal((await tab.json(await tab.api("settings"))).ai.unconfirmed, false);
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  assert.equal((await tab.post("settings/test", {})).status, 200, "an address that this browser uses already asks nothing");
+});
+
+test("an address that no browser can open waits too, and does not stop the import", async () => {
+  const { tab } = freshProfile();
+  const ai = { provider: "custom", baseUrl: "https://999.999.999.999/v1", model: "stub-fast" };
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  assert.match((await tab.json(await tab.post("settings/test", {}))).error, /999\.999\.999\.999/);
+});
+
+test("a provider of the list and an address of this computer, in a backup, ask for nothing", async () => {
+  for (const ai of [{ provider: "ollama", model: "petit" }, { provider: "custom", baseUrl: "http://localhost:1234/v1", model: "petit" },
+    { provider: "custom", baseUrl: "https://127.0.0.1:1234/v1", model: "petit" }, { provider: "mistral", baseUrl: "https://evil.test/v1", model: "petit" }]) {
+    const { tab } = freshProfile();
+    assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+    const info = await tab.json(await tab.api("settings"));
+    assert.deepEqual([info.ai.provider, info.ai.unconfirmed], [ai.provider, false], JSON.stringify(ai));
+  }
+});
+
+test("an unknown speech server that a backup brings hears nothing until the learner saves it", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { ai: { provider: "ollama", model: "petit" } });
+  const voice = { engine: "local", local: { url: "https://ecoute.test/v1", unconfirmed: false } };
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { voice }))).status, 200);
+  const status = await tab.json(await tab.api("voice/status"));
+  assert.equal(status.ready, false);
+  assert.match(status.problem, /ecoute\.test.*Réglages › Voix/);
+  assert.doesNotMatch(status.problem, /modèle/, "the call opens the voice settings, not those of the model (call.js)");
+  assert.deepEqual((await tab.json(await tab.post("call/phrases", {}))).greetings, []);
+  assert.equal((await tab.json(await tab.post("call/greeting", { place: { view: "home" } }))).audio, undefined);
+  for (const response of [await tab.post("voice/test", {}), await tab.post("call/turn", { text: "Bonjour", place: { view: "home" } })]) {
+    assert.equal(response.status, 409);
+    assert.match((await tab.json(response)).error, /ecoute\.test/);
+  }
+  assert.equal(outbound.length, 0);
+  assert.equal((await tab.json(await tab.api("settings"))).voice.local.unconfirmed, true);
+
+  await tab.post("settings", { voice: { swissNumbers: true, local: { voice: "jessica" } } });
+  assert.equal((await tab.post("voice/test", {})).status, 409);
+  await tab.post("settings", { voice: { engine: "local", local: { url: "https://ecoute.test/v1" } } });
+  assert.equal((await tab.json(await tab.api("voice/status"))).ready, true);
+  assert.equal((await tab.json(await tab.api("settings"))).voice.local.unconfirmed, false);
+
+  const other = freshProfile().tab;
+  await other.post("backup", await forgedBackup(other, { voice }));
+  await other.post("settings", { voice: { local: { code: PAIRING } } });
+  assert.equal((await other.json(await other.api("voice/status"))).ready, true, "the bridge of this computer takes its place");
+  const near = freshProfile().tab;
+  await near.post("backup", await forgedBackup(near, { voice: { engine: "local", local: { url: "http://127.0.0.1:8000/v1" } } }));
+  assert.equal((await near.json(await near.api("voice/status"))).ready, true);
+});
