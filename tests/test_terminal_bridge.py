@@ -1762,6 +1762,11 @@ class HandshakeTests(unittest.TestCase):
 
     def test_the_open_code_lets_one_page_in_even_when_two_present_it_together(self):
         def browse(bridge):
+        client = Client(self.bridge.port)
+        client.hello()
+        client.send({"t": "auth", "proof": "\ud800"})  # half a character
+        self.assertEqual(client.denial()[1], 4401)
+        client.close()
             code = bridge.issue_open_code()
             pages = [Client(bridge.port) for _ in range(3)]
             started = [page.hello() for page in pages]  # each one is told that the bridge knows the code

@@ -1939,8 +1939,8 @@ class TerminalBridge:
         if not isinstance(proof, str):
             return None
         for kind, secret in known:
-            if secret and hmac.compare_digest(proof.encode("utf-8"), auth_proof("page", secret, self.port, page_nonce,
-                                                                                bridge_nonce).encode("utf-8")):
+            expected = auth_proof("page", secret, self.port, page_nonce, bridge_nonce)
+            if secret and hmac.compare_digest(proof.encode("utf-8", "replace"), expected.encode("utf-8")):
                 if kind == "code":
                     if self._live_open_code() != secret:  # another page used it, or its time ran out, since the challenge
                         return None
