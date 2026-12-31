@@ -399,7 +399,7 @@
   // noted (`lessonId`; a day or a lesson not given keeps the previous one). `keep` « stronger » never lowers a
   // skill and « weaker » never raises one (a bilan says « acquis » or « à revoir » without knowing better); without it the
   // level is the one given (Kenobi's reading of a validated lesson). The newest skill comes first, and when the list is
-  // over its limit the oldest acquired or solid ones go first.
+  // over its limit the oldest acquired or solid ones go first, then the oldest fragile ones.
   function upsertSkill(memory, { name, level, note = "" }, { today = "", keep = null, lessonId = "" } = {}) {
     const label = clip(String(name ?? "").replace(/\s+/g, " ").trim(), 160);
     if (!label || !SKILL_LEVELS.includes(level)) return null;
@@ -422,14 +422,8 @@
     if (lesson) entry.lessonId = lesson;
     skills.unshift(entry);
     while (skills.length > SKILL_LIMIT) {
-      let oldest = skills.length - 1;
-      for (let index = skills.length - 1; index >= 0; index -= 1) {
-        if (levelRank(skills[index].level) >= 2) {
-          oldest = index;
-          break;
-        }
-      }
-      skills.splice(oldest, 1);
+      const strength = skills.map((skill) => Math.min(levelRank(skill.level), levelRank("acquis")));
+      skills.splice(strength.lastIndexOf(Math.max(...strength)), 1);
     }
     memory.skills = skills;
     return entry;

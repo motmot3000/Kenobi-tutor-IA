@@ -340,6 +340,11 @@ test("a notion keeps one line, the newest first; « stronger » never lowers it 
   assert.equal(full.skills[0].name, "nouvelle");
   assert.ok(full.skills.some((skill) => skill.name === "n199"), "a fragile notion is kept");
   assert.ok(!full.skills.some((skill) => skill.name === "n198"), "the oldest acquired one goes");
+  // Nothing acquired to give up: a fragile notion goes before one in difficulty, however old that one is.
+  const weak = { skills: Array.from({ length: 200 }, (_, index) => ({ name: `n${index}`, level: index % 2 ? "difficulte" : "fragile" })) };
+  C.upsertSkill(weak, { name: "nouvelle", level: "difficulte" });
+  assert.equal(weak.skills.length, 200);
+  assert.deepEqual(["n199", "n198", "n196"].map((name) => weak.skills.some((skill) => skill.name === name)), [true, false, true]);
 });
 
 test("what gave trouble during a lesson makes the notion fragile, and never hides a deeper trouble", () => {
