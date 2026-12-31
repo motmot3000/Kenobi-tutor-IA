@@ -1800,6 +1800,30 @@ class OtherComputerTests(unittest.TestCase):
         read_line_matching(process.stdout, r"sur 127\.0\.0\.1:\d+")
         self.assertEqual(json.loads(settings.read_text())["origins"], [self.kenobi])
 
+    def test_damaged_settings_never_keep_the_bridge_from_starting(self):
+        settings = self.root / "config" / "settings.json"
+        page = f"{self.kenobi}/kenobi/"
+        cases = {
+            '{"origins": 5, "pages": []}': ([], {}),
+            '{"origins": {"a": 1}, "pages": "x"}': ([], {}),
+            json.dumps({"origins": [5, None, ["x"], "pas une adresse", self.kenobi],
+                        "pages": {self.kenobi: page, "http://127.0.0.4:8193": 5, "http://127.0.0.5:8193": page}}):
+                ([self.kenobi], {self.kenobi: page}),
+            "[1]": ([], {}), "null": ([], {}), "{": ([], {}), "": ([], {}), "[" * 200_000: ([], {}),
+        }
+        with mock.patch.dict(os.environ, KENOBI_TERMINAL_HOME=str(self.root / "config")):
+            self.assertEqual(bridge_module.load_settings().get("origins", []), [])  # no file yet
+            for content, (origins, pages) in cases.items():
+                with self.subTest(content=content[:60]):
+                    bridge_module.write_private(settings, content)
+                    kept = bridge_module.load_settings()
+                    self.assertEqual((kept["origins"], kept["pages"]), (origins, pages))
+        # The whole program, on settings that used to stop it, then on the ones it has put right.
+        bridge_module.write_private(settings, '{"origins": 5, "pages": []}')
+        for arguments in (("--kenobi", page), ()):
+            _, port, _, text = self.launch(*arguments)
+            self.assertIn(f"{page}#terminal={port}-", text)
+
     def test_pairing_code_origin_and_token_survive_a_restart(self):
         process, port, token, text = self.launch("--kenobi", f"{self.kenobi}/")
         self.assertIn(f"Pont prêt sur 127.0.0.1:{port}", text)

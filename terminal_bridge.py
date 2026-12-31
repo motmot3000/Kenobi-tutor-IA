@@ -400,11 +400,20 @@ def fsync_folder(folder):
 
 
 def load_settings():
+    """Addresses of Kenobi the bridge remembers. Only what has the right shape is kept of a file edited by hand or
+    damaged: it must not keep the bridge from starting."""
     try:
         value = json.loads((config_dir() / "settings.json").read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    except (OSError, ValueError, RecursionError):
+        value = None
+    settings = value if isinstance(value, dict) else {}
+    origins, pages = settings.get("origins"), settings.get("pages")
+    origins = origins if isinstance(origins, list) else []
+    pages = pages if isinstance(pages, dict) else {}
+    settings["origins"] = [item for item in origins if isinstance(item, str) and normalize_origin(item)]
+    settings["pages"] = {origin: page for origin, page in pages.items()
+                         if isinstance(page, str) and kenobi_page(page)[0] == origin}
+    return settings
 
 
 def save_settings(settings):
@@ -2243,7 +2252,7 @@ def main(argv=None):
 
     settings = {} if args.service else load_settings()
     origins = list(DEFAULT_ORIGINS) + os.environ.get("KENOBI_TERMINAL_ORIGINS", "").split(",")
-    remembered = [origin for origin in settings.get("origins", []) if normalize_origin(origin)]
+    remembered = settings.get("origins", [])
     kenobi, page = kenobi_page(args.kenobi) if args.kenobi else kenobi_page(EMBEDDED_KENOBI_URL)
     if args.kenobi and not kenobi:
         print(f"Adresse de Kenobi illisible : {args.kenobi}")
