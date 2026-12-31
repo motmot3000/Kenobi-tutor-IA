@@ -991,6 +991,9 @@ test("the verdict card does not say the verdict twice, and keeps the next step a
   assert.deepEqual(C.firstParagraph("Juste.\n\n**Écris une fonction** qui double."), ["Juste.", "**Écris une fonction** qui double."]);
   assert.deepEqual(C.firstParagraph("```python\nx = 1\n\ny = 2\n```\nSuite"), ["```python\nx = 1\n\ny = 2\n```\nSuite", ""]);
   assert.deepEqual(C.firstParagraph("\n\nSeul paragraphe."), ["Seul paragraphe.", ""]);
+  const start = Date.now();
+  assert.deepEqual(C.firstParagraph(`${"\n".repeat(40000)}Un.\n\nDeux.`), ["Un.", "Deux."]);
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms after many blank lines`);
 });
 
 test("the lesson theory, its neighbours in the plan and what a session brought", () => {

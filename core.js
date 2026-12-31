@@ -655,11 +655,12 @@
   function firstParagraph(text) {
     const lines = String(text ?? "").split("\n");
     let fenced = false;
+    let started = false;
     for (let index = 0; index < lines.length; index += 1) {
+      const blank = !lines[index].trim();
       if (/^\s*```/.test(lines[index])) fenced = !fenced;
-      else if (!fenced && !lines[index].trim() && index > 0 && lines.slice(0, index).some((line) => line.trim())) {
-        return [lines.slice(0, index).join("\n").trim(), lines.slice(index + 1).join("\n").trim()];
-      }
+      else if (blank && started && !fenced) return [lines.slice(0, index).join("\n").trim(), lines.slice(index + 1).join("\n").trim()];
+      if (!blank) started = true;
     }
     return [String(text ?? "").trim(), ""];
   }
