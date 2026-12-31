@@ -470,6 +470,61 @@ test("a tab chosen while the settings are read again waits for them", async () =
   assert.equal(doc.getElementById("learner-name").value, "Nouveau");
 });
 
+test("a second click on a button that forgets, unplugs or unlocks sends nothing more", async () => {
+  const pairedVoice = { local: { voice: "pierre", url: "http://127.0.0.1:8196", paired: true, bridge: true } };
+  const cases = [
+    ["forget-ai-key", "ai", webInfo(), "api/settings", { ai: { clearKey: true } }],
+    ["voice-unpair", "voice", webInfo({ voice: pairedVoice }), "api/settings", { voice: { local: { clear: true } } }],
+    ["vault-unlock", "ai", webInfo({ vault: { mode: "passphrase", locked: true } }), "api/settings/vault", { action: "unlock", passphrase: "" }],
+    ["vault-save", "ai", webInfo(), "api/settings/vault", { action: "mode", mode: "device", passphrase: "" }]
+  ];
+  for (const [action, tab, payload, route, body] of cases) {
+    const answer = later();
+    const { settings, doc, posted } = mount({ payload, backend: "browser", routes: { [route]: (method) => (method === "POST" ? answer.promise : json(200, payload)) } });
+    await settings.open(tab);
+    await tick();
+    const button = q(doc, `[data-settings="${action}"]`);
+    button.focus();
+    button.click();
+    await tick(3);
+    assert.equal(button.disabled, true, `${action}: off while its request runs`);
+    button.click();
+    answer.release(json(200, webInfo()));
+    await tick();
+    assert.deepEqual(posted(route).map((call) => call.body), [body], action);
+    assert.ok(doc.activeElement?.closest("#settings-dialog"), `${action}: the focus stays in the dialog`);
+  }
+});
+
+test("a failure to forget, unplug or unlock is told next to its button", async () => {
+  for (const [action, tab, status] of [["forget-ai-key", "ai", "ai-status"], ["voice-unpair", "voice", "voice-status-line"],
+    ["vault-unlock", "ai", "vault-unlock-status"], ["vault-save", "ai", "vault-status"]]) {
+    const payload = webInfo({ voice: { local: { voice: "pierre", url: "http://127.0.0.1:8196", paired: true, bridge: true } }, vault: { mode: "passphrase", locked: true } });
+    const refuse = (method) => (method === "POST" ? json(500, { error: "Refus du test." }) : json(200, payload));
+    const { settings, doc } = mount({ payload, backend: "browser", routes: { "api/settings": refuse, "api/settings/vault": refuse } });
+    await settings.open(tab);
+    await tick();
+    const button = q(doc, `[data-settings="${action}"]`);
+    button.click();
+    await tick();
+    assert.deepEqual([doc.getElementById(status).textContent, button.disabled], ["Refus du test.", false], action);
+  }
+});
+
+test("forgetting the saved key leaves the one being typed, and its address", async () => {
+  const payload = publicInfo({ ai: { provider: "custom", baseUrl: "https://llm.test/v1" } });
+  const without = publicInfo({ ai: { ...payload.ai, hasKey: false } });
+  const { settings, doc } = mount({ payload, routes: { "api/settings": (method) => json(200, method === "POST" ? without : payload) } });
+  await settings.open("ai");
+  await tick();
+  type(doc.getElementById("ai-key"), "cle-nouvelle");
+  type(doc.getElementById("ai-base"), "https://autre.test/v1");
+  q(doc, '[data-settings="forget-ai-key"]').click();
+  await tick();
+  assert.doesNotMatch(panelHtml(doc), /Clé enregistrée|forget-ai-key/, "the page knows that the key is gone");
+  assert.deepEqual(["ai-key", "ai-base"].map((id) => doc.getElementById(id).value), ["cle-nouvelle", "https://autre.test/v1"]);
+});
+
 test("the message names what is missing: the address, not a key the service does not ask for", async () => {
   const custom = publicInfo({ ai: { provider: "custom", label: "Autre", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
   const missingAddress = { ...custom, ai: { ...custom.ai, model: "m" } };

@@ -47,7 +47,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   let ready = false;      // the settings of this opening have arrived: nothing is drawn from those of the last one
   let drafts = {};        // what was typed in each tab and not saved yet, by tab
   let shownTab = "";      // the tab whose HTML is in the panel
-  const pending = new Map(); // requests in flight: key → { selector of its button, ticket }
+  const pending = new Map(); // buttons whose request is in flight: data-settings → ticket
 
   async function requestJson(path, body) {
     const response = await fetch(path, body === undefined ? { cache: "no-store" } : {
@@ -90,35 +90,37 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return watch(subject);
   }
 
-  // A request in flight disables its button, so that a second click cannot send it twice (a model test is billed).
-  async function once(key, selector, task) {
-    if (pending.has(key)) return undefined;
+  const actionButton = (action) => document.querySelector(`[data-settings="${action}"]`);
+
+  // A request in flight disables its button, so that a second click cannot send it twice (a model test is billed). A
+  // failure that the task does not tell itself is told in `status`.
+  async function once(action, task, status) {
+    if (pending.has(action)) return;
     const ticket = {};
     const active = document.activeElement;
-    const hadFocus = Boolean(active) && active === document.querySelector(selector);
-    pending.set(key, { selector, ticket });
-    setDisabled(selector, true);
+    const hadFocus = Boolean(active) && active === actionButton(action);
+    pending.set(action, ticket);
+    setDisabled(action, true);
     try {
-      return await task();
+      await task();
+    } catch (error) {
+      setStatus(status, C.userMessage(error), "error");
     } finally {
-      if (pending.get(key)?.ticket === ticket) {
-        release(key);
-        // A disabled button loses the focus: give it back, unless the learner has gone elsewhere.
+      if (pending.get(action) === ticket) {
+        release(action);
+        // A disabled button loses the focus: give it back, or to the panel if it is gone, unless the learner is elsewhere.
         const now = document.activeElement;
-        if (hadFocus && (!now || now === document.body)) document.querySelector(selector)?.focus();
+        if (hadFocus && (!now || now === document.body)) (actionButton(action) || $("settings-body"))?.focus();
       }
     }
   }
 
-  function release(key) {
-    const entry = pending.get(key);
-    if (!entry) return;
-    pending.delete(key);
-    setDisabled(entry.selector, false);
+  function release(action) {
+    if (pending.delete(action)) setDisabled(action, false);
   }
 
-  function setDisabled(selector, disabled) {
-    const button = document.querySelector(selector);
+  function setDisabled(action, disabled) {
+    const button = actionButton(action);
     if (button) button.disabled = disabled;
   }
 
@@ -251,7 +253,29 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   async function vault(action, extra = {}) {
     await requestSettings("api/settings/vault", { action, ...extra });
     hooks.onSaved(info);
-    return info;
+  }
+
+  async function unlockVault() {
+    await vault("unlock", { passphrase: $("vault-unlock-pass")?.value || "" });
+    renderPanel();
+  }
+
+  async function saveVault() {
+    const mode = document.querySelector('input[name="vault-mode"]:checked')?.value || "device";
+    await vault("mode", { mode, passphrase: $("vault-new-pass")?.value || "" });
+    renderPanel();
+    setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok");
+  }
+
+  async function forgetKeys() {
+    const before = info.vault?.mode;
+    const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
+    const yes = await confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true });
+    if (!yes) return;
+    await vault("forget");
+    renderPanel();
+    const kept = info.vault?.mode === before;
+    setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
   }
 
   function renderProviderFields() {
@@ -320,7 +344,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // the new one can be asked at once.
   function forgetModels() {
     turn("models");
-    release("models");
+    release("load-models");
     models = [];
     renderModels();
     setStatus("ai-models-note", MODELS_NOTE);
@@ -372,6 +396,16 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       tell(C.userMessage(error), "error");
     }
     hooks.onSaved(info);
+  }
+
+  // The saved key only: what is being typed stays.
+  async function forgetAiKey() {
+    await requestSettings("api/settings", { ai: { clearKey: true } });
+    hooks.onSaved(info);
+    forgetModels();
+    const typed = typedValues();
+    renderProviderFields();
+    putValues(typed);
   }
 
   // Voix
@@ -561,6 +595,12 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
+  async function unpairVoice() {
+    await requestSettings("api/settings", { voice: { local: { clear: true } } });
+    hooks.onSaved(info);
+    refreshLocalVoice();
+  }
+
   async function testVoice() {
     if (info.editable && !(await saveVoice({ quiet: true }))) return;
     setStatus("voice-status-line", "Kenobi prépare sa voix…");
@@ -711,7 +751,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       putValues(typed);
       syncEngines();
     }
-    pending.forEach(({ selector }) => setDisabled(selector, true));
+    pending.forEach((ticket, action) => setDisabled(action, true));
     if (panel === "voice" && voiceStatus?.local?.installing) pollInstall();
     refocus();
   }
@@ -769,36 +809,19 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
     const action = event.target.closest("[data-settings]")?.dataset.settings;
     if (action === "close") $("settings-dialog").close();
-    else if (action === "load-models") once("models", '[data-settings="load-models"]', loadModels);
-    else if (action === "save-ai") once("save-ai", '[data-settings="save-ai"]', saveAi);
-    else if (action === "forget-ai-key") {
-      requestSettings("api/settings", { ai: { clearKey: true } }).then(() => { hooks.onSaved(info); renderProviderFields(); }).catch((error) => setStatus("ai-status", C.userMessage(error), "error"));
-    } else if (action === "save-voice") once("save-voice", '[data-settings="save-voice"]', saveVoice);
-    else if (action === "test-voice") once("test-voice", '[data-settings="test-voice"]', testVoice);
-    else if (action === "load-voices") once("load-voices", '[data-settings="load-voices"]', loadVoices);
-    else if (action === "install-voice") once("install-voice", '[data-settings="install-voice"]', installVoice);
-    else if (action === "save-profile") once("save-profile", '[data-settings="save-profile"]', saveProfile);
+    else if (action === "load-models") once(action, loadModels);
+    else if (action === "save-ai") once(action, saveAi);
+    else if (action === "forget-ai-key") once(action, forgetAiKey, "ai-status");
+    else if (action === "save-voice") once(action, saveVoice);
+    else if (action === "test-voice") once(action, testVoice);
+    else if (action === "load-voices") once(action, loadVoices);
+    else if (action === "install-voice") once(action, installVoice);
+    else if (action === "voice-unpair") once(action, unpairVoice, "voice-status-line");
+    else if (action === "save-profile") once(action, saveProfile);
     else if (action === "pick-backup") $("backup-file")?.click();
-    else if (action === "voice-unpair") {
-      requestSettings("api/settings", { voice: { local: { clear: true } } }).then(() => { hooks.onSaved(info); refreshLocalVoice(); }).catch((error) => setStatus("voice-status-line", C.userMessage(error), "error"));
-    } else if (action === "vault-unlock") {
-      vault("unlock", { passphrase: $("vault-unlock-pass")?.value || "" }).then(() => renderPanel()).catch((error) => setStatus("vault-unlock-status", C.userMessage(error), "error"));
-    } else if (action === "vault-save") {
-      const mode = document.querySelector('input[name="vault-mode"]:checked')?.value || "device";
-      vault("mode", { mode, passphrase: $("vault-new-pass")?.value || "" })
-        .then(() => { renderPanel(); setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok"); })
-        .catch((error) => setStatus("vault-status", C.userMessage(error), "error"));
-    } else if (action === "vault-forget") {
-      const before = info.vault?.mode;
-      const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
-      confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true })
-        .then((yes) => (yes ? vault("forget").then(() => {
-          renderPanel();
-          const kept = info.vault?.mode === before;
-          setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
-        }) : null))
-        .catch((error) => setStatus("vault-status", C.userMessage(error), "error"));
-    }
+    else if (action === "vault-unlock") once(action, unlockVault, "vault-unlock-status");
+    else if (action === "vault-save") once(action, saveVault, "vault-status");
+    else if (action === "vault-forget") once(action, forgetKeys, "vault-status");
   }
 
   // Only the fieldset of a tab goes with its « Enregistrer »: the vault and the sounds apply their choices themselves.
