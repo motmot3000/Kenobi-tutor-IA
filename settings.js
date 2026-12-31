@@ -41,6 +41,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   let models = [];
   let elevenVoices = [];
   let pollTimer = 0;
+  let draftTimer = 0;
   let importState = null; // {name, text, lines, course, notice, running, controller, stage, received, error}
   let confirmResolve = null;
   let ready = false;      // the settings of this opening have arrived: nothing is drawn from those of the last one
@@ -934,6 +935,18 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       <div class="sheet-actions">${actions}</div>`;
   }
 
+  // What has been written so far. The longer the text, the longer it takes to draw: ten times a second at most, not at
+  // each piece that arrives. A reader who went back up is left there.
+  function showDraft(state) {
+    draftTimer = 0;
+    const area = $("course-draft");
+    if (importState !== state || !state.writing || !area) return;
+    const follows = area.scrollHeight - area.scrollTop - area.clientHeight < 40;
+    area.value = state.draft;
+    if (follows) area.scrollTop = area.scrollHeight;
+    setProgress(writingLabel(state));
+  }
+
   async function writeDraft() {
     const state = importState;
     const wish = $("course-wish")?.value.trim() || "";
@@ -946,12 +959,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         if (type === "error") throw new Error(data.message || "Écriture du cours impossible.");
         if (type === "delta") {
           state.draft += data.text || "";
-          const area = $("course-draft");
-          if (area) {
-            area.value = state.draft;
-            area.scrollTop = area.scrollHeight;
-          }
-          setProgress(writingLabel(state));
+          if (!draftTimer) draftTimer = setTimeout(() => showDraft(state), 100);
         } else if (type === "done") {
           Object.assign(state, { draft: data.markdown || state.draft, draftModel: data.model || "" });
           // `truncated`: the model hit its limit, or the stream ended without any end (see providers.stream_chat).

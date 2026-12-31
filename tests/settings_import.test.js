@@ -144,6 +144,29 @@ test("stopping the writing marks the draft as incomplete, without an error", asy
   assert.equal(doc.getElementById("course-draft").value, "# Début\n");
 });
 
+test("the course being written is drawn a few times a second, not at each piece, and leaves the reader where they are", async () => {
+  const stream = heldStream();
+  const { doc } = await openWriting({ routes: { "api/courses/write": stream.route } });
+  q(doc, '[data-import="write"]').click();
+  const area = doc.getElementById("course-draft");
+  const drawn = [];
+  // 1000 px of text in a field of 200: the reader is at the bottom, then scrolls back up.
+  Object.defineProperty(area, "value", { get: () => drawn[drawn.length - 1] || "", set: (text) => drawn.push(text) });
+  Object.assign(area, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
+  const pieces = Array.from({ length: 300 }, (_, index) => ["delta", { text: `ligne ${index}\n` }]);
+  stream.send(...pieces.slice(0, 200));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.ok(drawn.length >= 1 && drawn.length < 10, `${drawn.length} drawings for 200 pieces`);
+  assert.match(area.value, /ligne 199\n$/, "nothing that arrived is left out");
+  assert.match(q(doc, "#import-dialog .progress-label").textContent, /écrit le cours…\s1\s890 caractères/);
+  assert.equal(area.scrollTop, 1000, "at the bottom, the text is followed");
+  area.scrollTop = 300;
+  stream.send(...pieces.slice(200));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.match(area.value, /ligne 299\n$/);
+  assert.equal(area.scrollTop, 300, "higher up, the reader is left there");
+});
+
 test("a file dropped or chosen while the model works changes nothing on screen", async () => {
   const [writing, analysis] = [heldStream(), heldStream()];
   const { doc } = await openWriting({ routes: { "api/courses/write": writing.route, "api/courses/import": analysis.route } });
