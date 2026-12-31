@@ -92,6 +92,11 @@ async function saveState(change) {
   return state;
 }
 
+async function openState() {
+  const response = await api("state");
+  return { state: await response.json(), tag: response.headers.get("ETag").replace(/"/g, "") };
+}
+
 // The session "session-web-1" on the first lesson of the first course, created once.
 async function openSession() {
   const state = await saveState((current) => {
@@ -339,16 +344,47 @@ test("another speech server keeps the names of its models and voice, the paired 
   assert.deepEqual([unpaired.voice.local.paired, unpaired.voice.local.sttModel, unpaired.voice.local.ttsVoice], [false, "", ""]);
 });
 
-test("unknown routes and methods", async () => {
-  assert.equal((await api("nope")).status, 404);
-  assert.equal((await api("state", { method: "DELETE" })).status, 405);
+test("an unknown path is a 404, a known one asked another way a 405 that says how to ask", async () => {
+  for (const [method, route, status, allow] of [["GET", "nope", 404, null], ["PUT", "nope", 404, null], ["DELETE", "state", 405, "GET, HEAD, POST"],
+    ["GET", "chat", 405, "POST"], ["HEAD", "chat", 405, "POST"], ["POST", "health", 405, "GET, HEAD"], ["PATCH", "settings/vault", 405, "POST"]]) {
+    const response = await api(route, { method });
+    assert.deepEqual([response.status, response.headers.get("Allow")], [status, allow], `${method} ${route}`);
+    if (method !== "HEAD") assert.equal((await response.json()).error, status === 404 ? "Route API inconnue." : "Méthode HTTP non autorisée.");
+  }
+  const head = await api("courses/template", { method: "HEAD" });
+  assert.deepEqual([head.status, head.headers.get("Content-Disposition"), await head.text()], [200, 'attachment; filename="modele-de-cours.md"', ""]);
+});
+
+test("a course document shows in a tab and downloads as Markdown", async () => {
+  const shown = await api("courses/source?courseId=python");
+  assert.deepEqual([shown.headers.get("Content-Type"), shown.headers.get("Content-Disposition")], ["text/plain; charset=utf-8", null]);
+  const saved = await api("courses/source?courseId=python&download=1");
+  assert.deepEqual([saved.headers.get("Content-Type"), saved.headers.get("Content-Disposition")],
+    ["text/markdown; charset=utf-8", 'attachment; filename="python.md"']);
+  assert.equal((await api(`courses/source?courseId=${"a".repeat(101)}`)).status, 400);
+});
+
+test("a version tag loses the quotes around it, not those inside", async () => {
+  const { state, tag } = await openState();
+  for (const header of [`"${tag}"`, ` "${tag}" `, tag]) assert.equal((await post("state", state, { "If-Match": header })).status, 200, header);
+  assert.equal((await post("state", state, { "If-Match": `"${tag.slice(0, 5)}"${tag.slice(5)}"` })).status, 409);
+});
+
+test("half of an emoji, cut by a program, does not stay in the progress", async () => {
+  const { state, tag } = await openState();
+  state.courses[0].memory.notes = "coupé \ud83d, entier \ud83d\ude00, texte \\ud83d";
+  assert.equal((await post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  const { state: saved, tag: next } = await openState();
+  assert.equal(saved.courses[0].memory.notes, "coupé \ufffd, entier \ud83d\ude00, texte \\ud83d");
+  saved.courses[0].memory.notes = "";
+  assert.equal((await post("state", saved, { "If-Match": `"${next}"` })).status, 200);
 });
 
 // The same refusals as server.py `_read_json_body` (tests/test_server.py): same status, same words.
 test("a body must be a JSON object, in valid UTF-8, and is limited in bytes", async () => {
   const send = (route, body) => api(route, { method: "POST", headers: { "Content-Type": "application/json" }, body });
-  for (const route of ["state", "chat", "chat/stream", "settings", "settings/models", "courses/import", "courses/write",
-    "voice/voices", "call/greeting", "call/turn"]) {
+  for (const route of ["state", "chat", "chat/stream", "settings", "settings/models", "settings/test", "settings/vault", "courses/import",
+    "courses/write", "voice/install", "voice/test", "voice/voices", "call/phrases", "call/greeting", "call/turn"]) {
     for (const body of ["[]", "null", '"texte"', "3"]) {
       const response = await send(route, body);
       assert.equal(response.status, 400, `${route} ${body}`);

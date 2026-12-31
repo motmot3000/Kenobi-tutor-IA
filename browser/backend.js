@@ -40,7 +40,6 @@
     "/api/backup": [MAX_BACKUP_BYTES, `Cette sauvegarde est trop lourde pour ce navigateur : ${mebibytes(MAX_BACKUP_BYTES)} au plus.`]
   };
   const TRASH_MAX = 20;
-  const COURSE_ID_RE = /^[a-z0-9-]+$/;
   const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
   const VOICE_RE = /^[A-Za-z0-9_-]{1,64}$/;
   const PAIRING_RE = /^(\d{2,5})-([A-Za-z0-9_-]{16,128})$/;
@@ -62,11 +61,12 @@
 
   // ── Errors ────────────────────────────────────────────────────────────────
 
+  // `details` join the body of the answer, `headers` its headers.
   class ApiError extends Error {
-    constructor(status, message) {
+    constructor(status, message, { details = {}, headers = {} } = {}) {
       super(message);
       this.name = "ApiError";
-      this.status = status;
+      Object.assign(this, { status, details, headers });
     }
   }
 
@@ -104,7 +104,7 @@
   }
 
   function errorResponse(error) {
-    return json(errorStatus(error), { error: errorMessage(error) });
+    return json(errorStatus(error), { error: errorMessage(error), ...error?.details }, error?.headers);
   }
 
   // An event stream from an async generator of [kind, data]. Closing the stream on the page side (abort) stops
@@ -599,6 +599,12 @@
   const byteLength = (value) => new TextEncoder().encode(value).length;
   const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+  // JSON text with every escaped half of a UTF-16 pair replaced by U+FFFD, whole pairs kept (server.py
+  // `_repair_surrogates`). Read escape by escape: « \\ud83d » is a backslash, then text.
+  const HALF = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/;
+  const ESCAPE = /\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(u[dD][89a-fA-F][0-9a-fA-F]{2})|[^])/g;
+  const repairSurrogates = (text) => (HALF.test(text) ? text.replace(ESCAPE, (escape, half) => (half ? "\\ufffd" : escape)) : text);
+
   // One writer at a time, inside this page and, where the browser has Web Locks, across tabs. A page served over plain
   // HTTP has none: what must hold between tabs is one transaction of the store.
   const queues = new Map();
@@ -633,9 +639,8 @@
     return withStateLock(() => Store.atomic(function* (kv) {
       const previous = yield kv.get("state");
       if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
-        const conflict = new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.");
-        conflict.tag = previous.tag;
-        throw conflict;
+        throw new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.",
+          { details: { conflict: true, tag: previous.tag } });
       }
       // A page opened before the state kept this list does not send it back: the stored one stands, or a shipped course
       // that this page has just removed would come back.
@@ -665,7 +670,7 @@
   }
 
   async function courseDocument(courseId) {
-    if (!COURSE_ID_RE.test(String(courseId || ""))) return null;
+    if (!lazy.memory().COURSE_ID_RE.test(String(courseId || ""))) return null;
     const own = await Store.get(`doc:${courseId}`);
     if (typeof own === "string") return own;
     return staticText(`data/plan-formation-${courseId}.md`, { optional: true });
@@ -696,7 +701,7 @@
     checkSize(pathOf(request.url), bytes.length);
     let value;
     try {
-      value = JSON.parse(utf8.decode(bytes));
+      value = JSON.parse(repairSurrogates(utf8.decode(bytes)));
     } catch {
       throw new ApiError(400, "Corps JSON invalide.");
     }
@@ -783,7 +788,8 @@
     return json(200, { models: await lazy.providers().listModels(config) }, { "Cache-Control": "no-store" });
   }
 
-  async function testModel() {
+  async function testModel(request) {
+    await readJson(request);
     const ai = await requireAi();
     return json(200, await lazy.tutor().testConnection(ai), { "Cache-Control": "no-store" });
   }
@@ -841,11 +847,11 @@
   function courseIdParam(url) {
     const courseId = url.searchParams.get("courseId") || "";
     if (!courseId) throw new ApiError(400, "Le paramètre courseId est requis.");
-    if (!COURSE_ID_RE.test(courseId)) throw new ApiError(400, "courseId ne peut contenir que a-z, 0-9 et -.");
+    if (!lazy.memory().COURSE_ID_RE.test(courseId)) throw new ApiError(400, "courseId ne peut contenir que a-z, 0-9 et -.");
     return courseId;
   }
 
-  async function memoryMarkdown(url) {
+  async function memoryMarkdown(request, url) {
     const courseId = courseIdParam(url);
     const { state } = await loadStateRecord();
     const course = (state.courses || []).find((item) => item.id === courseId);
@@ -854,12 +860,12 @@
     return text(lazy.memory().renderCourseMemory(state, course), "text/markdown; charset=utf-8", headers);
   }
 
-  async function courseSource(url) {
+  async function courseSource(request, url) {
     const courseId = courseIdParam(url);
     const value = await courseDocument(courseId);
     if (value == null) throw new ApiError(404, "Ce cours n’a pas de document Markdown.");
-    const headers = url.searchParams.get("download") === "1" ? { "Content-Disposition": `attachment; filename="${courseId}.md"` } : {};
-    return text(value, "text/markdown; charset=utf-8", headers);
+    if (url.searchParams.get("download") !== "1") return text(value, "text/plain; charset=utf-8"); // a tab shows it
+    return text(value, "text/markdown; charset=utf-8", { "Content-Disposition": `attachment; filename="${courseId}.md"` });
   }
 
   // Voice and call
@@ -868,7 +874,8 @@
     return json(200, (await voiceState()).status, { "Cache-Control": "no-store" });
   }
 
-  async function voiceTest() {
+  async function voiceTest(request) {
+    await readJson(request);
     const data = await loadSettings();
     const refusal = await voiceRefusal(data);
     if (refusal) throw refusal;
@@ -887,7 +894,8 @@
     return json(200, { voices: await lazy.voice().elevenLabsVoices(key) }, { "Cache-Control": "no-store" });
   }
 
-  async function callPhrases() {
+  async function callPhrases(request) {
+    await readJson(request);
     const Voice = lazy.voice();
     const { data, config, status } = await voiceState();
     const phrases = status.ready ? await Voice.phrases({ config, name: data.learner.name }) : { greetings: [], fillers: [] };
@@ -1007,7 +1015,7 @@
   function cleanTrash(value) {
     const kept = [];
     for (const item of Array.isArray(value) ? value : []) {
-      if (!isPlain(item) || !isPlain(item.course) || !COURSE_ID_RE.test(String(item.course.id || ""))) continue;
+      if (!isPlain(item) || !isPlain(item.course) || !lazy.memory().COURSE_ID_RE.test(String(item.course.id || ""))) continue;
       kept.push({ removedAt: cleanText(item.removedAt, 40), course: item.course, document: documentFits(item.document) ? item.document : null });
     }
     return kept;
@@ -1112,65 +1120,85 @@
     return json(200, await publicSettings(), { "Cache-Control": "no-store" });
   }
 
-  async function route(method, url, request) {
-    const path = pathOf(url);
-    if (method === "GET") {
-      if (path === "/api/health") return json(200, await health(), { "Cache-Control": "no-store" });
-      if (path === "/api/state") {
-        const record = await loadStateRecord();
-        return json(200, record.state, { ETag: `"${record.tag}"`, "Cache-Control": "no-store" });
-      }
-      if (path === "/api/state/tag") return json(200, { tag: (await Store.get("state"))?.tag || null }, { "Cache-Control": "no-store" });
-      if (path === "/api/memory") return memoryMarkdown(url);
-      if (path === "/api/settings") return json(200, await publicSettings(), { "Cache-Control": "no-store" });
-      if (path === "/api/voice/status") return voiceStatus();
-      if (path === "/api/courses/template") {
-        return text(Shared.courses.TEMPLATE, "text/markdown; charset=utf-8", { "Content-Disposition": 'attachment; filename="modele-de-cours.md"' });
-      }
-      if (path === "/api/courses/source") return courseSource(url);
-      if (path === "/api/terminal") return terminalInfo();
-      if (path === "/api/terminal/pont") return bridgeFile("terminal_bridge.py", "kenobi-terminal.py");
-      if (path === "/api/voice/pont") return bridgeFile("voice_bridge.py", "kenobi-voice.py");
-      if (path === "/api/backup") return exportData();
-      throw new ApiError(404, "Route API inconnue.");
-    }
-    if (method === "POST") {
-      if (path === "/api/state") {
-        const expected = (request.headers.get("If-Match") || "").replace(/"/g, "").trim() || null;
-        const tag = await saveState(await readJson(request), expected);
-        return json(200, { ok: true, tag }, { ETag: `"${tag}"` });
-      }
-      if (path === "/api/chat/stream") return chatStream(request);
-      if (path === "/api/chat") return chatOnce(request);
-      if (path === "/api/settings") {
-        const data = await updateSettings(await readJson(request));
-        return json(200, await publicSettings(data), { "Cache-Control": "no-store" });
-      }
-      if (path === "/api/settings/models") return listModels(request);
-      if (path === "/api/settings/test") return testModel();
-      if (path === "/api/settings/vault") return vaultAction(request);
-      if (path === "/api/courses/import") return importCourse(request);
-      if (path === "/api/courses/write") return writeCourse(request);
-      if (path === "/api/voice/install") throw new ApiError(501, "Dans la version web, la voix locale passe par le pont vocal : télécharge-le dans les réglages de la voix.");
-      if (path === "/api/voice/voices") return elevenVoices(request);
-      if (path === "/api/voice/test") return voiceTest();
-      if (path === "/api/call/phrases") return callPhrases();
-      if (path === "/api/call/greeting") return callGreeting(request);
-      if (path === "/api/call/turn") return callTurn(request);
-      if (path === "/api/backup") return importData(request);
-      throw new ApiError(404, "Route API inconnue.");
-    }
-    throw new ApiError(405, "Méthode HTTP non autorisée.");
+  async function getState() {
+    const record = await loadStateRecord();
+    return json(200, record.state, { ETag: `"${record.tag}"`, "Cache-Control": "no-store" });
+  }
+
+  async function postState(request) {
+    const expected = (request.headers.get("If-Match") || "").trim().replace(/^"+|"+$/g, "") || null;
+    const tag = await saveState(await readJson(request), expected);
+    return json(200, { ok: true, tag }, { ETag: `"${tag}"` });
+  }
+
+  async function postSettings(request) {
+    const data = await updateSettings(await readJson(request));
+    return json(200, await publicSettings(data), { "Cache-Control": "no-store" });
+  }
+
+  async function installVoice(request) {
+    await readJson(request);
+    throw new ApiError(501, "Dans la version web, la voix locale passe par le pont vocal : télécharge-le dans les réglages de la voix.");
+  }
+
+  // Each route gets the request and its address. tests/test_parity_routes.py compares these tables with those of server.py.
+  const GET_ROUTES = {
+    "/api/health": async () => json(200, await health(), { "Cache-Control": "no-store" }),
+    "/api/state": getState,
+    "/api/state/tag": async () => json(200, { tag: (await Store.get("state"))?.tag || null }, { "Cache-Control": "no-store" }),
+    "/api/memory": memoryMarkdown,
+    "/api/settings": async () => json(200, await publicSettings(), { "Cache-Control": "no-store" }),
+    "/api/voice/status": voiceStatus,
+    "/api/courses/template": () => text(Shared.courses.TEMPLATE, "text/markdown; charset=utf-8",
+      { "Content-Disposition": 'attachment; filename="modele-de-cours.md"' }),
+    "/api/courses/source": courseSource,
+    "/api/terminal": terminalInfo,
+    "/api/terminal/pont": () => bridgeFile("terminal_bridge.py", "kenobi-terminal.py"),
+    "/api/voice/pont": () => bridgeFile("voice_bridge.py", "kenobi-voice.py"),
+    "/api/backup": exportData
+  };
+  const POST_ROUTES = {
+    "/api/state": postState,
+    "/api/chat/stream": chatStream,
+    "/api/chat": chatOnce,
+    "/api/settings": postSettings,
+    "/api/settings/models": listModels,
+    "/api/settings/test": testModel,
+    "/api/settings/vault": vaultAction,
+    "/api/courses/import": importCourse,
+    "/api/courses/write": writeCourse,
+    "/api/voice/install": installVoice,
+    "/api/voice/voices": elevenVoices,
+    "/api/voice/test": voiceTest,
+    "/api/call/phrases": callPhrases,
+    "/api/call/greeting": callGreeting,
+    "/api/call/turn": callTurn,
+    "/api/backup": importData
+  };
+
+  // The route of a request, or the refusal of server.py: 405 with the ways to ask a path that exists, 404 for the others.
+  function routeOf(method, path) {
+    const route = method === "POST" ? POST_ROUTES[path] : ["GET", "HEAD"].includes(method) ? GET_ROUTES[path] : null;
+    if (route) return route;
+    const allowed = [...(GET_ROUTES[path] ? ["GET", "HEAD"] : []), ...(POST_ROUTES[path] ? ["POST"] : [])];
+    if (!allowed.length) throw new ApiError(404, "Route API inconnue.");
+    throw new ApiError(405, "Méthode HTTP non autorisée.", { headers: { Allow: allowed.join(", ") } });
   }
 
   async function handle(input, init) {
     const url = new URL(input instanceof Request ? input.url : input);
+    const method = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const response = await respond(method, url, input, init);
+    return method === "HEAD" ? new Response(null, response) : response; // its headers alone
+  }
+
+  async function respond(method, url, input, init) {
     try {
+      const route = routeOf(method, pathOf(url));
       checkSize(pathOf(url), knownSize(init?.body)); // before the page copies it into a request
       const request = input instanceof Request && !init ? input : new Request(input, init);
-      return await route(request.method.toUpperCase(), url, request);
+      return await route(request, url);
     } catch (error) {
-      if (error?.status === 409 && error.tag) return json(409, { error: error.message, conflict: true, tag: error.tag });
       if (!KNOWN_ERRORS.includes(error?.name)) {
         try { root.console?.error?.("Kenobi (version web) :", error); } catch { /* no console */ }
       }
@@ -1262,7 +1290,9 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, cleanText, withStateLock, setBasePath: (value) => { basePath = value; },
+      loadStateRecord, cleanText, withStateLock, repairSurrogates, checkSize,
+      routes: () => ({ GET: Object.keys(GET_ROUTES), POST: Object.keys(POST_ROUTES) }),
+      setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }
     }
   };
