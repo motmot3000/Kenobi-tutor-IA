@@ -154,6 +154,12 @@ test("what one taps is 44 px under a finger: it grows, or answers around its dra
   assert.ok(parseInt(declaration(rule(STYLES, ".lesson-check"), "height"), 10) >= 24, "24 px at least under a mouse (WCAG 2.5.8)");
 });
 
+test("a phone still shows whether a model is plugged, and says which one", () => {
+  const hidden = RULES.filter(([selector, block]) => selector.startsWith(".model-button") && declaration(block, "display") === "none");
+  assert.deepEqual(hidden, []);
+  assert.equal(declaration(rule(media(STYLES, "max-width: 1180px"), ".model-button > span:not(.model-dot)"), "clip"), "rect(0, 0, 0, 0)");
+});
+
 test("a toast never takes a click and does not sit over the input", () => {
   const toast = rule(STYLES, ".toast");
   assert.equal(declaration(toast, "pointer-events"), "none");

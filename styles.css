@@ -511,7 +511,8 @@ textarea { caret-color: var(--blue); }
   .save-status:not(.is-error) { display: none; }
   .save-status.is-error { position: relative; flex: none; width: 20px; height: 20px; margin-right: 2px; overflow: hidden; text-indent: 100%; }
   .save-status.is-error::before { content: "!"; position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: var(--danger); color: #fff; font: 700 var(--text-xs)/1 var(--sans); text-indent: 0; }
-  .model-button > span:not(.model-dot) { display: none; }
+  /* Hidden to the eye only: the name of the model stays the button's name for screen readers. */
+  .model-button > span:not(.model-dot) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .model-button { width: 34px; padding: 0; justify-content: center; }
   :root { --context-width: 260px; }
   .context-panel { padding-inline: 17px; }
@@ -519,6 +520,8 @@ textarea { caret-color: var(--blue); }
   .next-lesson-action { min-width: 150px; }
 }
 @media (max-width: 960px) {
+  /* Cut down to « Séan… », it only took room from the title. */
+  .topbar-sub { display: none; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   /* Closed, a panel is hidden for good, not only moved aside: the keyboard and screen readers skip it. The
      hiding waits for the slide to end; the shadow only exists while the panel is open. */
@@ -539,7 +542,6 @@ textarea { caret-color: var(--blue); }
   .call-button { width: 36px; min-height: 36px; padding: 0; }
   /* Hidden to the eye only: the label stays the button's name for screen readers (and shows the call state). */
   .call-button > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  .model-button { display: none; }
   .primary-panel { padding: 22px 16px 34px; }
   .primary-panel[data-screen="chat"] { padding: 0 12px; }
   .course-heading, .view-heading { gap: 12px; margin-bottom: 21px; }
@@ -552,6 +554,10 @@ textarea { caret-color: var(--blue); }
 }
 @media (max-width: 480px) {
   .breadcrumb { max-width: 128px; font-size: var(--text-xs); }
+  /* In a conversation the title keeps the room there is: the menu leads back to the plan. */
+  .main-shell:has([data-screen="chat"]) .crumb-course { display: none; }
+  /* The state of the model: its dot alone, which still opens the settings. */
+  .model-button { width: 24px; border-color: transparent; background: transparent; }
   .primary-panel { padding-inline: 14px; }
   .course-heading h1, .view-heading h1 { font-size: var(--text-2xl); }
   .course-heading p { font-size: var(--text-xs); }
