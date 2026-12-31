@@ -591,3 +591,18 @@ test("a folder with more files than the bridge lists says so, and how to open an
   assert.doesNotMatch(await list(99), /premiers fichiers/);
   assert.match(await list(100), /Les 100 premiers fichiers seulement\s: pour un autre, tape son nom/);
 });
+
+test("a lesson whose file changes name shows the new one, and keeps the text of the old one", async () => {
+  const bench = await boot({ files: { [A]: "print('a')\n", "boucles-1/main.py": "print('main')\n" } });
+  await bench.type("print('tapé')\n");
+  bench.terminal.setLesson({ ...LESSON, file: "main.py" });
+  await bench.settle();
+  assert.equal(bench.value(), "print('main')\n");
+  assert.equal(bench.$("file-name").textContent, "main.py");
+  assert.equal(bench.bridge.code(A), "print('tapé')\n");
+  // Another file open: it stays, only the default name changes.
+  await bench.terminal.openFile("exercice.py");
+  bench.terminal.setLesson({ ...LESSON, file: "app.py" });
+  await bench.settle();
+  assert.equal(bench.$("file-name").textContent, "exercice.py");
+});

@@ -1929,8 +1929,10 @@
     if (same) {
       lesson.title = next?.title || lesson.title;
       lesson.session = next?.session || "";
-    }
-    else {
+      const before = lesson.file;
+      lesson.file = next?.file || DEFAULT_FILE;
+      if (lesson.file !== before && file === before) switchFile(lesson.file);
+    } else {
       // The text on screen is the old file's: put it aside before the editor shows the new one.
       leaveDocument();
       resetShellActivity();
