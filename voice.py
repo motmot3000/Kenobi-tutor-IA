@@ -17,6 +17,7 @@ import os
 import queue
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,7 @@ IDLE_SECONDS = 15 * 60
 START_SECONDS = 120
 REQUEST_SECONDS = 90
 LATE_SECONDS = 15  # a reply given up is waited for this long by the next request: about what a new start would take
+INSTALL_SILENCE = 70 * 60  # scripts/installer_voix.py gives up a step after an hour: silent for longer, it is stuck
 FILLER_DELAY_MS = 1100
 MISTRAL_API = "https://api.mistral.ai/v1"
 MISTRAL_STT_MODEL = "voxtral-mini-transcribe-3-0"
@@ -55,6 +57,7 @@ NOISE_TRANSCRIPTS = re.compile(
     r"|merci d'avoir regardé(\W+cette\W+vidéo)?|abonnez-vous(\W+à\W+(la|ma|notre)\W+chaîne)?|amara\.org"
     r"|\.{2,}|…|\[.*\]|\(.*\))[^\w?]*$", re.I)
 NOTHING_TO_SAY = "Rien à dire dans ce texte."
+INSTALL_STOPPED = "L’installation de la voix locale s’est arrêtée avant la fin."
 RETRY_SECONDS = 0.5
 _BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 _PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
@@ -172,6 +175,7 @@ class LocalVoice:
         self.late = False  # the worker still owes the reply to a request that was given up
         self.last_used = 0.0
         self.install_lock = threading.Lock()
+        self.installation = None  # the installer's process
         self.install_state = {"running": False, "step": "", "label": "", "percent": None, "error": ""}
         self.start_error = ""  # why the worker did not start, until it starts or the voice is installed again
 
@@ -223,39 +227,62 @@ class LocalVoice:
             if self.install_state["running"]:
                 return
             self.install_state.update(running=True, step="start", label="Préparation…", percent=1, error="")
-        self.start_error = ""
-        self.close()
+        threading.Thread(target=self._install, daemon=True).start()
 
-        def run():
-            error = ""
-            try:
-                process = subprocess.Popen(
-                    [sys.executable, str(self.installer), "--json", "--dir", str(self.root)],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
-                for line in process.stdout:
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(event, dict):
-                        continue
-                    if event.get("step") == "error":
-                        error = str(event.get("label") or "Installation interrompue.")[:300]
-                        continue
-                    with self.install_lock:
-                        self.install_state.update(step=str(event.get("step") or ""), label=str(event.get("label") or "")[:200],
-                                                  percent=event.get("percent"))
-                code = process.wait()
-                if code != 0 and not error:
-                    error = "L’installation de la voix locale s’est arrêtée avant la fin."
-            except OSError:
-                error = "Impossible de lancer l’installateur de la voix."
+    def _install(self):
+        error = INSTALL_STOPPED
+        try:
+            self._halt()
+            error = self._run_installer()
+        finally:
+            # Also after a failure nobody expected: still "running", the voice could be neither used nor installed again.
+            self.installation, self.start_error = None, ""
             with self.install_lock:
                 self.install_state.update(running=False, error=error)
                 if not error:
                     self.install_state.update(step="done", label="Voix locale prête", percent=100)
 
-        threading.Thread(target=run, daemon=True).start()
+    def _run_installer(self):
+        """Runs the installer to its end: what went wrong, or ""."""
+        try:
+            process = subprocess.Popen(
+                [sys.executable, str(self.installer), "--json", "--dir", str(self.root)], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", start_new_session=True)
+        except OSError:
+            return "Impossible de lancer l’installateur de la voix."
+        self.installation, events, error = process, queue.Queue(), ""
+        with process:
+            threading.Thread(target=self._read, args=(process, events), daemon=True).start()
+            while True:
+                try:
+                    event = events.get(timeout=INSTALL_SILENCE)
+                except queue.Empty:
+                    self._stop_installer()
+                    return "L’installation de la voix locale n’avance plus : elle est arrêtée, relance-la."
+                if event is None:
+                    break
+                if event.get("step") == "error":
+                    error = str(event.get("label") or "Installation interrompue.")[:300]
+                    continue
+                with self.install_lock:
+                    self.install_state.update(step=str(event.get("step") or ""), label=str(event.get("label") or "")[:200],
+                                              percent=event.get("percent"))
+        return error or (INSTALL_STOPPED if process.returncode else "")
+
+    def _stop_installer(self):
+        """Ends the installation in progress, with what it started (pip, a download)."""
+        process = self.installation
+        if process is None or process.poll() is not None:
+            return
+        ends = [process.kill]
+        if os.name != "nt":  # as Ctrl+C first: the installer removes the files it was writing
+            ends = [lambda: os.killpg(process.pid, signal.SIGINT), lambda: os.killpg(process.pid, signal.SIGKILL)]
+        for end in ends:
+            try:
+                end()
+                process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     # Processus résident
 
@@ -293,12 +320,13 @@ class LocalVoice:
         return VoiceError(self.start_error, 503)
 
     def _start(self):
+        """The running worker, started if need be."""
         if self.process and self.process.poll() is None:
-            return
+            return self.process
         self._stop()
-        manifest = self.manifest()
-        if not manifest:
-            raise VoiceError(self.problem() or "Voix locale indisponible.", 503)
+        problem, manifest = self.problem(), self.manifest()
+        if problem or not manifest:
+            raise VoiceError(problem or "Voix locale indisponible.", 503)
         arguments = [str(manifest["_python"]), str(self.worker), "--voice", str(manifest["_voice"]),
                      "--whisper", str(manifest["whisper"].get("model") or "small"),
                      "--whisper-root", str(manifest["_whisper_root"])]
@@ -335,6 +363,7 @@ class LocalVoice:
             raise self._failed_start("réponse inattendue")
         self.start_error = ""
         threading.Thread(target=self._watch_idle, args=(process,), daemon=True).start()
+        return process
 
     def _receive(self, timeout):
         try:
@@ -371,9 +400,19 @@ class LocalVoice:
             except OSError:
                 pass
 
-    def close(self):
-        with self.lock:
+    def _halt(self):
+        """Stops the worker, even if a request is still waiting for its reply: that request fails."""
+        held = self.lock.acquire(timeout=1)
+        try:
             self._stop()
+        finally:
+            if held:
+                self.lock.release()
+
+    def close(self):
+        """Nothing outlives the server: neither the worker, nor an installation in progress."""
+        self._stop_installer()
+        self._halt()
 
     def _drop_late_reply(self):
         """The worker answers in order: what it owes to the request given up comes before the reply to the next one."""
@@ -387,11 +426,11 @@ class LocalVoice:
     def _request(self, payload):
         with self.lock:
             self._drop_late_reply()
-            self._start()
+            process = self._start()
             try:
                 self.last_used = time.monotonic()
-                self.process.stdin.write(json.dumps(payload) + "\n")
-                self.process.stdin.flush()
+                process.stdin.write(json.dumps(payload) + "\n")
+                process.stdin.flush()
                 reply = self._receive(REQUEST_SECONDS)
             except VoiceError as error:
                 if error.status == 504:

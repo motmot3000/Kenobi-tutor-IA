@@ -513,6 +513,98 @@ class LocalWorkerTests(unittest.TestCase):
         self.assertEqual(self.manager.local.speak("Bonjour.")[1], "audio/wav")  # the worker is still there
 
 
+# Stands for scripts/installer_voix.py: says a step, then what `end` asks for. « stuck » leaves a child behind it (pip).
+FAKE_INSTALLER = """
+import json, os, subprocess, sys, time
+folder = os.path.dirname(os.path.abspath(__file__))
+def say(step, label, percent): print(json.dumps({"step": step, "label": label, "percent": percent}), flush=True)
+end = open(os.path.join(folder, "end")).read()
+print("pas du JSON", flush=True)
+say("pip", "Installation de Piper et de Whisper", 10)
+if end == "error":
+    say("error", "Le disque est plein.", None)
+if end == "stuck":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with open(os.path.join(folder, "pids.part"), "w") as out: out.write(f"{os.getpid()} {child.pid}")
+    os.replace(os.path.join(folder, "pids.part"), os.path.join(folder, "pids"))
+    count = 0
+    while not os.path.exists(os.path.join(folder, "quiet")):
+        count += 1
+        say("pip", f"Installation de Piper et de Whisper ({count})", 10)
+        time.sleep(0.02)
+    time.sleep(60)
+sys.exit(0 if end == "done" else 1)
+"""
+
+
+class InstallTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        (self.root / "installer.py").write_text(FAKE_INSTALLER, encoding="utf-8")
+        self.local = voice.LocalVoice(self.root / "voix", self.root / "installer.py")
+        self.addCleanup(self.local.close)
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 20
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, self.local.status())
+            time.sleep(0.01)
+
+    def install(self, end):
+        """The status once the installation is over."""
+        (self.root / "end").write_text(end)
+        self.local.install()
+        self.wait_for(lambda: not self.local.status()["installing"])
+        return self.local.status()
+
+    def start_stuck_installation(self):
+        """The process of an installer that will not end, and the one it started."""
+        (self.root / "end").write_text("stuck")
+        self.local.install()
+        self.wait_for((self.root / "pids").exists)
+        return [int(pid) for pid in (self.root / "pids").read_text().split()]
+
+    def test_an_installation_says_its_steps_and_how_it_ended(self):
+        status = self.install("done")
+        self.assertEqual((status["error"], status["step"], status["percent"]), ("", "done", 100))
+        self.assertEqual(self.install("error")["error"], "Le disque est plein.")
+        status = self.install("nothing")
+        self.assertEqual((status["error"], status["stepLabel"]),
+                         ("L’installation de la voix locale s’est arrêtée avant la fin.", "Installation de Piper et de Whisper"))
+
+    def test_an_unexpected_failure_does_not_leave_the_installation_running(self):
+        failures = []
+        with mock.patch.object(voice.subprocess, "Popen", side_effect=RuntimeError("bug")), \
+                mock.patch.object(threading, "excepthook", failures.append):
+            status = self.install("done")
+        self.assertEqual([failure.exc_type for failure in failures], [RuntimeError])  # told, not hidden
+        self.assertIn("arrêtée avant la fin", status["error"])
+        self.assertEqual(self.install("done")["error"], "")  # and it can be tried again
+
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_a_stuck_installation_is_given_up_with_what_it_started(self):
+        pids = self.start_stuck_installation()
+        with mock.patch.object(voice, "INSTALL_SILENCE", 0.2):
+            label = self.local.status()["stepLabel"]
+            self.wait_for(lambda: self.local.status()["stepLabel"] != label)  # the next wait has the short limit
+            (self.root / "quiet").touch()
+            self.wait_for(lambda: not self.local.status()["installing"])
+        self.assertIn("n’avance plus", self.local.status()["error"])
+        self.wait_for(lambda: not any(map(is_running, pids)))
+
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_closing_the_server_ends_the_installation(self):
+        pids = self.start_stuck_installation()
+        with self.assertRaises(voice.VoiceError) as caught:
+            self.local.speak("Bonjour.")  # no worker starts in the middle of it
+        self.assertEqual(caught.exception.message, "La voix locale s’installe : encore un instant.")
+        self.local.close()
+        self.wait_for(lambda: not any(map(is_running, pids)))
+        self.wait_for(lambda: not self.local.status()["installing"])
+
+
 # ── scripts/installer_voix.py ───────────────────────────────────────────────
 
 def load_installer():
