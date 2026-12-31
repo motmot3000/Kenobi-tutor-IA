@@ -118,6 +118,7 @@ serve:
   `{audio (WAV in base64, ≤ 60 s), carry?, place, history, today?}` or `{text, place, history, today?}`; `history` is the
   exchanges of the call so far (`[{role: user | assistant, content}]`, the last 12 kept, 1 500 characters each);
   `today` is the learner's local date, as for the conversation.
+  A recording that cannot be read (400) or is too long (413) is refused before the stream opens.
   Events: `stage`, `transcript {text, heard, sttMs}`, `delta {text}`, `segment {index, text, audio, mime}` (one
   sentence, in order), then `done`, `empty` (nothing intelligible) or `error`. Closing the request stops the model and
   the voice.

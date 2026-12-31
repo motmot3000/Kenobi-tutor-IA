@@ -172,4 +172,5 @@ another day.
 `gateway.py` lets an outside voice-call application on the same computer (a phone line, for example) talk to Kenobi
 through an OpenAI-compatible endpoint, `POST /v1/chat/completions` (model `kenobi`, streaming, bearer token from a
 0600 file). Kenobi answers in the latest session of the active course, with phone rules (no screen: no blocks, no
-code read aloud), and the turns join the session's discussion. See [self-hosting.md](self-hosting.md#voice-gateway).
+code read aloud), and the turns join the session's discussion, one at a time and in order. A session full of calls goes
+on in a new one of the same lesson (`continues` names the full one). See [self-hosting.md](self-hosting.md#voice-gateway).
