@@ -831,7 +831,7 @@
     const quiz = messageQuiz(message);
     if (!quiz) return "";
     if (quiz.question) return quiz.question;
-    const lines = extractKenobiBlocks(message.content).text.split("\n").map((line) => line.trim());
+    const lines = extractKenobiBlocks(message.content).text.replace(CODE_FENCES, "\n").split("\n").map((line) => line.trim());
     return lines.reverse().find((line) => line.endsWith("?")) || "";
   }
 
@@ -931,13 +931,23 @@
     };
   }
 
-  // The question the QCM card shows: the block's, unless the text above already asks it. With a question nowhere,
-  // a plain one, so the options never stand alone.
+  // What tells a question from another: its words, without those that change when it is said again (« la sortie de ce
+  // code », « la sortie du programme »). A code span counts as it is written.
+  const SMALL_WORDS = /\b(?:[dl]'|(?:une?|l[ae]s?|d[ue]|des|ce[st]?|cette|ci-dess(?:us|ous)|suivante?|code|programme|script|extrait)\b)/g;
+  function questionWords(text) {
+    const parts = String(text ?? "").replace(/[‘’]/g, "'").split(/`([^`\n]*)`/)
+      .map((part, index) => (index % 2 ? part : stripAccents(part).toLowerCase().replace(/[*«»]/g, " ").replace(SMALL_WORDS, " ")));
+    return ` ${(parts.join(" ").match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) || []).join(" ")} `;
+  }
+
+  // The question the QCM card shows: the block's, unless the text above already asks it. With a question nowhere, a
+  // plain one, so the options never stand alone: neither a « ? » in the code nor « On continue ? » is their question.
   function quizPrompt(quiz, text) {
     const question = quiz?.question || "";
-    const plain = (value) => plainOption(value).replace(/[‘’]/g, "'");
-    if (question) return plain(text).includes(plain(question)) ? "" : question;
-    return String(text ?? "").includes("?") ? "" : "Quelle est la bonne réponse ?";
+    const words = questionWords(question);
+    if (question) return /[\p{L}\p{N}]/u.test(words) && questionWords(text).includes(words) ? "" : question;
+    const asked = withoutCode(text).split("?").slice(0, -1).map((before) => `${before.split(/[.!…\n]/).pop()}?`);
+    return asked.some((sentence) => !closedQuestion(sentence)) ? "" : "Quelle est la bonne réponse ?";
   }
 
   // The QCM a message carries, or null.
@@ -985,13 +995,12 @@
     return (labels.length ? labels : fallback).slice(0, 3);
   }
 
+  const CODE_FENCES = /```[\s\S]*?(?:```|$)/g;
+  const withoutCode = (text) => String(text || "").replace(CODE_FENCES, " ").replace(/`[^`\n]*`/g, "x");
+
   // The question a reply ends on, if it ends on one: its last sentence, code and emphasis set aside.
   function closingQuestion(text) {
-    const plain = String(text || "")
-      .replace(/```[\s\S]*?(?:```|$)/g, " ")
-      .replace(/`[^`\n]*`/g, "x")
-      .replace(/[*_]+/g, "")
-      .trim();
+    const plain = withoutCode(text).replace(/[*_]+/g, "").trim();
     const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).pop() || "";
     const match = last.match(/([^.!?…]*\?)[\s»"’)]*$/);
     return match ? match[1].trim() : "";

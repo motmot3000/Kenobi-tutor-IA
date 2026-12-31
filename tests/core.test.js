@@ -437,7 +437,7 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
     say("t3", "Regarde le return."),
     ask("u3", "[Exécution]", { run: { status: "ok", attempt: 2 } }),
     say("t4", "Bravo.\n\n```kenobi-verdict\nrésultat: réussi\n```"),
-    say("t5", "Qu'affiche ce code ?\n\n```python\nprint(2 * 6)\n```\n\n```kenobi-qcm\nchoix: 26\nchoix: 12\nréponse: 2\n```"),
+    say("t5", "Qu'affiche ce code ?\n\n```python\n# 2 fois 6 ?\nprint(2 * 6)\n```\n\n```kenobi-qcm\nchoix: 26\nchoix: 12\nréponse: 2\n```"),
     ask("u4", "[QCM]", { qcm: { messageId: "t5", choice: "26", correct: false } }),
     say("t6", "Non.\n\n```kenobi-qcm\nquestion: Que renvoie f ?\nchoix: None\nchoix: 3\nréponse: 1\n```"),
     ask("u5", "[QCM]", { qcm: { messageId: "t6", choice: "None", correct: true } }),
@@ -1140,8 +1140,36 @@ test("a QCM card always asks its question, once", () => {
   assert.equal(C.quizPrompt(quiz, "Bien vu. Qu’affiche ce print ?"), "");
   // Asked nowhere: the options never stand alone.
   const bare = C.quizOf({ choix: ["1", "2"], reponse: "2" }, "q");
-  assert.equal(C.quizPrompt(bare, "Bien vu."), "Quelle est la bonne réponse ?");
+  const plain = "Quelle est la bonne réponse ?";
+  assert.equal(C.quizPrompt(bare, "Bien vu."), plain);
   assert.equal(C.quizPrompt(bare, "Que vaut `x` ?"), "");
+  // The « ? » of a program asks nothing, and the options do not answer « On continue ? ».
+  assert.equal(C.quizPrompt(bare, "Regarde.\n\n```js\nconst x = a ? b : c;\n```"), plain);
+  assert.equal(C.quizPrompt(bare, "Regarde `a ? b : c`."), plain);
+  assert.equal(C.quizPrompt(bare, "Bien vu ! On continue ?\n\n```python\nprint(1)\n```"), plain);
+  assert.equal(C.quizPrompt(bare, "On continue ? Que vaut `x` ?\n\n```python\nx = 1\n```"), "");
+});
+
+test("a question asked in the text in nearly the same words is not asked again by the card, another one is", () => {
+  const shown = (question, text) => C.quizPrompt({ question }, text);
+  for (const [question, text] of [
+    ["Quelle est la sortie du programme ?", "Quelle est la sortie ?"],
+    ["Quelle est la sortie ?", "Bien vu. À ton avis, **quelle est la sortie de ce code ?**\n\n```python\nprint(1)\n```"],
+    ["Que va afficher `print(x)` ?", "Que va afficher le print(x) ci-dessus\u00a0?"],
+    ["Qu’affiche ce programme ?", "Qu'affiche l'extrait suivant ?"]
+  ]) assert.equal(shown(question, text), "", question);
+  for (const [question, text] of [
+    ["Que vaut `y` après la boucle ?", "Que vaut `x` après la boucle ? 3. Et ensuite :"],
+    ["Que vaut `d` ?", "Que vaut `l` ?"],
+    ["Que vaut `code` ?", "Que vaut `la` ?"],
+    ["Que vaut `a - b` ?", "Que vaut `a + b` ?"],
+    ["Que renvoie `f(1)` ?", "Que renvoie `f(2)` ?"],
+    ["Que renvoie `type(\"12\")` ?", "Que renvoie `type(12)` ? `int`. Et ici :"],
+    ["Que vaut `True` ?", "Que vaut `true` ?"],
+    ["Que vaut `x` après la boucle ?", "Que vaut `x` ?"],
+    ["Quelle est la sortie ?", "Voici quelle est la sortie : 12."],
+    ["Ce code ?", "Prêt ?"]
+  ]) assert.equal(shown(question, text), question, text);
 });
 
 test("a QCM without two different choices stays in the text, to be answered in words", () => {
