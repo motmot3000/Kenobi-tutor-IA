@@ -28,7 +28,17 @@
   };
 
   const VERSION = "0.8.0";
-  const MAX_STATE_BYTES = 16 * 1024 * 1024;
+  const MAX_STATE_BYTES = 64 * 1024 * 1024; // the whole progress: the conversation keeps the files attached to its messages
+  const MAX_BACKUP_BYTES = 2 * MAX_STATE_BYTES; // the progress, the documents and the trash
+  const MAX_BODY_BYTES = 16 * 1024 * 1024; // any other request
+  const mebibytes = (bytes) => `${bytes >> 20} Mio`;
+  // Same words as server.py.
+  const STATE_TOO_BIG = `Ton parcours dépasse ${mebibytes(MAX_STATE_BYTES)} et ne s’enregistre plus. Supprime un cours dont tu n’as ` +
+    "plus besoin : une copie part à la corbeille, et le reste s’enregistre.";
+  const BODY_LIMITS = {
+    "/api/state": [MAX_STATE_BYTES, STATE_TOO_BIG],
+    "/api/backup": [MAX_BACKUP_BYTES, `Cette sauvegarde est trop lourde pour ce navigateur : ${mebibytes(MAX_BACKUP_BYTES)} au plus.`]
+  };
   const TRASH_MAX = 20;
   const COURSE_ID_RE = /^[a-z0-9-]+$/;
   const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
@@ -594,7 +604,7 @@
     Memory.offerBuiltinCourses(state, defaults);
     Memory.migrateMemory(state);
     const text = JSON.stringify(state);
-    if (byteLength(text) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    if (byteLength(text) > MAX_STATE_BYTES) throw new ApiError(413, STATE_TOO_BIG);
     return { state, tag: stateTag(text) };
   }
 
@@ -648,12 +658,22 @@
 
   // ── Routes ────────────────────────────────────────────────────────────────
 
+  const pathOf = (url) => `/${new URL(url).pathname.slice(basePath.length)}`;
+
+  function checkSize(path, size) {
+    const [limit, message] = BODY_LIMITS[path] || [MAX_BODY_BYTES, `Le corps de la requête ne doit pas dépasser ${mebibytes(MAX_BODY_BYTES)}.`];
+    if (size > limit) throw new ApiError(413, message);
+  }
+
+  // What a body weighs, as far as it can be told without reading it: a text weighs one byte per character at least.
+  const knownSize = (body) => (typeof body === "string" ? body.length : body?.size ?? body?.byteLength ?? 0);
+
   // Like server.py `_read_json_body`: limited in bytes, strict UTF-8, and an object unless the route says otherwise.
   async function readJson(request, { object = true } = {}) {
     const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") throw new ApiError(415, "Content-Type application/json requis.");
     const bytes = new Uint8Array(await request.arrayBuffer());
-    if (bytes.length > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    checkSize(pathOf(request.url), bytes.length);
     let value;
     try {
       value = JSON.parse(utf8.decode(bytes));
@@ -1034,7 +1054,7 @@
   }
 
   async function route(method, url, request) {
-    const path = `/${url.pathname.slice(basePath.length)}`;
+    const path = pathOf(url);
     if (method === "GET") {
       if (path === "/api/health") return json(200, await health(), { "Cache-Control": "no-store" });
       if (path === "/api/state") {
@@ -1085,9 +1105,10 @@
   }
 
   async function handle(input, init) {
-    const request = input instanceof Request && !init ? input : new Request(input, init);
-    const url = new URL(request.url);
+    const url = new URL(input instanceof Request ? input.url : input);
     try {
+      checkSize(pathOf(url), knownSize(init?.body)); // before the page copies it into a request
+      const request = input instanceof Request && !init ? input : new Request(input, init);
       return await route(request.method.toUpperCase(), url, request);
     } catch (error) {
       if (error?.status === 409 && error.tag) return json(409, { error: error.message, conflict: true, tag: error.tag });

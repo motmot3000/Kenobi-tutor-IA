@@ -363,9 +363,45 @@ test("a body must be a JSON object, in valid UTF-8, and is limited in bytes", as
   assert.equal((await post("backup", [])).status, 400, "a wrong backup file keeps its own message");
   assert.match((await (await post("backup", [])).json()).error, /pas une sauvegarde/);
   // 9 million accents are 9 million UTF-16 units but 18 MB in UTF-8: past 16 MiB, as for the server.
-  const big = await send("state", JSON.stringify({ text: "é".repeat(9000000) }));
+  const big = await send("settings", JSON.stringify({ text: "é".repeat(9000000) }));
   assert.equal(big.status, 413);
   assert.equal((await big.json()).error, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+});
+
+test("the whole progress may weigh as much as on the server, and is refused before it is copied", async (context) => {
+  const { Request } = globalThis;
+  let copies = 0;
+  context.after(() => { globalThis.Request = Request; });
+  globalThis.Request = class extends Request {
+    constructor(...args) {
+      super(...args);
+      copies += 1;
+    }
+  };
+  const send = (route, body) => api(route, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+  const state = await (await api("state")).json();
+  state.courses[0].memory.notes = "é".repeat(12 * 1024 * 1024); // 24 MiB
+  assert.equal((await send("state", JSON.stringify(state))).status, 200);
+  state.courses[0].memory.notes = "";
+  assert.equal((await send("state", JSON.stringify(state))).status, 200);
+
+  const tooBig = "Ton parcours dépasse 64 Mio et ne s’enregistre plus. Supprime un cours dont tu n’as plus besoin : une copie part à la corbeille, et le reste s’enregistre.";
+  copies = 0;
+  for (const [route, body, message] of [
+    ["state", "x".repeat(64 * 1024 * 1024 + 1), tooBig],
+    ["state", new Blob([new Uint8Array(64 * 1024 * 1024 + 1)]), tooBig],
+    ["settings", new Uint8Array(16 * 1024 * 1024 + 1), "Le corps de la requête ne doit pas dépasser 16 Mio."],
+    ["backup", "x".repeat(128 * 1024 * 1024 + 1), "Cette sauvegarde est trop lourde pour ce navigateur : 128 Mio au plus."]
+  ]) {
+    const refused = await send(route, body);
+    assert.equal(refused.status, 413, route);
+    assert.equal((await refused.json()).error, message);
+  }
+  assert.equal(copies, 0, "a size that is known is looked at first");
+  // 34 million accents: under the limit in characters, over it in bytes.
+  const accents = await send("state", JSON.stringify({ text: "é".repeat(34 * 1024 * 1024) }));
+  assert.equal(accents.status, 413);
+  assert.equal((await accents.json()).error, tooBig);
 });
 
 test("a call text is stripped as Python's strip() does", async () => {
