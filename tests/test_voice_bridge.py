@@ -1730,6 +1730,17 @@ class LocalEngineTests(unittest.TestCase):
         self.assertRegex(self.messages[1], r"^Voix prête en \d+,\d s\.$")
         self.assertFalse(list(self.dir.glob("kenobi-voix-*")))
 
+    def test_the_voice_does_without_its_window(self):
+        class Gone(io.StringIO):
+            def write(self, text):
+                raise OSError(errno.EIO, "Input/output error")
+
+        engine = vb.LocalEngine(self.dir / "voice", command=[sys.executable, str(self.script), str(self.log)],
+                                say=vb._print)
+        self.addCleanup(engine.close)
+        with contextlib.redirect_stdout(Gone()):
+            self.assertTrue(engine.speak("Bonjour", "pierre").startswith(b"RIFF"))
+
     def test_a_reply_is_taken_for_its_own_request_only(self):
         engine = self.engine()
         for text in ("en retard", "Bonjour", "en retard"):

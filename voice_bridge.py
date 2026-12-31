@@ -1503,8 +1503,7 @@ class VoiceBridge:
     def crashed(self, error):
         """Name the class of an unexpected error in the window, never its message: it could hold the text or the sound."""
         if self.announce and self._due("crash"):
-            with contextlib.suppress(OSError, ValueError):  # a closed window must not turn the 500 into a dropped reply
-                _print(f"Erreur interne du pont : {type(error).__name__}.")
+            _print(f"Erreur interne du pont : {type(error).__name__}.")
 
     def refused(self, reason, origin=None):
         """Explain a refusal in the window, at most once every 20 s per reason: a page may retry in a loop."""
@@ -2155,7 +2154,8 @@ def worker_main(argv):
 
 
 def _print(*values):
-    print(*values, flush=True)
+    with contextlib.suppress(OSError, ValueError):  # the window may be gone: the voice does without it
+        print(*values, flush=True)
 
 
 def _decimal(value):
@@ -2350,8 +2350,7 @@ def main(argv=None):
         pass
     finally:
         bridge.close()
-    with contextlib.suppress(OSError):  # the window may be gone
-        _print("Pont de la voix arrêté : Whisper et Piper sont fermés.")
+    _print("Pont de la voix arrêté : Whisper et Piper sont fermés.")
     return 0
 
 
