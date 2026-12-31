@@ -3,7 +3,7 @@
 **Programme de tutorat progressif, fondé sur des projets**  
 **Référentiel :** objectifs des formations *Apprenez à programmer en Python — niveaux 1 et 2* de l'IFAGE, enrichis de pratiques modernes de développement.  
 **Organisation :** par modules et compétences acquises, **sans calendrier ni date limite**.  
-**Durées indicatives :** une leçon dure 15 à 35 minutes, cours compris ; un mini-projet 45 à 90 minutes, en une ou plusieurs séances. Ce sont des repères : on avance par maîtrise, pas par heures.  
+**Durées indicatives :** une leçon dure 15 à 35 minutes, cours compris ; un mini-projet ou une étape du projet final (module 13), 45 à 90 minutes, en une ou plusieurs séances. Ce sont des repères : on avance par maîtrise, pas par heures.  
 **Langage enseigné : Python uniquement.** JavaScript et C++ restent des apprentissages autonomes, séparés de nos séances.
 
 > **Notre ambition** : ne pas simplement « connaître la syntaxe Python », mais savoir analyser un problème, concevoir une solution, programmer, comprendre du code existant, déboguer, tester et livrer de petites applications utiles. Les compétences acquises doivent être aussi transférables que possible à d'autres langages.

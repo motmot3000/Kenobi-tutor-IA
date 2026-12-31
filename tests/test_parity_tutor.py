@@ -69,7 +69,7 @@ def call(name, *args):
 
 def write_document(folder, state, session_id, document):
     """Put the course document where tutor.py looks for it: <runtime>/<course id>/COURSE.md."""
-    tutor._plan_cache.clear()
+    tutor._read_document.cache_clear()
     if document is None:
         return
     course, _session = tutor.find_session(state, session_id)
@@ -151,7 +151,7 @@ def py_run(kind, state, payload, options, script):
             mock.patch.object(tutor.providers, "complete", complete), \
             mock.patch.object(tutor, "date", fixed_date(options.get("today") or TODAY.isoformat())):
         write_document(folder, state, str(payload.get("sessionId") or ""), options.get("documentText"))
-        flags = {"voice": options.get("voice", False), "phone": options.get("phone", False)}
+        flags = {"phone": options.get("phone", False)}
         try:
             if kind == "chat":
                 return plain({"result": tutor.chat(state, payload, settings=settings, runtime_dir=folder, **flags),
@@ -456,6 +456,23 @@ def context_cases():
          lambda s: course_of(s)["modules"][0]["lessons"][1].update(objectives=[None, 0, "", "  ok  "]), {}),
         ("module brief and title of any type",
          lambda s: course_of(s)["modules"][0].update(brief=5, title=None), {}),
+        ("line breaks in every text of the course",
+         lambda s: (course_of(s).update(title="Git\nligne", goals=["but\r\nligne", "\n", " a \u2028 b "]),
+                    course_of(s)["modules"][0].update(title="Module\x0bligne", brief="Bref.\n\n  Suite\x85fin."),
+                    course_of(s)["modules"][0]["lessons"][1].update(title="Leçon\nligne", objectives=["objectif\n- autre", "\x1c"]),
+                    course_of(s)["modules"][1]["lessons"][0].update(title="Suivante\n"),
+                    course_of(s)["sessions"][1].update(title="Avant\nligne", summary="Résumé\u2029ligne"),
+                    set_contract({"objective": "But\nligne", "criteria": ["critère\nligne"]})(s),
+                    set_memory(nextFocus="Suite\nligne", notes="Note\n\nligne", facts=["fait\nligne"], profile=["profil\nligne"],
+                               skills=[{"name": "notion\nligne", "level": "fragile", "note": "note\nligne"},
+                                       {"name": "acquise\nligne", "level": "acquis"}],
+                               journal=[{"title": "Faite\nligne", "date": "2026\n11", "note": "note\nligne"}])(s)), {}),
+        ("module description without brief",
+         lambda s: (course_of(s)["modules"][0].pop("brief"), course_of(s)["modules"][0].update(description=" Les bases. ")), {}),
+        ("module description and empty brief",
+         lambda s: course_of(s)["modules"][0].update(brief=" \x1c", description="Les bases."), {}),
+        ("module description of any type",
+         lambda s: course_of(s)["modules"][0].update(brief=None, description=["a", 1]), {}),
         ("course title missing", lambda s: course_of(s).pop("title"), {}),
         ("course title None", lambda s: course_of(s).update(title=None), {}),
         ("course title 0", lambda s: course_of(s).update(title=0), {}),
@@ -512,6 +529,10 @@ def context_cases():
         ("skills over the limit",
          set_memory(skills=[{"name": f"{level} {n}", "level": level} for level in ("acquis", "solide", "fragile", "difficulte")
                             for n in range(70)]), {}),
+        ("skills of the lesson, of its module and of others",
+         set_memory(skills=[{"name": f"{level} {n}", "level": level, "lessonId": lesson_id}
+                            for level in ("fragile", "acquis", "difficulte")
+                            for n, lesson_id in enumerate(["git-0301"] * 9 + ["git-0101", None, 5, ["git-0102"], "absent", "git-0102", ""])]), {}),
         ("skills not a list", set_memory(skills=None), {}),
         ("skills a string", set_memory(skills="abc"), {}),
         ("skills a dict", set_memory(skills={"a": 1}), {}),
@@ -624,8 +645,8 @@ def context_cases():
          "## Avant\n   ```python\n## Après\n   ```\n## Après\n\nVu.\n```\n## Après\n"),
         ("long section with paragraphs", {"source": "Module 2 — Long"}, long_doc("x" * 95, 60)),
         ("long section without break", {"source": "Module 2 — Long"},
-         "## Module 2 — Long\n\n" + "y" * 3000 + "\n\n## Fin\n"),
-        ("long section with emoji", {"source": "Module 2 — Long"}, long_doc("😀" * 60, 60)),
+         "## Module 2 — Long\n\n" + "y" * 5000 + "\n\n## Fin\n"),
+        ("long section with emoji", {"source": "Module 2 — Long"}, long_doc("😀" * 60, 90)),
         ("long section with trailing spaces", {"source": "Module 2 — Long"}, long_doc("z" * 90 + "   ", 60)),
         ("heading levels", {"source": "Niveau 3"},
          "# A\n### Niveau 3\nun\n#### Plus bas\ndeux\n### Même niveau\ntrois\n"),
@@ -763,6 +784,7 @@ def note_sessions():
 
 NOTE_MESSAGES = ["On commence", "[Exécution — tentative n° 2 pour la consigne en cours.]",
                  "[QCM — il a choisi « 1 » : ce n'est pas la bonne réponse, qui était « 2 ».]", "C’est parti !",
+                 "Je pense déjà savoir faire : fais-moi le cours en version express, puis teste-moi.",
                  "Une question", "[Appel vocal] je bloque", " [Exécution — tentative", "[QCM"]
 NOTE_TOOLS = [{"terminal": True, "language": "python", "file": "exercice.py"}, {"terminal": False, "language": "", "file": ""},
               {"terminal": 1, "language": "shell", "file": "exercice.sh"}]
@@ -790,6 +812,8 @@ def history_cases():
         ("pending and error values", {"messages": [ask("a", pending=0), say("b", error={}), ask("c", error=[]),
                                                    say("d", pending="oui"), ask("e", error=True), say("f", pending=1.5)]},
          "g"),
+        ("message sent again after a failed reply",
+         {"messages": [ask("Avant"), say("Prêt ?"), ask("ok"), say("Pas de réponse", error=True), ask("ok")]}, "ok"),
         ("saved message with spaces", {"messages": [say("Salut."), ask("  Bonjour  ")]}, "Bonjour"),
         ("unstripped message", {"messages": [say("Salut."), ask("Bonjour")]}, "  Bonjour \n"),
         ("same text from the tutor", {"messages": [ask("Salut."), say("Bonjour")]}, "Bonjour"),
@@ -846,7 +870,7 @@ class PromptParityTests(ParityTest):
         state = copy.deepcopy(DEFAULT)
         course = state["courses"][0]
         course["sessions"] = [session("session-a", course["modules"][0]["lessons"][0]["id"])]
-        tutor._plan_cache.clear()
+        tutor._read_document.cache_clear()
         expected = tutor.build_system(state, "session-a", learner=CAMILLE, data_dir=DATA, today=TODAY, terminal="coach")
         self.assertIn("Module 0 — Les bases de Python", expected)
         got = js(HARNESS, "call", "buildSystem", [state, "session-a", {"learner": CAMILLE, "today": TODAY.isoformat(),
@@ -888,7 +912,7 @@ class PromptParityTests(ParityTest):
     def test_plan_excerpt_and_headings(self):
         labels, expected, calls = [], [], []
         documents = {"plan": PLAN, "git": GIT_DOC, "git crlf": GIT_DOC.replace("\n", "\r\n"), "empty": "",
-                     "long": long_doc("😀" * 60, 60), "separators": "# a\x0cb\x1d# c\u2029## d\n\n#\te #\n"}
+                     "long": long_doc("😀" * 60, 90), "separators": "# a\x0cb\x1d# c\u2029## d\n\n#\te #\n"}
         modules = [{"id": f"module-{n}", "title": "x"} for n in (0, 1, 2, 3, 6, 10, 13, 21)] + [
             {"source": "Module 1 — Premiers commits"}, {"id": "git-m03", "title": "Fusionner : les conflits !"},
             {"source": "Module 2 — Long"}, {"title": "Module 0 — Les bases de Python"}, {}, None,
@@ -898,13 +922,13 @@ class PromptParityTests(ParityTest):
                 (Path(folder) / "c").mkdir(exist_ok=True)
                 path = Path(folder) / "c" / "COURSE.md"
                 path.write_bytes(document.encode("utf-8"))
-                tutor._plan_cache.clear()
+                tutor._read_document.cache_clear()
                 lines, headings = tutor._headings(path)
                 labels += [f"splitLines {doc_label}", f"headings {doc_label}"]
                 expected += [{"ok": True, "value": lines}, {"ok": True, "value": plain(headings)}]
                 calls += [call("internals.splitLines", document), call("internals.headings", document)]
                 for module in modules:
-                    tutor._plan_cache.clear()
+                    tutor._read_document.cache_clear()
                     labels.append(f"planExcerpt {doc_label} {module}")
                     expected.append(outcome(tutor.plan_excerpt, {"id": "c"}, module, runtime_dir=folder))
                     calls.append(call("planExcerpt", {"id": "c"}, module, document))
@@ -941,15 +965,13 @@ class NoteParityTests(ParityTest):
             calls.append(call("phoneNote", session_value))
             for message in NOTE_MESSAGES:
                 for tools in NOTE_TOOLS:
-                    for voice in (False, True):
-                        for revision in (False, True):
-                            for module_recap in (False, True):
-                                labels.append(f"turnNote {session_label} | {message} | {tools['language']} | voice={voice} | "
-                                              f"revision={revision} | moduleRecap={module_recap}")
-                                expected.append(outcome(tutor.turn_note, session_value, message, tools, voice, revision,
-                                                        module_recap))
-                                calls.append(call("turnNote", session_value, message, tools, voice, revision, module_recap))
-        self.assertGreater(self.assertSame(labels, expected, calls), 1600)
+                    for revision in (False, True):
+                        for module_recap in (False, True):
+                            labels.append(f"turnNote {session_label} | {message} | {tools['language']} | "
+                                          f"revision={revision} | moduleRecap={module_recap}")
+                            expected.append(outcome(tutor.turn_note, session_value, message, tools, revision, module_recap))
+                            calls.append(call("turnNote", session_value, message, tools, revision, module_recap))
+        self.assertGreater(self.assertSame(labels, expected, calls), 1000)
 
     def test_recall_note(self):
         rappel = "Fini.\n\n```kenobi-rappel\nresultat: reussie\nrevu: git commit | ok\n```"
@@ -959,6 +981,7 @@ class NoteParityTests(ParityTest):
             "after the greeting": [ask("Commençons la révision."), say("Première question. " + qcm)],
             "open task": [ask("Commençons la révision."), say(EXERCISE)],
             "many replies": [say(f"Question {n}.") for n in range(9)],
+            "open task after many replies": [say(f"Question {n}.") for n in range(9)] + [say(EXERCISE)],
             "closed": [say("Question."), ask("Réponse."), say(rappel)],
             "pending reply": [say("Question.", pending=True)],
         }
@@ -970,11 +993,10 @@ class NoteParityTests(ParityTest):
                             "[Exécution — tentative n° 1 pour la consigne en cours.]", "Une question"):
                 for tools in NOTE_TOOLS:
                     for pack in packs:
-                        for voice in (False, True):
-                            labels.append(f"recallNote {session_label} | {message} | {tools['language']} | {pack} | {voice}")
-                            expected.append(outcome(tutor.recall_note, value, message, tools, pack, voice))
-                            calls.append(call("recallNote", value, message, tools, pack, voice))
-        self.assertGreater(self.assertSame(labels, expected, calls), 500)
+                        labels.append(f"recallNote {session_label} | {message} | {tools['language']} | {pack}")
+                        expected.append(outcome(tutor.recall_note, value, message, tools, pack))
+                        calls.append(call("recallNote", value, message, tools, pack))
+        self.assertGreater(self.assertSame(labels, expected, calls), 400)
 
     def test_open_task_awaited_start_and_quiz_count(self):
         labels, expected, calls = [], [], []
@@ -1044,7 +1066,20 @@ BLOCK_TEXTS = [
     "😀 ```kenobi-pret\nbouton: 😀\n```", "```kenobi-pret\n```\n```kenobi-pret", "```kenobi-qcm\n```kenobi-pret\n```",
     "```kenobi-" + "a" * 5000, "```kenobi-pret" + " " * 3000, "```kenobi-pret\n" + "x: " * 2000 + "\n```",
     "```kenobi-exercice\nattendu: " + "é" * 50 + "\n```", "```kenobi-exercice\n" + "ab: 1\n" * 3 + "```", 42, ["a"],
+    # A bullet holding « : » in an open list: an item, unless it names a field.
+    "```kenobi-bilan\nacquis:\n- Boucle for : itérer sur une liste\n- Lecture d'une erreur\n* Écrire une fonction\nà revoir:\n"
+    "- Portée : locale ou globale\nrésumé: séance courte\n```",
+    "```kenobi-qcm\nchoix:\n- A : une liste\n- B : un dictionnaire\nréponse: 2\n```",
+    "```kenobi-memoire\nretenir: un fait simple\n- Note libre : un fait\n- un autre fait derrière\n```",
+    "```kenobi-bilan\n- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien\n```",
+    "```kenobi-bilan\nacquis:\n- statut: acquise\n```",
 ]
+
+# Every short sequence of these lines is a block body: what one reader makes of a line depends on the lines before it.
+BODY_LINES = ["acquis:", "acquis: a", "statut: b", "Note libre : c", "- d", "- Boucle for : e", "* A : f", "- statut: g",
+              "- à revoir : h", "texte"]
+BODY_TEXTS = ["```kenobi-bilan\n" + "\n".join(lines) + "\n```"
+              for length in (1, 2, 3) for lines in itertools.product(BODY_LINES, repeat=length)]
 
 
 class BlockParityTests(ParityTest):
@@ -1053,6 +1088,11 @@ class BlockParityTests(ParityTest):
         expected = [outcome(tutor.read_blocks, text) for text in BLOCK_TEXTS]
         self.assertSame(labels, expected, [call("readBlocks", text) for text in BLOCK_TEXTS])
         self.assertGreater(len([item for item in expected if item["ok"] and item["value"][1]]), 15)
+
+    def test_the_lines_of_a_block_are_read_the_same_in_any_order(self):
+        self.assertGreater(self.assertSame([f"readBlocks {text!r}" for text in BODY_TEXTS],
+                                           [outcome(tutor.read_blocks, text) for text in BODY_TEXTS],
+                                           [call("readBlocks", text) for text in BODY_TEXTS]), 1000)
 
     def test_verdicts_are_read_the_same(self):
         words = ["reussi", "Réussi", "RÉUSSIE", "ok", "OK.", "juste", "correct", "valide", "presque", "Presque !", "pas-encore",
@@ -1102,6 +1142,10 @@ class CoreParityTests(ParityTest):
         self.assertSame([f"blocks {text!r:.60}" for text in texts], expected, [(CORE, "blocks", [text]) for text in texts])
         self.assertGreater(len(texts), 30)
 
+    def test_the_lines_of_a_block_are_the_same_in_any_order(self):
+        self.assertSame([f"blocks {text!r}" for text in BODY_TEXTS], [plain(tutor.read_blocks(text)) for text in BODY_TEXTS],
+                        [(CORE, "blocks", [text]) for text in BODY_TEXTS])
+
     def test_an_instruction_is_open_for_both_or_for_neither(self):
         labels, expected, calls = [], [], []
         for label, messages in task_sessions().items():
@@ -1146,13 +1190,13 @@ def stream_cases():
         ("normal turn", real, {"sessionId": "session-a", "message": "Voici ma réponse", "terminal": "coach"}, {}, reply),
         ("normal turn with the plan", real, {"sessionId": "session-a", "message": "Et ensuite ?", "terminal": "silent"},
          {"documentText": PLAN}, reply),
-        ("voice turn", real, {"sessionId": "session-a", "message": "[Appel vocal] c'est quoi une variable"},
-         {"voice": True}, reply),
-        ("voice turn without name", real, {"sessionId": "session-b", "message": "[Appel vocal] je suis prêt"},
-         {"voice": True, "learner": {"name": "  ", "about": ""}}, reply),
+        ("phone turn", real, {"sessionId": "session-a", "message": "[Appel vocal] c'est quoi une variable"},
+         {"phone": True}, reply),
+        ("phone turn without name", real, {"sessionId": "session-b", "message": "[Appel vocal] je suis prêt"},
+         {"phone": True, "learner": {"name": "  ", "about": ""}}, reply),
         ("phone turn, lesson start", real, {"sessionId": "session-a", "message": "Salut Kenobi"}, {"phone": True}, reply),
         ("phone turn with contract", real, {"sessionId": "session-b", "message": "On continue ?"},
-         {"phone": True, "voice": True, "learner": {"name": "$& Léa", "about": ""}}, reply),
+         {"phone": True, "learner": {"name": "$& Léa", "about": ""}}, reply),
         ("attempt in the git course", git, {"sessionId": "session-git-1",
                                             "message": "[Exécution — tentative n° 1 pour la consigne en cours.]\n$ git commit",
                                             "terminal": "coach"}, {"documentText": GIT_DOC}, reply),
@@ -1196,8 +1240,6 @@ def stream_cases():
          {"today": None}, reply),
         ("memory update", real, {"sessionId": "session-b", "message": "[Interface — leçon validée.]\n- QCM : 2 réponses.",
                                  "purpose": "memory"}, {}, {"deltas": ["```kenobi-memoire\nprofil: x\n```"]}),
-        ("memory update, voice turns have none", real, {"sessionId": "session-a", "message": "[Appel vocal] salut",
-                                                        "purpose": "memory"}, {"voice": True}, reply),
         ("memory update, phone turns have none", real, {"sessionId": "session-a", "message": "Salut", "purpose": "memory"},
          {"phone": True}, reply),
         ("memory update, long digest", real, {"sessionId": "session-b", "message": "d" * (tutor.MEMORY_DIGEST_LIMIT + 5),
@@ -1255,9 +1297,11 @@ class ReplyParityTests(ParityTest):
         options = {"ai": AI, "learner": CAMILLE, "today": TODAY.isoformat()}
         payload = {"sessionId": "session-a", "message": "Salut"}
         refused = {"error": [502, "Clé refusée par Service de test : vérifie-la dans les réglages.", "auth"]}
+        other = {**AI, "model": "autre-modele"}
         steps = [
             {"status": UNCONFIGURED}, {"status": AI},
             {"stream": [real, payload, options, refused]}, {"status": AI}, {"status": UNCONFIGURED},
+            {"status": other}, {"test": [other, {"deltas": ["ok"]}]}, {"status": AI}, {"status": {**AI, "apiKey": "autre"}},
             {"stream": [real, payload, options, {"error": [499, "Réponse interrompue.", "cancelled"]}]}, {"status": AI},
             {"stream": [real, payload, options, {"deltas": ["ok"]}]}, {"status": AI},
             {"test": [AI, {"error": [503, "Service de test est injoignable (refus).", "unreachable"]}]}, {"status": AI},
@@ -1265,7 +1309,7 @@ class ReplyParityTests(ParityTest):
             {"stream": [real, payload, options, {"deltas": ["a" * 24001]}]}, {"status": AI},
         ]
         expected = []
-        tutor._remember(None)
+        tutor._problems.clear()
         for step in steps:
             if "status" in step:
                 expected.append(plain(tutor.status(FakeSettings(step["status"]))))
@@ -1273,7 +1317,7 @@ class ReplyParityTests(ParityTest):
                 expected.append(py_run("stream", *step["stream"])["error"])
             else:
                 expected.append(py_test_connection(*step["test"])["error"])
-        tutor._remember(None)
+        tutor._problems.clear()
         self.assertEqual(js(HARNESS, "statusScenario", steps), expected)
 
 
@@ -1282,8 +1326,12 @@ def call_parity_state():
     one written in capitals and too long, one still pending)."""
     state = synthetic()
     git = state["courses"][0]
+    git["memory"]["skills"] += [{"name": f"notion {n}", "level": "fragile", "lessonId": lesson_id}
+                                for n, lesson_id in enumerate(["git-0301"] * 8 + ["git-0101", "git-0102", None])]
     git["sessions"][0]["contract"] = CONTRACT
     git["sessions"][0]["messages"].append(say("Encore.\n\n```kenobi-lecon\nobjectif: Refaire\n```", error=True))
+    git["modules"][2].update(title="Fusionner\nligne")
+    git["modules"][2]["lessons"][0].update(title="Résoudre\n un conflit", objectives=["un\nobjectif"])
     git["sessions"].append(session("session-git-4", "git-0102", [say("**Ce qu'on va faire** : vieux.\n\n```kenobi-lecon\nobjectif: a\n```")],
                                    status="completed", updated="2026-11-10T10:00:00Z", summary="Vieux.", title="Vieux"))
     git["sessions"].append(session("session-git-5", "git-0201", [say("x" * 2600 + "\n\n```kenobi-lecon\nobjectif: b\n```"),
@@ -1335,7 +1383,7 @@ def call_states():
 
 def py_call(function, state, place, learner, document, today=TODAY):
     with tempfile.TemporaryDirectory() as folder:
-        tutor._plan_cache.clear()
+        tutor._read_document.cache_clear()
         where = tutor.call_place(state, place)
         if document is not None and where["courseId"]:
             path = Path(folder) / where["courseId"] / "COURSE.md"
@@ -1352,7 +1400,7 @@ def py_call_run(state, payload, options, script):
     with tempfile.TemporaryDirectory() as folder, \
             mock.patch.object(tutor.providers, "stream_chat", stream_chat), \
             mock.patch.object(tutor, "date", fixed_date(options.get("today") or TODAY.isoformat())):
-        tutor._plan_cache.clear()
+        tutor._read_document.cache_clear()
         where = tutor.call_place(state, payload.get("place"))
         if options.get("documentText") is not None and where["courseId"]:
             path = Path(folder) / where["courseId"] / "COURSE.md"
