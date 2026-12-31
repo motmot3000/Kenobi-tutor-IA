@@ -132,6 +132,15 @@ def heard_text(payload):
     raise GatewayError(400, "Aucune phrase à transmettre à Kenobi.")
 
 
+def _moment(date):
+    """An ISO date as a number: two of them compare whatever their form, milliseconds or not, « Z » or an offset."""
+    try:
+        moment = datetime.fromisoformat(str(date).replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+
+
 def current_session(state):
     """La séance où l'appel répond : la plus récente du cours actif, une séance en cours de préférence."""
     course = tutor.course_of(state)
@@ -143,7 +152,7 @@ def current_session(state):
     if not sessions:
         return course, None
     active = [item for item in sessions if item.get("status") == "active"] or sessions
-    return course, max(active, key=lambda item: str(item.get("updatedAt") or item.get("startedAt") or ""))
+    return course, max(active, key=lambda item: _moment(item.get("updatedAt") or item.get("startedAt")))
 
 
 def _now():

@@ -194,6 +194,15 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("Clé refusée", chunks[-1]["error"]["message"])
         self.assertEqual(self.session()["messages"], [], "rien ne reste d'un tour sans réponse")
 
+    def test_the_latest_session_is_found_whatever_the_form_of_its_date(self):
+        for older, latest in (("2026-11-03T12:30:00+02:00", "2026-11-03T11:00:00Z"),
+                              ("2026-11-03T11:00:00Z", "2026-11-03T11:00:00.250Z"),
+                              ("2026-11-03", "2026-11-03T00:00:01"), ("hier", "2026-11-03T11:00:00Z")):
+            for dates in ((older, latest), (latest, older)):
+                sessions = [{"id": date, "status": "active", "updatedAt": date} for date in dates]
+                state = {"activeCourseId": "python", "courses": [{"id": "python", "sessions": sessions}]}
+                self.assertEqual(gateway.current_session(state)[1]["id"], latest)
+
     def test_no_session_says_so_and_records_nothing(self):
         gateway.create_token(self.token_file)
         state = json.loads(self.request("GET", "/api/state")[2])
