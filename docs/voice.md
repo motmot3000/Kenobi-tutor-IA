@@ -120,6 +120,7 @@ It must allow your Kenobi page's origin (CORS).
 - The microphone opens only during a call, and only on a secure page: the public site (HTTPS), `localhost`, or
   `127.0.0.1`. A self-hosted Kenobi opened over plain HTTP from another computer cannot use the microphone.
 - Chrome asks once for permission to reach apps on your device (the voice bridge): accept it.
+- One call at a time: a second tab says that a call is already going on.
 - « Je ne t'entends pas »: check which microphone your system uses. A code word misunderstood: say it again, write
   it, or use a bigger Whisper model.
 

@@ -107,6 +107,12 @@ is cancelled; the wait for the pending save before a turn is capped at 8 s. The 
 click that starts the call, before any request, because some browsers only allow audio during that gesture. Engines:
 local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).
 
+A sentence longer than 35 s is cut at the first short pause (43 s at most) and goes on as a new one. A sentence said while
+the one before is still being transcribed waits for its words, and opens with them. A noise that cuts a question off has
+it asked again, as text. The filler comes back every eight seconds until the reply. A screen reader is told only what had
+no sound, once nobody speaks (`#call-unsaid`); the thread is a silent log to read back. One call at a time per browser
+(Web Locks, `kenobi.call`).
+
 ## The terminal
 
 `terminal_bridge.py` starts the computer's default shell in a pseudo-terminal and serves it over a WebSocket on
