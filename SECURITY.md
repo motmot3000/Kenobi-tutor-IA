@@ -55,6 +55,9 @@ browser lost its key) is reported, never silently replaced by an empty vault.
 - A backup file brings no key, and the address it brings for the model or the speech server receives nothing until you
   save it in the settings, unless it was already yours or is on your computer.
 
+- In the frame of another site, `config.js` opens nothing but a link to Kenobi's own tab. The header that forbids the frame
+  itself comes from the host: see [self-hosting](docs/self-hosting.md).
+
 **Advice**: use a dedicated API key with a spending limit, and revoke it if you think it leaked. On a shared
 computer, choose the passphrase or the visit-only mode, and erase the site's data when you leave.
 
