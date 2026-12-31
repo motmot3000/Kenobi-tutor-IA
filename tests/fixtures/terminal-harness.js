@@ -179,7 +179,7 @@ const fakeEditor = () => {
   };
 };
 
-// routes: { terminal: <body of api/terminal or a function>, health: { [port]: <body> | null | "hang" } }
+// routes: { terminal: <body of api/terminal, a function, or "hold": answered by h.answer>, health: { [port]: <body> | null | "hang" } }
 function boot({ backend = "server", routes = {}, hash = "", stored = {}, session = {}, vault = null, narrow = false } = {}) {
   FakeSocket.all = [];
   FakeTerminal.all = [];
@@ -188,6 +188,7 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
   const clock = makeClock();
   const toasts = [];
   const fetches = [];
+  const held = [];
   const documentNode = makeNode(registry);
   documentNode.getElementById = (id) => {
     if (!nodes.has(id)) nodes.set(id, makeNode(registry));
@@ -227,10 +228,12 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     if (url === "api/terminal") {
       const body = typeof routes.terminal === "function" ? routes.terminal() : routes.terminal;
       if (body === "hang") return;
+      if (body === "hold") return held.push({ answer, abort });
       return answer(body || { available: false, reason: "remote" });
     }
     reject(new TypeError(`fetch inattendu : ${url}`));
   });
+  const windowNode = makeNode(registry);
   const sandbox = {
     console, AbortController, TextEncoder, TextDecoder, URL, URLSearchParams, Promise, JSON, Date, Math, Uint8Array,
     crypto: require("node:crypto").webcrypto,
@@ -252,7 +255,8 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     cancelAnimationFrame: (id) => clock.clearTimeout(id),
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval,
-    addEventListener() {}
+    addEventListener: (type, fn) => windowNode.addEventListener(type, fn),
+    removeEventListener() {}
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -275,6 +279,16 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
       width.matches = small;
       for (const fn of width.listeners) fn();
     },
+    // The oldest request held gets its answer, or none at all.
+    async answer(body) {
+      const request = held.shift();
+      if (body) request.answer(body);
+      else request.abort();
+      for (let i = 0; i < 6; i += 1) await clock.settle();
+    },
+    held: () => held.length,
+    // Another tab of the same browser wrote this key.
+    tellStorage: (key) => windowNode.dispatchEvent({ type: "storage", key }),
     asked: () => asked.map(nameOf),
     async deliver(...names) {
       for (const node of asked.filter((item) => names.includes(nameOf(item)) && !item.done)) {

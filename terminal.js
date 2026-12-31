@@ -107,6 +107,7 @@
   let socket = null;
   let serverInfo = null;
   let config = null;
+  let configReading = null;
   let status = "idle";
   let info = {};
   let busy = false;
@@ -289,7 +290,14 @@
 
   const wsUrl = (port) => `ws://127.0.0.1:${port}/terminal`;
 
-  async function loadConfig() {
+  // One reading at a time, shared by all who ask: the slower of two would replace, with its failure maybe, the
+  // configuration of a terminal already plugged in.
+  function loadConfig() {
+    if (!configReading) configReading = readConfig().finally(() => { configReading = null; });
+    return configReading;
+  }
+
+  async function readConfig() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), API_TIMEOUT);
     try {

@@ -453,3 +453,19 @@ test("what asks for the terminal on a phone says that it needs a wider screen, a
   assert.equal(JSON.parse(h.local.get("kenobi.terminal.v1")).open, undefined);
   assert.deepEqual(h.fetches, ["api/terminal"]);
 });
+
+// ── One configuration, the newest code ─────────────────────────────────────
+
+test("two readings of the configuration at once are one: a slow failure does not unplug a terminal that works", async () => {
+  const h = boot({ routes: { terminal: "hold", health: { 8194: health() } } });
+  await h.settle();
+  h.terminal.open();
+  await h.settle();
+  await h.answer({ available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN });
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  while (h.held()) await h.answer(null);
+  assert.equal(h.status(), "ready");
+  assert.equal(h.sockets().length, 1);
+  assert.equal(h.fetches.filter((url) => url === "api/terminal").length, 1);
+});
