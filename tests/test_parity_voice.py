@@ -209,7 +209,7 @@ def engine_cases():
                  b'{"text": "caf\xff"}', '{"text": NaN}', {"text": "\u00a0espaces\u3000"}):
         cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(body)]})
         cases.append({**eleven, "method": "transcribe", "args": [sound, ["Python"]], "replies": [answer(body)]})
-    for status in (401, 403, 404, 429, 500, 503):
+    for status in (302, 307, 401, 403, 404, 429, 500, 503):
         cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"{}", status)]})
         cases.append({**eleven, "method": "speak", "args": ["Salut"], "replies": [answer(b"{}", status)]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [{"network": True}]})

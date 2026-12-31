@@ -2,6 +2,7 @@ import base64
 import contextlib
 import errno
 import hashlib
+import http.server
 import importlib.util
 import io
 import json
@@ -382,6 +383,57 @@ class MistralAnswerTests(unittest.TestCase):
         with self.assertRaises(voice.VoiceError) as caught:
             self.speak_with({"audio_data": "QUJD"})  # well formed, but not a WAV
         self.assertEqual(caught.exception.message, "Audio Voxtral invalide.")
+
+
+class ServiceTests(unittest.TestCase):
+    """The API services: where the key goes, and what is said of their errors."""
+
+    def serve(self, answer):
+        """A service of this computer; returns its address and the headers of the requests it gets."""
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append({name.lower(): value for name, value in self.headers.items()})
+                answer(self)
+
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}", seen
+
+    def error(self, work):
+        with self.assertRaises(voice.VoiceError) as caught:
+            work()
+        return caught.exception
+
+    def test_a_key_never_follows_a_redirection(self):
+        def welcome(request):
+            request.send_response(200)
+            request.end_headers()
+            request.wfile.write(b'{"voices": [], "text": "x"}')
+
+        elsewhere, received = self.serve(welcome)
+        for status in (301, 302, 303, 307, 308):
+            def leave(request, status=status):
+                request.send_response(status)
+                request.send_header("Location", elsewhere + "/collecte")
+                request.end_headers()
+
+            service, seen = self.serve(leave)
+            with mock.patch.multiple(voice, MISTRAL_API=service, ELEVEN_API=service), self.subTest(status=status):
+                for work in (lambda: voice.ElevenLabsVoice("clef-fictive", "v", "m").voices(),
+                             lambda: voice.MistralVoice("clef-fictive", "v").transcribe(wav_bytes(0.1))):
+                    self.assertIn("ne suit pas pour protéger ta clé", self.error(work).message)
+                self.assertIn("clef-fictive", (seen[0].get("xi-api-key"), seen[-1]["authorization"].split()[-1]))
+        self.assertEqual(received, [])  # nobody else was asked anything
 
 
 QUIET_WORKER = """

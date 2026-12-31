@@ -1,4 +1,5 @@
 // browser/voice.js: WAV checks, engines against a mocked fetch, and the call turn with a fake engine.
+const http = require("node:http");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const V = require("../browser/voice.js");
@@ -218,6 +219,30 @@ test("HTTP failures of a voice service are told like Python's _send", async () =
   setTimeout(() => controller.abort(), 10);
   const error = await failure(hanging.speak("Salut", null, { signal: controller.signal }));
   assert.deepEqual([error.status, error.message], [499, "Réponse interrompue."]);
+});
+
+test("a key never follows a redirection", async () => {
+  const listen = (answer) => new Promise((resolve) => {
+    const service = http.createServer((request, response) => { request.resume(); answer(request, response); });
+    service.listen(0, "127.0.0.1", () => resolve([service, `http://127.0.0.1:${service.address().port}`]));
+  });
+  const received = [];
+  const [elsewhere, address] = await listen((request, response) => { received.push(request.headers); response.end('{"voices": []}'); });
+  const [service, start] = await listen((_request, response) => { response.writeHead(302, { Location: `${address}/collecte` }).end(); });
+  try {
+    // The real fetch, sent to a service of this computer instead of the provider.
+    const fetchImpl = (url, init) => fetch(start + new URL(url).pathname, init);
+    for (const work of [() => V.elevenLabsVoices(KEY, { fetchImpl }), () => new V.MistralVoice(KEY, "v", { fetchImpl }).transcribe(wav(0.1))]) {
+      assert.match((await failure(work())).message, /ne suit pas pour protéger ta clé\.$/);
+    }
+    assert.deepEqual(received, []);  // nobody else was asked anything
+  } finally {
+    for (const item of [elsewhere, service]) { item.closeAllConnections(); item.close(); }
+  }
+  // A browser hides the status of the redirection it did not follow.
+  const hidden = server(() => ({ ok: false, status: 0, type: "opaqueredirect", body: null }));
+  assert.match((await failure(new V.MistralVoice(KEY, "v", { fetchImpl: hidden.fetchImpl }).speak("Salut"))).message, /redirection/);
+  assert.equal(hidden.calls[0].init.redirect, "manual");
 });
 
 test("ElevenLabs: transcription fields, synthesis URL and language, voices French first", async () => {

@@ -268,7 +268,9 @@
       if (cancelled) throw interrupted();
       let response;
       try {
-        response = await Net.abortable(Net.fetcher(fetchImpl)(url, { ...init, signal: controller.signal }), controller.signal);
+        // redirect "manual": a redirection would take the key to another host, it is never followed.
+        const request = Net.fetcher(fetchImpl)(url, { ...init, redirect: "manual", signal: controller.signal });
+        response = await Net.abortable(request, controller.signal);
       } catch (_error) {
         throw cancelled ? interrupted() : unreachable();
       }
@@ -284,6 +286,9 @@
           throw new VoiceError(messages.auth || `Clé refusée par ${service} : vérifie-la dans les réglages de la voix.`);
         }
         if (code === 429) throw new VoiceError(messages.rate || `Limite ou crédit atteint chez ${service}.`, 503);
+        if (code === 0 || (code >= 300 && code < 400)) {  // 0: a browser hides the status of a redirection
+          throw new VoiceError(`${service} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé.`);
+        }
         const status = bridge && (code === 503 || code === 504) ? code : 502;
         throw new VoiceError(messages.status ? messages.status(code) : `${service} a répondu par une erreur ${code}.`, status);
       }

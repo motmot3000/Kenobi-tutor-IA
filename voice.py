@@ -68,7 +68,7 @@ FILLERS = ("Mmh, une seconde.", "Voyons voir.", "Attends, je regarde.", "Un inst
 GREETINGS_NAMED = ("Oui, {name} ?", "Salut {name}, je t'écoute.", "Je t'écoute, {name}.")
 GREETINGS = ("Oui ?", "Salut, je t'écoute.", "Je t'écoute.")
 TEST_SENTENCE = "Salut, c'est Kenobi. Si tu m'entends bien, on peut commencer."
-_OPENER = urllib.request.build_opener()
+_OPENER = urllib.request.build_opener(providers._NoRedirect)  # a redirection would take the key to another host
 
 
 class VoiceError(Exception):
@@ -148,6 +148,8 @@ def _send(request, timeout, limit, service):
             raise VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.") from None
         if error.code == 429:
             raise VoiceError(f"Limite ou crédit atteint chez {service}.", 503) from None
+        if 300 <= error.code < 400:
+            raise VoiceError(f"{service} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé.") from None
         raise VoiceError(f"{service} a répondu par une erreur {error.code}.") from None
     except Exception:
         raise VoiceError(f"{service} est injoignable.", 503) from None
