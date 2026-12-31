@@ -672,7 +672,7 @@
     return cleanState(state) || changed;
   }
 
-  // The same rules and the same fields as memory.py, from SESSION_STATUSES to _clean_state.
+  // The same fields and the same rules as memory._clean_state.
   const SESSION_STATUSES = ["active", "completed"];
   const MESSAGE_ROLES = ["user", "tutor", "assistant", "kenobi"];
   const FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;

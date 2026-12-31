@@ -114,6 +114,28 @@ def sample_state():
     }
 
 
+def written_by_the_application():
+    """Every optional field of a session and of its messages, as the page and the voice gateway write them."""
+    state = sample_state()
+    course = state["courses"][0]
+    course["tools"] = {"terminal": True, "language": "shell", "file": "exercice.sh"}
+    run = {"cmd": "python3 exercice.py", "exit": 1, "file": "exercice.py", "lesson": "variables", "source": "shell",
+           "durationMs": 41.5, "status": "error", "errorType": "NameError", "errorLine": 2, "errorMessage": "name 'x'", "attempt": 2}
+    stamp = "2026-11-02T09:01:00Z"
+    course["sessions"][1].update(status="active", duration=0, validatedAt=stamp, contract={
+        "objective": "écrire une condition", "criteria": ["un if", "un else"]}, messages=[
+        {"id": "m1", "role": "user", "createdAt": stamp, "content": "[Exécution]", "run": run, "reason": "exercise", "text": ""},
+        {"id": "m2", "role": "tutor", "createdAt": stamp, "content": "Presque.", "elapsed": 3.2, "firstToken": 0.8, "mode": "api",
+         "blocksApplied": True, "pending": False, "truncated": True},
+        {"id": "m3", "role": "user", "createdAt": stamp, "content": "[Écran]", "attempt": 3, "text": "",
+         "run": dict(run, exit=None, errorLine=None, durationMs=None)},
+        {"id": "m4", "role": "user", "createdAt": stamp, "content": "B", "qcm": {"messageId": "m2", "choice": "B", "correct": None}},
+        {"id": "m5", "role": "user", "createdAt": stamp, "content": "Lis.", "text": "Lis.", "files": [{"name": "a.py", "lines": 3, "chars": 40}]},
+        {"id": "m6", "role": "assistant", "createdAt": stamp, "content": "Oui.", "voice": True, "via": "gateway", "stopped": True,
+         "elapsed": None, "firstToken": None}])
+    return state
+
+
 class MemoryTests(unittest.TestCase):
     def test_markdown_progress_sections_and_session_order(self):
         state = sample_state()
@@ -519,28 +541,6 @@ def former_python_state():
                        "reviews": [{"item": "range", "step": 1, "due": "2026-11-13"}]},
         }],
     }
-
-
-def written_by_the_application():
-    """Every optional field of a session and of its messages, as the page and the voice gateway write them."""
-    state = sample_state()
-    course = state["courses"][0]
-    course["tools"] = {"terminal": True, "language": "shell", "file": "exercice.sh"}
-    run = {"cmd": "python3 exercice.py", "exit": 1, "file": "exercice.py", "lesson": "variables", "source": "shell",
-           "durationMs": 41.5, "status": "error", "errorType": "NameError", "errorLine": 2, "errorMessage": "name 'x'", "attempt": 2}
-    stamp = "2026-11-02T09:01:00Z"
-    course["sessions"][1].update(status="active", duration=0, validatedAt=stamp, contract={
-        "objective": "écrire une condition", "criteria": ["un if", "un else"]}, messages=[
-        {"id": "m1", "role": "user", "createdAt": stamp, "content": "[Exécution]", "run": run, "reason": "exercise", "text": ""},
-        {"id": "m2", "role": "tutor", "createdAt": stamp, "content": "Presque.", "elapsed": 3.2, "firstToken": 0.8, "mode": "api",
-         "blocksApplied": True, "pending": False, "truncated": True},
-        {"id": "m3", "role": "user", "createdAt": stamp, "content": "[Écran]", "attempt": 3, "text": "",
-         "run": dict(run, exit=None, errorLine=None, durationMs=None)},
-        {"id": "m4", "role": "user", "createdAt": stamp, "content": "B", "qcm": {"messageId": "m2", "choice": "B", "correct": None}},
-        {"id": "m5", "role": "user", "createdAt": stamp, "content": "Lis.", "text": "Lis.", "files": [{"name": "a.py", "lines": 3, "chars": 40}]},
-        {"id": "m6", "role": "assistant", "createdAt": stamp, "content": "Oui.", "voice": True, "via": "gateway", "stopped": True,
-         "elapsed": None, "firstToken": None}])
-    return state
 
 
 class BuiltinPlanTests(unittest.TestCase):

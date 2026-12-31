@@ -10,7 +10,9 @@ COURSE_ID_RE = re.compile(r"[a-z0-9-]{1,100}")  # it names a folder
 # Any other id of the state: what the application writes (« m0-boucles », « session-1793… », « message-<uuid> ») and, with
 # some room, what a hand-written state may hold. Nothing that closes an HTML attribute, breaks a line or climbs a folder.
 ITEM_ID_RE = re.compile(r"(?!\.)[^\x00-\x1f\x7f<>\"'&`/\\]{1,200}")
-LESSON_STATUSES = {"done", "current", "todo", "review"}
+LESSON_STATUSES = {"done", "current", "todo", "review"}  # « review » is only read: the page writes the three others
+SESSION_STATUSES = ("active", "completed")
+MESSAGE_ROLES = ("user", "tutor", "assistant", "kenobi")  # the last three are Kenobi (tutor.py, core.js)
 # Niveaux d'une notion suivie dans la mémoire, du plus fragile au plus solide : le rang est la position.
 SKILL_LEVELS = ("difficulte", "fragile", "acquis", "solide")
 SKILL_TITLES = {"difficulte": "En difficulté", "fragile": "Fragiles", "acquis": "Acquises", "solide": "Solides"}
@@ -504,8 +506,6 @@ def _is_number_or_none(value):
     return value is None or _is_number(value)
 
 
-SESSION_STATUSES = ("active", "completed")
-MESSAGE_ROLES = ("user", "tutor", "assistant", "kenobi")  # the last three are Kenobi (tutor.py, core.js)
 _FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # a file name the terminal bridge opens
 _DURATION_TEXT = re.compile(r"[^\x00-\x1f\x7f<>\"&]{0,40}")  # « 20 min », in a hand-written state
 # Optional fields, by the type the application writes: the numbers the page shows, the objects and lists it walks through.
