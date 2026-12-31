@@ -649,9 +649,12 @@ def list_models(config):
                 raise http.client.IncompleteRead(raw)  # le corps annoncé n'est pas arrivé en entier
     except _HttpFailure as failure:
         raise _http_error({**config, "model": ""}, failure.error, failure.body) from None
-    except (OSError, http.client.HTTPException) as error:
+    except (socket.timeout, TimeoutError) as error:
         label = config.get("label") or "Le fournisseur"
         raise ProviderError(503, f"{label} est injoignable ({_reason(error)}).", "unreachable") from None
+    except (OSError, http.client.HTTPException):
+        # The provider did answer: calling it unreachable would send the learner looking for a wrong address.
+        raise ProviderError(502, "La liste des modèles est arrivée incomplète : réessaie dans un instant.", "upstream") from None
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:

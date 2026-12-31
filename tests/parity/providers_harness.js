@@ -1,5 +1,6 @@
 // Calls of browser/providers.js for tests/test_parity_providers.py, with a fetch that replays prepared answers.
-// An answer: {status, base64, cuts}: the body bytes, delivered in chunks cut at the given byte offsets.
+// An answer: {status, base64, cuts, dropped}: the body bytes, delivered in chunks cut at the given byte offsets; `dropped`:
+// the connection is lost after them, which a browser tells as an error of the body.
 "use strict";
 
 const P = require("../../browser/providers.js");
@@ -22,9 +23,10 @@ function fetcher(replies, requests) {
       last = Math.max(last, cut);
     }
     const stream = new ReadableStream({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(chunk);
-        controller.close();
+      pull(controller) {
+        if (chunks.length) controller.enqueue(chunks.shift());
+        else if (reply.dropped) controller.error(new TypeError("network error"));
+        else controller.close();
       },
     });
     return new Response(stream, { status: reply.status || 200 });

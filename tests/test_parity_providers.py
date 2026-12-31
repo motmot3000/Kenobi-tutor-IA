@@ -5,6 +5,7 @@ fetch, cut in random chunks. No network.
 """
 import base64
 import contextlib
+import http.client
 import io
 import json
 import random
@@ -36,10 +37,10 @@ def body_bytes(body):
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
-def reply(body=b"", status=200):
+def reply(body=b"", status=200, dropped=False):
     data = body_bytes(body)
     cuts = sorted(RNG.sample(range(1, len(data)), min(len(data) - 1, RNG.randint(0, 14)))) if len(data) > 1 else []
-    return {"status": status, "base64": base64.b64encode(data).decode("ascii"), "cuts": cuts}
+    return {"status": status, "base64": base64.b64encode(data).decode("ascii"), "cuts": cuts, "dropped": dropped}
 
 
 def fail(status, message="refused"):
@@ -70,6 +71,19 @@ def call(replies, cfg=None, system="Système.", messages=None, **options):
             "options": options, "replies": replies}
 
 
+class DroppedBody(io.BytesIO):
+    """A body whose connection is lost before its announced end, as http.client tells it."""
+
+    def read(self, size=-1):
+        raise http.client.IncompleteRead(super().read(size))
+
+    def readline(self, size=-1):
+        line = super().readline(size)
+        if not line.endswith(b"\n"):
+            raise http.client.IncompleteRead(line)
+        return line
+
+
 class FakeOpener:
     def __init__(self, replies, requests):
         self.replies, self.requests, self.index = replies, requests, 0
@@ -83,7 +97,7 @@ class FakeOpener:
         data = base64.b64decode(answer["base64"])
         if answer["status"] != 200:
             raise urllib.error.HTTPError(request.full_url, answer["status"], "error", None, io.BytesIO(data))
-        return io.BytesIO(data)
+        return DroppedBody(data) if answer["dropped"] else io.BytesIO(data)
 
 
 @contextlib.contextmanager
@@ -230,6 +244,9 @@ def scenarios():
             + 'data: {"type": "message_stop"}\n\n' + 'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "C"}}\n\n')],
             claude)],
         "anthropic stop reasons": [call([reply(anthropic_sse("a", stop=stop))], claude) for stop in ("end_turn", "", "stop_sequence")],
+        "connection lost on the way": [call([reply(text, dropped=True)]) for text in (
+            "", choice(delta={"content": "a"}), choice(delta={"content": "a"}) + 'data: {"choices":[{"delta":{"con', openai_sse("entier"),
+            '{"error": {"message": "coup')],
         "no end marker, anthropic": [call([reply(anthropic_sse("a").split("event: message_delta")[0])], claude)],
         "no end marker": [call([reply(choice(delta={"content": "a"}))]),
                           call([reply(choice(delta={"content": "a"}) + "data: [DONE]\n\n")]),
@@ -308,6 +325,9 @@ def model_cases():
         (config(), reply('"une chaîne"')),
         (config(), reply("<html>")),
         (config(), reply(b"\xff\xfe")),
+        (config(), reply('{"data": [{"id": "stub-fa', dropped=True)),
+        (config(), reply({"data": [{"id": "stub-fast"}]}, dropped=True)),
+        (config("anthropic"), reply("", dropped=True)),
         (config(), reply([f"m-{index:03d}" for index in range(600)])),
         (config(), fail(401, "nope")),
         (config(), fail(404, "nope")),

@@ -1,6 +1,7 @@
 // browser/providers.js against a mocked fetch: no network, no real key.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const net = require("node:net");
 const P = require("../browser/providers.js");
 
 const encoder = new TextEncoder();
@@ -530,12 +531,27 @@ test("network causes are told in French, without the raw technical text", async 
     const error = await failure(P.complete(config(), "", user("a"), { fetchImpl: offline.fetchImpl }));
     assert.equal(error.message, `Stub est injoignable (${reason}).`);
   }
-  // A connection cut while the models are read.
-  const cut = server(() => new Response(new ReadableStream({
-    start(controller) { controller.error(Object.assign(new TypeError("terminated"), { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) })); },
-  })));
-  const error = await failure(P.listModels(config(), { fetchImpl: cut.fetchImpl }));
-  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (connexion coupée)."]);
+});
+
+test("a list of models cut on its way is never taken for a whole one, and the message says so", async () => {
+  // The real fetch on a real socket: the network stack compares what came with what was announced, the page cannot
+  // (the size announced for a compressed body is not the one it reads).
+  const answers = [["Content-Length: 1000", '{"data": [', "end"], ["Content-Length: 1000", '{"data": []}', "end"],
+    ["Transfer-Encoding: chunked", '100\r\n{"data": [', "end"], ["Content-Length: 1000", '{"data": [', "destroy"]];
+  for (const [header, body, leave] of answers) {
+    const provider = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.write(`HTTP/1.1 200 OK\r\n${header}\r\n\r\n${body}`, () => setTimeout(() => socket[leave](), 20)));
+    });
+    await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
+    try {
+      const error = await failure(P.listModels(config("openai", { baseUrl: `http://127.0.0.1:${provider.address().port}/v1` })));
+      assert.deepEqual([error.status, error.code, error.message],
+        [502, "upstream", "La liste des modèles est arrivée incomplète : réessaie dans un instant."]);
+    } finally {
+      provider.close();
+    }
+  }
 });
 
 test("a key with a character a header cannot carry is a key problem, before any request", async () => {

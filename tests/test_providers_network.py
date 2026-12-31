@@ -261,21 +261,34 @@ class TransportErrorTests(NetworkCase):
         self.assertEqual(caught.exception.code, "auth")
         self.assertEqual(server.requests, [])
 
-    def test_models_listing_cut_while_reading_is_a_provider_error(self):
-        def script(conn, request):
+    def test_a_models_listing_cut_on_its_way_says_so_and_not_that_the_provider_is_unreachable(self):
+        def dropped(conn, request):
             send(conn, 200, {"Content-Type": "application/json", "Content-Length": 1000}, b'{"data": [')
             time.sleep(0.05)
             reset(conn)
-        with self.assertRaises(providers.ProviderError) as caught:
-            providers.list_models(self.raw(script).config())
-        self.assertEqual((caught.exception.status, caught.exception.code), (503, "unreachable"))
-        self.assertTrue(caught.exception.message.startswith("Stub est injoignable ("))
 
         def short(conn, request):
+            send(conn, 200, {"Content-Length": 1000}, b'{"data": []}')
+
+        def short_chunk(conn, request):
+            send(conn, 200, {"Transfer-Encoding": "chunked"}, b'100\r\n{"data": [')
+        for script in (dropped, short, short_chunk):
+            with self.subTest(script=script.__name__):
+                with self.assertRaises(providers.ProviderError) as caught:
+                    providers.list_models(self.raw(script).config())
+                self.assertEqual((caught.exception.status, caught.exception.code, caught.exception.message),
+                                 (502, "upstream", "La liste des modèles est arrivée incomplète : réessaie dans un instant."))
+
+    def test_a_models_listing_that_stops_coming_is_a_timeout(self):
+        def silent(conn, request):
             send(conn, 200, {"Content-Length": 1000}, b'{"data": [')
-        with self.assertRaises(providers.ProviderError) as caught:
-            providers.list_models(self.raw(short).config())
-        self.assertEqual(caught.exception.code, "unreachable")
+            time.sleep(2)
+        opened = providers._open
+        with mock.patch.object(providers, "_open", lambda *args, **options: opened(*args, **{**options, "timeout": 0.3})):
+            with self.assertRaises(providers.ProviderError) as caught:
+                providers.list_models(self.raw(silent).config())
+        self.assertEqual((caught.exception.status, caught.exception.code, caught.exception.message),
+                         (503, "unreachable", "Stub est injoignable (délai dépassé)."))
 
     def test_models_listing_refused_with_404_does_not_name_an_empty_model(self):
         stub = StubLLM()

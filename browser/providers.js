@@ -873,7 +873,11 @@
       try {
         raw = await readAtMost(response, MODELS_BODY, MODELS_TIMEOUT, call.signal);
       } catch (error) {
-        throw call.cancelled ? cancelled() : unreachable(config, reasonOf(error));
+        if (call.cancelled) throw cancelled();
+        if (error && error.name === "TimeoutError") throw unreachable(config, reasonOf(error));
+        // The browser itself refuses a body that stops before its announced end, like Python's IncompleteRead. The
+        // provider did answer: calling it unreachable would send the learner looking for a wrong address.
+        throw new ProviderError(502, "La liste des modèles est arrivée incomplète : réessaie dans un instant.", "upstream");
       }
     } finally {
       call.close();
