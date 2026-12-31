@@ -66,9 +66,17 @@ network only, so that a key never crosses the Internet in the clear: a private a
 you trust, or use `https://` (a reverse proxy). A service on the Internet always needs `https://`. The web version
 only accepts `localhost` and `127.0.0.1`: a page cannot reach another machine over plain HTTP.
 
+A model of this computer or of this network has three minutes to load before its first word; a service on the Internet
+that stays silent for 30 seconds is said to be unreachable.
+
+Behind an outgoing proxy, start the server with `https_proxy` (and `no_proxy`) in its environment: `https://`
+addresses go through it. An `http://` address is always reached directly, whatever `http_proxy` says, since the proxy
+would read the key.
+
 If `settings.json` exists but Kenobi does not read it (other accounts can read it, it belongs to another account, it
-is a link, or the JSON is broken), Kenobi ignores it, says that the saved keys cannot be read, and refuses to save
-anything over it: fix the file (`chmod 600`, repair or rename it) and reload the page.
+is a link, the JSON is broken, or a later version of Kenobi wrote it), Kenobi ignores it, says that the saved keys
+cannot be read, and refuses to save anything over it: fix the file (`chmod 600`, repair or rename it, or update
+Kenobi) and reload the page.
 
 ## Run it as a service (Linux, systemd user units)
 

@@ -90,15 +90,16 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   `.ts.net` name, a name without a dot, or a name listed in `KENOBI_ALLOWED_HOSTS` (protection against DNS rebinding:
   a page cannot read the state or use the key through a domain that points here). Pages are sent with
   `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other page can show Kenobi in a frame.
-- Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it, if it is a link or if
-  it is not valid JSON), never sent back to the browser: the page only learns that a key exists. An ignored file is
-  never overwritten: saving a setting is refused with a message until the file is fixed, so no key is lost. A key goes
-  to the provider's host only: redirections are refused.
+- Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it, if it is a link, if it
+  is not valid JSON or if a later version of Kenobi wrote it), never sent back to the browser: the page only learns
+  that a key exists. An ignored file is never overwritten: saving a setting is refused with a message until the file
+  is fixed, so no key is lost. A key goes to the provider's host only: redirections are refused.
 - An API address uses `https://`. Plain `http://` is accepted only where a key does not cross the Internet: this
   computer and its owner's network, that is private addresses, the tailnet range (`100.64.0.0/10`), a name without a
-  dot and the names in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. On that network the key travels in the
-  clear between the two machines: use it only on a network you trust. The web version only accepts `localhost` and
-  `127.0.0.1`. Environment keys serve only where the server allows them.
+  dot and the names in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. On that network the key travels in
+  the clear between the two machines, and straight from one to the other, never through a proxy of the environment
+  (`http_proxy`): use it only on a network you trust. The web version only accepts `localhost` and `127.0.0.1`.
+  Environment keys serve only where the server allows them.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
   `KENOBI_REMOTE_SETTINGS=1`. The other routes of that page (list of models, tests, voices) follow the same rule.
 - **The network you open it to is trusted.** There is no account: with `KENOBI_HOST=0.0.0.0`, any device that reaches

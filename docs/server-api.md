@@ -62,8 +62,9 @@ serve:
   by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: a sorted list of the saved
   keys that can no longer be read, as dotted paths among `"ai.apiKey"`, `"voice.mistral.apiKey"` and
   `"voice.elevenlabs.apiKey"`; always present, `[]` when all is well. **server**: all three when `settings.json`
-  exists but is ignored (open permissions, link, broken JSON). **web**: the browser lost its device key. A vault that
-  is only locked is not a lost key: it says so in `vault.locked`.
+  exists but is ignored (open permissions, link, broken JSON, later version), even if it holds none: it is the sign
+  that the settings are ignored. **web**: the browser lost its device key. A vault that is only locked is not a lost
+  key: it says so in `vault.locked`.
 - `POST api/settings` `{ai?, voice?, learner?}` (partial). `ai.apiKey` sets the key, `ai.clearKey` forgets it; a key
   is forgotten when the provider or the address changes, and a provider changed without `baseUrl` takes its own
   address. An address is `http(s)://host[:port]/path`; plain `http` only for `localhost` and `127.0.0.1` (**server**:
