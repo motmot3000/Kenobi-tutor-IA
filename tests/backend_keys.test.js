@@ -535,7 +535,57 @@ test("a name of JavaScript is no provider", async () => {
   }
 });
 
-// ── Importing a backup ──────────────────────────────────────────────────────
+// ── Exporting and importing a backup ────────────────────────────────────────
+
+test("a backup is read in one go: each course has its document, whatever another tab does meanwhile", async () => {
+  for (const delay of [0, 2, 4, 6, 8, 12]) {
+    const { idb, tab: a } = freshProfile({ latency: 1 });
+    const b = openTab();
+    const { value, tag } = await a.state();
+    value.courses.push(ownCourse(value, "mon-cours"));
+    const next = (await a.json(await a.post("state", value, ifMatch(tag)))).tag;
+    await a.Store.set("doc:mon-cours", "# Mon cours");
+    const removed = { ...value, courses: value.courses.filter((course) => course.id !== "mon-cours") };
+    const exporting = a.api("backup");
+    await sleep(delay);
+    assert.equal((await b.post("state", removed, ifMatch(next))).status, 200);
+    const backup = await a.json(await exporting);
+    const found = backup.state.courses.some((course) => course.id === "mon-cours") ? backup.documents["mon-cours"]
+      : backup.trash.find((item) => item.course.id === "mon-cours")?.document;
+    assert.equal(found, "# Mon cours", `removed after ${delay} ms`);
+    assert.ok(idb.transactions > 0);
+  }
+});
+
+test("a backup takes the same few reads however many documents there are, and leaves out those of no course", async () => {
+  const counts = [];
+  for (const size of [1, 30]) {
+    const { idb, tab } = freshProfile();
+    const { value, tag } = await tab.state();
+    for (let index = 0; index < size; index += 1) value.courses.push(ownCourse(value, `cours-${index}`, { sessions: 0 }));
+    await tab.post("state", value, ifMatch(tag));
+    for (let index = 0; index < size; index += 1) await tab.Store.set(`doc:cours-${index}`, `# Cours ${index}`);
+    await tab.Store.set("doc:abandonne", "# Un import jamais ajouté");
+    const before = idb.transactions;
+    const backup = await tab.json(await tab.api("backup"));
+    counts.push(idb.transactions - before);
+    assert.equal(Object.keys(backup.documents).length, size);
+    assert.equal(backup.documents.abandonne, undefined);
+  }
+  assert.equal(counts[0], counts[1]);
+});
+
+test("a backup too heavy to be imported again leaves the trash out", async () => {
+  const { tab } = freshProfile();
+  await tab.state();
+  const heavy = (id, size) => ({ removedAt: "2026-12-01T10:00:00.000Z", course: { id, notes: "x".repeat(size) }, document: null });
+  await tab.Store.set("trash", [heavy("leger", 10), heavy("lourd", 129 * 1024 * 1024)]);
+  const file = await (await tab.api("backup")).text();
+  assert.ok(file.length < 2 * 1024 * 1024);
+  assert.deepEqual(JSON.parse(file).trash, []);
+  assert.equal((await tab.Store.get("trash")).length, 2, "it stays in the browser");
+});
+
 
 // Everything the browser keeps but the keys, to see that nothing moved.
 const kept = (idb) => Object.fromEntries(idb.keys("kenobi").filter((key) => !key.startsWith("vault")).sort()

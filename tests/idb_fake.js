@@ -15,6 +15,7 @@ function createFakeIDB({ latency = 2, openError = null, blockOpenOnce = false, h
   let holding = holdOpens;
   let blockedAlready = false;
   let opens = 0;
+  let transactions = 0;
 
   // The next operations matching `match({type, key})` fail with `error` (once, or `times` times).
   function fail(match, error, times = 1) {
@@ -118,6 +119,7 @@ function createFakeIDB({ latency = 2, openError = null, blockOpenOnce = false, h
       transaction(name, mode = "readonly") {
         if (db.closed) throw new DOMException("The connection is closed.", "InvalidStateError");
         if (!entry.stores.has(name)) throw new DOMException("No such store.", "NotFoundError");
+        transactions += 1;
         return transaction(entry, name, mode);
       }
     };
@@ -128,6 +130,7 @@ function createFakeIDB({ latency = 2, openError = null, blockOpenOnce = false, h
     fail,
     slow,
     get opens() { return opens; },
+    get transactions() { return transactions; },
     // How long each operation takes from now on, in milliseconds.
     set latency(ms) { delay = ms; },
     open(name, version) {

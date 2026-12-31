@@ -583,14 +583,18 @@
         if (error.name !== "StorageError") throw error;
       }
     }
-    const Memory = lazy.memory();
-    const defaults = await shippedPlan();
-    try {
-      Memory.syncBuiltinPlan(record.state, defaults);
-    } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
-    Memory.offerBuiltinCourses(record.state, defaults);
-    Memory.migrateMemory(record.state);
+    align(record.state, await shippedPlan());
     return record;
+  }
+
+  // A stored state as the page reads it: its shipped courses up to date, its odd fields put right.
+  function align(state, plan) {
+    const Memory = lazy.memory();
+    try {
+      Memory.syncBuiltinPlan(state, plan);
+    } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
+    Memory.offerBuiltinCourses(state, plan);
+    Memory.migrateMemory(state);
   }
 
   // Size in UTF-8 bytes, what server.py counts (a string length counts UTF-16 units: accents would weigh half).
@@ -1013,16 +1017,28 @@
   const localDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
   async function exportData() {
-    const record = await loadStateRecord();
-    const documents = {};
-    for (const key of await Store.keys("doc:")) documents[key.slice(4)] = await Store.get(key);
-    const data = await loadSettings();
+    const { state: opened } = await loadStateRecord();
+    // Read in one go: each course comes with its document, whatever another tab does meanwhile.
+    const kept = (await Store.atomic(function* (kv) {
+      const state = (yield kv.get("state"))?.state || opened;
+      const documents = {};
+      for (const { id } of coursesOf(state)) {
+        const markdown = yield kv.get(`doc:${id}`);
+        if (markdown) documents[id] = markdown;
+      }
+      return { state, documents, trash: (yield kv.get("trash")) || [], settings: yield kv.get("settings") };
+    }, "readonly")) || { state: opened, documents: {}, trash: [] };
+    align(kept.state, await shippedPlan());
+    const { learner, ai, voice } = merge(defaults(), kept.settings);
     const value = {
       app: "kenobi", kind: "backup", version: 1, appVersion: VERSION, exportedAt: new Date().toISOString(),
-      state: record.state, documents, trash: (await Store.get("trash")) || [],
-      settings: { learner: data.learner, ai: { ...data.ai }, voice: data.voice }
+      state: kept.state, documents: kept.documents, trash: kept.trash, settings: { learner, ai, voice }
     };
-    return text(JSON.stringify(value, null, 2), "application/json; charset=utf-8", {
+    const encode = (content) => new TextEncoder().encode(JSON.stringify(content, null, 2));
+    let file = encode(value);
+    // The import would refuse it: the courses thrown away are left out, the progress never is.
+    if (file.length > MAX_BACKUP_BYTES) file = encode({ ...value, trash: [] });
+    return text(file, "application/json; charset=utf-8", {
       "Content-Disposition": `attachment; filename="kenobi-sauvegarde-${localDate(new Date())}.json"`, "Cache-Control": "no-store"
     });
   }
