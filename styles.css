@@ -887,7 +887,7 @@ body:is(.sidebar-open, .context-open) .skip-link { visibility: hidden; }
 .attachment-chip.is-joined strong { color: var(--ink); font-weight: 650; }
 .composer { position: relative; }
 .composer.is-drop { border-color: var(--blue); border-style: dashed; box-shadow: 0 0 0 4px var(--blue-soft); }
-.composer.is-drop::after { content: "Dépose tes fichiers : ils partent avec ton prochain message"; position: absolute; inset: 0; display: grid; place-items: center; padding: 0 16px; border-radius: inherit; background: rgba(255, 255, 255, 0.9); color: var(--blue-dark); font-size: var(--text-sm); font-weight: 600; text-align: center; pointer-events: none; }
+.composer.is-drop::after { content: "Dépose tes fichiers : ils partent avec ton prochain message"; position: absolute; inset: 0; display: grid; place-items: center; padding: 0 16px; border-radius: inherit; background: rgba(255, 255, 255, 0.9); color: var(--blue-dark); font-size: var(--text-sm); font-weight: 600; text-align: center; pointer-events: none; }
 @media (max-width: 960px) {
   .plug-os, .plug-steps, .plug-foot, .plug-warning, .plug-found { margin-left: 0; }
   .plug-steps { padding-left: 0; }

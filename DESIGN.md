@@ -167,7 +167,7 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   have their own copy, paste and clear controls. Command-line courses have just the terminal, with one share button
   for the selection or recent command activity.
 - Attached files: a « Fichier » tool (paper clip) in the input; while dragging, the input turns dashed blue with
-  « Dépose tes fichiers : ils partent avec ton prochain message »; chips « name · N lines »; in the conversation, a
+  « Dépose tes fichiers : ils partent avec ton prochain message »; chips « name · N lines »; in the conversation, a
   white card listing the files (blue icon, monospaced name, number of lines) with « Ce que Kenobi a reçu ».
 - Mascot: a small tutor robot, dark screen and amber smile, a mentor's cream cape, a book on its chest, a `>>>`
   laptop. The head is the rail's logo (36 px), the favicon and Kenobi's avatar (32 px); while it thinks, it sways
