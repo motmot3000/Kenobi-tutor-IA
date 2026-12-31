@@ -130,11 +130,11 @@
         <button class="nav-item" type="button" data-view="memory" title="Mémoire du cours"><svg class="icon"><use href="#i-memory"/></svg><span>Mémoire</span></button>
       </nav>
 
-      <section class="learning-section" aria-labelledby="learning-title">
-        <div class="sidebar-section-head"><h2 id="learning-title">Mes cours</h2><span id="course-count">0</span></div>
+      <div class="learning-section" role="group" aria-labelledby="learning-title">
+        <div class="sidebar-section-head"><p id="learning-title">Mes cours</p><span id="course-count">0</span></div>
         <div class="course-list" id="course-list"></div>
         <button class="add-course" type="button" data-action="import-course" title="Ajouter un cours depuis un fichier Markdown"><svg class="icon"><use href="#i-plus"/></svg><span>Ajouter un cours</span></button>
-      </section>
+      </div>
 
       <div class="sidebar-bottom">
         <button class="agent-status" id="agent-status" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><svg class="icon"><use href="#i-bot"/></svg><span class="agent-status-copy"><strong>Modèle d’IA</strong><span id="agent-status-text">—</span></span><span class="status-badge" id="agent-status-badge">—</span></button>

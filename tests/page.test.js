@@ -37,12 +37,15 @@ test("every label in index.html sits on an element that accepts a name", () => {
   assert.match(html, /<section class="call-thread" id="call-thread" aria-label="[^"]+" hidden><\/section>/);
 });
 
-test("Tab starts with a link past the navigation", () => {
+test("Tab starts with a link past the navigation, which holds neither a heading nor a second « Mes cours » landmark", () => {
   const html = read("index.html");
   const body = html.slice(html.indexOf("<body>"));
   const [first] = /<(a|button|input|select|textarea|summary)\b[^>]*>/.exec(body);
   assert.match(first, /^<a class="skip-link" href="#main-content">$/);
   assert.match(body, /<main [^>]*id="main-content" tabindex="-1">/);
+  const before = body.slice(0, body.indexOf("<main"));
+  assert.doesNotMatch(before, /<h[1-6]\b|role="heading"/, "the title of the view comes first");
+  assert.match(before, /<div class="learning-section" role="group" aria-labelledby="learning-title">/, "a group is no landmark");
 });
 
 test("a new view gives the focus to its title, once the panel that covered it is closed", async () => {
