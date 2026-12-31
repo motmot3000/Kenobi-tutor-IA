@@ -421,6 +421,27 @@
     }
   }
 
+  // What the bridge shows, in its window and in the link that opens Kenobi: a one-time code. Before its version 1.1, it
+  // showed its token.
+  const ONE_TIME_CODE = /^(\d{2,5})[-\s]+([a-z\d]{4})[-\s]*([a-z\d]{4})$/i;
+  const BRIDGE_TOKEN = /^\d{2,5}-[\w-]{16,128}$/;
+
+  /** "<port>-<token>", to save, for a code of the bridge: a one-time code is given to the bridge, which answers with its
+   *  token; the token of an older bridge is taken as it is. */
+  async function redeemCode(code, { signal = null, fetchImpl = null } = {}) {
+    const text = String(code || "").trim();
+    if (BRIDGE_TOKEN.test(text)) return text;
+    const found = ONE_TIME_CODE.exec(text);
+    if (!found) throw new VoiceError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8196-K7QF-2MXD.", 400);
+    const raw = await send(`http://127.0.0.1:${found[1]}/pair`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: (found[2] + found[3]).toUpperCase() }) },
+      new LocalVoice({ fetchImpl }).request(4096, signal));
+    const data = loadsBytes(raw);
+    const pairing = `${found[1]}-${Py.isDict(data) ? Py.get(data, "token") : ""}`;
+    if (!BRIDGE_TOKEN.test(pairing)) throw new VoiceError("Réponse du pont vocal illisible.");
+    return pairing;
+  }
+
   // ── Voxtral (Mistral) ───────────────────────────────────────────────────
 
   class MistralVoice {
@@ -874,6 +895,7 @@
     NothingToSay,
     NOISE_TRANSCRIPTS,
     checkWav,
+    redeemCode,
     LocalVoice,
     MistralVoice,
     ElevenLabsVoice,

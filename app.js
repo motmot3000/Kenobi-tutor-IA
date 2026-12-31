@@ -2617,8 +2617,9 @@ async function init() {
     window.addEventListener("kenobi:profile", () => {
       requestJson("api/settings").then((info) => { settingsInfo = info; render(); }).catch(() => {});
     });
-    // The voice bridge opens the web version with #voix=<port>-<token>: saved like a pasted code, then forgotten.
-    const voicePairing = /^#voix=(\d{2,5}-[A-Za-z0-9_-]{16,128})$/.exec(window.location.hash);
+    // The voice bridge opens the web version with #voix=<port>-<one-time code> (its token, before version 1.1): taken
+    // like a pasted code, then forgotten.
+    const voicePairing = /^#voix=(\d{2,5}-[A-Za-z0-9_-]{8,128})$/.exec(window.location.hash);
     if (voicePairing && window.KENOBI_BACKEND === "browser") {
       history.replaceState(null, "", window.location.pathname + window.location.search);
       settingsUi?.pairVoice(voicePairing[1])

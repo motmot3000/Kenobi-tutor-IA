@@ -18,7 +18,7 @@ There is no Kenobi server. The page is a set of static files; everything else ha
 | Courses, sessions, memory, settings | IndexedDB of the site, in your browser profile | Nowhere. « Exporter mes données » writes a backup file on your computer. |
 | AI API key | The vault (below) | Only to the provider you chose, in the `Authorization` (or `x-api-key`) header of its own API, directly from your browser |
 | Voice API key (Mistral, ElevenLabs) | The vault | Only to that provider |
-| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | Never sent: the page proves it knows the code to `127.0.0.1` |
+| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | The terminal's: never sent, the page proves it knows the code to `127.0.0.1`. The voice bridge's: only to that bridge, on `127.0.0.1` |
 | Your messages, code, files you attach, terminal runs Kenobi sees | Your browser, then the AI provider | The AI provider, to answer |
 | Your voice | Your browser | The voice provider if you use an API key; your own computer with the local voice bridge |
 
@@ -64,6 +64,10 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   renewed with `--nouveau-jeton`. The terminal bridge never receives it: page and bridge prove to each other that they
   know it (the bridge first), and the link that opens Kenobi carries a one-time code, valid two minutes, instead of
   the token, so it is in no address or command line.
+- The voice bridge never shows its token. Its window and the link that opens Kenobi carry a one-time code (the link's
+  is valid two minutes), which an allowed page exchanges for the token on `127.0.0.1`; five wrong codes drop those in
+  force. The page then sends the token with each request, to this bridge only. The links and codes of bridges before
+  version 1.1, which carry the token, are still accepted by the page.
 - The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only reads
   typed scripts under the `~/Kenobi` folders.
 - They only answer pages whose origin is allowed: the address of the Kenobi page you downloaded them from, the local

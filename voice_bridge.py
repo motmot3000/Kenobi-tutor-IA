@@ -11,7 +11,8 @@ Windows). One file, three roles:
   on stdin and stdout, as voice_worker.py.
 
 Security: loopback only, Host header checked (DNS rebinding), bearer token on the /v1/ routes, CORS for Kenobi's
-pages only. Audio and text are never logged nor kept. Python 3.8 or later (3.10 or later to install).
+pages only. The token is never shown: Kenobi's page gets it for a one-time code (POST /pair). Audio and text are
+never logged nor kept. Python 3.8 or later (3.10 or later to install).
 """
 import argparse
 import collections
@@ -47,8 +48,8 @@ from urllib.parse import urlsplit
 
 WINDOWS = os.name == "nt"
 APP = "kenobi-voice"
-VERSION = "1.0.0"
-PROTOCOL = 1
+VERSION = "1.1.0"
+PROTOCOL = 2  # 2: the page gives a one-time code for the token (POST /pair); before, the link and the window held the token
 # Set by Kenobi when the bridge is downloaded: the address of the app's page, path included
 # (https://example.github.io/kenobi/), or a bare origin (http://127.0.0.1:8192).
 EMBEDDED_KENOBI_URL = ""
@@ -57,6 +58,10 @@ DEFAULT_PORT = 8196
 SPARE_PORTS = range(8197, 8200)
 DEFAULT_ORIGINS = ("http://127.0.0.1:8192", "http://localhost:8192")
 TOKEN_RE = re.compile(r"[0-9a-f]{48}")
+CODE_SIGNS = "ACDEFGHJKMNPQRTVWXY23456789"  # one-time codes, sometimes typed by hand: no sign that looks like another
+CODE_LENGTH = 8
+CODE_TRIES = 5  # wrong codes before those in force are dropped
+LINK_SECONDS = 120  # life of the code in the link that opens Kenobi, as in terminal_bridge.py
 ORIGIN_RE = re.compile(r"https?://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?", re.IGNORECASE)
 PAGE_PATH_RE = re.compile(r"(?:/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*)?")
 OS_LABELS = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}
@@ -877,6 +882,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/health":
             self._only("GET")
             return self._json(200, bridge.health())
+        if path == "/pair":
+            self._only("POST")
+            return self._pair(bridge, origin)
         if not path.startswith("/v1/"):
             raise bad_request("Route inconnue.", 404)
         if not bridge.token_ok(self.headers.get("Authorization")):
@@ -910,6 +918,17 @@ class _Handler(BaseHTTPRequestHandler):
                 headers["Access-Control-Allow-Private-Network"] = "true"
         self._send(204, b"", None, headers)
 
+    def _pair(self, bridge, origin):
+        if origin is None:  # a browser always says which page is asking
+            raise VoiceBridgeError("Page refusée : le pont de la voix ne sert que Kenobi.", 403, "forbidden")
+        token = bridge.redeem(self._json_body().get("code"))
+        if not token:
+            bridge.refused("token")
+            raise VoiceBridgeError("Ce code n’est pas le bon, ou ne sert plus : colle celui que la fenêtre de la voix "
+                                   "affiche maintenant.", 403, "auth")
+        bridge.first_use(origin)
+        self._json(200, {"token": token})
+
     def _transcription(self, engine):
         body = self._body(MAX_BODY, "Enregistrement trop volumineux (8 Mio au plus).")
         parts = parse_multipart(body, self.headers.get("Content-Type"))
@@ -928,14 +947,18 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._json(200, {"text": text})
 
-    def _speech(self, engine):
+    def _json_body(self):
         body = self._body(MAX_JSON, "Demande trop volumineuse.")
         try:
             payload = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise bad_request("Demande illisible : il faut du JSON.") from None
         if not isinstance(payload, dict):
             raise bad_request("Demande illisible : il faut un objet JSON.")
+        return payload
+
+    def _speech(self, engine):
+        payload = self._json_body()
         text = payload.get("input")
         if not isinstance(text, str):
             raise bad_request("Il manque le texte à dire : le champ « input ».")
@@ -1060,6 +1083,9 @@ class VoiceBridge:
         self.token = None
         self.token_created = False
         self._token_stamp = None
+        self._codes = {}  # one-time codes in force: when each one ends, None for the one in the window
+        self._shown = None
+        self._misses = set()  # wrong codes given since the last new one: the same one given again teaches nothing
         self.port = None
         self.server = None
         self.thread = None
@@ -1094,9 +1120,44 @@ class VoiceBridge:
                 self.token = value
         return self.token
 
-    @property
-    def pairing_code(self):
-        return f"{self.port}-{self.current_token()}"
+    def _new_code(self, end=None):
+        """A code Kenobi's page can give, once, for the token. The link goes through the browser's command line and
+        history, the window gets copied and shown to others: neither holds the token."""
+        code = "".join(secrets.choice(CODE_SIGNS) for _ in range(CODE_LENGTH))
+        self._codes[code] = end
+        self._misses.clear()
+        return code
+
+    def link_code(self):
+        """<port>-<code> for the link that opens Kenobi."""
+        with self._lock:
+            return self._written(self._new_code(time.monotonic() + LINK_SECONDS))
+
+    def window_code(self):
+        """<port>-<code> to paste in Kenobi: the same until it has served, then another one."""
+        with self._lock:
+            if self._shown not in self._codes:
+                self._shown = self._new_code()
+            return self._written(self._shown)
+
+    def _written(self, code):
+        half = CODE_LENGTH // 2
+        return f"{self.port}-{code[:half]}-{code[half:]}"
+
+    def redeem(self, code):
+        """The token for a code in force, which has then served; None for any other."""
+        given, now = str(code).encode("utf-8", "replace"), time.monotonic()
+        with self._lock:
+            self._codes = {known: end for known, end in self._codes.items() if end is None or end > now}
+            found = [known for known in self._codes if hmac.compare_digest(known.encode("ascii"), given)]
+            if not found:
+                self._misses.add(given)
+                if len(self._misses) >= CODE_TRIES:
+                    self._codes.clear()
+                    self._misses.clear()
+                return None
+            del self._codes[found[0]]
+        return self.current_token()
 
     def host_allowed(self, host):
         return (host or "").strip().lower() in {f"127.0.0.1:{self.port}", f"localhost:{self.port}",
@@ -1140,7 +1201,7 @@ class VoiceBridge:
             return
         if reason == "token":
             _print("Refusé : une demande avec un code faux ou ancien. Le code à coller dans Kenobi est :")
-            _print(f"  {self.pairing_code}")
+            _print(f"  {self.window_code()}")
             return
         shown = normalize_origin(origin)
         if shown:
@@ -1797,8 +1858,8 @@ def _parse_args(argv):
                         "https://exemple.github.io/kenobi/")
     parser.add_argument("--sans-navigateur", action="store_true", help="ne pas ouvrir Kenobi")
     parser.add_argument("--brancher", action="store_true", help="ouvrir Kenobi pour brancher ce navigateur")
-    parser.add_argument("--nouveau-jeton", action="store_true", help="changer de code : les navigateurs déjà "
-                        "branchés devront coller le nouveau")
+    parser.add_argument("--nouveau-jeton", action="store_true", help="débrancher les navigateurs déjà "
+                        "branchés : chacun devra coller un nouveau code")
     parser.add_argument("--version", action="version", version=f"{APP} {VERSION}")
     return parser.parse_args(argv)
 
@@ -1898,15 +1959,15 @@ def _announce(bridge, manifest, root, kenobi, args):
     _print(f"Pont de la voix prêt sur {bridge.host}:{bridge.port} : il n'écoute que cet ordinateur.")
     _print("Garde cette fenêtre ouverte pendant les appels ; ferme-la (ou Ctrl+C) pour arrêter la voix.")
     _print("Whisper et Piper démarrent à la première phrase, puis se reposent après 15 minutes sans appel.")
-    link = f"{kenobi[1]}#voix={bridge.pairing_code}" if kenobi else ""
+    link = f"{kenobi[1]}#voix={bridge.link_code()}" if kenobi else ""
     wanted = bool(link) and (bridge.token_created or args.brancher) and not args.sans_navigateur
     if wanted and _can_open_browser() and _open_browser(link):
         _print("Kenobi s'ouvre dans ton navigateur, déjà branché.")
     elif link:
-        _print(f"Lien qui ouvre Kenobi déjà branché : {link}")
+        _print(f"Lien qui ouvre Kenobi déjà branché (une seule fois, dans les {LINK_SECONDS // 60} minutes) : {link}")
     _print()
-    _print("Code à coller dans Kenobi (réglages de la voix), si la page le demande :")
-    _print(f"  {bridge.pairing_code}")
+    _print("Code à coller dans Kenobi (réglages de la voix), si la page le demande ; il sert une seule fois :")
+    _print(f"  {bridge.window_code()}")
 
 
 if __name__ == "__main__":

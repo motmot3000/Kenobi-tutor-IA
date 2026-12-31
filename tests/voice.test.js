@@ -331,6 +331,33 @@ test("the bridge's own message reaches the page, the body of another server does
   assert.deepEqual([error.status, error.message], [502, "Le serveur vocal a répondu par une erreur 500."]);
 });
 
+test("a one-time code is given to the bridge for its token; the token of an older bridge is kept as it is", async () => {
+  const token = "0123456789abcdef".repeat(3);
+  const { fetchImpl, calls } = server(json({ token }));
+  assert.equal(await V.redeemCode(" 8197-k7qf-2mxd\n", { fetchImpl }), `8197-${token}`);
+  assert.deepEqual([calls[0].url, calls[0].init.method, JSON.parse(calls[0].body)], ["http://127.0.0.1:8197/pair", "POST", { code: "K7QF2MXD" }]);
+  assert.equal(await V.redeemCode("8197 K7QF 2MXD", { fetchImpl }), `8197-${token}`);
+  assert.equal(calls.length, 2);
+  for (const old of [`8196-${token}`, `8196-${"a_Z-9".repeat(9)}`]) assert.equal(await V.redeemCode(old, { fetchImpl }), old);
+  assert.equal(calls.length, 2);  // an older bridge has nothing to exchange
+  for (const text of ["", null, "bonjour", "K7QF-2MXD", "8196-K7QF", "8196-K7QF-2MXD-9PRA", token]) {
+    const error = await failure(V.redeemCode(text, { fetchImpl }));
+    assert.deepEqual([error.name, error.status], ["VoiceError", 400]);
+    assert.match(error.message, /^Code du pont vocal illisible/);
+  }
+  assert.equal(calls.length, 2);
+  const told = { error: { message: "Ce code ne sert plus.", type: "auth" } };
+  const cases = [
+    [json(told, 403), told.error.message],
+    [() => { throw new TypeError("Failed to fetch"); }, BRIDGE_UNREACHABLE],
+    [json({ token: "" }), "Réponse du pont vocal illisible."],
+    [json([]), "Réponse du pont vocal illisible."],
+  ];
+  for (const [reply, message] of cases) {
+    assert.equal((await failure(V.redeemCode("8196-K7QF-2MXD", { fetchImpl: server(reply).fetchImpl }))).message, message);
+  }
+});
+
 test("another speech server gets its own models and voice, and its errors name the server", async () => {
   const config = voiceConfig({ local: { voice: "pierre", url: "http://127.0.0.1:8000", token: "clé-du-serveur", bridge: false,
     sttModel: "Systran/faster-whisper-small", ttsModel: "speaches-ai/piper-fr_FR-siwis-medium", ttsVoice: "siwis" } });

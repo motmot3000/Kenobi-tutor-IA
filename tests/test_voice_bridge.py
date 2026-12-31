@@ -29,8 +29,10 @@ from unittest import mock
 
 try:
     import hermetic  # noqa: F401  (no real key, no real service)
+    from parity_helper import NODE
 except ImportError:  # run as tests.test_voice_bridge
     from tests import hermetic  # noqa: F401
+    from tests.parity_helper import NODE
 
 import voice
 import voice_bridge as vb
@@ -40,6 +42,7 @@ BRIDGE = ROOT / "voice_bridge.py"
 MARKER = 'EMBEDDED_KENOBI_URL = ""'
 ORIGIN = "https://example.github.io"
 PAGE = "https://motmot3000.github.io/Kenobi-tutor-IA/"
+ONE_TIME = r"[ACDEFGHJKMNPQRTVWXY2-9]{4}-[ACDEFGHJKMNPQRTVWXY2-9]{4}"
 WINDOWS = os.name == "nt"
 
 try:
@@ -364,7 +367,7 @@ class SecurityTests(BridgeCase):
         status, headers, body = self.call("GET", "/health")
         self.assertEqual(status, 200)
         self.assertEqual(headers["content-type"], "application/json; charset=utf-8")
-        self.assertEqual(json.loads(body), {"ok": True, "app": "kenobi-voice", "version": "1.0.0", "protocol": 1,
+        self.assertEqual(json.loads(body), {"ok": True, "app": "kenobi-voice", "version": "1.1.0", "protocol": 2,
                                             "ready": True, "voice": "fr_FR-upmc-medium",
                                             "speakers": ["pierre", "jessica"], "stt": "small"})
         self.assertNotIn(self.token, body.decode())
@@ -455,6 +458,92 @@ class SecurityTests(BridgeCase):
         self.assertEqual(json.loads(body)["error"]["type"], "invalid_request_error")
         self.assertEqual(self.call("POST", "/health", body=b"")[0], 405)
         self.assertEqual(self.call("GET", "/v1/models?x=1", token=self.token)[0], 200)
+
+
+class PairingTests(BridgeCase):
+    def pair(self, code, origin=ORIGIN, **options):
+        body = code if isinstance(code, bytes) else json.dumps({"code": code}).encode()
+        status, headers, data = self.call("POST", "/pair", body=body, headers={"Content-Type": "application/json"},
+                                          origin=origin, **options)
+        return status, headers, json.loads(data)
+
+    def sign(self, written):
+        """The code as the page sends it: without the port nor the dash."""
+        port, *halves = written.split("-")
+        self.assertEqual(port, str(self.port))
+        return "".join(halves)
+
+    def test_a_code_is_worth_the_token_once(self):
+        for written in (self.bridge.link_code(), self.bridge.window_code()):
+            self.assertRegex(written, rf"^{self.port}-{ONE_TIME}$")
+            self.assertNotIn(self.token, written)
+            status, headers, answer = self.pair(self.sign(written))
+            self.assertEqual((status, answer), (200, {"token": self.token}))
+            self.assertEqual((headers["access-control-allow-origin"], headers["cache-control"]), (ORIGIN, "no-store"))
+            status, headers, answer = self.pair(self.sign(written))
+            self.assertEqual((status, headers["access-control-allow-origin"], answer["error"]["type"]),
+                             (403, ORIGIN, "auth"))
+            self.assertNotIn(self.token, json.dumps(answer))
+
+    def test_the_window_keeps_its_code_until_it_has_served(self):
+        first = self.bridge.window_code()
+        self.bridge.link_code()
+        self.assertEqual(self.bridge.window_code(), first)
+        self.assertEqual(self.pair(self.sign(first))[0], 200)
+        second = self.bridge.window_code()
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.pair(self.sign(second))[0], 200)
+
+    def test_the_code_of_the_link_does_not_last(self):
+        with mock.patch.object(vb, "LINK_SECONDS", 0):
+            late = self.bridge.link_code()
+        self.assertEqual(self.pair(self.sign(late))[0], 403)
+        self.assertEqual(self.pair(self.sign(self.bridge.link_code()))[0], 200)
+
+    def test_codes_cannot_be_guessed_one_after_the_other(self):
+        written = self.bridge.window_code()
+        for wrong in ["AAAAAAAA"] * vb.CODE_TRIES + ["CCCCCCCC", "DDDDDDDD"]:
+            self.assertEqual(self.pair(wrong)[0], 403)
+        self.assertEqual(self.pair(self.sign(written))[0], 200)  # a few mistakes, or the same one again, are allowed
+        written, link = self.bridge.window_code(), self.bridge.link_code()
+        for wrong in ("AAAAAAAA", "", None, 12, "é" * 8):
+            self.assertEqual(self.pair(wrong)[0], 403)
+        self.assertEqual(self.pair(self.sign(written))[0], 403)
+        self.assertEqual(self.pair(self.sign(link))[0], 403)
+        self.assertNotEqual(self.bridge.window_code(), written)  # the window has another one to show
+
+    def test_only_a_page_of_kenobi_gets_the_token(self):
+        code = self.sign(self.bridge.window_code())
+        for origin in (None, "https://evil.test", "null"):
+            with self.subTest(origin=origin):
+                status, headers, answer = self.pair(code, origin=origin)
+                self.assertEqual((status, answer["error"]["type"]), (403, "forbidden"))
+                self.assertNotIn("access-control-allow-origin", headers)
+        self.assertEqual(self.pair(code, host=f"evil.test:{self.port}")[0], 403)
+        self.assertEqual(self.call("GET", "/pair", origin=ORIGIN)[0], 405)
+        for body in (b"{pas du json", b"[1]", b"[" * 60000):
+            with self.subTest(body=body[:12]):
+                self.assertEqual(self.pair(body)[0], 400)
+        self.assertEqual(self.pair(code)[0], 200)  # none of these used the code up
+
+    @unittest.skipUnless(NODE, "node absent")
+    def test_the_page_and_the_bridge_speak_the_same_way(self):
+        # browser/voice.js itself against the bridge, with the Origin a browser would add.
+        script = ("const V = require(process.argv[1]);"
+                  "const fetchImpl = (url, init) => fetch(url, { ...init, headers: { ...init.headers, Origin: process.argv[2] } });"
+                  "const say = (value) => console.log(JSON.stringify(value));"
+                  "V.redeemCode(process.argv[3], { fetchImpl }).then((pairing) => say({ pairing }), (error) => say({ error: error.message }));")
+
+        def redeem(code):
+            result = subprocess.run([NODE, "-e", script, str(ROOT / "browser" / "voice.js"), ORIGIN, code],
+                                    stdout=subprocess.PIPE, text=True, encoding="utf-8", timeout=60, check=True)
+            return json.loads(result.stdout)
+
+        code = self.bridge.window_code()
+        self.assertEqual(redeem(f"  {code.lower()}\n"), {"pairing": f"{self.port}-{self.token}"})
+        self.assertIn("ne sert plus", redeem(code)["error"])
+        old = f"{self.port}-{self.token}"  # what a bridge before 1.1 shows
+        self.assertEqual(redeem(old), {"pairing": old})
 
 
 class TranscriptionTests(BridgeCase):
@@ -700,11 +789,12 @@ class QuietWindowTests(BridgeCase):
                 self.speech({"input": "Phrase confidentielle"}, origin="https://evil.test")
         lines = written.getvalue().splitlines()
         self.assertNotIn("confidentiel", written.getvalue())
+        self.assertNotIn(self.token, written.getvalue())
         self.assertEqual(lines, [
             "Kenobi est branché (https://example.github.io).",
             "Un programme de cet ordinateur utilise la voix.",
             "Refusé : une demande avec un code faux ou ancien. Le code à coller dans Kenobi est :",
-            f"  {self.bridge.pairing_code}",
+            f"  {self.bridge.window_code()}",
             "Refusé : la page https://evil.test n'est pas Kenobi. Si c'en est bien un, relance ce pont avec : "
             "--kenobi https://evil.test",
         ])
@@ -1598,8 +1688,8 @@ class CommandLineTests(unittest.TestCase):
 
     def launch(self, *arguments, **options):
         process = self.start("--sans-navigateur", "--port", "0", *arguments, **options)
-        match, lines = read_line_matching(process.stdout, r"^\s+(\d+)-([0-9a-f]{48})\s*$")
-        return process, int(match.group(1)), match.group(2), "\n".join(lines)
+        match, lines = read_line_matching(process.stdout, rf"^\s+(\d+)-{ONE_TIME}$")
+        return process, int(match.group(1)), vb.read_token(self.dir / "config" / "token"), "\n".join(lines)
 
     def stop(self, process, signum=signal.SIGINT):  # Ctrl+C
         process.send_signal(signum)
@@ -1623,16 +1713,22 @@ class CommandLineTests(unittest.TestCase):
         self.install_fake_voice()
         process, port, token, text = self.launch("--kenobi", "https://MotMot3000.github.io/Kenobi-tutor-IA/index.html")
         lines = text.splitlines()
-        self.assertEqual(lines[0], "Kenobi · voix locale 1.0.0")
+        self.assertEqual(lines[0], "Kenobi · voix locale 1.1.0")
         self.assertIn(f"Ordinateur : {socket.gethostname()}", text)
         self.assertIn(f"Python {platform.python_version()}", text)
         self.assertIn(f"Voix : {self.voice} · Piper fr_FR-upmc-medium (Pierre, Jessica) · Whisper small", text)
         self.assertIn(f"Pont de la voix prêt sur 127.0.0.1:{port}", text)
-        self.assertIn(f"Lien qui ouvre Kenobi déjà branché : {PAGE}#voix={port}-{token}", text)
-        self.assertNotIn("github.io/#voix", text)
-        self.assertEqual(lines[-2], "Code à coller dans Kenobi (réglages de la voix), si la page le demande :")
-        token_file = self.dir / "config" / "token"
-        self.assertEqual((vb.read_token(token_file), oct(token_file.stat().st_mode & 0o777)), (token, "0o600"))
+        link = re.search(r"^Lien qui ouvre Kenobi déjà branché \(une seule fois, dans les 2 minutes\) : (.*)$", text, re.M)
+        self.assertRegex(link.group(1), rf"^{re.escape(PAGE)}#voix={port}-{ONE_TIME}$")
+        self.assertEqual(lines[-2], "Code à coller dans Kenobi (réglages de la voix), si la page le demande ; il sert une "
+                                    "seule fois :")
+        self.assertRegex(token, r"^[0-9a-f]{48}$")
+        self.assertNotIn(token, text)
+        self.assertEqual(oct((self.dir / "config" / "token").stat().st_mode & 0o777), "0o600")
+        for shown in (link.group(1).split("#voix=")[1], lines[-1].strip()):
+            code = shown.split("-", 1)[1].replace("-", "")
+            status, _, body = post(port, "/pair", json.dumps({"code": code}), {"Origin": "https://motmot3000.github.io"})
+            self.assertEqual((status, json.loads(body)), (200, {"token": token}))
         status, headers, body = get(port, "/health", {"Origin": "https://motmot3000.github.io"})
         self.assertEqual((status, headers["access-control-allow-origin"]), (200, "https://motmot3000.github.io"))
         self.assertEqual((json.loads(body)["ready"], json.loads(body)["stt"]), (True, "small"))
@@ -1653,7 +1749,8 @@ class CommandLineTests(unittest.TestCase):
                         encoding="utf-8")
         process, port, token, text = self.launch(script=copy)
         self.assertIn(f"Kenobi : {PAGE}", text)
-        self.assertIn(f"{PAGE}#voix={port}-{token}", text)
+        self.assertRegex(text, rf"{re.escape(PAGE)}#voix={port}-{ONE_TIME}")
+        self.assertNotIn(token, text)
         status, headers, _ = get(port, "/health", {"Origin": "https://motmot3000.github.io"})
         self.assertEqual((status, headers["access-control-allow-origin"]), (200, "https://motmot3000.github.io"))
 
@@ -1753,7 +1850,6 @@ class AnnounceTests(unittest.TestCase):
         bridge.port, bridge.token = 8196, token
         manifest = {"piper": {"voice": vb.VOICE}, "_model": "small"}
         page = vb.kenobi_page("https://motmot3000.github.io/Kenobi-tutor-IA/index.html")
-        link = f"{PAGE}#voix=8196-{token}"
         cases = (
             ({"created": True}, True),
             ({"created": False}, False),
@@ -1772,11 +1868,13 @@ class AnnounceTests(unittest.TestCase):
                         mock.patch.object(vb, "_can_open_browser", return_value=options.get("display", True)), \
                         contextlib.redirect_stdout(written):
                     vb._announce(bridge, manifest, Path("/voix"), page, args)
-                self.assertEqual(urls, [link] if opened else [])
                 text = written.getvalue()
-                self.assertIn("Kenobi s'ouvre dans ton navigateur, déjà branché." if opened
-                              else f"Lien qui ouvre Kenobi déjà branché : {link}", text)
-                self.assertEqual(text.splitlines()[-1], f"  8196-{token}")
+                links = urls if opened else re.findall(r"^Lien qui ouvre Kenobi déjà branché .* : (.*)$", text, re.M)
+                self.assertEqual((len(urls), len(links)), (1 if opened else 0, 1))
+                self.assertRegex(links[0], rf"^{re.escape(PAGE)}#voix=8196-{ONE_TIME}$")
+                self.assertEqual("Kenobi s'ouvre dans ton navigateur, déjà branché." in text, opened)
+                self.assertRegex(text.splitlines()[-1], rf"^  8196-{ONE_TIME}$")
+                self.assertNotIn(token, text + "".join(urls))
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux")
     def test_no_browser_without_a_screen(self):

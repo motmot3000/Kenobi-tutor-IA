@@ -46,9 +46,10 @@ graphics card needed.
    | macOS | `~/Library/Application Support/kenobi/voice` |
    | Windows | `%LOCALAPPDATA%\kenobi\voice` |
 
-4. Then the bridge starts and prints, last, a **pairing code** under « Code à coller dans Kenobi » (`8196-…`). The
-   first time it also **opens Kenobi already paired**. Otherwise paste the code in Réglages › Voix, then
-   « Enregistrer ».
+4. Then the bridge starts and prints, last, a **one-time code** under « Code à coller dans Kenobi »
+   (`8196-K7QF-2MXD`). The first time it also **opens Kenobi already paired**. Otherwise paste the code in Réglages ›
+   Voix, then « Enregistrer », with the bridge running. The code serves once: pasted in another browser, it is refused
+   and the window shows the next one.
 5. « Écouter la voix » to check, then « Appeler le tuteur ».
 
 Keep the bridge's window open while you call Kenobi; close it (Ctrl+C) when you are done. Next time, just run
@@ -64,9 +65,21 @@ python3 kenobi-voice.py [--whisper base|small|medium|large-v3-turbo] [--dossier 
 
 - `--whisper medium` (or `large-v3-turbo`): better transcription of code words, slower; `base`: lighter.
 - `--installer`: install, complete or repair the voice; `--oui`: without asking.
-- `--nouveau-jeton`: new pairing code (paste it again in Kenobi).
+- `--nouveau-jeton`: unplug every browser paired so far; each one needs a new code.
+- `--brancher`: open Kenobi to pair the default browser; `--sans-navigateur`: never open it.
 - `--kenobi ADDRESS`: trust another Kenobi page, e.g. `https://example.org/Kenobi-tutor-IA/`.
 - Port 8196 by default, or the next free one up to 8199.
+
+### How the page and the bridge know each other
+
+The bridge keeps a secret token in a private file, and only transcribes or speaks for a request that carries it
+(`/health`, which says that a bridge is there and which voice it has, needs none). It never shows this token: the code
+in its window and the one in the link that opens Kenobi serve once, the latter within two minutes, and Kenobi exchanges
+them for the token on `127.0.0.1`. After five wrong codes, those in force are dropped.
+
+A bridge downloaded before version 1.1 puts its token in the link and in its window. Kenobi still accepts both, so it
+keeps working; download `kenobi-voice.py` again to get one-time codes. The other way round, a page that finds the code
+unreadable is older than the bridge: reload it.
 
 ### Uninstall
 
