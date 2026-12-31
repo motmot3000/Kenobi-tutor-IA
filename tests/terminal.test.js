@@ -619,7 +619,24 @@ test("unplug() forgets the code even while the server does not answer", async ()
   h.terminal.unplug();
   await h.settle();
   assert.equal(h.tab.size, 0);
+  assert.equal(h.status(), "offline", "the page does not know yet which computer it is on");
+  await h.clock.advance(1600);
+  await h.answer({ available: false, reason: "remote" });
   assert.equal(h.status(), "unpaired");
+  assert.equal(h.sockets().length, 0);
+});
+
+test("unplug() on the computer that runs the server, its bridge stopped: the page still waits for that bridge", async () => {
+  const routes = { terminal: { available: false, reason: "bridge" }, health: { 8194: health() } };
+  const h = local({ routes });
+  await h.settle();
+  assert.equal(h.status(), "bridge");
+  h.terminal.unplug();
+  await h.settle();
+  assert.equal(h.status(), "bridge");
+  routes.terminal = { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN };
+  await h.clock.advance(1600);
+  assert.equal(h.sockets().length, 1);
 });
 
 test("on the computer that runs the server there is no code to forget: the terminal stays", async () => {

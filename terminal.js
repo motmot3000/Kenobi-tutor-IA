@@ -676,9 +676,9 @@
   }
 
   function leaveBridge() {
-    if (config?.available && config.mode === "local") return; // the code comes from the server, there is none to forget
-    keepDraft();
     forgetPairing();
+    if (config?.mode === "local") return; // the code comes from the server, or the server does not answer: wait on
+    keepDraft();
     config = { available: false, mode: "paired", reason: "unpaired" };
     connectSeq += 1;
     clearTimeout(reconnectTimer);
@@ -2131,8 +2131,7 @@
     else if (action === "unplug") {
       unplug();
       hooks.toast("Ce navigateur est débranché du terminal de cet ordinateur.");
-    }
-    else if (action === "keys") {
+    } else if (action === "keys") {
       $("terminal-menu").hidePopover?.();
       placeAndShow("terminal-keys", document.querySelector('[popovertarget="terminal-menu"]'), { alignEnd: true });
       return;
