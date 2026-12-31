@@ -80,6 +80,15 @@ test("neither the order of the keys nor an undefined value is a change", () => {
   assert.equal(merge({ base, page, saved }).news.changed, false);
 });
 
+test("a course only opened elsewhere is no news: the page has nothing to draw again", () => {
+  const { news, course, page } = merge(versions(() => {}, (saved, state) => {
+    state.updatedAt = saved.updatedAt = "2026-12-30T10:00:00.000Z";
+    saved.memory.lastSessionId = "session-loops-2";
+  }));
+  assert.equal(news.changed, false);
+  assert.deepEqual([page.updatedAt, course.updatedAt, course.memory.lastSessionId], ["2026-12-30T10:00:00.000Z", "2026-12-30T10:00:00.000Z", "session-loops-2"]);
+});
+
 test("two lessons validated on two sides are both validated, with one lesson in progress", () => {
   const { course } = merge(versions(
     (page) => validate(page, "functions-write"),

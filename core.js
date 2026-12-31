@@ -1806,7 +1806,8 @@
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   const entryId = (entry) => String(entry?.id ?? "");
   const skillId = (skill) => stripAccents(skill?.name).toLowerCase().replace(/\s+/g, " ").trim();
-  // Written by looking at a course, not by working in it: no reason to bring back one deleted on the other side.
+  // Written by looking at a course, not by working in it: no reason to bring back one deleted on the other side, nor to
+  // draw the page again.
   const VISIT_FIELDS = new Set(["updatedAt", "lastSessionId"]);
   const LESSON_PROGRESS = ["todo", "current", "review", "done"];
 
@@ -1836,12 +1837,12 @@
     return true;
   }
 
-  // Every field but those of `skip`, merged by their own rule. True when the page changed.
+  // Every field but those of `skip`, merged by their own rule. True when what the page shows changed.
   function mergeFields(base, page, saved, settle = {}, skip = []) {
     let changed = false;
     for (const key of new Set([...Object.keys(page), ...Object.keys(saved)])) {
       if (skip.includes(key) || key === "__proto__") continue;
-      if (mergeField(base, page, saved, key, hasOwn(settle, key) ? settle[key] : undefined)) changed = true;
+      if (mergeField(base, page, saved, key, hasOwn(settle, key) ? settle[key] : undefined) && !VISIT_FIELDS.has(key)) changed = true;
     }
     return changed;
   }
