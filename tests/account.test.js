@@ -172,6 +172,14 @@ test("a 401 on the sign-in routes does not end the session, and a 401 anywhere e
   assert.deepEqual(replaced, ["./?session=expiree"]);
 });
 
+test("a 401 from another server of this computer (a bridge) does not end the session", async () => {
+  const reply = (url) => (url.startsWith("http://127.0.0.1") ? { status: 401, body: { error: "Code refusé." } } : server()(url));
+  const { window, replaced } = boot({ reply });
+  await tick();
+  for (const url of ["http://127.0.0.1:8194/health", "http://127.0.0.1:8196/api/v1/audio/speech"]) await window.fetch(url);
+  assert.deepEqual(replaced, []);
+});
+
 // The messages of the server, answered when the test says so: one gate for each request.
 const lateMessages = (gates) => ({ "GET api/account/messages": () => { const gate = later(); gates.push(gate); return gate.promise; } });
 const thread = (...bodies) => ok({ messages: bodies.map((body, index) => ({ id: `m-${index}`, from: "team", body, at: SENT.at })) });
