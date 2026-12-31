@@ -607,8 +607,9 @@ class _Speaker:
         self.count, self.failed, self.error = 0, False, ""
         self.first_ready = None
         self.started = time.monotonic()
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
+        self.over = threading.Event()
+        cancel.on_set(self.over.set)
+        threading.Thread(target=self._run, daemon=True).start()
 
     def put(self, text):
         self.queue.put(text)
@@ -628,6 +629,7 @@ class _Speaker:
         while True:
             text = self.queue.get()
             if text is None:
+                self.over.set()
                 return
             if self.failed or self.cancel.is_set() or not _SPEECH.search(text):
                 continue
@@ -648,9 +650,13 @@ class _Speaker:
             self.count += 1
 
     def close(self):
-        """Attend que tout ce qui est en file soit dit (ou abandonné)."""
+        """Attend que tout ce qui est en file soit dit (ou abandonné).
+
+        A turn that is stopped waits for nothing: the synthesis in progress may last a minute and a half, and what it
+        gives is dropped.
+        """
         self.queue.put(None)
-        self.thread.join()
+        self.over.wait()
 
 
 class VoiceManager:
@@ -821,7 +827,7 @@ class VoiceManager:
                             status=getattr(error, "status", 500))
             finally:
                 cancel.set()
-                if speaker and speaker.thread.is_alive():
+                if speaker:
                     speaker.close()
                 out.put((None, None))
 

@@ -563,6 +563,21 @@ test("errors become an error event with the message and status of the applicatio
   assert.deepEqual(events[events.length - 1], ["error", { message: "Erreur pendant l’appel.", status: 500 }]);
 });
 
+test("a turn that fails does not wait for the sentence being said", async () => {
+  let release;
+  const stuck = new Promise((resolve) => { release = resolve; });
+  const engine = new FakeEngine();
+  engine.speak = () => stuck;
+  async function* startReply() {
+    yield ["delta", { text: "Une première phrase. " }];
+    throw new V.VoiceError("Le modèle ne répond plus.", 504);
+  }
+  const events = [];
+  for await (const event of V.turn({ config: voiceConfig(), engine: [engine, "v"], startReply, text: "Salut" })) events.push(event);
+  assert.deepEqual(events[events.length - 1], ["error", { message: "Le modèle ne répond plus.", status: 504 }]);
+  release({ audio: riff(), mime: "audio/wav" });
+});
+
 test("closing the turn stops the model and the voice", async () => {
   const engine = new FakeEngine({ delay: 20 });
   const state = { produced: 0, closed: false };

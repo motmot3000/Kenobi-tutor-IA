@@ -289,6 +289,25 @@ class TurnTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertLessEqual(len(engine.spoken), spoken + 1)
 
+    def test_a_turn_that_fails_does_not_wait_for_the_sentence_being_said(self):
+        asked, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def stuck(text, attempt):
+            asked.set()
+            release.wait(20)
+
+        def start_reply(text, cancel):
+            yield "delta", {"text": "Une première phrase. "}
+            asked.wait(20)
+            raise voice.VoiceError("Le modèle ne répond plus.", 504)
+
+        self.manager.engine = lambda config=None: (FakeEngine(behave=stuck), "voix")
+        begin = time.monotonic()
+        events = list(self.manager.turn(start_reply, text="Salut"))
+        self.assertLess(time.monotonic() - begin, 10)
+        self.assertEqual(events[-1], ("error", {"message": "Le modèle ne répond plus.", "status": 504}))
+
     def test_phrases_are_said_once_in_the_chosen_voice_and_kept(self):
         engine = FakeEngine()
         self.manager.engine = lambda config=None: (engine, "voix")
