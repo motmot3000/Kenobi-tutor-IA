@@ -148,11 +148,33 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     });
   }
 
-  function focusedKey() {
+  // Called before a part of a dialog is drawn again: gives the function that puts the focus back on the same control, or
+  // on the panel when that control is gone or cannot be used any more.
+  function keepFocus(part, panel = part) {
     const active = document.activeElement;
-    if (!active?.closest("#settings-body")) return "";
-    if (active.id) return `#${active.id}`;
-    return active.dataset.settings ? `[data-settings="${active.dataset.settings}"]` : "";
+    if (!active?.closest(part)) return () => {};
+    const { settings, import: action } = active.dataset;
+    const same = active.id ? `#${active.id}` : settings ? `[data-settings="${settings}"]` : action ? `[data-import="${action}"]` : panel;
+    return () => {
+      const control = document.querySelector(same);
+      (control && !control.disabled ? control : document.querySelector(panel))?.focus();
+    };
+  }
+
+  // The selected tab is the only stop of the Tab key; the arrow keys, Home and End move from one tab to another.
+  function handleTabKeys(event, select) {
+    const current = event.target.closest?.("[role=tab]");
+    if (!current || event.altKey || event.ctrlKey || event.metaKey) return;
+    const tabs = [...current.closest("[role=tablist]").querySelectorAll("[role=tab]")].filter((button) => !button.hidden && !button.disabled);
+    const at = tabs.indexOf(current);
+    let to;
+    if (event.key === "ArrowRight") to = (at + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") to = (at - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") to = 0;
+    else if (event.key === "End") to = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    select(tabs[to]);
   }
 
   // ── Dialogue des réglages ─────────────────────────────────────────────────
@@ -242,7 +264,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       renderModels();
       return;
     }
-    const focused = focusedKey();
+    const refocus = keepFocus("#ai-provider-fields", "#ai-key");
     const same = info.ai.provider === current.id;
     const hasKey = same && info.ai.hasKey;
     const parts = [];
@@ -262,7 +284,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         `<input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${hasKey ? "Clé enregistrée — laisse vide pour la garder" : "Colle ta clé ici"}">`, hint.join(" · ")));
     }
     box.innerHTML = parts.join("");
-    if (focused) document.querySelector(focused)?.focus();
+    refocus();
     models = [];
     renderModels();
   }
@@ -677,7 +699,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const body = $("settings-body");
     if (!body || !ready) return;
     const panel = tab === "voice" ? "voice" : tab === "profile" ? "profile" : tab === "data" && web() ? "data" : "ai";
-    const focused = focusedKey();
+    const refocus = keepFocus("#settings-body");
     if (shownTab && shownTab !== discard) drafts[shownTab] = typedValues();
     delete drafts[discard];
     body.innerHTML = panel === "voice" ? renderVoice() : panel === "profile" ? renderProfile() : panel === "data" ? renderData() : renderAi();
@@ -691,7 +713,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
     pending.forEach(({ selector }) => setDisabled(selector, true));
     if (panel === "voice" && voiceStatus?.local?.installing) pollInstall();
-    if (focused) (document.querySelector(focused) || body).focus();
+    refocus();
   }
 
   function selectTab(name, { focus = false } = {}) {
@@ -704,22 +726,6 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     });
     $("settings-body").setAttribute("aria-labelledby", `settings-tab-${tab}`);
     renderPanel();
-  }
-
-  // The selected tab is the only stop of the Tab key; the arrow keys, Home and End move from one tab to another.
-  function handleTabKeys(event) {
-    const current = event.target.closest?.("[role=tab]");
-    if (!current || event.altKey || event.ctrlKey || event.metaKey) return;
-    const tabs = [...document.querySelectorAll("#settings-dialog [role=tab]")].filter((button) => !button.hidden);
-    const at = tabs.indexOf(current);
-    let to;
-    if (event.key === "ArrowRight") to = (at + 1) % tabs.length;
-    else if (event.key === "ArrowLeft") to = (at - 1 + tabs.length) % tabs.length;
-    else if (event.key === "Home") to = 0;
-    else if (event.key === "End") to = tabs.length - 1;
-    else return;
-    event.preventDefault();
-    selectTab(tabs[to].dataset.tab, { focus: true });
   }
 
   async function openSettings(wanted) {
@@ -888,14 +894,28 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <p class="sheet-note">${icon("book")}<span>Pas de cours sous la main ? La bibliothèque officielle des cours de Kenobi arrive bientôt. En attendant, des cours prêts à importer t’attendent dans la <a href="${LIBRARY_URL}" target="_blank" rel="noopener noreferrer">bibliothèque du projet</a>.</span></p>
         <div class="sheet-actions"><a class="text-button" href="api/courses/template" download>${icon("download")}Modèle de document</a><button class="button primary" type="button" data-import="run" ${state.text && !state.running ? "" : "disabled"}>${icon("spark")}${state.running ? "Analyse en cours…" : "Analyser et créer le cours"}</button></div>`;
     }
+    // While the model works, the other tab cannot be chosen: what it is writing or analysing stays on screen.
+    const tabButton = (mode, label) => `<button type="button" role="tab" id="import-tab-${mode}" aria-controls="import-body" data-import-mode="${mode}" ${mode === state.mode
+      ? `aria-selected="true" tabindex="0"` : `aria-selected="false" tabindex="-1" ${state.running || state.writing ? "disabled" : ""}`}>${label}</button>`;
     const tabs = state.course ? "" : `
       <div class="sheet-tabs" role="tablist" aria-label="Ajouter un cours">
-        <button type="button" role="tab" data-import-mode="file" aria-selected="${state.mode !== "write"}">${icon("upload")}Importer un document</button>
-        <button type="button" role="tab" data-import-mode="write" aria-selected="${state.mode === "write"}">${icon("spark")}Écrire avec mon IA</button>
+        ${tabButton("file", `${icon("upload")}Importer un document`)}
+        ${tabButton("write", `${icon("spark")}Écrire avec mon IA`)}
       </div>`;
+    const refocus = keepFocus("#import-dialog", "#import-body");
     dialog.innerHTML = `
       <div class="sheet-head"><h2 id="import-title">Ajouter un cours</h2><button class="icon-button" type="button" data-import="close" aria-label="Fermer">${icon("close")}</button></div>${tabs}
-      <div class="sheet-body" tabindex="-1" autofocus>${body}</div>`;
+      <div class="sheet-body" id="import-body" ${state.course ? "" : `role="tabpanel" aria-labelledby="import-tab-${state.mode}"`} tabindex="-1" autofocus>${body}</div>`;
+    refocus();
+  }
+
+  function selectImportTab(mode) {
+    if (mode === importState.mode) return;
+    turn("file");
+    if (importState.mode === "write") importState.wish = $("course-wish")?.value || importState.wish;
+    Object.assign(importState, { mode, error: "" });
+    renderImport();
+    $(`import-tab-${mode}`).focus();
   }
 
   // Sends a request answered by events, and hands them over as they arrive until `onEvent` returns true or the answer ends.
@@ -1128,14 +1148,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   function handleImportClick(event) {
-    const mode = event.target.closest("[data-import-mode]")?.dataset.importMode;
-    if (mode && !importState.running && !importState.writing) {
-      turn("file");
-      if (importState.mode === "write") importState.wish = $("course-wish")?.value || importState.wish;
-      Object.assign(importState, { mode, error: "" });
-      renderImport();
-      return;
-    }
+    const tabButton = event.target.closest("[role=tab]");
+    if (tabButton) return selectImportTab(tabButton.dataset.importMode);
     const action = event.target.closest("[data-import]")?.dataset.import;
     if (!action) return;
     if (action === "close") $("import-dialog").close();
@@ -1184,7 +1198,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (!settingsDialog || !importDialog || !confirmDialog) return;
     settingsDialog.addEventListener("click", handleSettingsClick);
     settingsDialog.addEventListener("change", handleSettingsChange);
-    settingsDialog.addEventListener("keydown", handleTabKeys);
+    settingsDialog.addEventListener("keydown", (event) => handleTabKeys(event, (button) => selectTab(button.dataset.tab, { focus: true })));
     settingsDialog.addEventListener("input", handleSettingsInput);
     settingsDialog.addEventListener("close", () => {
       if (settingsDialog.open) return; // the browser says it late: the dialog may be open again
@@ -1192,6 +1206,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       forgetPanel();
     });
     importDialog.addEventListener("click", handleImportClick);
+    importDialog.addEventListener("keydown", (event) => handleTabKeys(event, (button) => selectImportTab(button.dataset.importMode)));
     importDialog.addEventListener("change", (event) => { if (event.target.id === "import-file") takeFile(event.target.files[0]); });
     // What is typed is kept as it comes: the dialog is drawn again by a change of tab, a file dropped, a failed analysis.
     importDialog.addEventListener("input", (event) => {

@@ -249,6 +249,53 @@ test("an emptied draft is not downloaded, an edited one is", async () => {
   assert.match(dialogHtml(doc, "import-dialog"), /vide/);
 });
 
+test("the two tabs are reached with the arrow keys, and name the panel they show", async () => {
+  const stream = heldStream();
+  const { doc } = await openWriting({ routes: { "api/courses/write": stream.route } });
+  const tabs = () => qa(doc, "#import-dialog [role=tab]");
+  const states = () => tabs().map((button) => [button.dataset.importMode, button.tabIndex, button.attrs["aria-selected"], button.disabled].join(":"));
+  const press = (key) => doc.activeElement.emit("keydown", { key });
+  const panel = () => q(doc, "#import-dialog [role=tabpanel]");
+  const named = () => {
+    const selected = tabs().find((button) => button.attrs["aria-selected"] === "true");
+    assert.deepEqual([selected.attrs["aria-controls"], panel().attrs["aria-labelledby"]], [panel().id, selected.id]);
+  };
+  assert.deepEqual(states(), ["file:-1:false:false", "write:0:true:false"]);
+  assert.equal(doc.activeElement?.dataset.importMode, "write", "a click leaves the focus on the tab");
+  named();
+  for (const [key, mode] of [["ArrowRight", "file"], ["ArrowRight", "write"], ["ArrowLeft", "file"], ["End", "write"], ["Home", "file"]]) {
+    assert.equal(press(key).defaultPrevented, true, key);
+    assert.equal(doc.activeElement?.dataset.importMode, mode, key);
+    named();
+  }
+  assert.ok(doc.getElementById("import-drop"), "the panel follows the tab");
+  assert.equal(press("a").defaultPrevented, undefined, "other keys are left alone");
+
+  press("End");
+  type(doc.getElementById("course-wish"), "Python");
+  q(doc, '[data-import="write"]').click();
+  await tick();
+  assert.deepEqual(states(), ["file:-1:false:true", "write:0:true:false"], "no other tab while the model writes");
+  tabs()[1].focus();
+  press("ArrowLeft");
+  assert.equal(doc.activeElement?.dataset.importMode, "write");
+  q(doc, '[data-import="stop-write"]').click();
+  await tick();
+});
+
+test("the focus stays in the dialog when it is drawn again", async () => {
+  const stream = heldStream();
+  const { doc } = await openWriting({ routes: { "api/courses/write": stream.route } });
+  const button = q(doc, '[data-import="write"]');
+  button.focus();
+  button.click();
+  assert.equal(doc.activeElement?.id, "import-body", "the button is gone: the panel takes the focus");
+  doc.getElementById("course-wish").focus();
+  stream.send(["done", { markdown: "# Cours A\n", model: "m", truncated: false }]);
+  await tick();
+  assert.equal(doc.activeElement?.id, "course-wish", "a field that is still there keeps it");
+});
+
 test("the course file is chosen with a button, and the focus comes back to it", async () => {
   const { settings, doc } = mount({ payload: webInfo(), backend: "browser" });
   await settings.load();
