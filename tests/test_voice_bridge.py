@@ -1811,6 +1811,20 @@ class LocalEngineTests(unittest.TestCase):
         self.assertEqual([(error.status, error.message) for error in failures], [(503, "Le pont de la voix s'arrête.")])
         self.assertFalse([message for message in self.messages if "arrêtée" in message])
 
+    def test_the_sound_of_a_request_goes_with_the_bridge(self):
+        # The thread of the request is stopped with the program, sometimes before it has removed its folder.
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tempfile, "tempdir", folder):
+            engine = self.engine()
+            request = engine._sound()
+            path = request.__enter__()
+            path.write_bytes(b"RIFF")
+            engine.close()
+            self.assertEqual(os.listdir(folder), [])
+            with self.assertRaises(vb.VoiceBridgeError), engine._sound():
+                self.fail("no sound is written once the bridge is closed")
+            self.assertEqual(os.listdir(folder), [])
+            request.__exit__(None, None, None)
+
     def test_a_stop_asked_while_the_worker_is_being_launched_is_obeyed(self):
         launched, real = [], subprocess.Popen
 
@@ -2028,7 +2042,8 @@ import voice_bridge
 
 def announce(*arguments):
     print("announcing", flush=True)
-    time.sleep(60)
+    while True:
+        time.sleep(0.05)  # a signal that comes just before a long sleep would wait for its end
 
 
 voice_bridge._announce = announce
@@ -2057,8 +2072,8 @@ class CommandLineTests(unittest.TestCase):
                                                        "stt_seconds": 0.2})
         (self.voice / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-    def start(self, *arguments, script=BRIDGE, python=sys.executable):
-        process = subprocess.Popen([python, str(script), "--dossier", str(self.voice), *arguments], env=self.env,
+    def start(self, *arguments, script=BRIDGE, python=sys.executable, bridge=()):
+        process = subprocess.Popen([python, str(script), *bridge, "--dossier", str(self.voice), *arguments], env=self.env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    bufsize=0)
 
@@ -2088,11 +2103,43 @@ class CommandLineTests(unittest.TestCase):
         script = self.dir / "slow_announcement.py"
         script.write_text(SLOW_ANNOUNCEMENT, encoding="utf-8")
         self.env["PYTHONPATH"] = str(ROOT)
-        for signum in (signal.SIGINT, signal.SIGTERM):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # SIGHUP: the window is closed
             with self.subTest(signal=signum):
                 process = self.start("--sans-navigateur", "--port", "0", script=script)
                 read_line_matching(process.stdout, "^announcing$")
                 self.assertIn("Pont de la voix arrêté", self.stop(process, signum))
+
+    @unittest.skipUnless(HAVE_NUMPY, "numpy absent")
+    def test_closing_the_window_in_the_middle_of_a_sentence_leaves_no_recording(self):
+        self.install_fake_voice()
+        fakes, temporary = write_fakes(self.dir / "fakes"), self.dir / "tmp"
+        temporary.mkdir()
+        whisper = fakes / "faster_whisper" / "__init__.py"
+        whisper.write_text(whisper.read_text(encoding="utf-8").replace(
+            "        text = ", "        __import__('time').sleep(30)\n        text = "), encoding="utf-8")
+        self.env.update(PYTHONPATH=str(fakes), TMPDIR=str(temporary))
+        process, port, token, _ = self.launch()
+        body = multipart([("file", wav_bytes(1.0))], "b")
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            sock.sendall((f"POST /v1/audio/transcriptions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer "
+                          f"{token}\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: {len(body)}"
+                          "\r\n\r\n").encode() + body)
+            deadline = time.monotonic() + 10
+            while not list(temporary.glob("*/phrase.wav")) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(list(temporary.glob("*/phrase.wav"))), 1)
+            self.stop(process, signal.SIGHUP)
+        self.assertEqual(list(temporary.iterdir()), [])
+
+    def test_a_bridge_started_with_nohup_outlives_its_window(self):
+        self.install_fake_voice()
+        ignoring = self.dir / "nohup.sh"
+        ignoring.write_text(f'trap "" HUP\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+        process, port, _, _ = self.launch(python="/bin/sh", script=ignoring, bridge=[str(BRIDGE)])
+        process.send_signal(signal.SIGHUP)
+        time.sleep(0.2)
+        self.assertEqual(get(port, "/health")[0], 200)
+        self.stop(process)
 
     def test_the_code_comes_last_and_kenobi_opens_on_its_own_page(self):
         self.install_fake_voice()
@@ -2226,6 +2273,18 @@ class CommandLineTests(unittest.TestCase):
         status, _, body = get(port, "/health")
         self.assertEqual((status, json.loads(body)["app"]), (200, "kenobi-voice"))
         self.stop(process)
+
+
+class OldRecordingTests(unittest.TestCase):
+    def test_only_recordings_left_behind_are_removed(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tempfile, "tempdir", folder):
+            for name, age in (("kenobi-voix-old", 7200), ("kenobi-voix-new", 5), ("something-else", 7200)):
+                path = Path(folder) / name
+                path.mkdir()
+                (path / "phrase.wav").write_bytes(b"RIFF")
+                os.utime(path, (time.time() - age,) * 2)
+            vb._remove_old_recordings()
+            self.assertEqual(sorted(os.listdir(folder)), ["kenobi-voix-new", "something-else"])
 
 
 class AnnounceTests(unittest.TestCase):

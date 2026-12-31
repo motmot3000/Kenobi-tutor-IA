@@ -771,6 +771,7 @@ class LocalEngine:
         self.say = say or (lambda message: None)
         self.lock = threading.Lock()
         self.worker = None
+        self.folders = set()  # one per request in progress: its sound
         self.last_used = 0.0
         self.closed = False
 
@@ -785,8 +786,7 @@ class LocalEngine:
         }
 
     def transcribe(self, audio, language="fr", prompt="", gone=None):
-        with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
-            path = Path(folder) / "phrase.wav"
+        with self._sound() as path:
             path.write_bytes(audio)
             reply = self._request({"op": "stt", "path": str(path), "language": language or "fr",
                                    "prompt": (prompt or "")[:MAX_PROMPT]}, gone)
@@ -800,8 +800,7 @@ class LocalEngine:
         return str(reply.get("text") or "").strip()
 
     def speak(self, text, voice=SPEAKERS[0], gone=None):
-        with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
-            path = Path(folder) / "phrase.wav"
+        with self._sound() as path:
             reply = self._request({"op": "tts", "text": text[:MAX_TEXT], "path": str(path), "speaker": voice}, gone)
             if not reply.get("ok"):
                 if reply.get("error") in ("invalid_text", "empty_synthesis"):
@@ -812,8 +811,22 @@ class LocalEngine:
             except OSError:
                 raise VoiceBridgeError("La synthèse de la voix n'a rien produit.", 500) from None
 
+    @contextlib.contextmanager
+    def _sound(self):
+        """File of the sound of one request, removed with it."""
+        folder = tempfile.mkdtemp(prefix="kenobi-voix-")
+        self.folders.add(folder)
+        try:
+            if self.closed:  # close() may have removed the others already: nothing more is written
+                raise unavailable("Le pont de la voix s'arrête.")
+            yield Path(folder) / "phrase.wav"
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+            self.folders.discard(folder)
+
     def close(self):
-        """Stop the worker for good, even in the middle of a request: closing the window does not wait for it."""
+        """Stop the worker for good, even in the middle of a request: closing the window does not wait for it. The sound
+        is removed here: the thread of the request ends with the program, perhaps before it has done so."""
         self.closed = True  # first: no worker starts from now on, one that is loading is stopped below
         acquired = self.lock.acquire(timeout=1)
         try:
@@ -821,6 +834,8 @@ class LocalEngine:
         finally:
             if acquired:
                 self.lock.release()
+            for folder in list(self.folders):
+                shutil.rmtree(folder, ignore_errors=True)
 
     def _command(self):
         if self.command:
@@ -2219,6 +2234,24 @@ def _interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
+def _catch_stops():
+    """Whatever stops the bridge closes it like Ctrl+C, so that no recording stays in the temporary folder: SIGHUP is a
+    window that is closed (nohup has it ignored: it stays so), SIGBREAK is Ctrl+Break."""
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None and signal.getsignal(signum) != signal.SIG_IGN:
+            with contextlib.suppress(ValueError, OSError):
+                signal.signal(signum, _interrupt)
+
+
+def _remove_old_recordings():
+    """What a bridge that was killed in the middle of a request could not remove (Windows closes a window that way)."""
+    for folder in Path(tempfile.gettempdir()).glob("kenobi-voix-*"):
+        with contextlib.suppress(OSError):
+            if time.time() - folder.stat().st_mtime > 3600:  # not those of another bridge, which last a few seconds
+                shutil.rmtree(folder, ignore_errors=True)
+
+
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="kenobi-voice",
@@ -2293,10 +2326,8 @@ def main(argv=None):
         _print(f"Le pont n'a pas pu enregistrer son code dans {pretty_path(bridge.token_file)} : {error}")
         _pause_on_windows()
         return 1
-    try:
-        signal.signal(signal.SIGTERM, _interrupt)
-    except (ValueError, OSError, AttributeError):
-        pass
+    _catch_stops()
+    _remove_old_recordings()
     try:
         try:
             bridge.start()
@@ -2314,7 +2345,8 @@ def main(argv=None):
         pass
     finally:
         bridge.close()
-    _print("Pont de la voix arrêté : Whisper et Piper sont fermés.")
+    with contextlib.suppress(OSError):  # the window may be gone
+        _print("Pont de la voix arrêté : Whisper et Piper sont fermés.")
     return 0
 
 
