@@ -9,9 +9,11 @@ envoyé ailleurs : ni son, ni texte ; les modèles sont lus sur le disque, jamai
   {"op": "stt", "path": "/tmp/y.wav", "language": "fr", "prompt": "..."}   → {"ok": true, "text": "..."}
 
 La mise bout à bout des phrases : silences de bord rognés, une seule normalisation.
+
+voice_bridge.py holds a copy of this program (it is downloaded as a single file): a change made here is made there too,
+tests/test_voice_bridge.py compares them.
 """
 import argparse
-import contextlib
 import io
 import json
 import os
@@ -23,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 MAX_TEXT = 4000
+MAX_PROMPT = 400
 MAX_SECONDS = 120
 EDGE_MS = 50
 SILENCE_FRACTION = 0.02
@@ -35,7 +38,7 @@ def _samples(data):
     return np.frombuffer(data, dtype="<i2").astype(np.int32)
 
 
-def _bytes(samples):
+def _pcm(samples):
     return np.clip(np.rint(samples), -32768, 32767).astype("<i2").tobytes()
 
 
@@ -49,13 +52,13 @@ def pcm_trim(data, rate, margin_ms=EDGE_MS):
         return b""
     first, last = int(np.argmax(loud)), len(loud) - 1 - int(np.argmax(loud[::-1]))
     margin = rate * margin_ms // 1000
-    return _bytes(samples[max(first - margin, 0):min(last + margin, len(samples) - 1) + 1])
+    return _pcm(samples[max(first - margin, 0):min(last + margin, len(samples) - 1) + 1])
 
 
 def pcm_normalize(data, target=PEAK_TARGET):
     samples = _samples(data)
     peak = int(np.max(np.abs(samples))) if samples.size else 0
-    return data if peak == 0 else _bytes(samples * (target / peak))
+    return data if peak == 0 else _pcm(samples * (target / peak))
 
 
 def plain_pcm(audio):
@@ -76,7 +79,8 @@ def plain_pcm(audio):
 def read_wav(path):
     """Échantillons mono en float32 à 16 kHz, comme Whisper les attend."""
     with wave.open(io.BytesIO(plain_pcm(Path(path).read_bytes())), "rb") as source:
-        channels, width, rate, frames = source.getnchannels(), source.getsampwidth(), source.getframerate(), source.getnframes()
+        channels, width = source.getnchannels(), source.getsampwidth()
+        rate, frames = source.getframerate(), source.getnframes()
         if width != 2 or channels not in (1, 2) or rate < 8000 or frames <= 0 or frames / rate > MAX_SECONDS:
             raise ValueError("unsupported_audio")
         raw = source.readframes(frames)
@@ -98,19 +102,26 @@ def main():
     parser.add_argument("--threads", type=int, default=max(2, min(8, (os.cpu_count() or 4) // 2)))
     args = parser.parse_args()
 
-    # Les bibliothèques écrivent parfois sur la sortie standard : elle est réservée au dialogue.
-    with contextlib.redirect_stdout(sys.stderr):
-        import piper
-        from piper import SynthesisConfig
-        from faster_whisper import WhisperModel
-        voice = piper.PiperVoice.load(str(args.voice))
-        speakers = dict(voice.config.speaker_id_map or {})
-        whisper = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=args.threads,
-                               download_root=str(args.whisper_root) if args.whisper_root else None,
-                               local_files_only=True)
-        for _chunk in voice.synthesize("Bonjour.", syn_config=SynthesisConfig(
-                speaker_id=sorted(speakers.values())[0] if speakers else None)):
-            break
+    # Libraries write on the standard output, some of them without Python (onnxruntime, ctranslate2): it becomes the
+    # error output, and the replies keep the real one for themselves.
+    replies = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    os.dup2(2, 1)
+
+    def answer(reply):
+        replies.write(json.dumps(reply) + "\n")
+        replies.flush()
+
+    import piper  # noqa: PLC0415
+    from faster_whisper import WhisperModel  # noqa: PLC0415
+    from piper import SynthesisConfig  # noqa: PLC0415
+
+    voice = piper.PiperVoice.load(str(args.voice))
+    speakers = dict(voice.config.speaker_id_map or {})
+    whisper = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=args.threads,
+                           download_root=str(args.whisper_root) if args.whisper_root else None, local_files_only=True)
+    for _chunk in voice.synthesize("Bonjour.", syn_config=SynthesisConfig(
+            speaker_id=sorted(speakers.values())[0] if speakers else None)):
+        break
 
     def speak(request):
         text = " ".join(str(request.get("text") or "").split())
@@ -124,10 +135,9 @@ def main():
         config = SynthesisConfig(speaker_id=speaker_id, length_scale=max(0.8, min(1.25, scale)), normalize_audio=False)
         begin = time.perf_counter()
         rate, pieces = None, []
-        with contextlib.redirect_stdout(sys.stderr):
-            for chunk in voice.synthesize(text, syn_config=config):
-                rate = chunk.sample_rate
-                pieces.append(pcm_trim(chunk.audio_int16_bytes, chunk.sample_rate))
+        for chunk in voice.synthesize(text, syn_config=config):
+            rate = chunk.sample_rate
+            pieces.append(pcm_trim(chunk.audio_int16_bytes, chunk.sample_rate))
         audio = pcm_normalize(b"".join(piece for piece in pieces if piece))
         if not audio or not rate:
             raise ValueError("empty_synthesis")
@@ -143,23 +153,23 @@ def main():
         begin = time.perf_counter()
         audio = read_wav(request["path"])
         language = str(request.get("language") or "fr")
-        prompt = str(request.get("prompt") or "")[:400] or None
-        with contextlib.redirect_stdout(sys.stderr):
-            segments, _info = whisper.transcribe(
-                audio, language=None if language == "auto" else language, beam_size=5, temperature=0.0,
-                condition_on_previous_text=False, vad_filter=False, without_timestamps=True, initial_prompt=prompt)
-            kept = []
-            for segment in segments:
-                # Un passage que le modèle juge lui-même sans parole n'est pas une phrase.
-                if segment.no_speech_prob > 0.6 and segment.avg_logprob < -1.0:
-                    continue
-                kept.append(segment.text.strip())
+        prompt = str(request.get("prompt") or "")[:MAX_PROMPT] or None
+        segments, _info = whisper.transcribe(
+            audio, language=None if language == "auto" else language, beam_size=5, temperature=0.0,
+            condition_on_previous_text=False, vad_filter=False, without_timestamps=True, initial_prompt=prompt)
+        kept = []
+        for segment in segments:
+            # Un passage que le modèle juge lui-même sans parole n'est pas une phrase.
+            if segment.no_speech_prob > 0.6 and segment.avg_logprob < -1.0:
+                continue
+            kept.append(segment.text.strip())
         return {"text": " ".join(part for part in kept if part).strip(),
                 "audio_seconds": round(len(audio) / STT_RATE, 2), "took": round(time.perf_counter() - begin, 3)}
 
-    print(json.dumps({"ready": True, "speakers": speakers, "sample_rate": voice.config.sample_rate,
-                      "threads": args.threads, "load_seconds": round(time.perf_counter() - started, 2)}), flush=True)
+    answer({"ready": True, "speakers": speakers, "sample_rate": voice.config.sample_rate, "threads": args.threads,
+            "load_seconds": round(time.perf_counter() - started, 2)})
     for line in sys.stdin:
+        request = None
         try:
             request = json.loads(line)
             operation = request.get("op")
@@ -172,8 +182,11 @@ def main():
             else:
                 reply = {"ok": False, "error": "unknown_op"}
         except Exception as error:  # la demande est refusée, le processus reste en vie
-            reply = {"ok": False, "error": error.args[0] if isinstance(error, ValueError) and error.args else "failed"}
-        print(json.dumps(reply), flush=True)
+            known = isinstance(error, ValueError) and error.args
+            reply = {"ok": False, "error": str(error.args[0])[:200] if known else "failed"}
+        if isinstance(request, dict) and "id" in request:
+            reply["id"] = request["id"]  # the reply says which request it is for
+        answer(reply)
 
 
 if __name__ == "__main__":

@@ -429,6 +429,7 @@ class Worker:
         self.command = [str(part) for part in command]
         self.process = None
         self.replies = queue.Queue()
+        self.asked = 0  # number of the last request: its reply bears it
         # Only what the worker says while loading: once ready, its stderr is read and dropped (no content kept).
         self.errors = collections.deque(maxlen=4)
         self.collect_errors = True
@@ -485,21 +486,27 @@ class Worker:
     def request(self, payload, timeout=REQUEST_SECONDS):
         if not self.alive:
             raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
+        self.asked += 1
         try:
-            self.process.stdin.write(json.dumps(payload) + "\n")
+            self.process.stdin.write(json.dumps(dict(payload, id=self.asked)) + "\n")
             self.process.stdin.flush()
         except (OSError, ValueError, AttributeError):
             raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.") from None
-        return self.receive(timeout)
+        return self.receive(timeout, self.asked)
 
-    def receive(self, timeout):
-        try:
-            reply = self.replies.get(timeout=timeout)
-        except queue.Empty:
-            raise unavailable("La voix locale ne répond pas : elle redémarre à la prochaine demande.", 504) from None
-        if reply is None:
-            raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
-        return reply
+    def receive(self, timeout, number=None):
+        """The reply to request `number`, whatever comes before it; without a number, the next line (the first one)."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise unavailable("La voix locale ne répond pas : elle redémarre à la prochaine demande.",
+                                  504) from None
+            if reply is None:
+                raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
+            if number is None or reply.get("id") == number:
+                return reply
 
     def _read_replies(self, process):
         try:
@@ -1608,6 +1615,9 @@ def offer_install(root, model, reason, assume_yes):
 
 
 # ── Worker role (runs with the voice's Python; numpy, Piper and faster-whisper come from there) ──────────────
+#
+# A copy of voice_worker.py, which a single downloaded file cannot import: a change made here is made there too,
+# tests/test_voice_bridge.py compares them.
 
 _np = None
 
@@ -1686,20 +1696,26 @@ def worker_main(argv):
     parser.add_argument("--threads", type=int, default=max(2, min(8, (os.cpu_count() or 4) // 2)))
     args = parser.parse_args(argv)
 
-    # Libraries sometimes write on stdout: it is kept for the replies.
-    with contextlib.redirect_stdout(sys.stderr):
-        import piper  # noqa: PLC0415
-        from faster_whisper import WhisperModel  # noqa: PLC0415
-        from piper import SynthesisConfig  # noqa: PLC0415
+    # Libraries write on the standard output, some of them without Python (onnxruntime, ctranslate2): it becomes the
+    # error output, and the replies keep the real one for themselves.
+    replies = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    os.dup2(2, 1)
 
-        voice = piper.PiperVoice.load(str(args.voice))
-        speakers = dict(voice.config.speaker_id_map or {})
-        whisper = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=args.threads,
-                               download_root=str(args.whisper_root) if args.whisper_root else None,
-                               local_files_only=True)
-        for _chunk in voice.synthesize("Bonjour.", syn_config=SynthesisConfig(
-                speaker_id=sorted(speakers.values())[0] if speakers else None)):
-            break
+    def answer(reply):
+        replies.write(json.dumps(reply) + "\n")
+        replies.flush()
+
+    import piper  # noqa: PLC0415
+    from faster_whisper import WhisperModel  # noqa: PLC0415
+    from piper import SynthesisConfig  # noqa: PLC0415
+
+    voice = piper.PiperVoice.load(str(args.voice))
+    speakers = dict(voice.config.speaker_id_map or {})
+    whisper = WhisperModel(args.whisper, device="cpu", compute_type="int8", cpu_threads=args.threads,
+                           download_root=str(args.whisper_root) if args.whisper_root else None, local_files_only=True)
+    for _chunk in voice.synthesize("Bonjour.", syn_config=SynthesisConfig(
+            speaker_id=sorted(speakers.values())[0] if speakers else None)):
+        break
 
     def speak(request):
         text = " ".join(str(request.get("text") or "").split())
@@ -1713,10 +1729,9 @@ def worker_main(argv):
         config = SynthesisConfig(speaker_id=speaker_id, length_scale=max(0.8, min(1.25, scale)), normalize_audio=False)
         begin = time.perf_counter()
         rate, pieces = None, []
-        with contextlib.redirect_stdout(sys.stderr):
-            for chunk in voice.synthesize(text, syn_config=config):
-                rate = chunk.sample_rate
-                pieces.append(pcm_trim(chunk.audio_int16_bytes, chunk.sample_rate))
+        for chunk in voice.synthesize(text, syn_config=config):
+            rate = chunk.sample_rate
+            pieces.append(pcm_trim(chunk.audio_int16_bytes, chunk.sample_rate))
         audio = pcm_normalize(b"".join(piece for piece in pieces if piece))
         if not audio or not rate:
             raise ValueError("empty_synthesis")
@@ -1733,22 +1748,22 @@ def worker_main(argv):
         audio = read_wav(request["path"])
         language = str(request.get("language") or "fr")
         prompt = str(request.get("prompt") or "")[:MAX_PROMPT] or None
-        with contextlib.redirect_stdout(sys.stderr):
-            segments, _info = whisper.transcribe(
-                audio, language=None if language == "auto" else language, beam_size=5, temperature=0.0,
-                condition_on_previous_text=False, vad_filter=False, without_timestamps=True, initial_prompt=prompt)
-            kept = []
-            for segment in segments:
-                # A passage the model itself judges without speech is not a sentence.
-                if segment.no_speech_prob > 0.6 and segment.avg_logprob < -1.0:
-                    continue
-                kept.append(segment.text.strip())
+        segments, _info = whisper.transcribe(
+            audio, language=None if language == "auto" else language, beam_size=5, temperature=0.0,
+            condition_on_previous_text=False, vad_filter=False, without_timestamps=True, initial_prompt=prompt)
+        kept = []
+        for segment in segments:
+            # A passage the model itself judges without speech is not a sentence.
+            if segment.no_speech_prob > 0.6 and segment.avg_logprob < -1.0:
+                continue
+            kept.append(segment.text.strip())
         return {"text": " ".join(part for part in kept if part).strip(),
                 "audio_seconds": round(len(audio) / STT_RATE, 2), "took": round(time.perf_counter() - begin, 3)}
 
-    print(json.dumps({"ready": True, "speakers": speakers, "sample_rate": voice.config.sample_rate,
-                      "threads": args.threads, "load_seconds": round(time.perf_counter() - started, 2)}), flush=True)
+    answer({"ready": True, "speakers": speakers, "sample_rate": voice.config.sample_rate, "threads": args.threads,
+            "load_seconds": round(time.perf_counter() - started, 2)})
     for line in sys.stdin:
+        request = None
         try:
             request = json.loads(line)
             operation = request.get("op")
@@ -1761,8 +1776,11 @@ def worker_main(argv):
             else:
                 reply = {"ok": False, "error": "unknown_op"}
         except Exception as error:  # the request is refused, the process stays alive
-            reply = {"ok": False, "error": error.args[0] if isinstance(error, ValueError) and error.args else "failed"}
-        print(json.dumps(reply), flush=True)
+            known = isinstance(error, ValueError) and error.args
+            reply = {"ok": False, "error": str(error.args[0])[:200] if known else "failed"}
+        if isinstance(request, dict) and "id" in request:
+            reply["id"] = request["id"]  # the reply says which request it is for
+        answer(reply)
     return 0
 
 

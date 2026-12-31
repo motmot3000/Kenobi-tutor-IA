@@ -941,10 +941,44 @@ class ManifestTests(unittest.TestCase):
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
                 with contextlib.suppress(ValueError):
                     constants[node.targets[0].id] = ast.literal_eval(node.value)
-        self.assertEqual(constants, {"MAX_TEXT": vb.MAX_TEXT, "MAX_SECONDS": vb.WORKER_MAX_SECONDS,
-                                     "EDGE_MS": vb.EDGE_MS, "SILENCE_FRACTION": vb.SILENCE_FRACTION,
-                                     "PEAK_TARGET": vb.PEAK_TARGET, "STT_RATE": vb.STT_RATE,
-                                     "PCM_SUBFORMAT": vb.PCM_SUBFORMAT})
+        self.assertEqual(constants, {"MAX_TEXT": vb.MAX_TEXT, "MAX_PROMPT": vb.MAX_PROMPT,
+                                     "MAX_SECONDS": vb.WORKER_MAX_SECONDS, "EDGE_MS": vb.EDGE_MS,
+                                     "SILENCE_FRACTION": vb.SILENCE_FRACTION, "PEAK_TARGET": vb.PEAK_TARGET,
+                                     "STT_RATE": vb.STT_RATE, "PCM_SUBFORMAT": vb.PCM_SUBFORMAT})
+
+    def test_the_worker_role_is_a_copy_of_voice_worker(self):
+        # The bridge is downloaded as a single file: it cannot import voice_worker.py, so nothing may change in only one.
+        class Plain(ast.NodeTransformer):
+            """Without what differs on purpose: the docstrings, one name, and numpy, which the bridge imports late."""
+
+            def visit_FunctionDef(self, node):
+                self.generic_visit(node)
+                body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+                node.body = [line for line in body if ast.dump(line) != ast.dump(ast.parse("np = _numpy()").body[0])]
+                return node
+
+            def visit_Name(self, node):
+                node.id = "MAX_SECONDS" if node.id == "WORKER_MAX_SECONDS" else node.id
+                return node
+
+        def functions(path, main):
+            found = {}
+            for node in Plain().visit(ast.parse(path.read_text(encoding="utf-8"))).body:
+                if isinstance(node, ast.FunctionDef):
+                    lines = node.body
+                    if node.name == main:  # from the command line, read, to the end of the dialogue
+                        start = next(index for index, line in enumerate(lines) if isinstance(line, ast.Assign)
+                                     and getattr(line.targets[0], "id", "") == "args")
+                        lines = [line for line in lines[start + 1:] if not isinstance(line, ast.Return)]
+                    found["dialogue" if node.name == main else node.name] = [ast.dump(line) for line in lines]
+            return found
+
+        theirs, ours = functions(ROOT / "voice_worker.py", "main"), functions(BRIDGE, "worker_main")
+        self.assertEqual(set(theirs), {"_samples", "_pcm", "pcm_trim", "pcm_normalize", "plain_pcm", "read_wav",
+                                       "dialogue"})
+        for name, lines in theirs.items():
+            with self.subTest(function=name):
+                self.assertEqual(ours[name], lines)
 
     def test_the_manifest_is_written_field_for_field_like_the_installer(self):
         theirs, python = self.run_installer("medium")
@@ -1404,7 +1438,10 @@ for line in sys.stdin:
         reply = {"ok": True, "text": " %d %s %s " % (frames, request["language"], request["prompt"])}
     else:
         reply = {"ok": False, "error": "unknown_op"}
-    print(json.dumps(reply), flush=True)
+    if request.get("text") == "en retard":  # what another request was still owed, and what nobody asked for
+        print(json.dumps({"ok": False, "error": "late", "id": request["id"] - 1}), flush=True)
+        print(json.dumps({"ok": False, "error": "unasked"}), flush=True)
+    print(json.dumps(dict(reply, id=request["id"])), flush=True)
 '''
 
 
@@ -1453,6 +1490,14 @@ class LocalEngineTests(unittest.TestCase):
         self.assertEqual(self.messages[0], "Démarrage de Piper et Whisper…")
         self.assertRegex(self.messages[1], r"^Voix prête en \d+,\d s\.$")
         self.assertFalse(list(self.dir.glob("kenobi-voix-*")))
+
+    def test_a_reply_is_taken_for_its_own_request_only(self):
+        engine = self.engine()
+        for text in ("en retard", "Bonjour", "en retard"):
+            with wave.open(io.BytesIO(engine.speak(text, "pierre"))) as source:
+                self.assertEqual(source.getnframes(), 2205)
+        self.assertEqual(engine.transcribe(wav_bytes(0.5, 8000), "fr", "mot"), "4000 fr mot")
+        self.assertEqual(self.starts(), 1)
 
     def test_a_crashed_worker_starts_again_with_the_next_request(self):
         engine = self.engine()
@@ -1577,6 +1622,11 @@ class PiperVoice:
 
     def synthesize(self, text, syn_config=None):
         speaker = getattr(syn_config, "speaker_id", 0) or 0
+        if text == "erreur":
+            raise ValueError(object())
+        if text == "bavarde":  # a library that writes without Python, and leaves its line open
+            os.write(1, b"[W:onnxruntime] warning ")
+            print("un message de Python")
         for word in text.split():
             tone = [4000 if index % 2 else -4000 for index in range(1000 * (1 + speaker) + 10 * len(word))]
             yield _Chunk([0] * 3000 + [7] * 20 + tone + [0] * 3000)
@@ -1656,6 +1706,20 @@ class WorkerRoleTests(unittest.TestCase):
         with self.assertRaises(vb.VoiceBridgeError) as caught:
             engine.speak("   ", "pierre")
         self.assertEqual(caught.exception.status, 400)
+
+    def test_neither_a_talkative_library_nor_a_strange_error_loses_a_reply(self):
+        for script in ((BRIDGE, "--worker"), (ROOT / "voice_worker.py",)):
+            with self.subTest(script=script[0].name):
+                engine = self.engine(*script)
+                engine.speak("Bonjour", "pierre")
+                process = engine.worker.process
+                with mock.patch.object(vb.LocalEngine._request, "__defaults__", (10,)):
+                    self.assertTrue(engine.speak("bavarde", "pierre").startswith(b"RIFF"))
+                    with self.assertRaises(vb.VoiceBridgeError) as caught:
+                        engine.speak("erreur", "pierre")
+                self.assertEqual(caught.exception.message, "La synthèse de la voix a échoué.")
+                self.assertTrue(engine.speak("Encore", "pierre").startswith(b"RIFF"))
+                self.assertIs(engine.worker.process, process)  # the same one, with its models
 
     def test_an_extensible_recording_is_heard(self):
         for script in ((BRIDGE, "--worker"), (ROOT / "voice_worker.py",)):
