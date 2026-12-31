@@ -1,5 +1,5 @@
 "use strict";
-// Test bench for the call page: loads vad.js, call.js and sounds.js in a vm context with the real core.js and
+// Test bench for the call page: loads vad.js and call.js in a vm context with the real core.js and
 // browser/speech.js, a fake DOM, a fake AudioContext, a fake microphone, a fake fetch (scripted SSE streams) and a
 // controlled clock. No network, no browser.
 const fs = require("node:fs");
@@ -377,18 +377,6 @@ function createEnv({ browser } = {}) {
   return { world, sandbox, api: sandbox.KenobiCall, windowListeners, fire };
 }
 
-// sounds.js alone, with its stored choice ("on", "off" or nothing) and a counter of audio contexts.
-function createSoundsEnv(stored = null) {
-  const world = makeWorld();
-  const windowListeners = {};
-  const sandbox = makeSandbox(world, windowListeners);
-  sandbox.localStorage = { getItem: () => stored, setItem(key, value) { stored = value; } };
-  vm.createContext(sandbox);
-  load(sandbox, "sounds.js");
-  const fire = (type, event = { type }) => (windowListeners[type] || []).forEach((fn) => fn(event));
-  return { world, sandbox, sounds: sandbox.KenobiSounds, fire };
-}
-
 // vad-worklet.js in an audio thread of its own: `hear(samples)` passes them block by block, `messages` keeps what it posts.
 function createMeter() {
   const messages = [];
@@ -485,6 +473,6 @@ function plain(html) {
 }
 
 module.exports = {
-  flush, flushAll, sse, createBrowser, createEnv, createSoundsEnv, createMeter, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
+  flush, flushAll, sse, createBrowser, createEnv, createMeter, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
   hanging, recording, notice, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
 };
