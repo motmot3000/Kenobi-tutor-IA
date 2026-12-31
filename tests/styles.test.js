@@ -162,14 +162,18 @@ test("what one taps is 44 px under a finger: it grows, or answers around its dra
     assert.match(declaration(rule(STYLES, control), "min-height") || declaration(rule(STYLES, control), "height"), /^max\(\d+px, var\(--tap\)\)$/, control);
   }
   // Heights that stay: what no one taps, and the controls widened by the last block of the file.
-  const widened = [".model-button", ".call-button", ".theory-button", ".quick-action", ".terminal-last .last-delivery.is-reply"];
+  const widened = [".model-button", ".call-button", ".theory-button", ".quick-action", ".run-pill.is-link", ".terminal-last .last-delivery.is-reply"];
   const words = [".code-head", ".code-block.is-output .code-head", ".terminal-last", ".run-card-head", ".file-card-list li", ".status-badge"];
   const call = [".voice-actions .button", ".call-foot .text-button"];
   const fixed = RULES.filter(([, block]) => /^(2\d|3\d|4[0-3])px$/.test(declaration(block, "min-height") || "")).map(([selector]) => selector);
   assert.deepEqual([...new Set(fixed)].sort(), [...widened, ...words, ...call].sort());
   const around = /:where\(([^)]*)\)::after \{ content: ""; position: absolute; inset: -5px; \}/.exec(touch)[1].split(", ");
-  for (const control of [...widened.slice(0, 4), ".last-delivery.is-reply", ".lesson-check", ".composer-tool"]) assert.ok(around.includes(control), control);
-  assert.ok(parseInt(declaration(rule(STYLES, ".lesson-check"), "height"), 10) >= 24, "24 px at least under a mouse (WCAG 2.5.8)");
+  for (const control of [...widened.slice(0, 5), ".last-delivery.is-reply", ".lesson-check", ".composer-tool"]) assert.ok(around.includes(control), control);
+  // Under a mouse, 24 px at least (WCAG 2.5.8).
+  for (const control of [...widened, ".lesson-check", ".composer-tool"]) {
+    const block = rule(STYLES, control);
+    assert.ok(parseInt(declaration(block, "min-height") || declaration(block, "height"), 10) >= 24, control);
+  }
 });
 
 test("a phone still shows whether a model is plugged, and says which one", () => {

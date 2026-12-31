@@ -190,7 +190,6 @@ have labels, a visible focus and suitable touch targets. Content stays visible w
   A change of view gives the focus to its title.
 - The guided tour is a modal dialog: the focus goes in, Tab goes round its buttons, the arrows change step, Escape closes
   it, the page behind is out of reach meanwhile, and the focus returns to the button that opened it.
-
 - A sliding panel (the context under 960 px, the rail under 760 px) is hidden for good once closed, so Tab and screen
   readers skip it; opening it moves the focus in and makes what lies under the veil inert, closing it gives the focus
   back to its button, and growing the window past its breakpoint closes it.
