@@ -281,6 +281,27 @@ class ContextTests(unittest.TestCase):
             self.assertIn(first_lesson["objectives"][0], system)
             self.assertIn(course["modules"][0]["title"], system)
 
+    def test_builtin_javascript_course_resolves_full_excerpts_and_code_tools(self):
+        state = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        course = next(item for item in state["courses"] if item["id"] == "javascript")
+        for module in course["modules"]:
+            excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
+            with self.subTest(module=module["id"]):
+                self.assertTrue(excerpt)
+                self.assertNotIn("passage coupé", excerpt)
+        self.assertIn("JavaScript à l'ère de l'IA", tutor.plan_excerpt(course, course["modules"][-1], data_dir=DATA))
+        first_lesson = course["modules"][0]["lessons"][0]
+        course["sessions"] = [{
+            "id": "session-javascript-0", "title": first_lesson["title"],
+            "startedAt": "2026-12-30T17:00:00Z", "updatedAt": "2026-12-30T17:05:00Z",
+            "duration": 0, "status": "active", "lessonId": first_lesson["id"], "summary": "", "messages": [],
+        }]
+        system = tutor.build_system(state, "session-javascript-0", learner=LEARNER, data_dir=DATA, terminal="open")
+        self.assertIn("exercice.js", system)
+        self.assertNotIn("sans éditeur ni bouton Run", system)
+        self.assertIn(first_lesson["objectives"][0], system)
+        self.assertIn(course["modules"][0]["title"], system)
+
 
 class HistoryTests(unittest.TestCase):
     def test_history_replays_the_session_and_ends_with_the_new_message_once(self):

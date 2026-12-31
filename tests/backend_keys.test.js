@@ -6,6 +6,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { HOST, BASE, openTab, freshProfile, fakeFetch, ifMatch, outbound, sleep } = require("./web-fixture.js");
+const SHIPPED = require("../data/default-state.json").courses.map((course) => course.id);
 
 const PASSPHRASE = "une phrase assez longue";
 const KEY = "sk-test-123456";
@@ -632,8 +633,8 @@ test("a backup replaces everything in one step, and what it replaces goes to the
     trash: [{ removedAt: "2025-01-01T10:00:00.000Z", course: { id: "corbeille-du-fichier" }, document: null }] };
   const answer = await tab.json(await tab.post("backup", backup));
   const opened = await tab.state();
-  assert.deepEqual([answer.ok, answer.courses, answer.tag], [true, 3, opened.tag]);
-  assert.deepEqual(opened.value.courses.map((course) => course.id), ["python", "linux", "du-fichier"]);
+  assert.deepEqual([answer.ok, answer.courses, answer.tag], [true, SHIPPED.length, opened.tag]);
+  assert.deepEqual(opened.value.courses.map((course) => course.id), [...SHIPPED.filter((id) => id !== "git"), "du-fichier"]);
   assert.equal(opened.value.courses[0].memory.notes, "Depuis le fichier");
   const trash = idb.read("kenobi", "trash");
   assert.deepEqual(trash.map((item) => item.course.id).sort(), ["ancien", "corbeille-du-fichier", "mon-cours", "python"], "not the shipped courses never begun");
@@ -654,7 +655,7 @@ test("a backup that replaces more courses than the trash usually keeps loses non
   for (let index = 0; index < 23; index += 1) value.courses.push(ownCourse(value, `cours-${index}`));
   await tab.post("state", value, ifMatch(tag));
   assert.equal((await tab.post("backup", file)).status, 200);
-  assert.deepEqual(idb.read("kenobi", "trash").map((item) => item.course.id).sort(), value.courses.slice(3).map((course) => course.id).sort());
+  assert.deepEqual(idb.read("kenobi", "trash").map((item) => item.course.id).sort(), value.courses.slice(SHIPPED.length).map((course) => course.id).sort());
 });
 
 test("a document left by an abandoned import is not given to a course of the backup that has none", async () => {
@@ -675,7 +676,7 @@ test("an old backup gets the courses shipped since, even where they had been rem
   value.courses = value.courses.filter((course) => course.id !== "linux");
   await tab.post("state", value, ifMatch(tag));
   assert.equal((await tab.post("backup", { app: "kenobi", kind: "backup", state: old })).status, 200);
-  assert.deepEqual((await tab.state()).value.courses.map((course) => course.id), ["python", "linux", "git"]);
+  assert.deepEqual((await tab.state()).value.courses.map((course) => course.id), SHIPPED);
 });
 
 test("a backup and a save of another tab: whichever comes first, neither is lost in silence", async () => {

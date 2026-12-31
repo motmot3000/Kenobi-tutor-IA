@@ -23,6 +23,7 @@ same plan).
 | Parcours Python : apprendre à programmer pour créer ([reference document](../data/plan-formation-python.md)) | beginner → intermediate, 14 modules, 129 lessons | Python, editor and terminal | French |
 | Parcours Linux : maîtriser le système, les serveurs et la sécurité ([reference document](../data/plan-formation-linux.md)) | beginner → autonomous, 9 modules, 61 lessons | Linux shell, terminal | French |
 | Parcours Git : versionner, collaborer et garder la main ([reference document](../data/plan-formation-git.md)) | beginner → autonomous, 8 modules, 51 lessons | Git, terminal | French |
+| Parcours JavaScript : maîtriser le langage, le web moderne et l'IA ([reference document](../data/plan-formation-javascript.md)) | beginner → autonomous, 11 modules, 77 lessons | JavaScript (Node.js), editor and terminal | French |
 
 ## Rules for a library course
 

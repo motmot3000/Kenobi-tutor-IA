@@ -649,10 +649,10 @@ class BuiltinPlanTests(unittest.TestCase):
 
     def test_the_course_shipped_with_the_application_is_complete(self):
         validate_state(self.default)
-        self.assertEqual([course["id"] for course in self.default["courses"]], ["python", "linux", "git"])
-        self.assertEqual([course["shortTitle"] for course in self.default["courses"]], ["Python", "Linux", "Git"])
+        self.assertEqual([course["id"] for course in self.default["courses"]], ["python", "linux", "git", "javascript"])
+        self.assertEqual([course["shortTitle"] for course in self.default["courses"]], ["Python", "Linux", "Git", "JavaScript"])
         # A new learner has received every shipped course: none is offered to them a second time.
-        self.assertEqual(self.default["builtinCourses"], ["python", "linux", "git"])
+        self.assertEqual(self.default["builtinCourses"], ["python", "linux", "git", "javascript"])
         self.assertFalse(offer_builtin_courses(copy.deepcopy(self.default), self.default))
         text = (DATA / "default-state.json").read_text(encoding="utf-8") + (DATA / "plan-formation-python.md").read_text(encoding="utf-8")
         self.assertNotIn("mimo", text.lower())
@@ -661,6 +661,8 @@ class BuiltinPlanTests(unittest.TestCase):
             self.assertTrue((DATA / f"plan-formation-{course_id}.md").is_file(), f"missing plan document for {course_id}")
             if course_id in ("linux", "git"):
                 self.assertEqual(course.get("tools"), {"terminal": True, "language": "shell", "file": "exercice.sh"})
+            elif course_id == "javascript":
+                self.assertEqual(course.get("tools"), {"terminal": True, "language": "javascript", "file": "exercice.js"})
             lessons = [(module["id"], lesson) for module in course["modules"] for lesson in module["lessons"]]
             self.assertEqual(len({lesson["id"] for _, lesson in lessons}), len(lessons))
             self.assertEqual(sum(lesson["status"] == "current" for _, lesson in lessons), 1)
@@ -694,7 +696,7 @@ class BuiltinPlanTests(unittest.TestCase):
                     self.assertTrue(lessons[-2]["title"].startswith("Récapitulatif : "))
                     self.assertGreaterEqual(len(lessons), 5 if module["id"] == "module-12-distribution" else 4)
                     recaps += 1
-        self.assertEqual(recaps, 13 + 9 + 8)
+        self.assertEqual(recaps, 13 + 9 + 8 + 11)
 
     def test_a_recap_arrived_after_its_project_is_already_behind(self):
         # A learner who began before the recaps existed: modules 0 and 1 finished, module 2 begun.
@@ -830,9 +832,9 @@ class BuiltinPlanTests(unittest.TestCase):
         self.assertEqual(state["courses"][0]["memory"], {"skills": [{"name": "x", "level": "fragile"},
                                                                    {"name": "y", "level": "fragile"}]})
 
-    def test_sync_builtin_plan_keeps_progress_on_linux_and_git(self):
+    def test_sync_builtin_plan_keeps_progress_on_linux_git_and_javascript(self):
         state = copy.deepcopy(self.default)
-        for course_id, first_lesson_id in (("linux", "l0-reperer"), ("git", "g0-modele-mental")):
+        for course_id, first_lesson_id in (("linux", "l0-reperer"), ("git", "g0-modele-mental"), ("javascript", "js0-premiers-pas")):
             course = next(item for item in state["courses"] if item["id"] == course_id)
             course["title"] = "Ancien titre"
             course["modules"][0]["lessons"][0]["status"] = "done"
@@ -842,6 +844,7 @@ class BuiltinPlanTests(unittest.TestCase):
         for course_id, ref_title, second_lesson_id in (
             ("linux", self.default["courses"][1]["title"], "l0-deplacer"),
             ("git", self.default["courses"][2]["title"], "g0-premier-commit"),
+            ("javascript", self.default["courses"][3]["title"], "js0-types-egalite"),
         ):
             course = next(item for item in state["courses"] if item["id"] == course_id)
             lessons = [lesson for module in course["modules"] for lesson in module["lessons"]]
@@ -859,16 +862,16 @@ class BuiltinPlanTests(unittest.TestCase):
         state["courses"][0]["modules"][0]["lessons"][0]["status"] = "done"
         return state
 
-    def test_a_state_begun_before_receives_linux_and_git_once(self):
+    def test_a_state_begun_before_receives_new_builtin_courses_once(self):
         state = self.begun_with_python_only()
         python = copy.deepcopy(state["courses"][0])
         self.assertTrue(offer_builtin_courses(state, self.default))
         validate_state(state)
-        self.assertEqual([course["id"] for course in state["courses"]], ["python", "linux", "git"])
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "linux", "git", "javascript"])
         self.assertEqual(state["courses"][0], python)
         self.assertEqual(state["courses"][1:], self.default["courses"][1:])
         self.assertIsNot(state["courses"][1], self.default["courses"][1])
-        self.assertEqual(state["builtinCourses"], ["python", "linux", "git"])
+        self.assertEqual(state["builtinCourses"], ["python", "linux", "git", "javascript"])
         self.assertEqual(state["activeCourseId"], "python")
         self.assertFalse(offer_builtin_courses(state, self.default))
 
@@ -877,12 +880,12 @@ class BuiltinPlanTests(unittest.TestCase):
         offer_builtin_courses(state, self.default)
         state["courses"] = [course for course in state["courses"] if course["id"] != "linux"]
         self.assertFalse(offer_builtin_courses(state, self.default))
-        self.assertEqual([course["id"] for course in state["courses"]], ["python", "git"])
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "git", "javascript"])
         # Python, removed before the list was kept, does not come back either; the new courses open the state.
         empty = {"version": 1, "activeCourseId": "", "courses": []}
         self.assertTrue(offer_builtin_courses(empty, self.default))
         validate_state(empty)
-        self.assertEqual([course["id"] for course in empty["courses"]], ["linux", "git"])
+        self.assertEqual([course["id"] for course in empty["courses"]], ["linux", "git", "javascript"])
         self.assertEqual(empty["activeCourseId"], "linux")
 
     def test_an_imported_course_with_the_same_id_stays_the_learners(self):
@@ -892,8 +895,8 @@ class BuiltinPlanTests(unittest.TestCase):
         state["courses"].append(imported)
         self.assertTrue(offer_builtin_courses(state, self.default))
         self.assertEqual([course["title"] for course in state["courses"]][1], "Mon Linux")
-        self.assertEqual([course["id"] for course in state["courses"]], ["python", "linux", "git"])
-        self.assertEqual(state["builtinCourses"], ["python", "linux", "git"])
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "linux", "git", "javascript"])
+        self.assertEqual(state["builtinCourses"], ["python", "linux", "git", "javascript"])
 
     def test_hand_written_states_are_offered_safely(self):
         for value, default in (({"courses": "abc"}, self.default), ({}, self.default), (None, self.default),
@@ -905,12 +908,12 @@ class BuiltinPlanTests(unittest.TestCase):
         state = self.begun_with_python_only()
         state["builtinCourses"] = ["python", 3, "linux"]  # a value that is not a course id is dropped
         self.assertTrue(offer_builtin_courses(state, self.default))
-        self.assertEqual(state["builtinCourses"], ["python", "linux", "git"])
-        self.assertEqual([course["id"] for course in state["courses"]], ["python", "git"])
+        self.assertEqual(state["builtinCourses"], ["python", "linux", "git", "javascript"])
+        self.assertEqual([course["id"] for course in state["courses"]], ["python", "git", "javascript"])
         unread = self.begun_with_python_only()
         unread["builtinCourses"] = "python"  # unreadable: as if there were no list
         self.assertTrue(offer_builtin_courses(unread, self.default))
-        self.assertEqual([course["id"] for course in unread["courses"]], ["python", "linux", "git"])
+        self.assertEqual([course["id"] for course in unread["courses"]], ["python", "linux", "git", "javascript"])
 
 
 if __name__ == "__main__":

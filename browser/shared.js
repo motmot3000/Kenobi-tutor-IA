@@ -518,7 +518,22 @@
    "return",
    "tableau",
    "objet",
-   "Node"
+   "Node",
+   "async",
+   "await",
+   "Promise",
+   "fetch",
+   "DOM",
+   "querySelector",
+   "addEventListener",
+   "map",
+   "filter",
+   "reduce",
+   "closure",
+   "JSON",
+   "import",
+   "export",
+   "npm"
   ],
   "python": [
    "Python",

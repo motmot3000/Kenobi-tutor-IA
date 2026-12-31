@@ -90,7 +90,7 @@ Good practice:
 
 ## The built-in courses
 
-`data/default-state.json` holds the plans of the three built-in courses. Their documents are the reference the tutor
+`data/default-state.json` holds the plans of the four built-in courses. Their documents are the reference the tutor
 reads for each module (the titles of the modules are the same in the plan and in the document); they are not meant
 to be imported, nothing needs to be:
 
@@ -98,7 +98,8 @@ to be imported, nothing needs to be:
   modules 1 to 12, its table gives an example for the opening course and a typical exercise, kept for the practice: it
   sets the level Kenobi aims at;
 - **Linux** (9 modules, 61 lessons, 9 of them recaps) — `data/plan-formation-linux.md`;
-- **Git** (8 modules, 51 lessons, 8 of them recaps) — `data/plan-formation-git.md`.
+- **Git** (8 modules, 51 lessons, 8 of them recaps) — `data/plan-formation-git.md`;
+- **JavaScript** (11 modules, 77 lessons, 11 of them recaps) — `data/plan-formation-javascript.md`.
 
 The recaps are in the plans only (`"kind": "recap"`), not in the documents: the final module of Python,
 the portfolio, has none.
@@ -108,7 +109,7 @@ durations, goals and order are aligned, while progress and sessions are kept. A 
 through `FORMER_LESSON_IDS` in `memory.py`; a rewritten one takes a new id and starts again. A lesson added to a
 module whose project is already validated counts as done, and an active session whose lesson left the plan is closed.
 
-A built-in course shipped after the learner started (Linux and Git, on 2026-12-04) joins their state once, as
+A built-in course shipped after the learner started (Linux and Git on 2026-12-04, JavaScript on 2026-12-30) joins their state once, as
 `data/default-state.json` gives it. The state lists the built-in courses it has received in `builtinCourses`: a course
 the learner removed does not come back, and an imported course with the same id stays theirs.
 

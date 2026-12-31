@@ -123,7 +123,7 @@ test("the built-in courses are served with a version tag", async () => {
   assert.equal(response.status, 200);
   const tag = response.headers.get("ETag").replace(/"/g, "");
   const state = await response.json();
-  assert.deepEqual(state.courses.map((item) => item.id), ["python", "linux", "git"]);
+  assert.deepEqual(state.courses.map((item) => item.id), ["python", "linux", "git", "javascript"]);
   assert.equal((await (await api("state/tag")).json()).tag, tag);
 });
 
@@ -135,20 +135,20 @@ test("a course shipped after the learner started joins once; removed on an old p
   delete old.builtinCourses;
   await Store.set("state", { state: old, tag: "b-before-linux-and-git" });
   const served = await (await api("state")).json();
-  assert.deepEqual(served.courses.map((item) => item.id), ["python", "linux", "git"]);
-  assert.deepEqual(served.builtinCourses, ["python", "linux", "git"]);
+  assert.deepEqual(served.courses.map((item) => item.id), ["python", "linux", "git", "javascript"]);
+  assert.deepEqual(served.builtinCourses, ["python", "linux", "git", "javascript"]);
   // The old page saves without the list: the new courses join the saved state, then it removes Linux.
   assert.equal((await post("state", old, { "If-Match": '"b-before-linux-and-git"' })).status, 200);
   const saved = (await Store.get("state")).state;
-  assert.deepEqual(saved.courses.map((item) => item.id), ["python", "linux", "git"]);
+  assert.deepEqual(saved.courses.map((item) => item.id), ["python", "linux", "git", "javascript"]);
   const page = JSON.parse(JSON.stringify(saved));
   page.courses = page.courses.filter((item) => item.id !== "linux");
   delete page.builtinCourses;
   const tag = (await Store.get("state")).tag;
   assert.equal((await post("state", page, { "If-Match": `"${tag}"` })).status, 200);
   const after = await (await api("state")).json();
-  assert.deepEqual(after.courses.map((item) => item.id), ["python", "git"]);
-  assert.deepEqual(after.builtinCourses, ["python", "linux", "git"]);
+  assert.deepEqual(after.courses.map((item) => item.id), ["python", "git", "javascript"]);
+  assert.deepEqual(after.builtinCourses, ["python", "linux", "git", "javascript"]);
   await Store.set("state", { state: before, tag: "b-restored" });
 });
 
@@ -259,6 +259,9 @@ test("documents, memory and template are served as Markdown", async () => {
   const git = await api("courses/source?courseId=git");
   assert.equal(git.status, 200);
   assert.match(await git.text(), /^# Parcours de formation Git/);
+  const javascript = await api("courses/source?courseId=javascript");
+  assert.equal(javascript.status, 200);
+  assert.match(await javascript.text(), /^# Parcours de formation JavaScript/);
   const memory = await api("memory?courseId=python&download=1");
   assert.match(memory.headers.get("Content-Disposition"), /python-MEMORY\.md/);
   assert.match(await memory.text(), /Page A/);

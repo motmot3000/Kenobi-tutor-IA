@@ -519,6 +519,7 @@ def offer_cases():
     cases = [(begun, DEFAULT), (copy.deepcopy(DEFAULT), DEFAULT), ({"version": 1, "activeCourseId": "", "courses": []}, DEFAULT),
              (dict(begun, builtinCourses=["python", 3, None, "linux"]), DEFAULT), (dict(begun, builtinCourses="python"), DEFAULT),
              (dict(begun, builtinCourses=None), DEFAULT), (dict(begun, builtinCourses=[]), DEFAULT),
+             (dict(begun, builtinCourses=["python", "linux", "git", "javascript"]), DEFAULT),
              (dict(begun, builtinCourses=["python", "linux", "git"]), DEFAULT), (dict(begun, courses=[*begun["courses"], imported]), DEFAULT),
              (dict(begun, activeCourseId=""), DEFAULT), ({"courses": "abc"}, DEFAULT),
              ({"courses": [None, 3, {"id": ["x"]}, {"id": 5}, {"id": "git"}]}, DEFAULT), ({}, DEFAULT), (None, DEFAULT), ([], DEFAULT),
