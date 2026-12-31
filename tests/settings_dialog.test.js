@@ -290,6 +290,23 @@ test("the models of one key are not shown for another, whether they are awaited 
   assert.equal(posted("api/settings/models").length, 2);
 });
 
+test("a failure that comes late, for the key typed before, is not told under the new one", async () => {
+  for (const [tab, key, action, route, note] of [["ai", "ai-key", "load-models", "api/settings/models", "ai-models-note"],
+    ["voice", "voice-eleven-key", "load-voices", "api/voice/voices", "voice-eleven-note"]]) {
+    const old = later();
+    const { settings, doc } = mount({ routes: { [route]: old.route } });
+    await settings.open(tab);
+    await tick();
+    type(doc.getElementById(key), "cle-ancienne");
+    q(doc, `[data-settings="${action}"]`).click();
+    await tick(3);
+    type(doc.getElementById(key), "cle-nouvelle");
+    old.release(json(502, { error: "Clé refusée par le fournisseur." }));
+    await tick();
+    assert.doesNotMatch(doc.getElementById(note).textContent, /refusée|Lecture/, tab);
+  }
+});
+
 test("after a change of provider, the list of the new one can be asked while the old request runs", async () => {
   let release;
   const held = new Promise((resolve) => { release = resolve; });
@@ -464,6 +481,22 @@ test("two saves in a row: a slow first answer does not undo the second", async (
 });
 
 const named = (name) => publicInfo({ learner: { name, about: "" } });
+
+test("a save that is refused does not hold the next one", async () => {
+  const server = savingServer();
+  const { settings, doc } = mount({ routes: { ...server.routes, "api/settings": (method, body) => (body?.ai ? json(400, { error: "Adresse invalide." }) : server.routes["api/settings"](method, body)) } });
+  await settings.open("ai");
+  await tick();
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick();
+  assert.equal(doc.getElementById("ai-status").textContent, "Adresse invalide.");
+  tabButton(doc, "profile").click();
+  type(doc.getElementById("learner-name"), "Grace");
+  q(doc, '[data-settings="save-profile"]').click();
+  await tick();
+  assert.equal(doc.getElementById("profile-status").textContent, "Enregistré.");
+  assert.equal(settings.info().learner.name, "Grace");
+});
 
 test("opened twice in a row, the dialog shows what the last opening read", async () => {
   for (const older of [() => json(200, named("Ancien")), () => json(500, { error: "Illisible." })]) {
