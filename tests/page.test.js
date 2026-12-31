@@ -33,5 +33,5 @@ test("every label in index.html sits on an element that accepts a name", () => {
   const html = read("index.html");
   const bare = [...html.matchAll(/<(div|span|p|ul|ol|li)\b[^>]*aria-label=[^>]*>/g)].filter((match) => !/role=/.test(match[0]));
   assert.deepEqual(bare.map((match) => match[0]), []);
-  assert.match(html, /<section class="call-thread" id="call-thread" aria-label="[^"]+" hidden><\/section>/);
+  assert.match(html, /<section class="call-thread" id="call-thread" role="log" aria-live="off" aria-label="[^"]+" hidden><\/section>/);
 });

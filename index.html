@@ -358,7 +358,7 @@
       <strong id="voice-status" role="status" aria-live="polite">Prêt</strong>
       <p class="voice-caption" id="voice-caption"></p>
     </div>
-    <section class="call-thread" id="call-thread" aria-label="Ce qui s’est dit pendant l’appel" hidden></section>
+    <section class="call-thread" id="call-thread" role="log" aria-live="off" aria-label="Ce qui s’est dit pendant l’appel" hidden></section>
     <p class="call-intro">Pose tes questions à voix haute : Kenobi t’explique les notions et t’aide à comprendre. Les exercices continuent dans la discussion.</p>
     <p class="call-notice" id="call-notice" role="status" aria-live="polite"></p>
     <div class="voice-actions">
@@ -369,6 +369,7 @@
     </div>
     <p class="call-foot" id="call-foot"></p>
   </dialog>
+  <p class="sr-only" id="call-unsaid" aria-live="polite"></p>
 
   <dialog class="sheet-dialog theory-dialog" id="theory-dialog" aria-labelledby="theory-title"></dialog>
   <dialog class="sheet-dialog settings-dialog" id="settings-dialog" aria-labelledby="settings-title"></dialog>

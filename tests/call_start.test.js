@@ -79,6 +79,13 @@ test("a browser without the audio features is called too old, without naming the
   assert.match(notice(env), /^Ce navigateur est trop ancien pour l’appel : mets-le à jour ou essaie-en un autre\.$/);
 });
 
+test("a page that is not secure says where to open Kenobi", async () => {
+  const env = createEnv();
+  env.sandbox.isSecureContext = false;
+  assert.equal(await startCall(env), false);
+  assert.equal(notice(env), "Le micro demande une page sûre\u00a0: ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.");
+});
+
 test("a save queue that never ends does not hold the turn back for ever", async () => {
   const env = createEnv();
   await startCall(env, { beforeTurn: () => new Promise(() => {}) });
@@ -149,6 +156,28 @@ test("a resume that fails for another reason does not claim the call was resumed
   await flushAll();
   assert.match(notice(env), /n’a pas repris/);
   assert.equal(status(env), "Micro suspendu");
+});
+
+// ── Screen kept on ──────────────────────────────────────────────────────────
+
+test("the screen stays on for the length of the call, no longer", async () => {
+  const env = createEnv();
+  await startCall(env);
+  assert.deepEqual(env.world.wakeLocks.map((lock) => lock.released), [false]);
+  env.api.hangup();
+  await flushAll();
+  assert.deepEqual(env.world.wakeLocks.map((lock) => lock.released), [true]);
+});
+
+test("a call hung up before the browser keeps the screen on does not leave it on", async () => {
+  const env = createEnv();
+  let granted;
+  env.world.wakeLockDelay = new Promise((resolve) => { granted = resolve; });
+  await startCall(env);
+  env.api.hangup();
+  granted();
+  await flushAll();
+  assert.deepEqual(env.world.wakeLocks.map((lock) => lock.released), [true]);
 });
 
 // ── Audio context and gesture ───────────────────────────────────────────────

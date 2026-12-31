@@ -1033,6 +1033,7 @@ textarea { caret-color: var(--blue); }
 .voice-orb[data-state="listen"] .orb-core { box-shadow: 0 0 0 calc(var(--mic) * 9px) rgba(55, 106, 183, 0.16); }
 .kenobi-live { width: 86px; height: 86px; overflow: visible; transform-origin: 50% 70%; }
 .voice-orb[data-state="off"] .kenobi-live { opacity: 0.82; }
+.voice-orb[data-state="speak"] { cursor: pointer; }
 .voice-stage > strong { font-size: var(--text-md); font-weight: 650; }
 .voice-caption { display: -webkit-box; overflow: hidden; min-height: 2.9em; max-width: 30ch; margin-top: 4px; color: var(--ink-soft); font-size: var(--text-sm); line-height: 1.45; text-wrap: balance; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .call-notice { margin: 0 0 8px; color: var(--muted); font-size: var(--text-xs); line-height: 1.45; text-align: center; }

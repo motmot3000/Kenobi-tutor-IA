@@ -6,6 +6,7 @@
 //   phrase est jouée dès qu'elle est prête, bout à bout en WebAudio, sans trou.
 // - Si la réponse tarde, une courte phrase d'attente est dite dans la même voix, au plus une toutes les 8 s.
 // - Un tour raté ne raccroche jamais : un mot à l'écran, et la ligne écoute de nouveau.
+// - Un seul appel à la fois dans le navigateur, quel que soit l'onglet.
 // L'appel est à part de la discussion écrite : Kenobi y répond aux questions et explique. Il sait où l'apprenant est
 // dans l'application (crochet `place`, renvoyé à chaque tour) et la mémoire du parcours ; ses échanges restent dans le
 // fil du panneau, le temps de l'appel, et ne touchent ni la séance ni sa progression.
@@ -14,18 +15,26 @@
 
   const VoiceActivity = window.KenobiVoiceActivity;
   const C = window.KenobiCore;
+  const Speech = window.KenobiSpeech;
   const $ = (id) => document.getElementById(id);
   const PREROLL_MS = 500;        // son gardé avant le début de la parole (première syllabe)
   const MIN_VOICED_MS = 300;     // plus court : un bruit, une toux, un clic ; jamais envoyé
   const BARGE_CONFIRM_MS = 450;  // parole tenue avant de couper la voix de Kenobi
-  const TARGET_RATE = 16000;
+  const TARGET_RATE = 16000;     // what the recognition engines listen to
+  const FILTER_HZ = 7200;        // low-pass before 16 kHz: whole up to 6 kHz, nothing left from 8.5 kHz
+  const FILTER_LOBES = 12;       // its half-width, in samples at 16 kHz
   const FILLER_GAP_MS = 8000;
   const BEFORE_TURN_MS = 8000;     // longest wait for the pending save: the turn then goes out anyway
   const TURN_IDLE_MS = 60000;      // a turn silent this long is given up (the server's own limit is 90 s)
+  const SEGMENT_WAIT_MS = 1500;    // a segment still missing this long after a later one came is skipped
   const READY_TIMEOUT_MS = 8000;   // availability check
+  const LINE = "kenobi.call";      // the one line that the tabs of a browser share
+  const LINE_STALE_MS = 5000;      // without Web Locks: a mark this old was left by a tab that is gone
   const FOLLOW_PX = 40;            // the thread follows the reply while it is this close to the bottom
   const QUIET_NOTICE = "Je ne t’entends pas. Vérifie le micro.";
   const OFFLINE_NOTICE = "Réseau perdu. L’appel attend…";
+  const QUIET_MS = 9000;           // silence of the learner before the microphone is questioned
+  const YOUR_TURN_MS = 1500;       // after « Interrompre », the line is the learner's
   const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
   const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
   const THREAD_MAX = 40;
@@ -34,7 +43,7 @@
   let hooks = { place: () => ({ view: "home" }), placeLabel: () => "", beforeTurn: async () => {}, toast: () => {},
     openSettings: () => {} };
   let panel, orb;
-  let call = null;               // {serial, ctx, stream, source, meter, gain, analyser, startedAt}
+  let call = null;               // {serial, ctx, stream, source, meter, gain, analyser, startedAt, rate, encode}
   let serial = 0;
   let starting = false, muted = false, suspended = false;
   let micLevel = 0, heardSpeech = false;
@@ -44,23 +53,27 @@
   let utt = null;                // la phrase en train d'être dite
   let turn = null;               // le tour que la ligne attend ou dit
   let carry = "";                // mots d'un tour remplacé avant toute réponse
+  let exchange = null;           // the last sentence understood and its reply, until what had no sound is announced
+  let interruptedAt = -1e9;      // the last « Interrompre »
   let wakeLock = null;
+  let freeLine = null;           // gives back the line held by this tab
   let readiness = { ready: false, problem: "", label: "" };
   let checks = 0;                // availability checks running
   // Les échanges de l'appel en cours ({role: user | assistant, content}), et leur fil à l'écran.
   let transcript = [];
   let thread = [];
-  let threadSerial = 0;
-  const vad = VoiceActivity ? new VoiceActivity() : null;
+  let vad = null;                // one per call, like the audio clock it follows
 
   // ── Voix de Kenobi ────────────────────────────────────────────────────────
 
   const player = {
-    sources: new Set(), until: 0, chain: Promise.resolve(), gen: 0, pending: 0, lastEnd: -1e9,
+    sources: new Map(), // each sound on its way out, with the timer of its `onStart`
+    until: 0, chain: Promise.resolve(), gen: 0, pending: 0, lastEnd: -1e9,
     playing() { return this.sources.size > 0 || this.pending > 0; },
     // `wanted()` est redemandé une fois le son décodé : une réponse interrompue ne s'entend jamais.
-    // `onStart()` est appelé au moment où ce morceau commence vraiment à s'entendre (sous-titre).
-    enqueue(b64, wanted, onStart) {
+    // `onStart()` est appelé au moment où ce morceau commence vraiment à s'entendre (sous-titre), `onEnd()` once it was
+    // heard to its end.
+    enqueue(b64, wanted, onStart, onEnd) {
       if (!call || typeof b64 !== "string" || !b64) return;
       const gen = this.gen;
       const owned = call;
@@ -68,29 +81,29 @@
       try {
         const bytes = Uint8Array.from(atob(b64), (character) => character.charCodeAt(0));
         decoded = owned.ctx.decodeAudioData(bytes.buffer);
+        decoded.catch(() => {}); // a sound that cannot be read is left out when its turn comes, below
       } catch {
         return;
       }
       this.pending += 1;
-      const settle = () => { this.pending = Math.max(0, this.pending - 1); };
       this.chain = this.chain.then(() => decoded).then((buffer) => {
-        settle();
-        if (gen !== this.gen || call !== owned || (wanted && !wanted())) { display(); return; }
+        if (gen !== this.gen || call !== owned || (wanted && !wanted())) return;
         const source = owned.ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(owned.gain);
         const at = Math.max(owned.ctx.currentTime + 0.02, this.until);
         source.start(at);
         this.until = at + buffer.duration;
-        this.sources.add(source);
-        if (onStart) setTimeout(() => { if (this.sources.has(source)) onStart(); }, Math.max(0, (at - owned.ctx.currentTime) * 1000));
-        source.onended = () => { this.sources.delete(source); this.lastEnd = performance.now(); display(); };
+        this.sources.set(source, onStart && setTimeout(onStart, Math.max(0, (at - owned.ctx.currentTime) * 1000)));
+        source.onended = () => { this.sources.delete(source); this.lastEnd = performance.now(); onEnd?.(); display(); };
+      }).catch(() => {}).then(() => {
+        if (gen === this.gen) this.pending -= 1; // stop() starts a new count
         display();
-      }).catch(() => { settle(); display(); });
+      });
     },
     stop() {
       this.gen += 1;
-      for (const source of this.sources) { source.onended = null; try { source.stop(); } catch { /* déjà fini */ } }
+      for (const [source, timer] of this.sources) { clearTimeout(timer); source.onended = null; try { source.stop(); } catch { /* déjà fini */ } }
       this.sources.clear();
       this.until = 0;
       this.chain = Promise.resolve();
@@ -127,6 +140,25 @@
     if (box) box.textContent = text || "";
   }
 
+  // Said by screen readers, seen by no one.
+  function announce(text) {
+    const box = $("call-unsaid");
+    if (box) box.textContent = text || "";
+  }
+
+  // What had no sound in a reply. It is cut here as it is on its way to the voice, into the same pieces: those that were not
+  // heard to their end are left. With none heard, it is the reply as the thread shows it, code included.
+  function unsaid(t) {
+    if (!t.ended.length) return t.answer.body.innerText;
+    const pieces = [...t.pieces, ...t.segmenter.finish()];
+    let from = 0;
+    for (const text of t.ended) {
+      const at = pieces.indexOf(text, from);
+      if (at !== -1) { pieces.splice(at, 1); from = at; }
+    }
+    return pieces.filter((piece) => /[\p{L}\p{N}]/u.test(piece)).join(" ");
+  }
+
   // L'endroit que Kenobi connaît : rappelé dans le panneau, pour que l'apprenant sache de quoi il peut lui parler.
   function syncPlace() {
     const box = $("call-place");
@@ -139,49 +171,60 @@
 
   // ── Fil de l'appel : ce qui s'est dit, code compris (affiché ici, jamais lu) ──
 
-  let threadFrame = 0;
-
   function renderSpoken(text) {
-    if (!C) return `<p>${String(text || "").replace(/[&<>"']/g, "")}</p>`;
     return C.renderMarkdown(C.extractKenobiBlocks(text).text, {
       code: (content, language) => `<pre class="call-code"><code>${C.highlightCode(content, language)}</code></pre>`
     });
   }
 
   // `follow` forces the thread to the bottom (a new line); otherwise it only follows a reader who is already there.
-  function renderThread(follow = false) {
-    cancelAnimationFrame(threadFrame);
-    threadFrame = 0;
+  function changeThread(change, follow = false) {
     const box = $("call-thread");
     if (!box) return;
     const atBottom = follow || box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_PX;
     const top = box.scrollTop;
+    change(box);
     box.hidden = !thread.length;
-    box.innerHTML = thread.map((item) => {
-      const kenobi = item.role === "assistant";
-      const body = item.text ? renderSpoken(item.text)
-        : item.pending ? `<span class="call-dots" role="status" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
-      return `<div class="call-line ${kenobi ? "is-kenobi" : "is-learner"}"><span class="call-who">${kenobi ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}</span><div class="call-text">${body}</div></div>`;
-    }).join("");
     box.scrollTop = atBottom ? box.scrollHeight : top;
   }
 
-  function scheduleThread() {
-    if (!threadFrame) threadFrame = requestAnimationFrame(() => renderThread());
+  function fillLine(item) {
+    cancelAnimationFrame(item.frame);
+    item.frame = 0;
+    item.who.innerHTML = `${item.role === "assistant" ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}`;
+    item.body.innerHTML = item.text ? renderSpoken(item.text)
+      : item.pending ? `<span class="call-dots" role="img" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
+  }
+
+  function drawLine(item) {
+    changeThread(() => fillLine(item));
+  }
+
+  // While a reply is being written, its own line is drawn again, once per frame, and no other.
+  function scheduleLine(item) {
+    if (!item.frame) item.frame = requestAnimationFrame(() => drawLine(item));
   }
 
   function addLine(role, text, extra = {}) {
-    const item = { id: ++threadSerial, role, text, ...extra };
+    const make = (tag, className) => Object.assign(document.createElement(tag), { className });
+    const item = {
+      role, text, frame: 0, ...extra, who: make("span", "call-who"), body: make("div", "call-text"),
+      node: make("div", `call-line ${role === "assistant" ? "is-kenobi" : "is-learner"}`)
+    };
+    item.node.append(item.who, item.body);
+    fillLine(item);
     thread.push(item);
-    if (thread.length > THREAD_MAX) thread = thread.slice(-THREAD_MAX);
-    renderThread(true);
+    changeThread((list) => {
+      list.append(item.node);
+      while (thread.length > THREAD_MAX) thread.shift().node.remove();
+    }, true);
     return item;
   }
 
   function dropLine(item) {
     if (!item) return;
     thread = thread.filter((entry) => entry !== item);
-    renderThread();
+    changeThread(() => item.node.remove());
   }
 
   function phase() {
@@ -222,6 +265,13 @@
       button.title = active ? "Appel en cours : afficher le panneau" : "";
     }
     if (active) tickClock();
+    // A screen reader announces what had no sound, never what is heard: over Kenobi's voice it would say it twice, and
+    // without headphones the microphone would take it for the learner's. So only once the line is quiet.
+    if (exchange && mode === "listen" && !utt && performance.now() - interruptedAt >= YOUR_TURN_MS) {
+      const t = exchange;
+      exchange = null;
+      announce(unsaid(t));
+    }
   }
 
   // Ce que fait la ligne, en un mot : lisible dans la barre du haut même quand le panneau est réduit.
@@ -283,35 +333,66 @@
 
   // ── Formats audio ─────────────────────────────────────────────────────────
 
-  // Trames Float32 au rythme de capture → PCM 16 bits à 16 kHz (moyenne par fenêtre).
-  function toPcm16(frames, rate) {
-    const total = frames.reduce((size, frame) => size + frame.length, 0);
-    const all = new Float32Array(total);
-    let at = 0;
-    for (const frame of frames) { all.set(frame, at); at += frame.length; }
-    const ratio = rate > TARGET_RATE ? rate / TARGET_RATE : 1;
-    const out = new Int16Array(Math.floor(total / ratio));
-    for (let index = 0; index < out.length; index += 1) {
-      const from = Math.floor(index * ratio);
-      const to = Math.max(from + 1, Math.floor((index + 1) * ratio));
-      let sum = 0;
-      for (let cursor = from; cursor < to; cursor += 1) sum += all[cursor];
-      const value = Math.max(-1, Math.min(1, sum / (to - from)));
-      out[index] = value < 0 ? value * 0x8000 : value * 0x7fff;
-    }
-    return { samples: out, rate: ratio > 1 ? TARGET_RATE : rate };
+  const divisor = (a, b) => (b ? divisor(b, a % b) : a);
+
+  // Turns the microphone's frames, as they come, into 16-bit samples at 16 kHz (a slower microphone keeps its rate). A
+  // low-pass comes first: without it, what is heard above 8 kHz (a hiss, « s », « ch ») would fold back into the voice.
+  // It is a windowed sinc, with one set of weights for each place a sample can take between two of the microphone's (one
+  // place at 48 kHz, 160 at 44.1 kHz). The end of a frame is kept to filter the next one: a sentence has no seam, and
+  // nothing is left to compute when it ends.
+  function voiceEncoder(rate) {
+    const sample = (value) => Math.max(-1, Math.min(1, value)) * 0x7fff;
+    if (rate <= TARGET_RATE) return (frame) => Int16Array.from(frame, sample);
+    const unit = divisor(rate, TARGET_RATE);
+    const places = TARGET_RATE / unit;
+    const step = rate / unit;
+    const half = Math.ceil(FILTER_LOBES * rate / TARGET_RATE);
+    const cutoff = 2 * FILTER_HZ / rate;
+    const filters = Array.from({ length: places }, (_, place) => {
+      const weights = Array.from({ length: 2 * half }, (__, index) => {
+        const distance = index - half + 1 - place / places;
+        const sinc = distance ? Math.sin(Math.PI * cutoff * distance) / (Math.PI * distance) : cutoff;
+        return sinc * (0.54 + 0.46 * Math.cos(Math.PI * distance / half));
+      });
+      const sum = weights.reduce((total, weight) => total + weight);
+      return Float32Array.from(weights, (weight) => weight / sum);
+    });
+    let kept = new Float32Array(2 * half - 1);
+    let from = 0;
+    let place = 0;
+    return (frame) => {
+      const input = new Float32Array(kept.length + frame.length);
+      input.set(kept);
+      input.set(frame, kept.length);
+      const out = [];
+      while (from + 2 * half <= input.length) {
+        const weights = filters[place];
+        let sum = 0;
+        for (let index = 0; index < weights.length; index += 1) sum += weights[index] * input[from + index];
+        out.push(sample(sum));
+        place += step;
+        from += Math.floor(place / places);
+        place %= places;
+      }
+      from -= frame.length;
+      kept = input.slice(frame.length);
+      return Int16Array.from(out);
+    };
   }
 
   // La phrase en WAV mono 16 bits, encodée en base64 pour partir dans le corps JSON du tour.
-  function wavBase64({ samples, rate }) {
-    const buffer = new ArrayBuffer(44 + samples.length * 2);
+  function wavBase64(frames, rate) {
+    const size = 2 * frames.reduce((total, frame) => total + frame.length, 0);
+    const buffer = new ArrayBuffer(44 + size);
     const view = new DataView(buffer);
     const text = (offset, value) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
-    text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE"); text(12, "fmt ");
+    text(0, "RIFF"); view.setUint32(4, 36 + size, true); text(8, "WAVE"); text(12, "fmt ");
     view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
     view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, samples.length * 2, true);
-    new Int16Array(buffer, 44).set(samples);
+    view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, size, true);
+    const samples = new Int16Array(buffer, 44);
+    let at = 0;
+    for (const frame of frames) { samples.set(frame, at); at += frame.length; }
     const bytes = new Uint8Array(buffer);
     let binary = "";
     for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
@@ -320,28 +401,29 @@
 
   // ── Micro ─────────────────────────────────────────────────────────────────
 
-  function onFrame({ rms, pcm }) {
+  // `ms` is the time of the frame on the audio clock: when the page was busy, frames arrive all at once.
+  function onFrame({ rms, ms, pcm }) {
     if (!call || muted || suspended) return;
-    const now = performance.now();
-    const rate = call.ctx.sampleRate;
     micLevel = rms;
-    if (pcm && pcm.length) {
-      ring.push(pcm);
-      ringMs += pcm.length / rate * 1000;
-      while (ring.length > 1 && ringMs - ring[0].length / rate * 1000 >= PREROLL_MS) ringMs -= ring.shift().length / rate * 1000;
-    }
+    const sound = call.encode(pcm);
+    const length = (frame) => frame.length / call.rate * 1000;
+    ring.push(sound);
+    ringMs += length(sound);
+    while (ring.length > 1 && ringMs - length(ring[0]) >= PREROLL_MS) ringMs -= length(ring.shift());
     const speaking = player.playing();
-    const event = vad.tick(rms, now, speaking);
+    const event = vad.tick(rms, ms, speaking);
     if (event === "start") beginUtterance(speaking);
-    else if (utt && pcm && pcm.length) utt.frames.push(pcm);
+    else if (utt) utt.frames.push(sound);
     if (utt && utt.barge && !utt.confirmed && vad.voicedMs >= BARGE_CONFIRM_MS) confirmBarge();
+    if (utt?.before && vad.voicedMs >= MIN_VOICED_MS) sendBefore();
     if (event === "end") endUtterance(vad.lastVoicedMs);
+    else if (event === "cut") cutUtterance();
   }
 
   function beginUtterance(barge) {
     heardSpeech = true;
     clearNotice(QUIET_NOTICE);
-    utt = { frames: [...ring], rate: call.ctx.sampleRate, barge, confirmed: !barge };
+    utt = { frames: [...ring], barge, confirmed: !barge };
     if (barge) player.level(0.2); // sa voix baisse le temps de savoir si c'est bien une parole
     display();
   }
@@ -366,14 +448,46 @@
   function endUtterance(voiced) {
     const spoken = utt;
     if (!spoken) return;
-    if (voiced < MIN_VOICED_MS || !spoken.confirmed) {
+    if (!spoken.before && (voiced < MIN_VOICED_MS || !spoken.confirmed)) {
       // Un bruit, ou l'écho de sa propre voix : rien n'est envoyé, Kenobi continue.
       cancelUtterance();
       display();
       return;
     }
     utt = null;
-    sendTurn({ frames: spoken.frames, rate: spoken.rate });
+    sendTurn({ frames: [...(spoken.before || []), ...spoken.frames] });
+  }
+
+  // The sentence is as long as one request takes (the server refuses more than a minute): what follows is a new one, from
+  // the very next frame. What was said before leaves once the voice really goes on, or with the end of its last word.
+  function cutUtterance() {
+    if (utt) utt = { frames: [], barge: false, confirmed: true, before: utt.frames };
+  }
+
+  function sendBefore() {
+    const frames = utt.before;
+    utt.before = null;
+    sendTurn({ frames });
+  }
+
+  // What was heard before the microphone closed never leaves with what is said once it opens again.
+  function forgetSound() {
+    vad?.reset();
+    ring = [];
+    ringMs = 0;
+    if (call) call.encode = voiceEncoder(call.ctx.sampleRate); // the filter holds the end of the last frame
+  }
+
+  // The learner's silence since the microphone opened, counted once Kenobi has finished speaking (its greeting can last).
+  function watchQuiet(delay = QUIET_MS) {
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(() => {
+      if (!call || heardSpeech || muted || suspended) return; // starts again with the microphone
+      const busy = player.playing() || turn;
+      const quietFor = performance.now() - Math.max(player.lastEnd, call.startedAt);
+      if (busy || quietFor < QUIET_MS) watchQuiet(busy ? 3000 : QUIET_MS - quietFor);
+      else notice(QUIET_NOTICE);
+    }, Math.max(500, delay));
   }
 
   async function connectMic(owned, captured) {
@@ -392,7 +506,7 @@
 
   function suspend(message) {
     suspended = true;
-    vad.reset();
+    forgetSound();
     cancelUtterance();
     notice(message);
     display();
@@ -424,7 +538,8 @@
       }
       if (call !== owned) return;
       suspended = owned.ctx.state !== "running";
-      vad.reset();
+      forgetSound();
+      watchQuiet();
       notice(suspended ? "Le micro attend le navigateur. Clique sur « Reprendre le micro »." : "Appel repris.", 2500);
     } catch (error) {
       if (call === owned) {
@@ -439,22 +554,7 @@
   // ── Un tour ───────────────────────────────────────────────────────────────
 
   function live(t) {
-    return !t.dead && call && t.serial === call.serial && turn === t;
-  }
-
-  function parseSse(raw) {
-    let type = "message";
-    const data = [];
-    for (const line of raw.split("\n")) {
-      if (line.startsWith("event:")) type = line.slice(6).trim();
-      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-    }
-    if (!data.length) return null;
-    try {
-      return { type, data: JSON.parse(data.join("\n")) };
-    } catch {
-      return null;
-    }
+    return !t.dead && call && t.serial === call.serial && (turn === t || t.replaced);
   }
 
   // What Kenobi really said: the segments that began to play. The text received after a cut stays in the thread only.
@@ -467,19 +567,19 @@
   function remember(t, { stopped = false } = {}) {
     if (t.remembered || !t.heard) return;
     t.remembered = true;
-    const shown = (C ? C.extractKenobiBlocks(t.reply).text : t.reply).trim();
+    const shown = C.extractKenobiBlocks(t.reply).text;
     const reply = stopped ? saidText(t) : shown;
-    transcript.push({ role: "user", content: t.heard });
+    transcript.push(t.question = { role: "user", content: t.heard });
     if (reply) transcript.push(t.entry = { role: "assistant", content: reply });
     if (transcript.length > THREAD_MAX) transcript = transcript.slice(-THREAD_MAX);
     if (!t.answer) return;
     if (!shown) { dropLine(t.answer); return; }
     Object.assign(t.answer, { pending: false, text: t.reply, stopped });
-    scheduleThread();
+    drawLine(t.answer);
   }
 
   // The voice is cut for this turn: the rest of the reply will not be said. A reply already remembered whole (the
-  // end of the stream usually arrives before the end of the speech) is trimmed to what was heard.
+  // end of the stream usually arrives before the end of the speech) is trimmed to what was heard, and shown as cut.
   function silence(t) {
     if (!t) return;
     t.silenced = true;
@@ -489,13 +589,15 @@
     if (said) t.entry.content = said;
     else transcript = transcript.filter((item) => item !== t.entry);
     t.entry = null;
+    t.answer.stopped = true;
+    drawLine(t.answer);
   }
 
   // Le tour est remplacé par une nouvelle phrase : la page coupe le flux, le serveur arrête le modèle et la voix.
   function abandon(t) {
     if (t.dead) return;
     t.dead = true;
-    clearTimeout(t.idleTimer);
+    clearTimers(t);
     if (t.finished) return; // déjà répondu : seul le son qui restait est abandonné
     t.controller.abort();
     const unanswered = !t.reply.trim();
@@ -505,7 +607,16 @@
       dropLine(t.line);
       dropLine(t.answer);
     } else remember(t, { stopped: true });
-    t.resolve?.(null);
+    t.resolve();
+  }
+
+  // A new sentence takes over from this turn, and opens with its words if they got no answer. A turn whose words are still
+  // on their way (a long sentence takes a while to transcribe) goes on until they are known. Resolves when it is over.
+  function replace(t) {
+    silence(t); // what is held back will not be said
+    t.replaced = true;
+    if (t.heard || t.finished) abandon(t);
+    return t.over;
   }
 
   // Waits for `task()` at most `ms`: a hook that never answers must not block the call. A failure is ignored.
@@ -513,6 +624,11 @@
     let timer = 0;
     const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
     return Promise.race([Promise.resolve().then(task).catch(() => {}), limit]).then(() => clearTimeout(timer));
+  }
+
+  function clearTimers(t) {
+    clearTimeout(t.idleTimer);
+    clearTimeout(t.segmentTimer);
   }
 
   // A turn that stays silent is given up: without this the screen would stay on « Réfléchit » and the request open.
@@ -523,90 +639,116 @@
     }, TURN_IDLE_MS);
   }
 
-  // `request` : {frames, rate}, la phrase dite par la personne.
+  // `request` : {frames}, la phrase dite par la personne, ou {text}, des mots déjà entendus.
   async function sendTurn(request) {
-    if (!call) return null;
-    if (turn) abandon(turn);
+    if (!call) return;
     const t = {
       serial: call.serial, controller: new AbortController(), received: 0, heard: "", reply: "", line: null,
-      answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
-      silenced: false, resolve: null, idleTimer: 0
+      answer: null, remembered: false, held: [], said: [], question: null, entry: null, dead: false, finished: false,
+      silenced: false, replaced: false, before: turn, over: null, resolve: null, idleTimer: 0, segmentTimer: 0,
+      nextSegment: 0, early: new Map(), segmenter: new Speech.StreamSegmenter(), pieces: [], ended: []
     };
-    const outcome = new Promise((resolve) => { t.resolve = resolve; });
+    t.over = new Promise((resolve) => { t.resolve = resolve; });
     turn = t;
     caption("");
+    announce("");
     display();
     try {
+      if (t.before) await replace(t.before);
       await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
-      if (!live(t)) return outcome;
+      if (!live(t)) return;
       const body = {
-        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C?.localDate(),
-        audio: wavBase64(toPcm16(request.frames, request.rate)), carry
+        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C.localDate(),
+        ...(request.text ? { text: request.text } : { audio: wavBase64(request.frames, call.rate), carry })
       };
       watch(t);
       const response = await fetch("api/call/turn", {
         method: "POST", signal: t.controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
       });
       if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        endTurn(t, data.error || `Erreur ${response.status}.`);
-        return outcome;
+        endTurn(t, C.httpError(response, await response.json().catch(() => ({}))).message);
+        return;
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
-      while (live(t)) {
+      const eventsOf = C.eventReader();
+      for (;;) {
         const chunk = await reader.read();
-        if (chunk.done) break;
+        if (chunk.done || !live(t)) break;
         watch(t);
-        buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-        let boundary;
-        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-          const event = parseSse(buffer.slice(0, boundary));
-          buffer = buffer.slice(boundary + 2);
-          if (event && live(t)) handleEvent(t, event);
-        }
+        for (const event of eventsOf(decoder.decode(chunk.value, { stream: true }))) if (live(t)) handleEvent(t, event);
       }
       if (live(t) && !t.finished) endTurn(t, "La réponse a été coupée.");
     } catch (error) {
       if (!t.dead) endTurn(t, error.name === "AbortError" ? "" : "Connexion perdue avec Kenobi.");
     }
-    return outcome;
   }
 
   function handleEvent(t, event) {
     const { type, data } = event;
     if (type === "transcript") {
       t.heard = data.text || "";
+      t.before = null;
+      if (t.replaced) { abandon(t); return; }
       carry = "";
       caption(`« ${t.heard} »`);
       t.line = addLine("user", t.heard);
       t.answer = addLine("assistant", "", { pending: true });
+      exchange = t;
       // S'il doit réfléchir, il le dit : la phrase d'attente part si rien n'est prêt à dire après le délai.
       armFiller(t);
     } else if (type === "delta") {
       t.reply += data.text || "";
+      t.pieces.push(...t.segmenter.feed(data.text));
       if (t.answer) {
         t.answer.text = t.reply;
-        scheduleThread();
+        scheduleLine(t.answer);
       }
     } else if (type === "segment") {
-      if (data.index !== t.received) return; // dans l'ordre, une seule fois
-      t.received += 1;
-      clearTimeout(fillerTimer);
-      if (t.silenced) return;
-      if (utt) t.held.push(data); // la personne parle : attendre de savoir si c'était un bruit
-      else speakSegment(t, data);
-    } else if (type === "empty") {
-      t.finished = true;
-      clearTimeout(fillerTimer);
-      clearTimeout(t.idleTimer);
-      notice("Je n’ai rien entendu de clair.", 2500);
-      t.resolve(null);
-      if (turn === t) turn = null;
-    } else if (type === "done") finishTurn(t, data);
+      if (!Number.isInteger(data.index) || data.index < t.nextSegment) return; // dans l'ordre, une seule fois
+      t.early.set(data.index, data);
+      takeSegments(t);
+    } else if (type === "empty") nothingHeard(t);
+    else if (type === "done") finishTurn(t, data);
     else if (type === "error") endTurn(t, data.message || "Le tour a échoué.");
     display();
+  }
+
+  // Nothing clear in that sentence: a cough, a door. The question it cut off before any answer was heard is asked again,
+  // in writing this time.
+  function nothingHeard(t) {
+    const { before } = t;
+    const cutOff = before?.heard && !before.said.length && (before.received || !before.finished);
+    const question = carry || (cutOff ? before.heard : "");
+    if (question && !t.replaced) exchange = null; // its answer is still to come
+    endTurn(t, "");
+    if (t.replaced) return;
+    if (!question) { notice("Je n’ai rien entendu de clair.", 2500); return; }
+    if (cutOff) {
+      dropLine(before.line);
+      dropLine(before.answer);
+      transcript = transcript.filter((item) => item !== before.question);
+    }
+    carry = question; // until it is understood: if this turn fails, it opens the next one
+    sendTurn({ text: question });
+  }
+
+  // Takes the segments that are next in order. When one is missing, those that follow wait a moment for it, then do
+  // without (`skip`): one sentence is lost, not the rest of the reply.
+  function takeSegments(t, skip = false) {
+    clearTimeout(t.segmentTimer);
+    if (skip) t.nextSegment = Math.min(...t.early.keys());
+    while (t.early.has(t.nextSegment)) {
+      const segment = t.early.get(t.nextSegment);
+      t.early.delete(t.nextSegment);
+      t.nextSegment += 1;
+      t.received += 1;
+      clearTimeout(fillerTimer);
+      if (t.silenced) continue;
+      if (utt) t.held.push(segment); // la personne parle : attendre de savoir si c'était un bruit
+      else speakSegment(t, segment);
+    }
+    if (t.early.size) t.segmentTimer = setTimeout(() => takeSegments(t, true), SEGMENT_WAIT_MS);
   }
 
   function speakSegment(t, segment) {
@@ -614,20 +756,21 @@
       t.said.push(segment.text || "");
       if (segment.text) caption(segment.text);
     };
-    player.enqueue(segment.audio, () => !t.dead && !t.silenced, started);
+    player.enqueue(segment.audio, () => !t.dead && !t.silenced, started, () => t.ended.push(segment.text));
   }
 
   function finishTurn(t, result) {
+    while (t.early.size) takeSegments(t, true); // nothing more will come
     t.finished = true;
     clearTimeout(fillerTimer);
-    clearTimeout(t.idleTimer);
+    clearTimers(t);
     if (result.voiceError) {
       if (!t.received) notice(`${result.voiceError} La réponse est dans le fil de l’appel.`, 6000);
       else if (!t.silenced) notice("La voix s’est arrêtée. La suite est dans le fil de l’appel.", 6000);
     }
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
-    t.resolve(t.reply);
+    t.resolve();
     // Segments held back by a noise are still to be said: the turn stays until they are released.
     if (turn === t && !player.playing() && !t.held.length) turn = null;
     display();
@@ -638,13 +781,16 @@
     t.finished = true;
     t.dead = true;
     clearTimeout(fillerTimer);
-    clearTimeout(t.idleTimer);
+    clearTimers(t);
     try { t.controller.abort(); } catch { /* déjà fermé */ }
     if (t.reply.trim()) remember(t, { stopped: true });
     else dropLine(t.answer);
-    t.resolve(null);
+    t.resolve();
     if (turn === t) turn = null;
-    if (message) notice(`${message} L’appel continue.`, 6000);
+    if (message) {
+      notice(`${message} L’appel continue.`, 6000);
+      exchange = t.answer ? t : null; // not the reply before, which the learner had left
+    }
     display();
   }
 
@@ -657,16 +803,20 @@
 
   // ── Phrase d'attente et accueil, dans la voix de Kenobi ───────────────────
 
-  function armFiller(t) {
+  // Said when the reply is late, then every FILLER_GAP_MS for as long as nothing comes. While someone is speaking, or too
+  // soon after the last one, it is only put off.
+  function armFiller(t, delay = Math.max(400, fillerDelay)) {
     clearTimeout(fillerTimer);
     if (!fillerBank.length) return;
     fillerTimer = setTimeout(() => {
-      if (!live(t) || t.received || t.finished || utt || player.playing()) return;
-      if (performance.now() - lastFillerAt < FILLER_GAP_MS) return;
+      if (!live(t) || t.received || t.finished) return;
+      const early = lastFillerAt + FILLER_GAP_MS - performance.now();
+      if (utt || player.playing() || early > 0) { armFiller(t, Math.max(500, early)); return; }
       lastFillerAt = performance.now();
       if (fillerNext >= fillerBank.length) fillerNext = 0;
       player.enqueue(fillerBank[fillerNext++], () => live(t) && !t.received && !utt);
-    }, Math.max(400, fillerDelay));
+      armFiller(t, FILLER_GAP_MS);
+    }, delay);
   }
 
   async function loadPhrases(owned) {
@@ -703,7 +853,7 @@
         addLine("assistant", text);
       };
       if (typeof info.audio === "string" && info.audio) player.enqueue(info.audio, quiet, greet);
-      else greet();
+      else { greet(); announce(text); }
     } catch {
       /* Sans accueil, la ligne attend simplement qu'on lui parle. */
     }
@@ -711,10 +861,41 @@
 
   // ── Appel ─────────────────────────────────────────────────────────────────
 
+  // One call at a time: two tabs on the line would hear each other, and each sentence would be paid twice. The browser
+  // frees its lock with the tab, however it ends. Resolves to what frees the line, or to null when another tab holds it.
+  function takeLine() {
+    if (!navigator.locks) return markLine();
+    return new Promise((resolve) => {
+      navigator.locks.request(LINE, { ifAvailable: true }, (lock) => (lock ? new Promise((free) => resolve(free)) : resolve(null)))
+        .catch(() => resolve(() => {})); // the browser refuses the lock itself: no reason to refuse the call
+    });
+  }
+
+  // Older browsers: a mark in the storage of the tabs, renewed every second for as long as the call lasts.
+  function markLine() {
+    try {
+      const mark = localStorage.getItem(LINE);
+      if (mark && Math.abs(Date.now() - mark) < LINE_STALE_MS) return null;
+      const renew = () => localStorage.setItem(LINE, Date.now());
+      renew();
+      const timer = setInterval(renew, 1000);
+      return () => { clearInterval(timer); localStorage.removeItem(LINE); };
+    } catch {
+      return () => {};
+    }
+  }
+
+  function leaveLine() {
+    freeLine?.();
+    freeLine = null;
+  }
+
   async function keepAwake(on) {
     try {
       if (on && !wakeLock && navigator.wakeLock) {
-        wakeLock = await navigator.wakeLock.request("screen");
+        const lock = await navigator.wakeLock.request("screen");
+        if (!call || wakeLock) { await lock.release(); return; } // hung up meanwhile, or asked for twice
+        wakeLock = lock;
         wakeLock.addEventListener?.("release", () => { wakeLock = null; });
       } else if (!on && wakeLock) {
         const lock = wakeLock;
@@ -752,7 +933,7 @@
     let problem = "";
     let label = "";
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      problem = "Le micro demande une page sûre : ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.";
+      problem = "Le micro demande une page sûre : ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.";
     } else if (!window.AudioWorkletNode || !(window.AudioContext || window.webkitAudioContext) || !VoiceActivity) {
       problem = "Ce navigateur est trop ancien pour l’appel : mets-le à jour ou essaie-en un autre.";
     } else {
@@ -784,6 +965,7 @@
 
   // What went wrong while starting the call, in words for the learner (the browser's own text is English and technical).
   function startProblem(step, error) {
+    if (step === "line") return "Un appel est déjà en cours dans un autre onglet. Raccroche là-bas, puis rappelle.";
     if (step === "mic") return `${micProblem(error)}, puis rappelle.`;
     if (step === "worklet") return "Le module audio de l’appel n’a pas pu se charger. Recharge la page, puis rappelle.";
     if (step === "suspended") return "Le navigateur garde l’audio suspendu. Clique de nouveau sur « Appeler ».";
@@ -813,6 +995,11 @@
         display();
         return;
       }
+      step = "line";
+      const free = await takeLine();
+      if (mine !== serial) { free?.(); throw new Error("annulé"); }
+      if (!free) throw new Error("occupé");
+      freeLine = free;
       step = "mic";
       captured = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       step = "worklet";
@@ -827,7 +1014,10 @@
       analyser.fftSize = 512;
       gain.connect(analyser);
       analyser.connect(ctx.destination);
-      const owned = { serial: mine, ctx, stream: captured, source: null, meter: null, gain, analyser, startedAt: performance.now() };
+      const owned = {
+        serial: mine, ctx, stream: captured, source: null, meter: null, gain, analyser, startedAt: performance.now(),
+        rate: Math.min(ctx.sampleRate, TARGET_RATE), encode: voiceEncoder(ctx.sampleRate)
+      };
       call = owned;
       await connectMic(owned, captured);
       ctx.onstatechange = () => {
@@ -836,28 +1026,19 @@
         else if (suspended) resumeMic();
       };
       starting = false; muted = false; suspended = false;
-      vad.reset(); ring = []; ringMs = 0; utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
+      vad = new VoiceActivity();
+      forgetSound(); utt = null; turn = null; carry = ""; exchange = null; heardSpeech = false; micLevel = 0;
       transcript = []; thread = [];
-      renderThread();
+      changeThread((box) => box.replaceChildren());
       syncPlace();
       keepAwake(true);
       clearInterval(clockTimer);
-      clockTimer = setInterval(tickClock, 1000);
-      tickClock();
+      clockTimer = setInterval(display, 1000); // the time, and « Parle » that ends a moment after the last sound
       animate();
-      // Silence de la personne, compté une fois que Kenobi a fini de parler (son accueil peut durer).
-      const watchQuiet = (delay) => {
-        clearTimeout(quietTimer);
-        quietTimer = setTimeout(() => {
-          if (call !== owned || heardSpeech || muted) return;
-          const quietFor = performance.now() - Math.max(player.lastEnd, owned.startedAt);
-          if (player.playing() || turn || quietFor < 9000) watchQuiet(player.playing() || turn ? 3000 : 9000 - quietFor);
-          else notice(QUIET_NOTICE);
-        }, Math.max(500, delay));
-      };
-      watchQuiet(9000);
+      watchQuiet();
       notice("");
       caption("");
+      announce("");
       display();
       loadGreeting(owned);
       loadPhrases(owned);
@@ -865,6 +1046,7 @@
       captured?.getTracks().forEach((track) => track.stop());
       ctx?.close().catch(() => {});
       if (mine === serial) {
+        leaveLine();
         call = null;
         starting = false;
         notice(startProblem(step, error));
@@ -879,13 +1061,12 @@
     call = null;
     starting = false; muted = false; suspended = false;
     clearTimeout(fillerTimer); clearTimeout(quietTimer); clearInterval(clockTimer);
-    if (turn) abandon(turn);
+    for (let t = turn; t; t = t.before) abandon(t);
     turn = null;
-    utt = null; ring = []; ringMs = 0; carry = "";
-    vad?.reset();
-    player.gen += 1;
-    for (const source of player.sources) { source.onended = null; try { source.stop(); } catch { /* déjà fini */ } }
-    player.sources.clear(); player.until = 0; player.chain = Promise.resolve(); player.pending = 0; player.lastEnd = -1e9;
+    utt = null; carry = ""; exchange = null;
+    forgetSound();
+    player.stop();
+    leaveLine();
     if (ended) {
       if (ended.meter) { ended.meter.port.onmessage = null; ended.meter.disconnect(); }
       ended.source?.disconnect?.();
@@ -897,16 +1078,18 @@
     tickClock();
     animate();
     caption("");
+    announce("");
     if (panel) notice(reason || (ended ? "Appel terminé. Micro fermé." : readiness.problem));
     if (reason && panel && !panel.open) hooks.toast(reason);
     display();
   }
 
   function interrupt() {
+    interruptedAt = performance.now();
     silence(turn);
     clearTimeout(fillerTimer);
     player.stop();
-    notice("À toi.", 1500);
+    notice("À toi.", YOUR_TURN_MS);
   }
 
   function toggleMute() {
@@ -914,8 +1097,9 @@
     if (suspended) { resumeMic(); return; }
     muted = !muted;
     call.stream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
-    vad.reset();
+    forgetSound();
     cancelUtterance();
+    if (!muted) watchQuiet();
     micLevel = 0;
     notice(muted ? "Micro coupé. Kenobi peut finir sa réponse." : "Micro ouvert.", 2500);
     display();
@@ -925,7 +1109,10 @@
 
   function open({ autostart = true } = {}) {
     if (!panel) return;
-    if (!panel.open) panel.show();
+    if (!panel.open) {
+      panel.show();
+      changeThread(() => {}, true); // on what was said last, maybe while the panel was put away
+    }
     syncPlace();
     if (call || starting) return;
     // start() checks the server itself, after creating the audio context while this click is still the gesture.
@@ -953,7 +1140,8 @@
     $("call-hangup").addEventListener("click", () => hangup());
     $("call-skip").addEventListener("click", interrupt);
     $("call-mute").addEventListener("click", toggleMute);
-    orb.addEventListener("click", () => { if (phase() === "speak") interrupt(); });
+    // A shortcut of « Interrompre » for the mouse: the button says it, and takes the keyboard.
+    orb.addEventListener("click", () => { if (!$("call-skip").hidden) interrupt(); });
     window.addEventListener("offline", () => { if (call) notice(OFFLINE_NOTICE); });
     window.addEventListener("online", () => clearNotice(OFFLINE_NOTICE));
     document.addEventListener("visibilitychange", () => {
