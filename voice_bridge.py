@@ -49,7 +49,7 @@ from urllib.parse import urlsplit
 WINDOWS = os.name == "nt"
 APP = "kenobi-voice"
 VERSION = "1.1.0"
-PROTOCOL = 2  # 2: the page gives a one-time code for the token (POST /pair); before, the link and the window held the token
+PROTOCOL = 2  # 2: the page gives a one-time code for the token (POST /pair); before, the link and the window held it
 # Set by Kenobi when the bridge is downloaded: the address of the app's page, path included
 # (https://example.github.io/kenobi/), or a bare origin (http://127.0.0.1:8192).
 EMBEDDED_KENOBI_URL = ""
@@ -66,57 +66,38 @@ ORIGIN_RE = re.compile(r"https?://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?", 
 PAGE_PATH_RE = re.compile(r"(?:/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*)?")
 OS_LABELS = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}
 
-# Installation: the same as scripts/installer_voix.py (tests/test_voice_bridge.py compares them).
+# Installation: scripts/installer_voix.py reads all this here.
 PACKAGES = ("piper-tts==1.8.0", "faster-whisper==1.2.1", "av==15.1.0", "huggingface-hub==1.33.0")
-# SHA-256 of every file PyPI lists for these versions (wheels and sources), read from its JSON API on 2026-12-04.
-# pip checks the named packages against them (--require-hashes); what they need in turn, pip resolves alone.
+FIRST_PYTHON, LAST_PYTHON = (3, 10), (3, 14)  # the versions of Python these packages are published for
+# SHA-256 of their wheels for these Pythons, on Linux (x86-64, ARM), macOS and Windows (x86-64), read from PyPI's JSON
+# API on 2026-12-31. pip refuses any other file (--require-hashes).
 PACKAGE_HASHES = {
     "piper-tts==1.8.0": (
         "25b4d3f31ff70c8fa7151908e00aaa5650cbdf16bca8fcf21299f3941b89a7d3",
         "33e7425933e9290fe651ae127916ed1ca6104cfa3d94e9049295dd3a5c449382",
         "3f60c1917de6d8e8033f395878ad3f88f6dfee88a8b05f98971a275f76a38484",
         "5da9bfdb05dfe15da3536859d422e605483ffa6d2b3ec2c5b9593bae6b5aa6a4",
-        "830588aded347df579c91a32703e0fc2a3685d84f1e3533b14f2de69135d4904",
         "98c7dd791b2be0f8732e5c9cefd86c54200ac0360e43c643c937bf18ac0e941a",
     ),
     "faster-whisper==1.2.1": (
         "79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7",
     ),
     "av==15.1.0": (
-        "07a8ae30c0cfc3132eff320a6b27d18a5e0dda36effd0ae28892888f4ee14729",
-        "08eac47a90ebae1e2bd5935f400dd515166019bab4ff5b03c4625fa6ac3a0a5e",
         "11326f197e7001c4ca53a83b2dbc67fd39ddff8cdf62ce6be3b22d9f3f9338bd",
         "26426163d96fc3bde9a015ba4d60da09ef848d9284fe79b4ca5e60965a008fc5",
         "2b9623ae848625c59213b610c8665817924f913580c7c5c91e0dc18936deb00d",
         "2f77853c3119c59d1bff4214ccbe46e3133eccff85ed96adee51c68684443f4e",
-        "2f80ec387f04aa34868662b11018b5f09654ae1530a61e24e92a142a24b10b62",
-        "315915f6fef9f9f4935153aed8a81df56690da20f4426ee5b9fa55b4dae4bc0b",
         "37839d4fa1407f047af82560dfc0f94d8d6266071eff49e1cbe16c4483054621",
-        "39cda2dc810e11c1938f8cb5759c41d6b630550236b3365790e67a313660ec85",
-        "406fc29103865f17de0f684c5fb2e3d2e43e15c1fa65fcc488f65d20c7a7c7f3",
         "40c5df37f4c354ab8190c6fd68dab7881d112f527906f64ca73da4c252a58cee",
-        "46875a57562a72d9b11b4b222628eaf7e5b1a723c4225c869c66d5704634c1d1",
-        "4975e03177d37d8165c99c8d494175675ba8acb72458fb5d7e43f746a53e0374",
-        "4a2a52a56cd8c6a8f0f005d29c3a0ebc1822d31b0d0f39990c4c8e3a69d6c96e",
-        "4abdf085bfa4eec318efccff567831b361ea56c045cc38366811552e3127c665",
-        "53fbdae45aa2a49a22e864ff4f4017416ef62c060a172085d3247ba0a101104e",
         "57b99544d91121b8bea570e4ddf61700f679a6b677c1f37966bc1a22e1d4cd5c",
         "57cc7a733a7e7d7a153682f35c9cf5d01e8269367b049c954779de36fc3d0b10",
         "5dd73c6447947edcb82e5fecf96e1f146aeda0f169c7ad4c54df4d9f66f63fde",
-        "5f895315ecfe5821a4a3a178cbbe7f62e6a73ae1f726138bef5bb153b2885ed8",
-        "60666833d7e65ebcfc48034a072de74349edbb62c9aaa3e6722fef31ca028eb6",
         "659f9d6145fb2c58e8b31907283b6ba876570f5dd6e7e890d74c09614c436c8e",
         "729179cd8622815e8b6f6854d13a806fe710576e08895c77e5e4ad254609de9a",
         "7d7804a44c8048bb4b014a99353dd124663a12cd1d4613ba2bd3b457c3b1d539",
         "86226d2474c80c3393fa07a9c366106029ae500716098b72b3ec3f67205524c3",
-        "8a7bf5a34dee15c86790414fa86a144e6d0dcc788bc83b565fdcbc080b4fbc90",
-        "8f383949b010c3e731c245f80351d19dc0c08f345e194fc46becb1cb279be3ff",
-        "8f78f3dad11780b4cdd024cdb92ce43cb170929297c00f2f4555c2b103f51e55",
         "92f524541ce74b8a12491d8934164a5c57e983da24826547c212f60123de400b",
-        "9a0c1840959e1742dcd7fa4f7e9b80eea298049542f233e98d6d7a9441ed292c",
-        "9a20c5eba3ec49c2f4b281797021923fc68a86aeb66c5cda4fd0252fa8004951",
         "9c7131494a3a318612b4ee4db98fe5bc50eb705f6b6536127c7ab776c524fd8b",
-        "a631ea879cc553080ee62874f4284765c42ba08ee0279851a98a85e2ceb3cc8d",
         "a77b75bdb6899a64302ff923a5246e0747b3f0a3ecee7d61118db407a22c3f53",
         "a81cd515934a5d51290aa66b059b7ed29c4a212e704f3c5e99e32877ff1c312c",
         "aa4bf12bdce20edc2a3b13a2776c474c5ab63e1817d53793714504476eeba82e",
@@ -125,18 +106,229 @@ PACKAGE_HASHES = {
         "c0bc4471c156a0a1c70a607502434f477bc8dfe085eef905e55b4b0d66bcd3a5",
         "c8ef597087db560514617143532b1fafc4825ebb2dda9a22418f548b113a0cc7",
         "cf067b66cee2248220b29df33b60eb4840d9e7b9b75545d6b922f9c41d88c4ee",
-        "d0a1154ce081f1720082a133cfe12356c59f62dad2b93a7a1844bf1dcd010d85",
-        "d3f66ff200ea166e606cb3c5cb1bd2fc714effbec2e262a5d67ce60450c8234a",
         "d5921aa45f4c1f8c1a8d8185eb347e02aa4c3071278a2e2dd56368d54433d643",
         "e30c9a6fd9734784941384a2e25fad3c22881a7682f378914676aa7e795acdb7",
-        "e33a76e38f03bb5de026b9f66ccf23dc01ddd2223221096992cb52ac22e62538",
-        "e6c51061667983dc801502aff9140bbc4f0e0d97f879586f17fb2f9a7e49c381",
-        "f985661644879e4520d28a995fcb2afeb951bc15a1d51412eb8e5f36da85b6fe",
-        "fe07cf7de162acc09d021e02154b1f760bca742c62609ec0ae586a6a1e0579ac",
     ),
     "huggingface-hub==1.33.0": (
         "04e434b06e100eddbce9a6e817d72693a7884b10a79bd67ab48080d5c07eb899",
-        "367be21a201db9523eddf8aeac7048f2602c1b308691c97640d5e72ed188007e",
+    ),
+}
+# The same for all they need in turn. With Python 3.13 on Linux, these are the versions tried together on 2026-11-12;
+# onnxruntime 1.23.2 is the last one for macOS 13 and for Macs with an Intel chip. To renew them all:
+# `uv pip compile --universal --generate-hashes`, then keep the wheels of these Pythons and systems.
+DEPENDENCY_HASHES = {
+    "anyio==4.16.0": (
+        "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+    ),
+    "certifi==2026.10.23": (
+        "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+    ),
+    "click==8.5.1": (
+        "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+    ),
+    "colorama==0.4.6 ; sys_platform == 'win32'": (
+        "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+    ),
+    "coloredlogs==15.0.2 ; python_version < '3.11' or (sys_platform == 'darwin' and python_version < '3.14')": (
+        "1b36ffc4103ce4ff3ad35c4d442b5d536f9352663eaf3e84756bb2f3470a9afb",
+    ),
+    "ctranslate2==4.9.0": (
+        "0f8bb74a0268f08adfaf01ed74209949a344f01f86713421f12810b99e7d46c9",
+        "159afd25eca6720b14cb87a6a45f745091510ae00454ed1207e0fe08260e4cdf",
+        "1f1c344d26368f8dc2d4b46a6d9a7115fa6308124b82de64dcaa6f6907b1e97a",
+        "239e704b0c4de0450f2eafaece45569a9f2c097e4ae382b5deb9de339a869c25",
+        "2eb36861ed233e830eef47c1cdcbc1ae7f9c72d38b835a401a8a7aec5590c296",
+        "36ec6213ec7ff7609229db0a35f7b2403a66e1b5e1bd4c606f51e4e3ea56c330",
+        "3b258e28e5a37177ace32939238100aa3ea6c8e916704266e98c475741120169",
+        "5d9b3edd73ba665f16a19cd3a498ce74fbfb6204bc0ac321f00f2600a41e8810",
+        "78a0a59721031193e52732b1e565bfaee7c22ec0d1c48d40e9ed4bc7341a843e",
+        "7dd5e790e1343aeb4ee0156551e60bb04f2c1a38bfdb3d187c9483da4ad9c4e3",
+        "851f5fdb37b99203a2e875a89c55ee424d87303a7ae79ade090875b4c0c0bf64",
+        "9cb2363ff54810a3a38d0579fe2818138ba8d605215906e9e68022cfe5b663eb",
+        "a2488042f823647050f1e55bb598da8326e14a691a14661f555624b3b2e51fac",
+        "a7067415c9ecacc3cf80e5200742392bc804aaefaf39e480815d73fd42a5c337",
+        "a81306ee947ff9e8fdffd016c9131801c56472a89c50161a00dc802bd55d47b9",
+        "a8c74d2c77ff23560b29dad4ebbf61b1bc5e19da40b69e60edf14cc582d75926",
+        "b31ef0802cd25c15321813f4bc3b83b822c5660acfed437c25e47b04eea3c08e",
+        "b571791dcf69ad763ccc3a4c337806042b019321c196840a645c38eef2875c27",
+        "b7b5a4626508258991e0c5bec4d172cf72f194ad10193cddaf4f0c43d8fd26a3",
+        "c749bdd14f91994f92ff455969a5a7daff85f72ba7240187357aa262e75346e3",
+        "ca2cc29f5d561e231c15e9e97b13dcbd1913d6615b727fafa1eeffcb0c1f242a",
+        "d009840a95a5ced75563da030d1aa79dba85c7f280a658e518d575aed40ef095",
+        "d84fcbbe7d0d1344a9479d157269d6c284e3e9befd827755076ce9c3b7614bd2",
+        "ea9e15a05f0fe2fe33ed7ed79350e96043112f85299d56393134655166911ad3",
+        "ee930e984679ad16c5fb7bc8da2eaca8c269f86d02cb9eeec087baa1837b5bd2",
+    ),
+    "exceptiongroup==1.3.2 ; python_version < '3.11'": (
+        "41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af",
+    ),
+    "filelock==4.1.0 ; python_version < '3.11'": (
+        "2ce9818e3e2d8f284c1a964414447ef148d42a5fd5e2a477a7118e574b293ec1",
+    ),
+    "filelock==4.2.10 ; python_version >= '3.11'": (
+        "9479aaeb4db20b5a53e3da28493edd24720b66b8a0b84030aa56ccdf243d6857",
+    ),
+    "flatbuffers==25.12.19": (
+        "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4",
+    ),
+    "fsspec==2026.9.0": (
+        "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f",
+    ),
+    "h11==0.16.0": (
+        "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+    ),
+    "hf-xet==1.8.0": (
+        "29dab7c904cd1914a0439c6e1306c12c7497c8bd32290fbe563ebf51ca4b6d6d",
+        "3e8934784425781f0f779b91044df441f3a7af4dab47375d7e3aeaecbb8eecb4",
+        "8800e3444770f2c630b361bc6d5c6ebb770b7830646cf632fbb79d0e5bbc9e7f",
+        "92188598dedc1e1f5609bd718d4db8687a6c89915553912571e2f587892eecec",
+        "e00d8f60170cd3dd55d98306e41dbaf28b27ff1bcfefbfa84279d197221be83e",
+    ),
+    "httpcore==1.0.9": (
+        "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+    ),
+    "httpx==0.28.1": (
+        "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+    ),
+    "humanfriendly==10.1 ; python_version < '3.11' or (sys_platform == 'darwin' and python_version < '3.14')": (
+        "4b81ab6caae69668d04ba85f5446bf193a96e98ecc585ed211043892e912ac87",
+    ),
+    "idna==3.20": (
+        "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+    ),
+    "mpmath==1.3.0 ; python_version < '3.11' or (sys_platform == 'darwin' and python_version < '3.14')": (
+        "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c",
+    ),
+    "numpy==2.2.6 ; python_version < '3.11'": (
+        "37e990a01ae6ec7fe7fa1c26c55ecb672dd98b19c3d0e1d1f326fa13cb38d163",
+        "5a6429d4be8ca66d889b7cf70f536a397dc45ba6faeb5f8c5427935d9592e9cf",
+        "8e41fd67c52b86603a91c1a505ebaef50b3314de0213461c7a6e99c9a3beff90",
+        "b412caa66f72040e6d268491a59f2c43bf03eb6c96dd8f0307829feb7fa2b6fb",
+        "efd28d4e9cd7d7a8d39074a4d44c63eda73401580c5c76acda2ce969e0a38e83",
+        "f0fd6321b839904e15c46e0d257fdd101dd7f530fe03fd6359c1ea63738703f3",
+        "fc7b73d02efb0e18c000e9ad8b83480dfcd5dfd11065997ed4c6747470ae8915",
+    ),
+    "numpy==2.4.6 ; python_version == '3.11'": (
+        "0280e0356c0829a18d9de1cb7eee50ec22ca639878d7240307ca0943d73cd2c4",
+        "0ab0a9c4ffb1a6d95ef519fe4247dba8eb6b18ad93999f76b7f657039acabd47",
+        "110f8b71aacb688ec69062bb7f6938a0f8acb01b7c1c4beb453c65b6d234584d",
+        "1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147",
+        "4cfe66903cc32a9921a6733d96b19bb6abf310397581bbad89c228f5abaf0ee8",
+        "8155154c7c691289fe18f510b5d4657c68c67989f293f0535a91360392ff6538",
+        "89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93",
+    ),
+    "numpy==2.5.4 ; python_version >= '3.12'": (
+        "1c2e71b04c6cad90026e544501bbe0ab9290fa8a4d845e7e8c0d124fb429c988",
+        "2377da2dd3ba2c1200956acbab2a358c83b8e1f8531191672d1cd6ad83250d53",
+        "2c2c4afffdeb7920e445028dd71eb932cac3e704792e964bc2a232426d4f1255",
+        "2ca144f15135b6212a5c47b1e2aeca6e412f102f95a2d5d88d8aec77eb255de3",
+        "4054173604cd8658796053f1f3bc0befb68ec1c0762c57fdad61e199256a8617",
+        "6d6a71b9d9a97c03633aa12565ef2825ffa036cc1d99cfd50dacf0f128af4fe2",
+        "6ffa07666f8da0eef81d149934a626d0d95fbd6838432a33e66245423a9062c0",
+        "7415db95818b39ec475a5eea54d9e3b6bc83e3912158e46da3438cdce399804d",
+        "8b4d2fd2d34e5f8c9235ee787de5631a37a28402b15cb80814df973d2be54129",
+        "956555e0603a4d38019ae6925711cb9dc43195c076a928accf7ea5d50bddfe53",
+        "9cb18a327b49c5c337f972b03682f6a49855525faaf3c0d3e9c96cd0fd8880a8",
+        "a7b1b6353e36a7e50de2973a38d705c88ee93adcf120673cee7f45a4a3fa223a",
+        "aec3fc4b32ff82421274f5d205c559c51c840c8df66a78efd7f3612dd005a26a",
+        "b11e8fda06a7d69f15ebf542660b74466c2e51094800c1fb794f47ad4faeef17",
+        "c6342f54c67093cae5c0227eb0eb772fdb79f2a2c37a6eb278b9909ee06aa356",
+        "c668b2f0d651605b58892644b0e302c7157f7159544227758c896982ef384b18",
+        "d549420b8858885cea8838a727842249218b9c1da24dd517e25c9c7a948310a3",
+        "d8200f16437b289a5bb927c6e184eccc3e8389bc0070fea4cd5b9e13c1757959",
+        "fbde6962867ee75b48b0ee29b2b9372ec5d617799dbaf38e82dc0596f2f7738a",
+        "fe4d21ab149f15e4e6043dfb0de87e6e5f34ac176cde83060e9802981fca2ac2",
+        "ffa6ce09a1c6a08e9667dd9c97aa0b14184e8d18f2a14b78b2a2328c9147f076",
+    ),
+    "onnxruntime==1.23.2 ; python_version < '3.11' or (sys_platform == 'darwin' and python_version < '3.14')": (
+        "0be6a37a45e6719db5120e9986fcd30ea205ac8103fd1fb74b6c33348327a0cc",
+        "162f4ca894ec3de1a6fd53589e511e06ecdc3ff646849b62a9da7489dee9ce95",
+        "218295a8acae83905f6f1aed8cacb8e3eb3bd7513a13fe4ba3b2664a19fc4a6b",
+        "2ff531ad8496281b4297f32b83b01cdd719617e2351ffe0dba5684fb283afa1f",
+        "4ca88747e708e5c67337b0f65eed4b7d0dd70d22ac332038c9fc4635760018f7",
+        "6f91d2c9b0965e86827a5ba01531d5b669770b01775b23199565d6c1f136616c",
+        "87d8b6eaf0fbeb6835a60a4265fde7a3b60157cf1b2764773ac47237b4d48612",
+        "8f7d1fe034090a1e371b7f3ca9d3ccae2fabae8c1d8844fb7371d1ea38e8e8d2",
+        "a7730122afe186a784660f6ec5807138bf9d792fa1df76556b27307ea9ebcbe3",
+        "b28740f4ecef1738ea8f807461dd541b8287d5650b5be33bca7b474e3cbd1f36",
+        "b8f029a6b98d3cf5be564d52802bb50a8489ab73409fa9db0bf583eabb7c2321",
+    ),
+    "onnxruntime==1.31.1 ; python_version >= '3.14' or (python_version >= '3.11' and sys_platform != 'darwin')": (
+        "0558f29d5f6ac09957390c9c5495931485ee8ae7f0ce781ccee86a0ae5c2348b",
+        "0a3998e18cb667ef54287556bd62291a788ed235723dd90c83b2294b24e71d81",
+        "0b9a492176886992e0e875f06bc0367e333f5fff11711a2d642e18b02f3009cc",
+        "1f3dea47f2f0e5117c2404cea7d21fd253ae7836a3bf167a501cdfbb2600d536",
+        "5752bd508126ae7c49894d3b9d2e83f0c3d487319246d04c444b393308d7ad7f",
+        "74a6a52994616c4d18b33db1e13c226333a70a6ba07480a5cab9c2a50dff1430",
+        "8536ac43682caa7492c46d6cfd4c3c8db288dcf0619508431a22170b670ee1d0",
+        "ae8a9a351efda685cc59a66226cdefaa37a126c1d66872ca23a2de9425326130",
+        "c20d7f15d84427db070b163f78c2c7146cc93edd6113fa7327671259a24184fe",
+        "c3d91b5de31e2fc82d71bd65b2b22bddee8b49057a3a36338e9a868e0ea90c05",
+        "c878686b75cade1ed59131aa018ab004b1e64368b0d54041912450b9642cf04f",
+        "da05378364c44d4407e463982d2bf8d5e4cfea873283757e48beeb41df97b7f3",
+        "dcaedc50333876f3829ab966b242147f0e548229e29c36fe44622ecf748c25ee",
+    ),
+    "packaging==26.3": (
+        "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+    ),
+    "pathvalidate==3.3.1": (
+        "5263baab691f8e1af96092fa5137ee17df5bdfbd6cff1fcac4d6ef4bc2e1735f",
+    ),
+    "protobuf==7.36.2": (
+        "89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2",
+        "a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353",
+        "bdb3a345d48db958e6ce1f18e508beb0cc981d64f24088427549c866cd039f1e",
+        "cbc70b17ee27e28894c7fee8bb04be1abead49e936bc70eb60052531eee2079e",
+        "e11e1f0180583a2af89db6a2ecd9e8dc40aa6d2988ca175bfd0e6d12ea72d74e",
+    ),
+    "pyreadline3==3.8.1 ; python_version < '3.11' and sys_platform == 'win32'": (
+        "8e4b947d5f86610bfaa3591201de65116a4576cdb6d7384f34bf004ab1994009",
+    ),
+    "pyyaml==6.0.3": (
+        "02ea2dfa234451bbb8772601d7b8e426c2bfa197136796224e50e35a78777956",
+        "0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6",
+        "10892704fc220243f5305762e276552a0395f7beb4dbf9b14ec8fd43b57f126c",
+        "214ed4befebe12df36bcc8bc2b64b396ca31be9304b8f59e25c11cf94a4c033b",
+        "2283a07e2c21a2aa78d9c4442724ec1eb15f5e42a723b99cb3d822d48f5f7ad1",
+        "34d5fcd24b8445fadc33f9cf348c1047101756fd760b4dacb5c3e99755703310",
+        "44edc647873928551a01e7a563d7452ccdebee747728c1080d881d68af7b997e",
+        "4a2e8cebe2ff6ab7d1050ecd59c25d4c8bd7e6f400f5f82b96557ac0abafd0ac",
+        "501a031947e3a9025ed4405a168e6ef5ae3126c59f90ce0cd6f2bfc477be31b7",
+        "5fcd34e47f6e0b794d17de1b4ff496c00986e1c83f7ab2fb8fcfe9616ff7477b",
+        "652cb6edd41e718550aad172851962662ff2681490a8a711af6a4d288dd96824",
+        "79005a0d97d5ddabfeeea4cf676af11e647e41d81c9a7722a193022accdb6b7c",
+        "7f047e29dcae44602496db43be01ad42fc6f1cc0d8cd6c83d342306c32270196",
+        "8d1fab6bb153a416f9aeb4b8763bc0f22a5586065f86f7664fc23339fc1c1fac",
+        "8da9669d359f02c0b91ccc01cac4a67f16afec0dac22c2ad09f46bee0697eba8",
+        "9149cad251584d5fb4981be1ecde53a1ca46c891a79788c0df828d2f166bda28",
+        "9c7708761fccb9397fe64bbc0395abcae8c4bf7b0eac081e12b809bf47700d0b",
+        "9f3bfb4965eb874431221a3ff3fdcddc7e74e3b07799e0e84ca4a0f867d449bf",
+        "b30236e45cf30d2b8e7b3e85881719e98507abed1011bf463a8fa23e9c3e98a8",
+        "b8bb0864c5a28024fac8a632c443c87c5aa6f215c0b126c449ae1a150412f31d",
+        "ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc",
+        "bdb2c67c6c1390b63c6ff89f210c8fd09d9a1217a465701eac7316313c915e4c",
+        "c458b6d084f9b935061bc36216e8a69a7e293a2f1e68bf956dcd9e6cbcd143f5",
+        "ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c",
+        "fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0",
+    ),
+    "sympy==1.14.0 ; python_version < '3.11' or (sys_platform == 'darwin' and python_version < '3.14')": (
+        "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5",
+    ),
+    "tokenizers==0.23.3": (
+        "1f0823bb00c5fdc98e487354d54dd55a03848d61a1a0bf29a68c77f24f3b26c3",
+        "376851d22bcf9d650a5c3090bb83e6cf9e895fbf0595369fa4cd43c1f69b5f87",
+        "68649e97d5b43c44c031d8d848874a6eecae8f8fe40ea989aa777a5a83aca716",
+        "9d2b5c97daf61688c2ad1803ca851800feaba50fb68d5821779e9ea5880d968c",
+        "ec82e80e65a862275b97c3d90b7a523df8d9519ee48aeb4e9625b2cc909274e0",
+    ),
+    "tomli==2.5.0 ; python_version < '3.11'": (
+        "32a7b79ac57a2e83670ce329ccf675798bc5a2094783a63676866b70503f2e2b",
+    ),
+    "tqdm==4.70.1": (
+        "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73",
+    ),
+    "typing-extensions==4.16.0": (
+        "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
     ),
 }
 VOICE = "fr_FR-upmc-medium"
@@ -186,7 +378,7 @@ WHISPER_FILES = {
     ),
 }
 DEFAULT_WHISPER = "small"
-TEST_SENTENCE = "Bonjour, je suis Kenobi, ton tuteur."
+SMOKE_SENTENCE = "Bonjour, je suis Kenobi, ton tuteur."  # said and heard again at the end of the installation
 SPEAKERS = ("pierre", "jessica")
 # Approximate download sizes in MB, shown before installing.
 PACKAGES_MB = 500
@@ -1352,6 +1544,22 @@ class VoiceBridge:
 # ── Installation (the steps of scripts/installer_voix.py) ───────────────────
 
 
+@contextlib.contextmanager
+def offline():
+    """pip and uv started here download nothing."""
+    names = ("PIP_NO_INDEX", "UV_OFFLINE")
+    before = {name: os.environ.get(name) for name in names}
+    os.environ.update(dict.fromkeys(names, "1"))
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            if value is None:
+                del os.environ[name]
+            else:
+                os.environ[name] = value
+
+
 def report(label, percent=None):
     _print(f"[{percent if percent is not None else '··':>3} %] {label}")
 
@@ -1430,9 +1638,9 @@ def create_venv(root, report=report):
 
 
 def _requirements():
-    """The pinned packages, each with the SHA-256 of every file PyPI lists for it, as pip reads them."""
-    return "".join(f"{package} " + " ".join(f"--hash=sha256:{digest}" for digest in PACKAGE_HASHES[package]) + "\n"
-                   for package in PACKAGES)
+    """Everything to install, each package with the SHA-256 of its files, as pip reads it."""
+    return "".join(f"{package} " + " ".join(f"--hash=sha256:{digest}" for digest in hashes) + "\n"
+                   for hashes_of in (PACKAGE_HASHES, DEPENDENCY_HASHES) for package, hashes in hashes_of.items())
 
 
 def install_packages(python, report=report):
@@ -1447,11 +1655,12 @@ def install_packages(python, report=report):
     with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
         requirements = Path(folder) / "requirements.txt"
         requirements.write_text(_requirements(), encoding="utf-8")
-        # The named packages first, refused unless each file is one PyPI published; then what they need, which pip
-        # resolves (a full lock of every dependency, for every system, would have to be made with a network).
-        run(install + ["--require-hashes", "--no-deps", "-r", str(requirements)],
-            "Installation des paquets impossible : vérification des empreintes.")
-    run(install + list(PACKAGES), "Installation des paquets impossible.")
+        # Everything at once, each file refused unless its hash is the pinned one, and nothing to compile. Then pip says,
+        # without the network, whether these packages lack anything.
+        run(install + ["--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", str(requirements)],
+            "Installation des paquets impossible.")
+    with offline():
+        run(install + list(PACKAGES), "Installation des paquets incomplète.")
 
 
 class _CertificateError(Exception):
@@ -1591,7 +1800,7 @@ def smoke_test(python, root, model):
                                    root / "models" / "whisper"))
     try:
         ready = worker.start()
-        spoken = worker.request({"op": "tts", "text": TEST_SENTENCE, "path": str(wav), "speaker": "pierre"}, 120)
+        spoken = worker.request({"op": "tts", "text": SMOKE_SENTENCE, "path": str(wav), "speaker": "pierre"}, 120)
         heard = worker.request({"op": "stt", "path": str(wav), "language": "fr"}, 120)
         if not spoken.get("ok") or not heard.get("ok") or not heard.get("text"):
             raise Failure("L'essai de la voix a échoué.")
@@ -1617,10 +1826,20 @@ def build_manifest(python, model, result, now=None):
     }
 
 
+def python_problem():
+    """Why this Python cannot install the voice (French), or None."""
+    if FIRST_PYTHON <= sys.version_info[:2] <= LAST_PYTHON:
+        return None
+    first, last = ("%d.%d" % version for version in (FIRST_PYTHON, LAST_PYTHON))
+    return (f"il faut Python {first} à {last} (ici Python {platform.python_version()}) : installe Python {last} depuis "
+            f"python.org, puis relance avec lui (python{last}, ou py -{last} sous Windows).")
+
+
 def install_voice(root, model, report=report):
     """Install or complete the voice in `root`, as scripts/installer_voix.py does; Failure says why it stopped."""
-    if sys.version_info < (3, 10):
-        raise Failure(f"il faut Python 3.10 ou plus récent (ici Python {platform.python_version()}).")
+    problem = python_problem()
+    if problem:
+        raise Failure(problem)
     (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
     (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
     python = create_venv(root, report)
@@ -1640,9 +1859,9 @@ def install_voice(root, model, report=report):
 def offer_install(root, model, reason, assume_yes):
     """Say what will be downloaded and where, ask, then install. True when the voice is ready."""
     _print(reason)
-    if sys.version_info < (3, 10):
-        _print(f"Pour installer la voix, il faut Python 3.10 ou plus récent (ici Python {platform.python_version()}) : "
-               "installe-le depuis python.org, puis relance ce fichier avec.")
+    problem = python_problem()
+    if problem:
+        _print(f"Pour installer la voix, {problem}")
         return False
     total = PACKAGES_MB + VOICE_MB + WHISPER_MB[model]
     _print("Pour que Kenobi t'entende et te parle sans envoyer ta voix sur Internet, ce programme installe une fois "

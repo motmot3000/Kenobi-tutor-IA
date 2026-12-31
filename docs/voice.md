@@ -21,10 +21,11 @@ Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). R
 A web page cannot run Whisper by itself, so a small program does it on your computer: the **voice bridge**,
 `kenobi-voice.py`. It installs Whisper and Piper once, then answers the page on `127.0.0.1` only.
 
-**You need** Python 3.10 or later for the first installation (`python3 --version`; on Windows install it from
-<https://www.python.org>, then use `py`), about 1.5 GB of disk, and a few minutes. With an older Python the bridge
-says so and installs nothing. Once the voice is installed, Python 3.8 is enough to start the bridge again. No
-graphics card needed.
+**You need** Python 3.10 to 3.14 for the first installation (`python3 --version`; on Windows install it from
+<https://www.python.org>, then use `py`), about 1.5 GB of disk, and a few minutes. With an older or a newer Python the
+bridge says so and installs nothing: Whisper and Piper are not published for it. Several versions can live side by side:
+start the right one with `python3.14`, or `py -3.14` on Windows. Once the voice is installed, any Python from 3.8 on
+starts the bridge again. No graphics card needed.
 
 1. In Kenobi: Réglages › Voix › **« Whisper sur ton ordinateur »** › download **`kenobi-voice.py`**. The file
    carries the address of your Kenobi page, so the bridge knows which page to trust.
@@ -37,8 +38,8 @@ graphics card needed.
 
 3. **The first time**, it tells you what it will install and where, and asks for confirmation (answer `o`):
    a separate Python environment with `faster-whisper` and `piper-tts`, the French Piper voice `fr_FR-upmc-medium`
-   and the Whisper model `small`. Nothing else on your computer is changed. Every voice and model file is checked
-   against a fixed fingerprint before it is used; a file that does not match is refused.
+   and the Whisper model `small`. Nothing else on your computer is changed. Every file it downloads (packages, voice
+   and model) is checked against a fixed fingerprint before it is used; a file that does not match is refused.
 
    | System | Installed in |
    |---|---|
@@ -117,5 +118,5 @@ It must allow your Kenobi page's origin (CORS).
 ## Self-hosted version
 
 With `server.py`, the local voice runs inside the server: `python3 scripts/installer_voix.py` (or the button in
-Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.10 or later). The voice
+Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.10 to 3.14). The voice
 bridge is not needed.

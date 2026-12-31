@@ -989,10 +989,10 @@ class ManifestTests(unittest.TestCase):
         return json.loads((self.root / "manifest.json").read_text(encoding="utf-8")), python
 
     def test_the_install_is_the_one_of_the_installer(self):
-        for name in ("PACKAGES", "PACKAGE_HASHES", "VOICE", "VOICE_REVISION", "VOICE_URL", "VOICE_FILES",
-                     "WHISPER_MODELS", "WHISPER_REVISIONS", "WHISPER_FILES", "TEST_SENTENCE"):
+        for name in ("PACKAGES", "PACKAGE_HASHES", "VOICE", "VOICE_URL", "VOICE_FILES", "WHISPER_MODELS",
+                     "WHISPER_REVISIONS", "WHISPER_FILES", "SMOKE_SENTENCE", "_requirements"):
             with self.subTest(name=name):
-                self.assertEqual(getattr(vb, name), getattr(self.installer, name))
+                self.assertIs(getattr(vb, name), getattr(self.installer, name))  # written once
         self.assertEqual(vb.venv_python(self.root), self.installer.venv_python(self.root))
 
     def test_the_worker_role_has_the_values_of_voice_worker(self):
@@ -1169,16 +1169,41 @@ class PinnedFilesTests(unittest.TestCase):
 
     def test_every_package_has_the_hashes_of_its_files(self):
         self.assertEqual(set(vb.PACKAGE_HASHES), set(vb.PACKAGES))
-        for package, hashes in vb.PACKAGE_HASHES.items():
+        packages = [*vb.PACKAGE_HASHES.items(), *vb.DEPENDENCY_HASHES.items()]
+        for package, hashes in packages:
+            self.assertRegex(package, r"^[a-z0-9-]+==[0-9.]+( ; .+)?$")  # one version, sometimes for some systems
             self.assertGreater(len(hashes), 0, package)
-            self.assertEqual(len(set(hashes)), len(hashes), package)
             for digest in hashes:
                 self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        digests = [digest for _package, hashes in packages for digest in hashes]
+        self.assertEqual(len(set(digests)), len(digests))
         lines = vb._requirements().splitlines()
-        self.assertEqual(len(lines), len(vb.PACKAGES))
-        for package, line in zip(vb.PACKAGES, lines):
+        self.assertEqual(len(lines), len(packages))
+        for (package, hashes), line in zip(packages, lines):
             self.assertTrue(line.startswith(package + " --hash=sha256:"))
-            self.assertEqual(line.count("--hash=sha256:"), len(vb.PACKAGE_HASHES[package]))
+            self.assertEqual(line.count("--hash=sha256:"), len(hashes))
+
+    def test_each_python_and_each_system_gets_one_version_of_each_package(self):
+        class Version(str):  # "3.9" < "3.10"
+            def key(self):
+                return tuple(int(part) for part in self.split("."))
+
+            def __lt__(self, other):
+                return self.key() < Version(other).key()
+
+            def __ge__(self, other):
+                return not self < other
+
+        always = {"numpy", "onnxruntime", "filelock"}  # those that change with the system
+        always |= {package.split("==")[0] for package in [*vb.PACKAGES, *vb.DEPENDENCY_HASHES] if ";" not in package}
+        for minor in range(vb.FIRST_PYTHON[1], vb.LAST_PYTHON[1] + 1):
+            for system in ("linux", "darwin", "win32"):
+                with self.subTest(python=minor, system=system):
+                    names = [package.split("==")[0] for package in [*vb.PACKAGES, *vb.DEPENDENCY_HASHES]
+                             if ";" not in package or eval(package.split(" ; ")[1], {  # noqa: S307 - our own text
+                                 "python_version": Version(f"3.{minor}"), "sys_platform": system})]
+                    self.assertEqual(len(names), len(set(names)))
+                    self.assertLessEqual(always, set(names))
 
     def test_the_two_fingerprints(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1374,10 +1399,11 @@ class VenvTests(unittest.TestCase):
 
 class InstallPackagesTests(unittest.TestCase):
     def install(self, uv=None, pip=True):
-        calls, requirements = [], []
+        calls, requirements, self.offline = [], [], []
 
         def run(arguments, failure, timeout=3600):
             calls.append([str(item) for item in arguments])
+            self.offline.append((os.environ.get("PIP_NO_INDEX"), os.environ.get("UV_OFFLINE")))
             if "-r" in arguments:
                 requirements.append(Path(arguments[arguments.index("-r") + 1]).read_text(encoding="utf-8"))
 
@@ -1386,17 +1412,19 @@ class InstallPackagesTests(unittest.TestCase):
             vb.install_packages(Path("/voix/venv/bin/python"), quiet)
         return calls, requirements
 
-    def test_the_named_packages_are_installed_only_if_every_file_matches_its_hash(self):
-        calls, requirements = self.install()
+    def test_nothing_is_downloaded_unless_its_hash_is_pinned(self):
+        with mock.patch.dict(os.environ, {"UV_OFFLINE": "0"}):
+            os.environ.pop("PIP_NO_INDEX", None)
+            calls, requirements = self.install()
+            self.assertEqual((os.environ.get("PIP_NO_INDEX"), os.environ["UV_OFFLINE"]), (None, "0"))  # as they were
         self.assertEqual(len(calls), 2)
         first, second = calls
         self.assertEqual(first[:5], ["/voix/venv/bin/python", "-m", "pip", "install", "--disable-pip-version-check"])
-        self.assertIn("--require-hashes", first)
-        self.assertIn("--no-deps", first)  # their dependencies are not in the file: pip resolves them next
+        self.assertEqual(first[5:-1], ["--require-hashes", "--no-deps", "--only-binary", ":all:", "-r"])
         self.assertEqual(requirements, [vb._requirements()])
-        self.assertNotIn("--require-hashes", second)
-        self.assertEqual(second[5:], list(vb.PACKAGES))
-        self.assertFalse(Path(first[first.index("-r") + 1]).exists())  # the temporary file is gone
+        self.assertEqual(second[5:], list(vb.PACKAGES))  # is anything missing? answered without the network
+        self.assertEqual(self.offline, [(None, "0"), ("1", "1")])
+        self.assertFalse(Path(first[-1]).exists())  # the temporary file is gone
 
     def test_uv_does_the_same_without_pip(self):
         calls, requirements = self.install(uv="/usr/bin/uv", pip=False)
@@ -1409,6 +1437,21 @@ class InstallPackagesTests(unittest.TestCase):
         with self.assertRaises(vb.Failure) as caught:
             self.install(pip=False)
         self.assertIn("Ni pip ni uv", str(caught.exception))
+
+
+class InstallationFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name) / "voice"
+
+    def test_a_python_the_packages_are_not_published_for_is_said(self):
+        for version, fits in (((3, 9, 25), False), ((3, 10, 0), True), ((3, 14, 7), True), ((3, 15, 1), False)):
+            with self.subTest(version=version), mock.patch.object(sys, "version_info", version):
+                problem = vb.python_problem()
+                self.assertEqual(problem is None, fits)
+                if not fits:
+                    self.assertIn("Python 3.10 à 3.14", problem)
 
 
 class WhisperFilesTests(unittest.TestCase):
@@ -1977,7 +2020,7 @@ class CommandLineTests(unittest.TestCase):
         text = process.stdout.read().decode("utf-8")
         self.assertIn("La voix locale n'est pas encore installée", text)
         if sys.version_info < (3, 10):
-            self.assertIn("Python 3.10 ou plus récent", text)
+            self.assertIn("il faut Python 3.10 à 3.14", text)
             self.assertFalse(self.voice.exists())  # nothing downloaded, nothing created
             return
         self.assertIn(f"Au total, environ 1,1 Go, dans {self.voice}", text)
