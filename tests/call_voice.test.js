@@ -1,7 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, status, lastGain, callWithTurn,
+  SEGMENT_A, SEGMENT_B
 } = require("./call_harness.js");
 
 // Sounds whose decoding ends when the test says so: `decoding[n].resolve({ duration })` or `.reject(error)`.
@@ -249,6 +250,20 @@ test("a reply heard to the end is remembered whole", async () => {
   advance(env.world, 3000);
   await speak(env);
   assert.deepEqual(lastTurn(env).body.history.at(-1), { role: "assistant", content: "Une liste est une suite. Elle est ordonnée." });
+});
+
+test("a whole reply held back while the learner was talking is not remembered as said", async () => {
+  const { env, turn } = await callWithTurn();
+  await feed(env, 0.2, 400); // the learner goes on before anything was said
+  turn.stream.push(sse("segment", { index: 0, text: "Une liste garde l’ordre.", ...SEGMENT_A }));
+  turn.stream.push(sse("done", { reply: "Une liste garde l’ordre.", segments: 1, voiceError: "" }));
+  await flushAll();
+  await feed(env, 0.2, 400);
+  await feed(env, 0.001, 800);
+  await flushAll();
+  assert.deepEqual(env.world.decoded, []);
+  assert.deepEqual(lastTurn(env).body.history, [{ role: "user", content: "Parle-moi des listes" }]);
+  assert.match(plain(element(env, "call-thread").innerHTML), /Kenobi · interrompu Une liste garde l’ordre\.$/);
 });
 
 test("a reply the learner never heard is kept in the thread but not in the memory", async () => {

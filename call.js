@@ -529,7 +529,7 @@
   }
 
   // The voice is cut for this turn: the rest of the reply will not be said. A reply already remembered whole (the
-  // end of the stream usually arrives before the end of the speech) is trimmed to what was heard.
+  // end of the stream usually arrives before the end of the speech) is trimmed to what was heard, and shown as cut.
   function silence(t) {
     if (!t) return;
     t.silenced = true;
@@ -539,6 +539,8 @@
     if (said) t.entry.content = said;
     else transcript = transcript.filter((item) => item !== t.entry);
     t.entry = null;
+    t.answer.stopped = true;
+    drawLine(t.answer);
   }
 
   // Le tour est remplacé par une nouvelle phrase : la page coupe le flux, le serveur arrête le modèle et la voix.
@@ -561,6 +563,7 @@
   // A new sentence takes over from this turn, and opens with its words if they got no answer. A turn whose words are still
   // on their way (a long sentence takes a while to transcribe) goes on until they are known. Resolves when it is over.
   function replace(t) {
+    silence(t); // what is held back will not be said
     t.replaced = true;
     if (t.heard || t.finished) abandon(t);
     return t.over;
