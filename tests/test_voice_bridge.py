@@ -103,13 +103,13 @@ class FakeEngine:
     def info(self):
         return {"ready": True, "voice": vb.VOICE, "speakers": list(vb.SPEAKERS), "stt": "small"}
 
-    def transcribe(self, audio, language, prompt):
+    def transcribe(self, audio, language, prompt, gone):
         self.calls.append(("stt", audio, language, prompt))
         if self.error:
             raise self.error
         return "c'est quoi une boucle"
 
-    def speak(self, text, voice_name):
+    def speak(self, text, voice_name, gone):
         self.calls.append(("tts", text, voice_name))
         if self.error:
             raise self.error
@@ -722,6 +722,38 @@ class TranscriptionTests(BridgeCase):
                 stop.set()
             return int(data.split(b" ")[1]), time.monotonic() - begin
 
+    def test_a_head_sent_a_few_bytes_at_a_time_is_cut_at_its_deadline(self):
+        with mock.patch.object(vb, "HEAD_SECONDS", 1), \
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.2) as sock:
+            begin = time.monotonic()
+            sock.sendall(b"GET /health HTTP/1.1\r\nX-Slow: ")
+            while time.monotonic() - begin < 10:
+                try:
+                    sock.sendall(b"x")
+                    if not sock.recv(1):
+                        break
+                except socket.timeout:
+                    pass  # still open: one more byte
+                except OSError:
+                    break
+            self.assertLess(time.monotonic() - begin, 5)
+
+    def test_silent_connections_are_limited_and_leave_their_place(self):
+        idle = [socket.create_connection(("127.0.0.1", self.port), timeout=10) for _ in range(vb.MAX_CONNECTIONS)]
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+                self.assertEqual(sock.recv(1), b"")  # one too many: closed at once
+        finally:
+            for sock in idle:
+                sock.close()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                self.assertEqual(self.call("GET", "/health")[0], 200)
+                return
+            time.sleep(0.05)
+        self.fail("the places were not given back")
+
     def drip_head(self, token):
         return (f"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nAuthorization: Bearer {token}\r\n"
                 "Content-Type: application/json\r\nContent-Length: 2000\r\n\r\n").encode()
@@ -808,6 +840,35 @@ class SpeechTests(BridgeCase):
         status, _, data = self.speech({"input": "Salut"})
         self.assertEqual(status, 500)
         self.assertNotIn("détail interne", data.decode())
+
+
+class HangUpTests(BridgeCase):
+    def test_the_engine_learns_that_the_page_has_hung_up(self):
+        started, hung_up, seen = threading.Event(), threading.Event(), []
+
+        def speak(text, voice_name, gone):
+            seen.append(gone())
+            started.set()
+            hung_up.wait(10)
+            deadline = time.monotonic() + 10
+            while not gone() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            seen.append(gone())
+            return SPOKEN
+
+        body = json.dumps({"input": "Bonjour"}).encode()
+        with mock.patch.object(self.engine, "speak", speak), \
+                socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall((f"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                          f"Authorization: Bearer {self.token}\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body)
+            self.assertTrue(started.wait(10))
+            sock.close()
+            hung_up.set()
+            deadline = time.monotonic() + 10
+            while len(seen) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(seen, [False, True])
+        self.assertEqual(self.speech({"input": "Suite"})[0], 200)
 
 
 class QuietWindowTests(BridgeCase):
@@ -1595,6 +1656,16 @@ class LocalEngineTests(unittest.TestCase):
             worker.start()
         self.assertIsNotNone(launched[0].poll())
 
+    def test_a_request_nobody_waits_for_any_more_is_not_started(self):
+        engine = self.engine()
+        answers = iter([False, True])  # hung up while another request is being answered
+        with engine.lock, self.assertRaises(ConnectionError):
+            engine.speak("Bonjour", "pierre", lambda: next(answers))
+        with self.assertRaises(ConnectionError):
+            engine.transcribe(wav_bytes(), "fr", "", lambda: True)  # or just before its turn
+        self.assertEqual(self.starts(), 0)
+        self.assertTrue(engine.speak("Suite", "pierre", lambda: False).startswith(b"RIFF"))  # the turn was given back
+
     def test_closing_while_the_models_load_stops_the_worker_that_is_loading(self):
         script = self.dir / "slow_worker.py"
         script.write_text(SLOW_WORKER, encoding="utf-8")
@@ -1752,7 +1823,7 @@ class WorkerRoleTests(unittest.TestCase):
                 engine = self.engine(*script)
                 engine.speak("Bonjour", "pierre")
                 process = engine.worker.process
-                with mock.patch.object(vb.LocalEngine._request, "__defaults__", (10,)):
+                with mock.patch.object(vb, "REQUEST_SECONDS", 10):
                     self.assertTrue(engine.speak("bavarde", "pierre").startswith(b"RIFF"))
                     with self.assertRaises(vb.VoiceBridgeError) as caught:
                         engine.speak("erreur", "pierre")

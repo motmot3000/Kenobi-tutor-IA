@@ -203,9 +203,11 @@ MAX_BODY = MAX_AUDIO + 256 * 1024
 MAX_JSON = 64 * 1024
 MAX_PARTS = 16
 DRAIN_LIMIT = 32 * 1024 * 1024
-DRAIN_SECONDS = 10
-SOCKET_SECONDS = 30
+MAX_CONNECTIONS = 32  # at the same time: a page opens a few
+SOCKET_SECONDS = 30  # without a byte
+HEAD_SECONDS = 10  # for the whole head of a request, its whole body, then a body that nobody reads
 BODY_SECONDS = 60
+DRAIN_SECONDS = 10
 LANGUAGE_RE = re.compile(r"[a-z]{2,3}")
 BOUNDARY_RE = re.compile(r'(?:^|;)\s*boundary\s*=\s*(?:"([^"]{1,70})"|([^\s;"]{1,70}))', re.IGNORECASE)
 MODELS = ("whisper", "piper")
@@ -487,7 +489,7 @@ class Worker:
         self.ready = ready
         return ready
 
-    def request(self, payload, timeout=REQUEST_SECONDS):
+    def request(self, payload, timeout):
         if not self.alive:
             raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
         self.asked += 1
@@ -564,8 +566,9 @@ class LocalEngine:
     minutes, started again on the next request after a crash.
 
     The server uses any engine with this interface (the tests inject a fake one): info() -> dict,
-    transcribe(wav_bytes, language, prompt) -> text, speak(text, voice) -> WAV bytes, close(). Errors are
-    VoiceBridgeError. `command` replaces the installed worker (tests).
+    transcribe(wav_bytes, language, prompt, gone) -> text, speak(text, voice, gone) -> WAV bytes, close(). Errors are
+    VoiceBridgeError. gone() is true once whoever asked has hung up: a request that waits for its turn is then dropped.
+    `command` replaces the installed worker (tests).
     """
 
     def __init__(self, root=None, command=None, idle_seconds=IDLE_SECONDS, say=None):
@@ -588,12 +591,12 @@ class LocalEngine:
             "stt": manifest["_model"] if manifest else "",
         }
 
-    def transcribe(self, audio, language="fr", prompt=""):
+    def transcribe(self, audio, language="fr", prompt="", gone=None):
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
             path.write_bytes(audio)
             reply = self._request({"op": "stt", "path": str(path), "language": language or "fr",
-                                   "prompt": (prompt or "")[:MAX_PROMPT]})
+                                   "prompt": (prompt or "")[:MAX_PROMPT]}, gone)
         if not reply.get("ok"):
             error = str(reply.get("error") or "")
             if error == "unsupported_audio":
@@ -603,10 +606,10 @@ class LocalEngine:
             raise VoiceBridgeError("La transcription a échoué.", 500)
         return str(reply.get("text") or "").strip()
 
-    def speak(self, text, voice=SPEAKERS[0]):
+    def speak(self, text, voice=SPEAKERS[0], gone=None):
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
-            reply = self._request({"op": "tts", "text": text[:MAX_TEXT], "path": str(path), "speaker": voice})
+            reply = self._request({"op": "tts", "text": text[:MAX_TEXT], "path": str(path), "speaker": voice}, gone)
             if not reply.get("ok"):
                 if reply.get("error") in ("invalid_text", "empty_synthesis"):
                     raise bad_request("Rien à dire dans ce texte.")
@@ -634,14 +637,13 @@ class LocalEngine:
             raise unavailable(f"{problem} Relance kenobi-voice.py pour l'installer.")
         return worker_command(manifest["_python"], manifest["_voice"], manifest["_model"], manifest["_whisper_root"])
 
-    def _request(self, payload, timeout=REQUEST_SECONDS):
-        if not self.lock.acquire(timeout=BUSY_SECONDS):
-            raise unavailable("La voix est occupée par une autre demande : réessaie dans un instant.")
+    def _request(self, payload, gone=None):
+        self._take_turn(gone or (lambda: False))
         try:
             worker = self._ensure_worker()
             self.last_used = time.monotonic()
             try:
-                return worker.request(payload, timeout)
+                return worker.request(payload, REQUEST_SECONDS)
             except VoiceBridgeError as error:
                 code = worker.exit_code(wait=0 if error.status == 504 else 1)
                 self._stop_worker()
@@ -661,6 +663,19 @@ class LocalEngine:
             raise
         finally:
             self.lock.release()
+
+    def _take_turn(self, gone):
+        """Hold the lock, one request at a time. What has begun is finished, even for nobody: the models cannot be
+        interrupted, and loading them again takes longer. What has not begun is dropped with whoever asked for it."""
+        end = time.monotonic() + BUSY_SECONDS
+        while not self.lock.acquire(timeout=0.5):
+            if gone():
+                raise ConnectionAbortedError
+            if time.monotonic() > end:
+                raise unavailable("La voix est occupée par une autre demande : réessaie dans un instant.")
+        if gone():
+            self.lock.release()
+            raise ConnectionAbortedError
 
     def _ensure_worker(self):
         if self.closed:
@@ -850,10 +865,56 @@ def parse_language(value):
 # ── HTTP server ─────────────────────────────────────────────────────────────
 
 
+class _Incoming(io.RawIOBase):
+    """What a client sends, until a deadline: with a timeout on each read only, a client that sends a byte from time to
+    time would stay as long as it likes."""
+
+    def __init__(self, connection, timeout):
+        super().__init__()
+        self.connection, self.timeout = connection, timeout
+        self.allow(HEAD_SECONDS)
+
+    def allow(self, seconds):
+        self.end = time.monotonic() + seconds
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        left = self.end - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("timed out")
+        self.connection.settimeout(min(left, self.timeout))
+        try:
+            return self.connection.recv_into(buffer)
+        finally:
+            self.connection.settimeout(self.timeout)
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = not WINDOWS  # on Windows it would let a second program share the port
+
+    def __init__(self, *arguments):
+        self.places = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*arguments)
+
+    def process_request(self, request, client_address):
+        if not self.places.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.places.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.places.release()
 
     def server_bind(self):
         if WINDOWS and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -870,6 +931,12 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = f"{APP}/{VERSION}"
     sys_version = ""
     timeout = SOCKET_SECONDS
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.incoming = _Incoming(self.connection, self.timeout)
+        self.rfile = io.BufferedReader(self.incoming)
 
     def log_message(self, format, *args):  # noqa: A002 - signature of the base class
         pass  # nothing about the requests is written anywhere
@@ -972,7 +1039,7 @@ class _Handler(BaseHTTPRequestHandler):
         output = _text(parts, "response_format").lower() or "json"
         if output not in ("json", "text"):
             raise bad_request("Format de réponse non pris en charge : json ou text.")
-        text = engine.transcribe(audio, language, prompt)
+        text = engine.transcribe(audio, language, prompt, self._gone)
         if output == "text":
             self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
         else:
@@ -1005,7 +1072,19 @@ class _Handler(BaseHTTPRequestHandler):
         output = payload.get("response_format") or "wav"
         if not isinstance(output, str) or output.lower() != "wav":
             raise bad_request("Format audio non pris en charge : wav seulement.")
-        self._send(200, engine.speak(text, voice), "audio/wav")
+        self._send(200, engine.speak(text, voice, self._gone), "audio/wav")
+
+    def _gone(self):
+        """True once the client has hung up: the page gave this request up, or was closed."""
+        try:
+            self.connection.settimeout(0)
+            return not self.connection.recv(1, socket.MSG_PEEK)
+        except BlockingIOError:
+            return False  # nothing more to read: it is waiting for its answer
+        except OSError:
+            return True
+        finally:
+            self.connection.settimeout(self.timeout)
 
     def _body(self, limit, too_big):
         if self.headers.get("Transfer-Encoding"):
@@ -1019,10 +1098,10 @@ class _Handler(BaseHTTPRequestHandler):
         if length > limit:
             raise bad_request(too_big, 413)
         chunks, remaining = [], length
-        deadline = time.monotonic() + BODY_SECONDS
+        self.incoming.allow(BODY_SECONDS)
         try:
             while remaining > 0:
-                chunk = self._read_before(deadline, min(remaining, 65536))
+                chunk = self.rfile.read1(min(remaining, 65536))
                 if not chunk:
                     break
                 chunks.append(chunk)
@@ -1035,18 +1114,6 @@ class _Handler(BaseHTTPRequestHandler):
             raise bad_request("Envoi incomplet.")
         return b"".join(chunks)
 
-    def _read_before(self, deadline, size):
-        """Up to `size` bytes of the request, waiting for them no longer than `deadline`: read(n) alone would wait
-        for all n bytes, so a body sent a few bytes at a time could keep the window open as long as it likes."""
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise socket.timeout()
-        self.connection.settimeout(min(left, self.timeout))
-        try:
-            return self.rfile.read1(size)
-        finally:
-            self.connection.settimeout(self.timeout)
-
     def _drain(self):
         """Read an unread request body, so that the client gets the answer instead of a reset connection."""
         if self.body_read or self.headers.get("Transfer-Encoding"):
@@ -1058,10 +1125,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if remaining > DRAIN_LIMIT:
             return
-        deadline = time.monotonic() + DRAIN_SECONDS
+        self.incoming.allow(DRAIN_SECONDS)
         try:
             while remaining > 0:
-                chunk = self._read_before(deadline, min(remaining, 65536))
+                chunk = self.rfile.read1(min(remaining, 65536))
                 if not chunk:
                     return
                 remaining -= len(chunk)
