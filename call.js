@@ -519,7 +519,7 @@
     t.remembered = true;
     const shown = (C ? C.extractKenobiBlocks(t.reply).text : t.reply).trim();
     const reply = stopped ? saidText(t) : shown;
-    transcript.push({ role: "user", content: t.heard });
+    transcript.push(t.question = { role: "user", content: t.heard });
     if (reply) transcript.push(t.entry = { role: "assistant", content: reply });
     if (transcript.length > THREAD_MAX) transcript = transcript.slice(-THREAD_MAX);
     if (!t.answer) return;
@@ -589,12 +589,12 @@
     }, TURN_IDLE_MS);
   }
 
-  // `request` : {frames, rate}, la phrase dite par la personne.
+  // `request` : {frames, rate}, la phrase dite par la personne, ou {text}, des mots déjà entendus.
   async function sendTurn(request) {
     if (!call) return;
     const t = {
       serial: call.serial, controller: new AbortController(), received: 0, heard: "", reply: "", line: null,
-      answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
+      answer: null, remembered: false, held: [], said: [], question: null, entry: null, dead: false, finished: false,
       silenced: false, replaced: false, before: turn, over: null, resolve: null, idleTimer: 0, segmentTimer: 0,
       nextSegment: 0, early: new Map()
     };
@@ -604,12 +604,11 @@
     display();
     try {
       if (t.before) await replace(t.before);
-      t.before = null;
       await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
       if (!live(t)) return;
       const body = {
         place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C?.localDate(),
-        audio: wavBase64(toPcm16(request.frames, request.rate)), carry
+        ...(request.text ? { text: request.text } : { audio: wavBase64(toPcm16(request.frames, request.rate)), carry })
       };
       watch(t);
       const response = await fetch("api/call/turn", {
@@ -645,6 +644,7 @@
     const { type, data } = event;
     if (type === "transcript") {
       t.heard = data.text || "";
+      t.before = null;
       if (t.replaced) { abandon(t); return; }
       carry = "";
       caption(`« ${t.heard} »`);
@@ -662,16 +662,27 @@
       if (!Number.isInteger(data.index) || data.index < t.nextSegment) return; // dans l'ordre, une seule fois
       t.early.set(data.index, data);
       takeSegments(t);
-    } else if (type === "empty") {
-      t.finished = true;
-      clearTimeout(fillerTimer);
-      clearTimers(t);
-      if (!t.replaced) notice("Je n’ai rien entendu de clair.", 2500);
-      t.resolve();
-      if (turn === t) turn = null;
-    } else if (type === "done") finishTurn(t, data);
+    } else if (type === "empty") nothingHeard(t);
+    else if (type === "done") finishTurn(t, data);
     else if (type === "error") endTurn(t, data.message || "Le tour a échoué.");
     display();
+  }
+
+  // Nothing clear in that sentence: a cough, a door. The question it cut off before any answer was heard is asked again,
+  // in writing this time.
+  function nothingHeard(t) {
+    const { before } = t;
+    endTurn(t, "");
+    if (t.replaced) return;
+    const cutOff = before?.heard && !before.said.length && (before.received || !before.finished);
+    const question = carry || (cutOff ? before.heard : "");
+    if (!question) { notice("Je n’ai rien entendu de clair.", 2500); return; }
+    if (cutOff) {
+      dropLine(before.line);
+      dropLine(before.answer);
+      transcript = transcript.filter((item) => item !== before.question);
+    }
+    sendTurn({ text: question });
   }
 
   // Takes the segments that are next in order. When one is missing, those that follow wait a moment for it, then do

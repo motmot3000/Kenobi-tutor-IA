@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { voice: LIMITS } = require("../browser/shared.js");
 const {
-  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, recording, notice, status, callWithTurn
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, recording, plain, notice, status, callWithTurn
 } = require("./call_harness.js");
 
 const transcript = (turn, text) => turn.stream.push(sse("transcript", { text, heard: text }));
@@ -186,4 +186,100 @@ test("hanging up stops every sentence still on its way", async () => {
   transcript(env.world.turns[0], "Un");
   await flushAll();
   assert.equal(env.world.turns.length, 1);
+});
+
+// ── A sentence with nothing in it ───────────────────────────────────────────
+
+test("a noise while Kenobi is thinking does not lose the question", async () => {
+  const { env } = await callWithTurn();
+  await speak(env, 600); // a cough, long enough to replace the turn
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  assert.equal(env.world.turns.length, 3, "the question is asked again");
+  const { text, audio, history } = lastTurn(env).body;
+  assert.deepEqual({ text, audio, history }, { text: "Parle-moi des listes", audio: undefined, history: [] });
+  assert.equal(status(env), "Réfléchit");
+  assert.equal(notice(env), "");
+  transcript(lastTurn(env), "Parle-moi des listes");
+  lastTurn(env).stream.push(sse("done", { reply: "Une liste garde l’ordre.", segments: 0, voiceError: "" }));
+  await flushAll();
+  assert.equal(plain(element(env, "call-thread").innerHTML), "Toi Parle-moi des listes Kenobi Une liste garde l’ordre.");
+  await speak(env);
+  assert.equal(lastTurn(env).body.carry, "");
+});
+
+test("nor does a noise just before the first word of the reply", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Une liste " }));
+  await flushAll();
+  await speak(env, 600);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  const { text, history } = lastTurn(env).body;
+  assert.deepEqual({ text, history }, { text: "Parle-moi des listes", history: [] });
+  transcript(lastTurn(env), "Parle-moi des listes");
+  await flushAll();
+  assert.equal(plain(element(env, "call-thread").innerHTML), "Toi Parle-moi des listes Kenobi", "the question shows once");
+});
+
+test("nor does a noise that keeps a whole reply from being said", async () => {
+  const { env, turn } = await callWithTurn();
+  await feed(env, 0.2, 400);
+  turn.stream.push(sse("delta", { text: "Une liste." }));
+  turn.stream.push(sse("segment", { index: 0, text: "Une liste.", audio: "AAAA" }));
+  turn.stream.push(sse("done", { reply: "Une liste.", segments: 1, voiceError: "" }));
+  await flushAll();
+  await speak(env, 200);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  assert.equal(lastTurn(env).body.text, "Parle-moi des listes");
+  assert.equal(element(env, "call-thread").children.length, 0, "asked again, it shows once it is understood");
+});
+
+test("two noises in a row do not lose the question either", async () => {
+  const { env } = await callWithTurn();
+  await speak(env, 600);
+  await speak(env, 600);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  assert.equal(lastTurn(env).body.text, "Parle-moi des listes");
+});
+
+test("a question whose answer was heard, or stands in the thread, is not asked again after a noise", async () => {
+  for (const events of [
+    [sse("delta", { text: "Une. " }), sse("segment", { index: 0, text: "Une.", audio: "AAAA" })],
+    [sse("delta", { text: "Une liste." }), sse("done", { reply: "Une liste.", segments: 0, voiceError: "Voix indisponible." })]
+  ]) {
+    const { env, turn } = await callWithTurn();
+    events.forEach((event) => turn.stream.push(event));
+    await flushAll();
+    advance(env.world, 1000);
+    await speak(env, 600);
+    lastTurn(env).stream.push(sse("empty", {}));
+    await flushAll();
+    assert.equal(env.world.turns.length, 2);
+    assert.equal(notice(env), "Je n’ai rien entendu de clair.");
+  }
+});
+
+test("a sentence with nothing clear in it is told, and sends nothing else", async () => {
+  const env = createEnv();
+  await startCall(env);
+  await speak(env);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  assert.equal(notice(env), "Je n’ai rien entendu de clair.");
+  assert.equal(status(env), "Écoute");
+  assert.equal(env.world.turns.length, 1);
+});
+
+test("a turn found empty after its words leaves no reply waiting on screen", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("empty", {}));
+  await flushAll();
+  assert.equal(plain(element(env, "call-thread").innerHTML), "Toi Parle-moi des listes");
+  assert.doesNotMatch(element(env, "call-thread").innerHTML, /call-dots/);
+  assert.equal(status(env), "Écoute");
 });
