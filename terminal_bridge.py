@@ -29,6 +29,7 @@ import ipaddress
 import json
 import os
 import platform
+import queue
 import re
 import secrets
 import shlex
@@ -921,10 +922,16 @@ class WebSocket:
 # ── Pseudo-terminaux ────────────────────────────────────────────────────────
 
 
+def check_room(waiting, size):
+    """Refuses a keyboard input that would make what the terminal has not read yet grow without end."""
+    if size > MAX_PENDING_WRITE:
+        raise BridgeError("Saisie trop longue pour le terminal : envoie-la en plusieurs fois.")
+    if waiting + size > MAX_PENDING_WRITE:
+        raise BridgeError("Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).")
+
+
 class PosixPty:
     """Linux et macOS : pty.fork, lecture sans blocage dans la boucle asyncio."""
-
-    can_pause = True
 
     def __init__(self, loop, on_data, on_exit):
         self.loop, self.on_data, self.on_exit = loop, on_data, on_exit
@@ -1018,10 +1025,7 @@ class PosixPty:
     def write(self, data):
         if self.fd is None or not data:
             return
-        if len(data) > MAX_PENDING_WRITE:
-            raise BridgeError("Saisie trop longue pour le terminal : envoie-la en plusieurs fois.")
-        if len(self.write_buffer) + len(data) > MAX_PENDING_WRITE:
-            raise BridgeError("Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).")
+        check_room(len(self.write_buffer), len(data))
         self.write_buffer += data
         self._flush()
 
@@ -1102,48 +1106,82 @@ class PosixPty:
 
 
 class WindowsPty:
-    """Windows : ConPTY par pywinpty, lu dans un fil d'exécution qui renvoie vers la boucle asyncio."""
-
-    can_pause = False
+    """Windows : ConPTY par pywinpty, dont la lecture et l'écriture attendent. Chacune a son fil d'exécution, qui rend
+    compte à la boucle asyncio : elle n'attend jamais la console."""
 
     def __init__(self, loop, on_data, on_exit):
         self.loop, self.on_data, self.on_exit = loop, on_data, on_exit
         self.process = None
         self.stopped = False
+        self.reading = threading.Event()  # cleared while the browser is late
+        self.reading.set()
+        self.typed = queue.Queue()
+        self.waiting = 0  # bytes typed that the console has not taken yet
 
     def spawn(self, argv, env, cwd, cols, rows):
         from winpty import PtyProcess  # noqa: PLC0415 - module propre à Windows
 
         self.process = PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
         threading.Thread(target=self._read, name="kenobi-pty", daemon=True).start()
+        threading.Thread(target=self._type, name="kenobi-keys", daemon=True).start()
+
+    def _tell(self, callback, value):
+        try:
+            self.loop.call_soon_threadsafe(callback, value)
+        except RuntimeError:  # the bridge has stopped
+            self.stopped = True
 
     def _read(self):
         while not self.stopped:
+            self.reading.wait()
             try:
                 data = self.process.read(65536)
-            except (EOFError, OSError, ValueError):
+            except Exception:  # EOFError when it closes; whatever else it says, there is nothing more to read
                 break
             if data:
-                self.loop.call_soon_threadsafe(self.on_data, data.encode("utf-8", "replace"))
+                self._tell(self.on_data, data.encode("utf-8", "replace"))
         code = None
-        try:
-            if not self.process.isalive():
-                code = self.process.exitstatus
-        except Exception:
-            pass
+        for _ in range(100):  # the console may close a little before the process ends
+            try:
+                if not self.process.isalive():
+                    code = self.process.exitstatus
+                    break
+            except Exception:
+                break
+            time.sleep(0.02)
         if not self.stopped:
-            self.loop.call_soon_threadsafe(self.on_exit, code)
+            self._tell(self.on_exit, code)
+
+    def _type(self):
+        while True:
+            data = self.typed.get()
+            if self.stopped:
+                return
+            try:
+                self.process.write(data.decode("utf-8", "replace"))
+            except Exception:  # closed: the reading thread tells the end
+                pass
+            self._tell(self._taken, len(data))
+
+    def _taken(self, size):
+        self.waiting -= size
+
+    def _send(self, data):
+        self.waiting += len(data)
+        self.typed.put(data)
 
     def write(self, data):
-        if self.process is None or not data:
-            return
-        try:
-            self.process.write(data.decode("utf-8", "replace"))
-        except (EOFError, OSError):
-            pass
+        if self.process is not None and data:
+            check_room(self.waiting, len(data))
+            self._send(data)
 
     def interrupt(self):
-        self.write(b"\x03")
+        """Ctrl+C. What the console has not taken yet is dropped, as a terminal does, and holds it back no more."""
+        try:
+            while True:
+                self.waiting -= len(self.typed.get_nowait())
+        except queue.Empty:
+            self._send(b"\x03")
 
     def unready(self, kind):
         """Windows does not say who reads the console: PowerShell sends its first mark with its first prompt, cmd none."""
@@ -1157,13 +1195,15 @@ class WindowsPty:
                 pass
 
     def pause(self):
-        pass
+        self.reading.clear()
 
     def resume(self):
-        pass
+        self.reading.set()
 
     def terminate(self):
         self.stopped = True
+        self.reading.set()
+        self.typed.put(b"")
         if self.process is not None:
             try:
                 self.process.terminate(force=True)
@@ -1449,7 +1489,7 @@ class TerminalBridge:
         client = self.client
         if client and visible:
             client.send_binary(visible)
-            if session.pty.can_pause and client.buffered() > HIGH_WATER and self._paused is None:
+            if client.buffered() > HIGH_WATER and self._paused is None:
                 session.pause_reading()
                 self._paused = (client, session)
                 self.loop.create_task(self._drain(client, session))

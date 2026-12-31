@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import os
+import queue
 import re
 import select
 import shutil
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -259,6 +261,103 @@ class ShellProcessTests(unittest.TestCase):
                 killpg.assert_not_called()
 
         asyncio.run(scenario())
+
+
+class FakeConsole:
+    """What the bridge uses of pywinpty's PtyProcess: like the real one, `read` and `write` wait."""
+
+    def __init__(self):
+        self.output = queue.Queue()
+        self.takes_input = threading.Event()
+        self.written = []
+        self.exitstatus = None
+
+    def read(self, size):
+        data = self.output.get()
+        if data is None:
+            raise EOFError("Pty is closed")
+        return data
+
+    def write(self, text):
+        self.takes_input.wait(3)
+        self.written.append(text)
+        return len(text)
+
+    def isalive(self):
+        return self.exitstatus is None
+
+    def terminate(self, force=False):
+        self.exitstatus = 1
+        self.output.put(None)
+
+
+class WindowsPtyTests(unittest.TestCase):
+    """The Windows terminal against a fake console: the loop never waits for it, and nothing piles up."""
+
+    def play(self, scenario):
+        """Runs `scenario(pty, console, data, ends)`, where `data` and `ends` are what the bridge was told."""
+        async def run():
+            console, data, ends = FakeConsole(), [], []
+            pty = bridge_module.WindowsPty(asyncio.get_running_loop(), data.append, ends.append)
+            fake = types.SimpleNamespace(PtyProcess=types.SimpleNamespace(spawn=lambda *_, **__: console))
+            with mock.patch.dict(sys.modules, winpty=fake):
+                pty.spawn(["powershell.exe"], {}, "C:\\", 80, 24)
+            try:
+                await scenario(pty, console, data, ends)
+            finally:
+                console.takes_input.set()
+                pty.terminate()
+
+        asyncio.run(run())
+
+    async def until(self, condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        self.assertTrue(condition())
+
+    def test_a_program_that_does_not_read_never_holds_the_bridge(self):
+        async def scenario(pty, console, data, ends):
+            started = time.monotonic()
+            pty.write(b"x" * (bridge_module.MAX_PENDING_WRITE - 10))
+            await asyncio.sleep(0.05)  # the console has it in hand, and does not take it
+            pty.write(b"y" * 10)
+            with self.assertRaisesRegex(BridgeError, "ne lit plus"):
+                pty.write(b"y")
+            with self.assertRaisesRegex(BridgeError, "trop longue"):
+                pty.write(b"y" * (bridge_module.MAX_PENDING_WRITE + 1))
+            pty.interrupt()  # Ctrl+C goes through: what was not read yet is dropped
+            self.assertLess(time.monotonic() - started, 1)
+            console.takes_input.set()
+            await self.until(lambda: len(console.written) == 2)
+            self.assertEqual((console.written[0][-1], console.written[1]), ("x", "\x03"))
+            pty.write("é".encode("utf-8") * 400_000)  # and there is room again
+            await self.until(lambda: len(console.written) == 3)
+
+        self.play(scenario)
+
+    def test_the_output_waits_while_the_browser_is_late(self):
+        async def scenario(pty, console, data, ends):
+            pty.pause()
+            for number in range(200):
+                console.output.put(f"ligne {number}\r\n")
+            await asyncio.sleep(0.2)
+            self.assertLessEqual(len(data), 1)  # the read already under way when the pause came
+            pty.resume()
+            await self.until(lambda: len(data) == 200)
+
+        self.play(scenario)
+
+    def test_the_exit_code_comes_even_a_little_late(self):
+        async def scenario(pty, console, data, ends):
+            console.output.put("fin")
+            console.output.put(None)
+            await asyncio.sleep(0.2)
+            self.assertEqual((data, ends), ([b"fin"], []))
+            console.exitstatus = 3
+            await self.until(lambda: ends == [3])
+
+        self.play(scenario)
 
 
 class SmallFixTests(unittest.TestCase):
