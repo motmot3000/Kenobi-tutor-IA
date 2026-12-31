@@ -390,6 +390,49 @@ class StopAndDeadlineTests(NetworkCase):
         self.assertLess(time.monotonic() - started, 2)
 
 
+class SeveralCallsTests(NetworkCase):
+    def test_a_call_that_fails_neither_misleads_nor_erases_what_another_one_learns(self):
+        waiting, learnt = threading.Event(), threading.Event()
+
+        def refuse(conn, message):
+            body = json.dumps({"error": {"message": message}}).encode()
+            send(conn, 400, {"Content-Length": len(body)}, body)
+
+        def script(conn, request):
+            body = json.loads(request["body"])
+            if body["messages"][-1]["content"] == "Trop long":
+                if "temperature" not in body:  # tried again without its optional settings: the other call runs meanwhile
+                    waiting.set()
+                    learnt.wait(5)
+                refuse(conn, "This model's maximum context length is 8192 tokens.")
+            elif "max_tokens" in body:
+                refuse(conn, "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.")
+            else:
+                stream_headers(conn)
+                conn.sendall(OPENAI_PART + OPENAI_END)
+        server = self.raw(script)
+        failed = []
+
+        def too_long():
+            try:
+                providers.complete(server.config(), "", [{"role": "user", "content": "Trop long"}])
+            except providers.ProviderError as error:
+                failed.append(error.code)
+        other = threading.Thread(target=too_long)
+        other.start()
+        self.assertTrue(waiting.wait(5))
+        providers.complete(server.config(), "", USER, max_tokens=50)
+        learnt.set()
+        other.join(5)
+        self.assertEqual(failed, ["bad_request"])
+        bodies = [json.loads(request["body"]) for request in server.requests]
+        sent = [{name: value for name, value in body.items() if name not in ("model", "stream", "messages")}
+                for body in bodies if body["messages"] == USER]
+        self.assertEqual(sent, [{"max_tokens": 50, "temperature": 0.4, "reasoning_effort": "none"},
+                                {"max_completion_tokens": 50, "temperature": 0.4, "reasoning_effort": "none"}])
+        self.assertEqual(list(providers._quirks.values()), [{"max_key": "max_completion_tokens"}])
+
+
 @unittest.skipUnless(shutil.which("openssl"), "openssl absent")
 class TlsTests(NetworkCase):
     """The real providers are HTTPS: the tracked connections must work through TLS as through plain HTTP."""

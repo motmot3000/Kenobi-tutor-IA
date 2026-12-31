@@ -266,6 +266,35 @@ test("after four refused attempts the request is given up and nothing stays lear
   assert.equal(P._quirks.size, 0);
 });
 
+test("a call that fails neither misleads nor erases what another one learns", async () => {
+  reset();
+  let retried, learnt;
+  const waiting = new Promise((resolve) => { retried = resolve; });
+  const over = new Promise((resolve) => { learnt = resolve; });
+  const sent = [];
+  const fetchImpl = async (_url, init) => {
+    const { model, stream: _stream, messages, ...settings } = JSON.parse(init.body);
+    if (messages[0].content === "Trop long") {
+      if (!("temperature" in settings)) {  // tried again without its optional settings: the other call runs meanwhile
+        retried();
+        await over;
+      }
+      return fail(400, "This model's maximum context length is 8192 tokens.")();
+    }
+    sent.push(settings);
+    return "max_tokens" in settings ? fail(400, "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.")()
+      : openai([model])({ init, log: {} });
+  };
+  const other = failure(P.complete(config(), "", user("Trop long"), { fetchImpl }));
+  await waiting;
+  await P.complete(config(), "", user("a"), { fetchImpl, maxTokens: 50 });
+  learnt();
+  assert.equal((await other).code, "bad_request");
+  assert.deepEqual(sent, [{ max_tokens: 50, temperature: 0.4, reasoning_effort: "none" },
+    { max_completion_tokens: 50, temperature: 0.4, reasoning_effort: "none" }]);
+  assert.deepEqual([...P._quirks.values()], [{ max_key: "max_completion_tokens" }]);
+});
+
 test("Anthropic learns a lower max_tokens cap", async () => {
   reset();
   const { fetchImpl, calls } = server(fail(400, "max_tokens: 20000 > 8192, which is the maximum allowed"), anthropic(["ok"]));

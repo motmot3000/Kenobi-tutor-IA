@@ -190,6 +190,9 @@ def scenarios():
         "known, then a failure": [call([fail(400, "temperature unsupported"), reply(openai_sse("ok"))]),
                                   call([fail(400, "reasoning unsupported"), fail(429, "slow down")]),
                                   call([reply(openai_sse("ok"))])],
+        "learnt once the model accepts": [
+            call([fail(400, "temperature unsupported"), reply({"error": {"message": "Overloaded"}})]),
+            call([fail(400, "reasoning unsupported"), reply(b"", 307)]), call([reply(openai_sse("ok"))])],
         "anthropic temperature": [call([fail(400, "temperature is deprecated for this model"), reply(anthropic_sse("ok"))], claude)],
         "anthropic small max": [call([fail(400, "max_tokens is too large")], claude)],
         "anthropic caps": [call([fail(400, "max_tokens: 20000 > 8192"), reply(anthropic_sse("ok"))], claude, maxTokens=20000),
