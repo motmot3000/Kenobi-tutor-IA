@@ -129,6 +129,9 @@ The call application then uses:
   are dropped: Kenobi has its own phone rules. With nothing left in that message, the one before it is used if it has
   had no reply yet; otherwise the request gets a 400, a sentence is never asked twice.
 
+A failure once the stream has started comes as `data: {"error": {"message", "type"}}`; `data: [DONE]` ends the stream
+either way.
+
 Delete the token file to close the gateway.
 
 ## Backups

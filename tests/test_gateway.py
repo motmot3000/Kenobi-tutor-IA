@@ -205,7 +205,7 @@ class GatewayTests(unittest.TestCase):
         status, _, raw = self.call("Une question")
         self.assertEqual(status, 200)
         chunks, done = openai_chunks(raw)
-        self.assertFalse(done)
+        self.assertTrue(done, "a client that waits for [DONE] is not left waiting")
         self.assertIn("Clé refusée", chunks[-1]["error"]["message"])
         self.assertEqual(self.session()["messages"], [], "rien ne reste d'un tour sans réponse")
 
@@ -290,7 +290,7 @@ class GatewayTests(unittest.TestCase):
                 mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
             status, _, raw = self.call("Question")
         chunks, done = openai_chunks(raw)
-        self.assertEqual((status, done), (200, False))
+        self.assertEqual((status, done), (200, True))
         self.assertEqual(chunks[-1]["error"]["message"], "Erreur interne de Kenobi.")
         self.assertIn("TypeError", stderr.getvalue())
         self.assertNotIn("SECRET-BUG", stderr.getvalue())

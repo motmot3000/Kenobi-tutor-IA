@@ -286,6 +286,10 @@ def stream(server, payload, write, cancel=None):
         write(("data: " + (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)) + "\n\n")
               .encode("utf-8"))
 
+    def fail(message, kind="kenobi_error"):
+        send({"error": {"message": message, "type": kind}})
+        send("[DONE]")  # the end of the stream too: a client may read until it comes
+
     events = answer(server, payload, cancel=cancel)
     try:
         send(_chunk(completion_id, created, {"role": "assistant", "content": ""}))
@@ -297,12 +301,12 @@ def stream(server, payload, write, cancel=None):
         send(_chunk(completion_id, created, {}, "stop"))
         send("[DONE]")
     except GatewayError as error:
-        send({"error": {"message": error.message, "type": error.kind}})
+        fail(error.message, error.kind)
     except (ConnectionError, socket.timeout):
         raise
     except Exception as error:
         log_error("erreur interne de la passerelle", error)
-        send({"error": {"message": "Erreur interne de Kenobi.", "type": "kenobi_error"}})
+        fail("Erreur interne de Kenobi.")
     finally:
         if cancel is not None:
             cancel.set()
