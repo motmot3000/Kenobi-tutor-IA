@@ -16,8 +16,8 @@ concurrency:
 
 jobs:
   build:
-    # The private mirror has no Pages site: only the public repository publishes.
-    if: github.repository == 'motmot3000/Kenobi-tutor-IA'
+    # A copy has no Pages site, and this repository has none while it is private: nothing to publish then.
+    if: github.repository == 'motmot3000/Kenobi-tutor-IA' && !github.event.repository.private
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
