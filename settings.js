@@ -33,6 +33,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   const MAX_BACKUP = 128 * 1024 * 1024; // bytes, the limit of browser/backend.js: told here before the file is read
   const MODELS_NOTE = "La liste vient du fournisseur, une fois la clé donnée.";
+  const VOICES_NOTE = "Les voix viennent de ton compte ElevenLabs ; les françaises sont listées d’abord.";
   const CUT_WRITING = "L’écriture a été coupée avant la fin. Relis la fin du document, ou recommence avec une demande plus courte.";
 
   let hooks = { onSaved: () => {}, onCourse: () => {}, toast: () => {} };
@@ -526,7 +527,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const eleven = `<div class="engine-fields">
       ${field(`<label for="voice-eleven-key">Clé d’API ElevenLabs</label>`, `<input id="voice-eleven-key" type="password" autocomplete="off" spellcheck="false" placeholder="${voice.elevenlabs.hasKey ? "Clé enregistrée — laisse vide pour la garder" : "Colle ta clé ici"}">`,
         `<a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer">Obtenir une clé chez ElevenLabs</a>`)}
-      ${field(`<label for="voice-eleven-voice">Voix</label>`, `<div class="field-row"><select id="voice-eleven-voice">${elevenOptions || NO_ELEVEN_VOICES}</select><button class="button secondary" type="button" data-settings="load-voices">${icon("repeat")}Charger les voix</button></div>`, `<span id="voice-eleven-note">Les voix viennent de ton compte ElevenLabs ; les françaises sont listées d’abord.</span>`)}
+      ${field(`<label for="voice-eleven-voice">Voix</label>`, `<div class="field-row"><select id="voice-eleven-voice">${elevenOptions || NO_ELEVEN_VOICES}</select><button class="button secondary" type="button" data-settings="load-voices">${icon("repeat")}Charger les voix</button></div>`, `<span id="voice-eleven-note">${VOICES_NOTE}</span>`)}
     </div>`;
     return `
       <p class="sheet-intro">Pour l’appel avec Kenobi : il t’entend (transcription) et te répond à voix haute (synthèse). ${web()
@@ -625,10 +626,21 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
+  // Like the models, the voices of an account go away with its key: only the saved one stays in the list.
+  function forgetVoices() {
+    turn("voices");
+    release("load-voices");
+    elevenVoices = [];
+    $("voice-eleven-voice").innerHTML = elevenVoiceOptions(info.voice.elevenlabs.voice) || NO_ELEVEN_VOICES;
+    setStatus("voice-eleven-note", VOICES_NOTE);
+  }
+
   async function loadVoices() {
+    const last = turn("voices");
     setStatus("voice-eleven-note", "Lecture des voix…");
     try {
       const data = await requestJson("api/voice/voices", { apiKey: $("voice-eleven-key")?.value.trim() || "" });
+      if (!last()) return;
       elevenVoices = data.voices || [];
       // Only the list of voices is drawn again: the engine, the keys and the boxes ticked stay as they are.
       const select = $("voice-eleven-voice");
@@ -640,7 +652,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       }
       setStatus("voice-eleven-note", `${elevenVoices.length} voix dans ce compte.`);
     } catch (error) {
-      setStatus("voice-eleven-note", C.userMessage(error), "error");
+      if (last()) setStatus("voice-eleven-note", C.userMessage(error), "error");
     }
   }
 
@@ -868,6 +880,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     noteChange(event);
     if (event.target.id === "ai-model") renderModels();
     else if (event.target.id === "ai-key" || event.target.id === "ai-base") forgetModels();
+    else if (event.target.id === "voice-eleven-key") forgetVoices();
   }
 
   // ── Import d'un cours ─────────────────────────────────────────────────────

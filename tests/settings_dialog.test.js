@@ -682,6 +682,31 @@ test("a voice chosen in the list is still chosen after loading the list again", 
   assert.equal(doc.getElementById("voice-eleven-voice").value, "v2");
 });
 
+test("the voices of one key are not shown for another, whether they are awaited or already there", async () => {
+  const old = later();
+  const saved = publicInfo({ voice: { engine: "elevenlabs", elevenlabs: { hasKey: true, voice: "v0", voiceName: "Celle d’avant", model: "m" } } });
+  const { settings, doc } = mount({ payload: saved, routes: { "api/voice/voices": (method, body) => (body.apiKey === "cle-ancienne"
+    ? old.promise : json(200, { voices: [{ id: `voix-${body.apiKey}`, name: "Max" }] })) } });
+  await settings.open("voice");
+  await tick();
+  const listed = () => qa(doc, "#voice-eleven-voice option").map((option) => option.attrs.value);
+  const button = q(doc, '[data-settings="load-voices"]');
+  type(doc.getElementById("voice-eleven-key"), "cle-ancienne");
+  button.click();
+  await tick(3);
+  type(doc.getElementById("voice-eleven-key"), "cle-nouvelle");
+  assert.equal(button.disabled, false);
+  button.click();
+  await tick();
+  old.release(json(200, { voices: [{ id: "voix-ancienne", name: "Ancien compte" }] }));
+  await tick();
+  assert.deepEqual(listed(), ["v0", "voix-cle-nouvelle"]);
+  choose(doc.getElementById("voice-eleven-voice"), "voix-cle-nouvelle");
+  type(doc.getElementById("voice-eleven-key"), "cle-autre");
+  assert.deepEqual([listed(), doc.getElementById("voice-eleven-voice").value], [["v0"], "v0"], "only the saved voice stays");
+  assert.doesNotMatch(doc.getElementById("voice-eleven-note").textContent, /dans ce compte|Lecture/);
+});
+
 test("installing the local voice does not undo what was chosen", async () => {
   const waiting = { ...VOICE_STATUS, ready: false, problem: "Pas installée", local: { installed: false, installing: false, command: "python3 installer" } };
   const { settings, doc } = mount({ voiceStatus: waiting, routes: {
