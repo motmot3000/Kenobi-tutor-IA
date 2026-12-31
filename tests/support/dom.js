@@ -143,6 +143,7 @@ function createRealm({ fetch, globals = {}, storage = new Map() } = {}) {
     },
     navigator: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/153.0", platform: "Linux x86_64", language: "fr-CH", onLine: true },
     getComputedStyle: () => ({ lineHeight: "20px", paddingTop: "0px", paddingLeft: "0px" }),
+    ResizeObserver: class { observe() {} },
     requestAnimationFrame: (callback) => setTimeout(callback, 0),
     cancelAnimationFrame: (id) => clearTimeout(id),
     innerWidth: 1280, innerHeight: 800, isSecureContext: true,

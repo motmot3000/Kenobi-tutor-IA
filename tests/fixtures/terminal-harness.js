@@ -1,6 +1,6 @@
 // Runs the real core.js and terminal.js in a node vm, with a minimal fake DOM, a fake WebSocket that the test
-// drives, a fake fetch and a virtual clock (a 15 s heartbeat takes no real time). Anything not simulated is
-// absent (undefined), so a missing piece shows at once instead of being hidden.
+// drives, a fake fetch, a virtual clock (a 15 s heartbeat takes no real time) and a fake xterm.js that arrives when the
+// test says so. Anything not simulated is absent (undefined), so a missing piece shows at once instead of being hidden.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -137,6 +137,40 @@ class FakeSocket {
 
 Object.assign(FakeSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3, all: [] });
 
+// What terminal.js uses of xterm.js. `screen` is what the learner sees: the text of the lines, the cursor on the last one.
+class FakeTerminal {
+  constructor(options) {
+    this.options = options;
+    this.cols = 80;
+    this.rows = 24;
+    this.screen = "";
+    this.focused = 0;
+    this.selection = "";
+    FakeTerminal.all.push(this);
+  }
+
+  get buffer() {
+    const lines = this.screen.split("\n");
+    const line = (row) => (lines[row] === undefined ? undefined : { translateToString: () => lines[row] });
+    return { active: { baseY: 0, viewportY: 0, cursorY: lines.length - 1, cursorX: lines[lines.length - 1].length, getLine: line } };
+  }
+
+  loadAddon() {}
+  open(host) { this.host = host; }
+  onData(fn) { this.types = fn; }
+  onBinary() {}
+  onResize(fn) { this.resized = fn; }
+  attachCustomKeyEventHandler() {}
+  write(data) { this.screen += typeof data === "string" ? data : new TextDecoder().decode(data); }
+  reset() { this.screen = ""; }
+  clear() { this.screen = this.screen.split("\n").pop(); }
+  focus() { this.focused += 1; }
+  hasSelection() { return Boolean(this.selection); }
+  getSelection() { return this.selection; }
+  clearSelection() { this.selection = ""; }
+  paste(text) { this.types(text); }
+}
+
 const fakeEditor = () => {
   let value = "";
   return {
@@ -148,6 +182,7 @@ const fakeEditor = () => {
 // routes: { terminal: <body of api/terminal or a function>, health: { [port]: <body> | null | "hang" } }
 function boot({ backend = "server", routes = {}, hash = "", stored = {}, session = {}, vault = null } = {}) {
   FakeSocket.all = [];
+  FakeTerminal.all = [];
   const registry = new Map();
   const nodes = new Map();
   const clock = makeClock();
@@ -160,7 +195,13 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
   };
   documentNode.visibilityState = "visible";
   documentNode.body = makeNode(registry);
-  documentNode.activeElement = null;
+  documentNode.activeElement = documentNode.body;
+  // The scripts and style sheets the page adds: the test delivers them, or makes them fail.
+  const asked = [];
+  documentNode.createElement = (tag) => Object.assign(makeNode(registry), { tag, remove() {} });
+  documentNode.head = { insertBefore: (node) => asked.push(node) };
+  const nameOf = (node) => String(node.src || node.href).split("/").pop();
+  const observers = [];
   const local = new Map(Object.entries({ "kenobi.terminal.v1": JSON.stringify({ open: true, editor: false }), ...stored }));
   const tab = new Map(Object.entries(session));
   const storage = (map) => ({
@@ -202,7 +243,7 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     KENOBI_BACKEND: backend,
     KenobiEditor: { create: () => fakeEditor() },
     KenobiVault: vault || undefined,
-    ResizeObserver: class { observe() {} },
+    ResizeObserver: class { constructor(fn) { observers.push(fn); } observe() {} },
     requestAnimationFrame: (fn) => clock.setTimeout(fn, 0),
     cancelAnimationFrame: (id) => clock.clearTimeout(id),
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
@@ -215,9 +256,46 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), sandbox, { filename: file });
   }
   const terminal = sandbox.KenobiTerminal;
+  const toBytes = (text) => new TextEncoder().encode(text).buffer;
+  FakeSocket.prototype.prints = function (text) { this.emit("message", { data: toBytes(text) }); };
   terminal.init({ lesson: { id: "boucles-1", course: "python", title: "Boucles", language: "python", file: "exercice.py", terminal: true }, toast: (text) => toasts.push(text) });
   return {
     terminal, clock, toasts, fetches, local, tab, core: sandbox.KenobiCore,
+    // The terminal's place on screen: nothing while the drawer is closed or hidden (a phone, the home page).
+    show(width = 640, height = 300) {
+      Object.assign(documentNode.getElementById("xterm-host"), { clientWidth: width, clientHeight: height });
+      for (const fn of observers) fn();
+    },
+    asked: () => asked.map(nameOf),
+    async deliver(...names) {
+      for (const node of asked.filter((item) => names.includes(nameOf(item)) && !item.done)) {
+        node.done = true;
+        if (nameOf(node) === "xterm.js") sandbox.Terminal = FakeTerminal;
+        if (nameOf(node) === "addon-fit.js") sandbox.FitAddon = { FitAddon: class { fit() {} } };
+        node.dispatchEvent({ type: "load" });
+      }
+      await clock.settle();
+    },
+    // The file is not what it should be (the page of a Wi-Fi portal): the browser says « load » all the same.
+    arrivesEmpty(name) {
+      const node = asked.filter((item) => nameOf(item) === name && !item.done).pop();
+      node.done = true;
+      node.dispatchEvent({ type: "load" });
+    },
+    async refuse(name) {
+      const node = asked.filter((item) => nameOf(item) === name && !item.done).pop();
+      node.done = true;
+      node.dispatchEvent({ type: "error" });
+      await clock.settle();
+    },
+    // The terminal on screen, xterm.js there.
+    async shown() {
+      this.show();
+      await this.deliver("xterm.css", "xterm.js", "addon-fit.js");
+      return this.term();
+    },
+    term: () => FakeTerminal.all[FakeTerminal.all.length - 1] || null,
+    document: documentNode,
     sockets: () => FakeSocket.all,
     last: () => FakeSocket.all[FakeSocket.all.length - 1],
     el: (id) => documentNode.getElementById(id),

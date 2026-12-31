@@ -69,6 +69,9 @@
   // After a Run, how long a second one is ignored when the shell has not said yet that the command started.
   const LAUNCH_WINDOW = 1500;
   const UNTRACKED_DELAY = 3000;
+  // The files of xterm.js, and what each script defines.
+  const XTERM = { "xterm.css": "", "xterm.js": "Terminal", "addon-fit.js": "FitAddon" };
+  const EARLY_LIMIT = 1024 * 1024;
   // A bridge that opens no socket, or that stops answering without closing it, is given up on.
   const API_TIMEOUT = 5000;
   const CONNECT_TIMEOUT = 6000;
@@ -92,6 +95,13 @@
   let editor = null;
   let term = null;
   let fitAddon = null;
+  let termLoading = false;
+  const xtermParts = new Map();
+  // What the shell prints before xterm.js is there, its end only.
+  let early = [];
+  let earlySize = 0;
+  // Where the focus was when it was asked for in a terminal still loading.
+  let focusFrom = null;
   let socket = null;
   let serverInfo = null;
   let config = null;
@@ -413,7 +423,7 @@
     opened.addEventListener("message", (event) => {
       if (socket !== opened) return;
       if (typeof event.data !== "string") {
-        if (ready) term?.write(new Uint8Array(event.data));
+        if (ready) print(new Uint8Array(event.data));
         return;
       }
       let data;
@@ -704,7 +714,7 @@
       toastOnce(event.message || "Le pont du terminal a refusé la demande.");
     } else if (event.t === "ready") {
       // The bridge replays the end of the screen right after: start from a clean screen, not a double one.
-      term?.reset();
+      resetScreen();
       info = event;
       busy = Boolean(event.busy);
       offlineNoted = false;
@@ -751,7 +761,7 @@
       endLaunch();
       resetShellActivity();
       resetRun();
-      term?.reset();
+      resetScreen();
     }
   }
 
@@ -1025,13 +1035,12 @@
     }
     if (!shellOnly()) ensureEditor();
     updateEditable();
-    ensureTerminal();
     scheduleFit();
     activate();
     if (focus) requestAnimationFrame(() => {
       if (NEEDS_PLUG.has(status)) $("term-overlay").querySelector("a, input, button")?.focus();
       else if (!shellOnly()) editor?.focus();
-      else term?.focus();
+      else focusTerminal();
     });
   }
 
@@ -1084,15 +1093,19 @@
     cancelAnimationFrame(fitFrame);
     fitFrame = requestAnimationFrame(() => {
       editor?.refresh();
-      if (!term || !fitAddon || drawer.dataset.state !== "open") return;
-      const host = $("xterm-host");
-      if (!host.clientWidth || !host.clientHeight) return;
-      try {
-        fitAddon.fit();
-      } catch {
-        /* The terminal is hidden for a moment: the next resize fits it. */
-      }
+      fit();
     });
+  }
+
+  function fit() {
+    if (!term || !fitAddon || drawer.dataset.state !== "open") return;
+    const host = $("xterm-host");
+    if (!host.clientWidth || !host.clientHeight) return;
+    try {
+      fitAddon.fit();
+    } catch {
+      /* The terminal is hidden for a moment: the next resize fits it. */
+    }
   }
 
   function sendResize() {
@@ -1150,8 +1163,69 @@
 
   // ── xterm.js ──────────────────────────────────────────────────────────────
 
-  function ensureTerminal() {
-    if (term || typeof window.Terminal !== "function") return;
+  // It weighs 500 KB: fetched the first time the terminal is on screen, never on a phone, whose drawer stays hidden.
+  // The bridge is plugged in meanwhile, and the editor works.
+  async function loadTerminal() {
+    if (term || termLoading || !$("xterm-host").clientWidth) return;
+    termLoading = true;
+    showWait("Chargement du terminal…");
+    try {
+      await Promise.all(Object.keys(XTERM).map(fetchPart));
+      createTerminal();
+    } catch {
+      term = focusFrom = null;
+      showWait("Le terminal n’a pas pu se charger : vérifie ta connexion, puis réessaie.", true);
+    }
+    termLoading = false;
+  }
+
+  // One file, fetched once; a failure can be tried again.
+  function fetchPart(name) {
+    if (!xtermParts.has(name)) xtermParts.set(name, new Promise((resolve, reject) => {
+      const url = `assets/vendor/xterm/${name}`;
+      const node = Object.assign(document.createElement(XTERM[name] ? "script" : "link"), XTERM[name] ? { src: url } : { rel: "stylesheet", href: url });
+      const fail = () => {
+        node.remove();
+        xtermParts.delete(name);
+        reject(new Error(`${name} did not load.`));
+      };
+      node.addEventListener("load", () => (XTERM[name] && !window[XTERM[name]] ? fail() : resolve()));
+      node.addEventListener("error", fail);
+      // Before styles.css, which has the last word on the colours.
+      document.head.insertBefore(node, document.querySelector('link[href="styles.css"]'));
+    }));
+    return xtermParts.get(name);
+  }
+
+  function showWait(text, failed = false) {
+    $("xterm-host").innerHTML = `
+      <div class="xterm-wait" role="${failed ? "alert" : "status"}">
+        <p>${e(text)}</p>
+        ${failed ? `<button class="button primary" type="button" data-term="load">Réessayer</button>` : ""}
+      </div>`;
+  }
+
+  function print(bytes) {
+    if (term) return term.write(bytes);
+    early.push(bytes);
+    earlySize += bytes.length;
+    while (earlySize > EARLY_LIMIT) earlySize -= early.shift().length;
+  }
+
+  function resetScreen() {
+    early = [];
+    earlySize = 0;
+    term?.reset();
+  }
+
+  function focusTerminal() {
+    if (term) term.focus();
+    else focusFrom = document.activeElement;
+  }
+
+  function createTerminal() {
+    const host = $("xterm-host");
+    host.innerHTML = "";
     term = new window.Terminal({
       fontFamily: '"DejaVu Sans Mono", "Cascadia Mono", Consolas, "SF Mono", Menlo, "Liberation Mono", monospace',
       fontSize: settings.fontSize,
@@ -1164,7 +1238,7 @@
     });
     fitAddon = new window.FitAddon.FitAddon();
     term.loadAddon(fitAddon);
-    term.open($("xterm-host"));
+    term.open(host);
     term.onData((data) => send({ t: "input", d: data }));
     term.onBinary((data) => {
       if (connected()) socket.send(Uint8Array.from(data, (character) => character.charCodeAt(0) & 255));
@@ -1182,7 +1256,13 @@
       if (event.ctrlKey && (key === "enter" || key === "j")) return false;
       return true;
     });
-    new ResizeObserver(scheduleFit).observe($("xterm-host"));
+    fit(); // before the first line: its width is the one the shell will be told
+    for (const bytes of early) term.write(bytes);
+    early = [];
+    earlySize = 0;
+    // Given only if the learner has not gone elsewhere meanwhile.
+    if (focusFrom && [focusFrom, document.body].includes(document.activeElement)) term.focus();
+    focusFrom = null;
   }
 
   function screenText() {
@@ -1744,7 +1824,7 @@
       started = true;
       updateDirty();
       if (!result.captured) watchUntracked(code);
-      term?.focus();
+      focusTerminal();
     } catch (error) {
       hooks.toast(C.userMessage(error));
     } finally {
@@ -1923,7 +2003,10 @@
     else if (action === "show") shareWork();
     else if (action === "show-reply") hooks.onShowReply?.();
     else if (action === "restart") restartTerminal();
-    else if (action === "font-up") setFontSize(1);
+    else if (action === "load") {
+      loadTerminal();
+      focusTerminal(); // the button is gone
+    } else if (action === "font-up") setFontSize(1);
     else if (action === "font-down") setFontSize(-1);
     else if (action === "theme") toggleTheme();
     else if (action === "unplug") unplug();
@@ -2035,10 +2118,15 @@
     });
     // Back from the bridge's window: try at once instead of waiting for the next retry.
     const comeBack = () => {
+      loadTerminal();
       if (status === "ready") reloadFileIfChanged();
       else if (settings.open && available && RETRY_ON_RETURN.has(status) && !plugBusy) reconnectNow();
       else if (status === "unpaired") detectNow();
     };
+    new ResizeObserver(() => {
+      loadTerminal();
+      scheduleFit();
+    }).observe($("xterm-host"));
     window.addEventListener("pagehide", keepDraft);
     window.addEventListener("focus", comeBack);
     document.addEventListener("visibilitychange", () => {
@@ -2072,6 +2160,6 @@
       if (shellCommands.includes(commands.at(-1))) sharedCommand = commands.at(-1);
     },
     // Command-line courses open directly on the shell.
-    open: () => { setOpen(true); requestAnimationFrame(() => term?.focus()); },
+    open: () => { setOpen(true); requestAnimationFrame(focusTerminal); },
   };
 })();

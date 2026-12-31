@@ -1,6 +1,8 @@
 // The terminal drawer's connection to the bridge: real terminal.js and core.js, fake DOM, fake WebSocket, virtual clock.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { boot } = require("./fixtures/terminal-harness.js");
 
 const TOKEN = "a".repeat(48);
@@ -323,4 +325,102 @@ test("« Débrancher » forgets the code everywhere", async () => {
   assert.equal(h.status(), "unpaired");
   assert.equal(h.tab.size, 0);
   assert.equal(h.local.has(LEGACY_KEY), false);
+});
+
+// ── xterm.js, fetched when the terminal first shows ────────────────────────
+
+test("the page does not carry xterm.js: it is fetched the first time the terminal is on screen, once", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+  assert.doesNotMatch(html, /vendor\/xterm/);
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  assert.deepEqual(h.asked(), [], "an open drawer that does not show (a phone, the home page) loads nothing");
+  h.show(0, 0);
+  assert.deepEqual(h.asked(), []);
+  h.show();
+  assert.deepEqual(h.asked().sort(), ["addon-fit.js", "xterm.css", "xterm.js"]);
+  assert.match(h.el("xterm-host").innerHTML, /Chargement du terminal/);
+  await h.deliver("xterm.css", "xterm.js", "addon-fit.js");
+  assert.equal(h.el("xterm-host").innerHTML, "");
+  assert.equal(h.term().host, h.el("xterm-host"));
+  h.show(700, 300);
+  assert.equal(h.asked().length, 3);
+});
+
+test("what the shell prints before xterm.js is there is shown once it is, from a clean screen", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  const socket = h.last();
+  socket.prints("ancien écran");
+  socket.says({ t: "ready", protocol: 3, shellLabel: "bash", host: "poste-test", integration: true, busy: false });
+  socket.prints("$ ls\n");
+  h.show();
+  socket.prints("exercice.py\n");
+  await h.deliver("xterm.css", "xterm.js", "addon-fit.js");
+  socket.prints("$ ");
+  assert.equal(h.term().screen, "$ ls\nexercice.py\n$ ");
+});
+
+test("a long output printed before xterm.js is there keeps its end only", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  for (let index = 0; index < 40; index += 1) h.last().prints(`${String(index).padStart(2, "0")}${"x".repeat(65534)}`);
+  await h.shown();
+  const { screen } = h.term();
+  assert.ok(screen.length <= 1024 * 1024 + 65536, `${screen.length} characters kept`);
+  assert.ok(screen.includes("39xxx"));
+  assert.ok(!screen.includes("00xxx"));
+});
+
+test("a terminal that cannot load says so; « Réessayer » fetches what is missing and nothing is lost", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  h.show();
+  await h.deliver("xterm.css", "addon-fit.js");
+  await h.refuse("xterm.js");
+  assert.match(h.el("xterm-host").innerHTML, /n’a pas pu se charger/);
+  assert.match(h.el("xterm-host").innerHTML, /data-term="load"/);
+  assert.equal(h.status(), "ready", "the editor and the bridge still work");
+  h.last().prints("$ ");
+  click(h, "load");
+  assert.match(h.el("xterm-host").innerHTML, /Chargement du terminal/);
+  assert.deepEqual(h.asked().filter((name) => name === "xterm.js").length, 2);
+  assert.equal(h.asked().length, 4);
+  await h.deliver("xterm.js");
+  assert.equal(h.el("xterm-host").innerHTML, "");
+  assert.equal(h.term().screen, "$ ");
+  assert.equal(h.term().focused, 1, "the button is gone: the focus goes to the terminal");
+});
+
+test("a script that arrives without what it should define counts as a failure, and can be fetched again", async () => {
+  const h = local();
+  await h.settle();
+  h.show();
+  await h.deliver("xterm.css", "addon-fit.js");
+  h.arrivesEmpty("xterm.js");
+  await h.settle();
+  assert.match(h.el("xterm-host").innerHTML, /n’a pas pu se charger/);
+  click(h, "load");
+  await h.deliver("xterm.js");
+  assert.ok(h.term());
+});
+
+test("the focus asked for while xterm.js loads goes to the terminal, unless the learner moved it meanwhile", async () => {
+  const shell = { id: "navigation", course: "linux", title: "Navigation", language: "shell", file: "exercice.sh", terminal: true };
+  for (const moved of [false, true]) {
+    const h = local();
+    await h.settle();
+    h.terminal.setLesson(shell);
+    h.terminal.open();
+    await h.clock.advance(1);
+    h.show();
+    if (moved) h.document.activeElement = h.el("message-input");
+    await h.deliver("xterm.css", "xterm.js", "addon-fit.js");
+    assert.equal(h.term().focused, moved ? 0 : 1);
+  }
 });

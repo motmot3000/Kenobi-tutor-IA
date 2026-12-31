@@ -693,6 +693,10 @@ textarea { caret-color: var(--blue); }
 .pane-splitter:hover::after, .pane-splitter:focus-visible::after, .is-resizing .pane-splitter::after { background: var(--accent); }
 .xterm-host { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; background: var(--term-bg); }
 .xterm-host .xterm { height: 100%; }
+/* While xterm.js loads, or when it could not. It shows late: most of the time there is nothing to wait for. */
+.xterm-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 0 16px; color: var(--rail-muted); font-size: var(--text-xs); line-height: 1.55; text-align: center; animation: wait-in 160ms var(--ease) 300ms both; }
+.xterm-wait .button { min-height: 36px; }
+@keyframes wait-in { from { opacity: 0; } }
 .xterm-host .xterm, .xterm-host .xterm-viewport { background-color: var(--term-bg) !important; }
 
 .code-editor { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); flex: 1; min-height: 0; background: var(--term-bg); font-family: var(--editor-mono); font-size: var(--editor-font-size, 13px); line-height: 1.6; }
