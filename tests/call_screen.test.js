@@ -124,6 +124,16 @@ test("a new sentence from the learner brings the thread back to the bottom", asy
   assert.match(plain(box.innerHTML), /Et ensuite/);
 });
 
+test("the panel opens again on what was said last", async () => {
+  const { env } = await callWithTurn();
+  const box = element(env, "call-thread");
+  Object.assign(box, { scrollHeight: 1000, clientHeight: 300, scrollTop: 700 });
+  env.api.minimize();
+  Object.assign(box, { scrollHeight: 1400 }); // the call went on without the panel
+  env.api.open();
+  assert.equal(box.scrollTop, 1400);
+});
+
 test("while a reply is being written, the lines above it are left alone", async () => {
   const { env, turn } = await callWithTurn();
   turn.stream.push(sse("done", { reply: "Oui.", segments: 0, voiceError: "" }));

@@ -1068,7 +1068,10 @@
 
   function open({ autostart = true } = {}) {
     if (!panel) return;
-    if (!panel.open) panel.show();
+    if (!panel.open) {
+      panel.show();
+      changeThread(() => {}, true); // on what was said last, maybe while the panel was put away
+    }
     syncPlace();
     if (call || starting) return;
     // start() checks the server itself, after creating the audio context while this click is still the gesture.
