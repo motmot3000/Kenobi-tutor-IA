@@ -46,8 +46,9 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
   modification date of the version the editor holds: if the file changed on disk since (another editor, a command of
   the terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le
   fichier » instead of overwriting; Run waits for that choice.
-- While the bridge is unplugged, what you type stays in the page, tied to its file: changing lesson or file does
-  not move it, and it is saved in its own file when the terminal is back.
+- What the bridge does not have yet (it is unplugged, the file changed on disk, a save failed) is kept by the browser,
+  file by file: changing lesson, reloading or closing the page loses nothing, and the text goes to its own file when the
+  terminal is back. The browser forgets it once it is saved.
 - The editor and terminal each have copy, paste and clear controls. Clearing the terminal clears the display;
   clearing the editor changes the file (Ctrl+Z to undo).
 - Trials stay local, even when they fail. **Montrer à Kenobi** sends the last run's file and output together.
@@ -101,8 +102,9 @@ requires the pairing code. The code is never sent: page and bridge prove to each
 two fresh numbers and the bridge's port), the bridge first, so another program on the port learns nothing. It is not in
 the address or in the browser's command line either, only the one-time opening code is. The page keeps it in memory,
 in the encrypted vault (web version, emptied by « Oublier toutes les clés ») or in the tab's session storage, never in
-`localStorage`. Pages from your computer, your local network or your tailnet are accepted with the code; a page from
-the Internet only if it is the page you downloaded the bridge from, or one you allowed with `--kenobi`. Refusals are
+`localStorage`; forgetting it closes the terminal at once, in every tab. Pages from your computer, your local network
+or your tailnet are accepted with the code; a page from the Internet only if it is the page you downloaded the bridge
+from, or one you allowed with `--kenobi`. Refusals are
 explained in the page and in the bridge's window. See [SECURITY.md](../SECURITY.md).
 
 Only the commands you type are followed: the shell integration signs each of its marks with a key that only the

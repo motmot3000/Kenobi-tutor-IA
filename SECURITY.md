@@ -20,6 +20,7 @@ There is no Kenobi server. The page is a set of static files; everything else ha
 | Voice API key (Mistral, ElevenLabs) | The vault | Only to that provider |
 | Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | The terminal's: never sent, the page proves it knows the code to `127.0.0.1`. The voice bridge's: only to that bridge, on `127.0.0.1` |
 | Your messages, code, files you attach, terminal runs Kenobi sees | Your browser, then the AI provider | The AI provider, to answer |
+| Code typed in the editor and not saved yet | `localStorage` of the site, until the bridge has saved it | Your own computer, through the bridge |
 | Your voice | Your browser | The voice provider if you use an API key; your own computer with the local voice bridge |
 
 ### The vault (`browser/vault.js`)
