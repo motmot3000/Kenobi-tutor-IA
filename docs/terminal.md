@@ -11,11 +11,11 @@ A web page cannot open a terminal on its own: a small program, the **terminal br
 1. Open the « Terminal » bar at the bottom of a lesson (or press Ctrl+J), then **« Brancher ce terminal »**.
 2. **Download** `kenobi-terminal.py`. The file carries the address of the Kenobi page you downloaded it from, so the
    bridge knows which page it may trust.
-3. **Run it** with Python 3.8 or later. The panel gives the exact command for your system; it picks the latest
-   downloaded copy:
-   - Linux: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"`
+3. **Run it** with Python 3.8 or later. The panel gives the exact command for your system; it looks in the folder the
+   system names for downloads (Téléchargements…), then in `Downloads`, and picks the latest copy:
+   - Linux: `python3 "$(sh -c 'ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py ~/Downloads/kenobi-terminal*.py' 2>/dev/null | head -n 1)"`
    - macOS: `python3 "$(ls -t ~/Downloads/kenobi-terminal*.py | head -n 1)"`
-   - Windows (PowerShell): `py "$((ls $HOME\Downloads\kenobi-terminal*.py | sort LastWriteTime | select -Last 1).FullName)"`,
+   - Windows (PowerShell): `py "$((ls "$((New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path)\kenobi-terminal*.py","$HOME\Downloads\kenobi-terminal*.py" -ea 0 | sort LastWriteTime | select -Last 1).FullName)"`,
      or a double-click. On first launch it offers to install `pywinpty` (needed for a real Windows console): a pinned
      version, made for a 64-bit Python 3.8 to 3.15, that pip checks against the SHA-256 written in the bridge.
 4. On its first launch it **opens Kenobi already paired**: the link carries an *opening code* that is good for one
@@ -111,8 +111,8 @@ includes commands and their output, not the contents of the scripts you invoked.
 
 ## Protocol
 
-Bridge 1.4.0 speaks protocol 3 (`PROTOCOL` in `terminal_bridge.py`, `BRIDGE_PROTOCOL_MIN` in `core.js`): the page opens
-the WebSocket with the sub-protocol `kenobi-terminal.v1`, sends `{t: "hello", nonce}`, receives `{t: "challenge",
+The bridge speaks protocol 3 since 1.4.0 (`PROTOCOL` in `terminal_bridge.py`, `BRIDGE_PROTOCOL_MIN` in `core.js`): the
+page opens the WebSocket with the sub-protocol `kenobi-terminal.v1`, sends `{t: "hello", nonce}`, receives `{t: "challenge",
 nonce, proofs, protocol, version}`, checks a proof, answers `{t: "auth", proof}`, and gets `ready` (and `paired` with
 the real code first, when it came in with the opening code). `/health` tells the protocol, which lets the page warn
 about an old bridge before it connects. The pages from before protocol 3 sent the code itself: they are refused.

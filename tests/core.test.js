@@ -931,6 +931,13 @@ test("the bridge launch command runs the newest copy in the real downloads folde
   for (const system of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(system).note, /dernière copie/);
 });
 
+test("the documentation gives the commands of the panel", () => {
+  const guide = fs.readFileSync(path.join(__dirname, "..", "docs", "terminal.md"), "utf8");
+  for (const system of ["windows", "macos", "linux"]) {
+    assert.ok(guide.includes(`\`${C.bridgeLaunch(system).command}\``), system);
+  }
+});
+
 test("on Linux the launch command finds the newest copy, whatever the folder is called and whatever the shell", (t) => {
   const where = (program) => (spawnSync("sh", ["-c", `command -v ${program}`], { encoding: "utf8" }).stdout || "").trim();
   if (process.platform === "win32" || !where("python3")) return t.skip("needs python3 and a Unix shell");

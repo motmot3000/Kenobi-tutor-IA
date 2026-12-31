@@ -64,8 +64,10 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   renewed with `--nouveau-jeton`. The terminal bridge never receives it: page and bridge prove to each other that they
   know it (the bridge first), and the link that opens Kenobi carries a one-time code, valid two minutes, instead of
   the token, so it is in no address or command line.
-- The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only reads
-  typed scripts under the `~/Kenobi` folders.
+- The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only opens, saves
+  and reads files inside the course folders (`~/Kenobi`), once every link is resolved.
+- On Windows it installs `pywinpty` from PyPI, on your agreement, in a pinned version that pip checks against the
+  SHA-256 written in the bridge.
 - They only answer pages whose origin is allowed: the address of the Kenobi page you downloaded them from, the local
   ones, and `--kenobi <address>`. CORS answers include `Access-Control-Allow-Private-Network` for that origin only.
 - The terminal bridge never types anything by itself: Kenobi reads runs, the learner types. Obvious secrets are
