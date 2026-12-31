@@ -22,6 +22,7 @@
   const FILLER_GAP_MS = 8000;
   const BEFORE_TURN_MS = 8000;     // longest wait for the pending save: the turn then goes out anyway
   const TURN_IDLE_MS = 60000;      // a turn silent this long is given up (the server's own limit is 90 s)
+  const SEGMENT_WAIT_MS = 1500;    // a segment still missing this long after a later one came is skipped
   const READY_TIMEOUT_MS = 8000;   // availability check
   const FOLLOW_PX = 40;            // the thread follows the reply while it is this close to the bottom
   const QUIET_NOTICE = "Je ne t’entends pas. Vérifie le micro.";
@@ -509,7 +510,7 @@
   function abandon(t) {
     if (t.dead) return;
     t.dead = true;
-    clearTimeout(t.idleTimer);
+    clearTimers(t);
     if (t.finished) return; // déjà répondu : seul le son qui restait est abandonné
     t.controller.abort();
     const unanswered = !t.reply.trim();
@@ -537,6 +538,11 @@
     return Promise.race([Promise.resolve().then(task).catch(() => {}), limit]).then(() => clearTimeout(timer));
   }
 
+  function clearTimers(t) {
+    clearTimeout(t.idleTimer);
+    clearTimeout(t.segmentTimer);
+  }
+
   // A turn that stays silent is given up: without this the screen would stay on « Réfléchit » and the request open.
   function watch(t) {
     clearTimeout(t.idleTimer);
@@ -551,7 +557,8 @@
     const t = {
       serial: call.serial, controller: new AbortController(), received: 0, heard: "", reply: "", line: null,
       answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
-      silenced: false, replaced: false, before: turn, over: null, resolve: null, idleTimer: 0
+      silenced: false, replaced: false, before: turn, over: null, resolve: null, idleTimer: 0, segmentTimer: 0,
+      nextSegment: 0, early: new Map()
     };
     t.over = new Promise((resolve) => { t.resolve = resolve; });
     turn = t;
@@ -614,22 +621,35 @@
         scheduleThread();
       }
     } else if (type === "segment") {
-      if (data.index !== t.received) return; // dans l'ordre, une seule fois
-      t.received += 1;
-      clearTimeout(fillerTimer);
-      if (t.silenced) return;
-      if (utt) t.held.push(data); // la personne parle : attendre de savoir si c'était un bruit
-      else speakSegment(t, data);
+      if (!Number.isInteger(data.index) || data.index < t.nextSegment) return; // dans l'ordre, une seule fois
+      t.early.set(data.index, data);
+      takeSegments(t);
     } else if (type === "empty") {
       t.finished = true;
       clearTimeout(fillerTimer);
-      clearTimeout(t.idleTimer);
+      clearTimers(t);
       if (!t.replaced) notice("Je n’ai rien entendu de clair.", 2500);
       t.resolve();
       if (turn === t) turn = null;
     } else if (type === "done") finishTurn(t, data);
     else if (type === "error") endTurn(t, data.message || "Le tour a échoué.");
     display();
+  }
+
+  // Takes the segments that are next in order. When one is missing, those that follow wait a moment for it, then do
+  // without (`skip`): one sentence is lost, not the rest of the reply.
+  function takeSegments(t, skip = false) {
+    clearTimeout(t.segmentTimer);
+    if (skip) t.nextSegment = Math.min(...t.early.keys());
+    for (let segment; (segment = t.early.get(t.nextSegment)); t.nextSegment += 1) {
+      t.early.delete(t.nextSegment);
+      t.received += 1;
+      clearTimeout(fillerTimer);
+      if (t.silenced) continue;
+      if (utt) t.held.push(segment); // la personne parle : attendre de savoir si c'était un bruit
+      else speakSegment(t, segment);
+    }
+    if (t.early.size) t.segmentTimer = setTimeout(() => takeSegments(t, true), SEGMENT_WAIT_MS);
   }
 
   function speakSegment(t, segment) {
@@ -641,9 +661,10 @@
   }
 
   function finishTurn(t, result) {
+    while (t.early.size) takeSegments(t, true); // nothing more will come
     t.finished = true;
     clearTimeout(fillerTimer);
-    clearTimeout(t.idleTimer);
+    clearTimers(t);
     if (result.voiceError) {
       if (!t.received) notice(`${result.voiceError} La réponse est dans le fil de l’appel.`, 6000);
       else if (!t.silenced) notice("La voix s’est arrêtée. La suite est dans le fil de l’appel.", 6000);
@@ -661,7 +682,7 @@
     t.finished = true;
     t.dead = true;
     clearTimeout(fillerTimer);
-    clearTimeout(t.idleTimer);
+    clearTimers(t);
     try { t.controller.abort(); } catch { /* déjà fermé */ }
     if (t.reply.trim()) remember(t, { stopped: true });
     else dropLine(t.answer);

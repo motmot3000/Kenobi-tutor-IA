@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { voice: LIMITS } = require("../browser/shared.js");
 const {
-  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, recording, notice, status
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, recording, notice, status, callWithTurn
 } = require("./call_harness.js");
 
 const transcript = (turn, text) => turn.stream.push(sse("transcript", { text, heard: text }));
@@ -64,6 +64,56 @@ test("muting the microphone right after the cut sends nothing more", async () =>
   await feed(env, 0.001, 800);
   await flushAll();
   assert.equal(env.world.turns.length, 0);
+});
+
+// ── The segments of a reply ─────────────────────────────────────────────────
+
+// A segment whose sound is told apart by its size: index + 1 bytes.
+const segment = (index) => sse("segment", { index, text: `Phrase ${index}.`, audio: Buffer.alloc(index + 1).toString("base64") });
+const saidSegments = (env) => env.world.decoded.map((size) => size - 1);
+
+test("a segment that never arrives is skipped after a moment, and the rest is said", async () => {
+  const { env, turn } = await callWithTurn();
+  for (const index of [0, 2, 3, 5]) turn.stream.push(segment(index));
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0]);
+  advance(env.world, 1000);
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0], "it may still come");
+  advance(env.world, 1000);
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0, 2, 3]);
+  turn.stream.push(segment(1));
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0, 2, 3], "too late to be said");
+  advance(env.world, 2000);
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0, 2, 3, 5]);
+});
+
+test("segments out of order are said in order, once each", async () => {
+  const { env, turn } = await callWithTurn();
+  for (const index of [1, 0, 0, 1, 3, 2]) turn.stream.push(segment(index));
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0, 1, 2, 3]);
+});
+
+test("the end of a reply does not wait for the segments it is missing", async () => {
+  const { env, turn } = await callWithTurn();
+  for (const index of [1, 3]) turn.stream.push(segment(index));
+  turn.stream.push(sse("done", { reply: "Quatre phrases.", segments: 4, voiceError: "" }));
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [1, 3]);
+});
+
+test("a segment still waiting for another is not said once the learner has cut in", async () => {
+  const { env, turn } = await callWithTurn();
+  for (const index of [0, 2]) turn.stream.push(segment(index));
+  await flushAll();
+  await feed(env, 0.2, 600);
+  advance(env.world, 3000);
+  await flushAll();
+  assert.deepEqual(saidSegments(env), [0]);
 });
 
 // ── A sentence that replaces another ────────────────────────────────────────
