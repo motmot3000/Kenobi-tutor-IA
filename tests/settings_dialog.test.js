@@ -107,6 +107,35 @@ test("the backup is chosen with a button, and replaced only after a confirmation
   assert.equal(posted("api/backup").length, 1, "the backup is sent once it is confirmed");
 });
 
+test("a backup too heavy for the browser is refused before any question, and none is read twice", async () => {
+  const answer = later();
+  const { settings, doc, posted } = mount({ payload: webInfo(), backend: "browser", routes: { "api/backup": answer.route } });
+  await settings.open("data");
+  await tick();
+  const input = doc.getElementById("backup-file");
+  const pickFile = async (chosen) => { input.files = [chosen]; input.emit("change"); await tick(); };
+  const unreadable = () => { throw new Error("the page read the file itself"); };
+  const heavy = (size) => ({ name: "film.json", size, text: unreadable, arrayBuffer: unreadable });
+  await pickFile(heavy(128 * 1024 * 1024 + 1));
+  assert.equal(doc.getElementById("confirm-dialog").open, false);
+  assert.match(doc.getElementById("data-status").textContent, /trop lourde pour ce navigateur\s: 128 Mio au plus/);
+
+  const kept = heavy(128 * 1024 * 1024);
+  await pickFile(kept);
+  q(doc, '[data-confirm="yes"]').click();
+  await tick();
+  assert.ok(posted("api/backup")[0].body === kept, "the file itself is sent: whoever receives it reads it, once");
+  assert.equal(q(doc, '[data-settings="pick-backup"]').disabled, true, "one import at a time");
+  await pickFile(heavy(10));
+  q(doc, '[data-confirm="yes"]').click();
+  await tick();
+  assert.equal(posted("api/backup").length, 1);
+  answer.release(json(400, { error: "Ce fichier n’est pas une sauvegarde de Kenobi." }));
+  await tick();
+  assert.equal(doc.getElementById("data-status").textContent, "Ce fichier n’est pas une sauvegarde de Kenobi.");
+  assert.equal(q(doc, '[data-settings="pick-backup"]').disabled, false);
+});
+
 test("a second confirmation waits for the answer of the first, and each one gets its own", async () => {
   const { settings, doc } = mount();
   const dialog = doc.getElementById("confirm-dialog");

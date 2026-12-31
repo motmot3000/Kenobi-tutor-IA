@@ -31,6 +31,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     ["xhigh", "Très poussé (xhigh) — le plus lent"]
   ];
 
+  const MAX_BACKUP = 128 * 1024 * 1024; // bytes, the limit of browser/backend.js: told here before the file is read
   const MODELS_NOTE = "La liste vient du fournisseur, une fois la clé donnée.";
   const CUT_WRITING = "L’écriture a été coupée avant la fin. Relis la fin du document, ou recommence avec une demande plus courte.";
 
@@ -708,27 +709,22 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const file = input.files[0];
     input.value = ""; // the same file can be chosen again
     if (!file) return;
+    if (file.size > MAX_BACKUP) return setStatus("data-status", "Cette sauvegarde est trop lourde pour ce navigateur : 128 Mio au plus.", "error");
     const yes = await confirm({
       title: "Remplacer les données de ce navigateur ?",
       text: `« ${file.name} » remplace tes cours, tes séances, la mémoire de Kenobi et tes réglages dans ce navigateur. Ce que tu as maintenant sera perdu : exporte-le d’abord si tu veux pouvoir y revenir.`,
       confirmLabel: "Remplacer mes données", danger: true
     });
-    if (yes) importBackup(file);
+    if (yes) once("pick-backup", () => importBackup(file), "data-status");
   }
 
   async function importBackup(file) {
-    if (!file) return;
     setStatus("data-status", "Lecture de la sauvegarde…");
-    try {
-      const text = await file.text();
-      const response = await fetch("api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw C.httpError(response, data);
-      setStatus("data-status", `Sauvegarde importée : ${data.courses} cours. Rechargement…`, "ok");
-      setTimeout(() => window.location.reload(), 900);
-    } catch (error) {
-      setStatus("data-status", C.userMessage(error), "error");
-    }
+    const response = await fetch("api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: file });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw C.httpError(response, data);
+    setStatus("data-status", `Sauvegarde importée : ${data.courses} cours. Rechargement…`, "ok");
+    setTimeout(() => window.location.reload(), 900);
   }
 
   // The dialog opens or closes: what was typed in it goes away, and so does an answer still awaited by the last opening.
