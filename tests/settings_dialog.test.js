@@ -328,7 +328,7 @@ test("what is typed while the model is being saved stays, and the status says it
   assert.equal(settings.info().ai.model, "gpt-test", "the page knows what was saved");
   assert.deepEqual(["ai-model", "ai-key", "ai-base"].map((id) => doc.getElementById(id).value), ["modele-nouveau", "cle-nouvelle", "https://autre.test/v1"]);
   const status = doc.getElementById("ai-status").textContent;
-  assert.match(status, /^Branché : gpt-test répond/);
+  assert.match(status, /^Branché\s: gpt-test répond/);
   assert.match(status, /n’est pas encore enregistré/);
   server.gates.ai = null;
   q(doc, '[data-settings="save-ai"]').click();
@@ -353,7 +353,7 @@ test("a model chosen in the list while another one is being tested is told as no
   server.gates.ai.release();
   await tick();
   assert.equal(doc.getElementById("ai-model").value, "gpt-autre");
-  assert.match(doc.getElementById("ai-status").textContent, /^Branché : gpt répond.*pas encore enregistré/);
+  assert.match(doc.getElementById("ai-status").textContent, /^Branché\s: gpt répond.*pas encore enregistré/);
 });
 
 test("what is typed while the voice or the profile is being saved stays too", async () => {

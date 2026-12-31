@@ -264,13 +264,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const mode = document.querySelector('input[name="vault-mode"]:checked')?.value || "device";
     await vault("mode", { mode, passphrase: $("vault-new-pass")?.value || "" });
     renderPanel();
-    setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok");
+    setStatus("vault-status", mode === "session" ? "Tes clés ne sont plus enregistrées : elles seront oubliées en fermant l’onglet." : "Enregistré.", "ok");
   }
 
   async function forgetKeys() {
     const before = info.vault?.mode;
-    const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
-    const yes = await confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur : le terminal et la voix locale se débranchent, dans tous les onglets. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true });
+    const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
+    const yes = await confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur : le terminal et la voix locale se débranchent, dans tous les onglets. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true });
     if (!yes) return;
     const { paired, bridge } = info.voice.local;
     await vault("forget");
@@ -280,7 +280,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (paired && bridge) await unpairVoice();
     renderPanel();
     const kept = info.vault?.mode === before;
-    setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
+    setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");
   }
 
   function renderProviderFields() {
@@ -396,7 +396,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       if (!ai.configured) return tell(`Enregistré, mais il manque ${ai.baseUrl ? "la clé d’API" : "l’adresse de l’API"}.`, "error");
       setStatus("ai-status", "Essai du modèle…");
       const result = await requestJson("api/settings/test", {});
-      tell(`Branché : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
+      tell(`Branché : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
     } catch (error) {
       tell(C.userMessage(error), "error");
     }
@@ -591,7 +591,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       if (!quiet) {
         if (untouched() && shownTab === "voice") renderPanel({ discard: "voice" });
         else if (untouched()) delete drafts.voice;
-        tellSaved("voice-status-line", untouched)(voiceStatus.ready ? "Enregistré : la voix est prête." : voiceStatus.problem, voiceStatus.ready ? "ok" : "error");
+        tellSaved("voice-status-line", untouched)(voiceStatus.ready ? "Enregistré : la voix est prête." : voiceStatus.problem, voiceStatus.ready ? "ok" : "error");
       }
       return true;
     } catch (error) {
@@ -1138,7 +1138,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // What a chosen file changes in the import: its text, or why it cannot be read.
   async function readCourseFile(file) {
     const most = window.KenobiShared.courses.MAX_DOCUMENT; // in characters, as the import counts them: four bytes each at most
-    const tooLong = { error: `Document trop long (${most.toLocaleString("fr-FR")} caractères au plus) : découpe-le en plusieurs cours.` };
+    const tooLong = { error: `Document trop long (${most.toLocaleString("fr-FR")} caractères au plus) : découpe-le en plusieurs cours.` };
     if (file.size > 4 * most) return tooLong;
     try {
       // Strict decoding: a Windows-1252 file would otherwise give « � » for every accented letter.
@@ -1147,7 +1147,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       return Array.from(text).length > most ? tooLong : { name: file.name, text, lines: text.split("\n").length };
     } catch (error) {
       return { error: error instanceof TypeError
-        ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+        ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
         : "Lecture du fichier impossible." };
     }
   }
