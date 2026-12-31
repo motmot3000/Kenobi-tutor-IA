@@ -2305,5 +2305,19 @@ class CompatibilityTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout)
 
 
+class DocumentationTests(unittest.TestCase):
+    def test_every_environment_variable_the_bridge_reads_is_documented(self):
+        read = set(re.findall(r'environ(?:\.get\(|\[)"(KENOBI_[A-Z_]+)"', BRIDGE.read_text(encoding="utf-8")))
+        text = (ROOT / "docs" / "voice.md").read_text(encoding="utf-8")
+        self.assertIn("KENOBI_VOICE_HOME", read)
+        self.assertEqual(set(re.findall(r"`(KENOBI_[A-Z_]+)`", text)), read)
+
+    def test_the_announced_size_and_pythons_are_the_real_ones(self):
+        text = " ".join((ROOT / "docs" / "voice.md").read_text(encoding="utf-8").split())
+        size = (vb.PACKAGES_MB + vb.VOICE_MB + vb.WHISPER_MB[vb.DEFAULT_WHISPER]) / 1000
+        self.assertEqual(re.findall(r"[\d.]+ GB", text), [f"{size:.1f} GB"] * 2 + ["1 GB"])  # 1 GB: a bigger model
+        self.assertIn("Python %d.%d to %d.%d for the first installation" % (vb.FIRST_PYTHON + vb.LAST_PYTHON), text)
+
+
 if __name__ == "__main__":
     unittest.main()

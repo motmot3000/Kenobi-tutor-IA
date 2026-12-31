@@ -22,7 +22,7 @@ A web page cannot run Whisper by itself, so a small program does it on your comp
 `kenobi-voice.py`. It installs Whisper and Piper once, then answers the page on `127.0.0.1` only.
 
 **You need** Python 3.10 to 3.14 for the first installation (`python3 --version`; on Windows install it from
-<https://www.python.org>, then use `py`), about 1.5 GB of disk, and a few minutes. With an older or a newer Python the
+<https://www.python.org>, then use `py`), about 1.1 GB of disk, and a few minutes. With an older or a newer Python the
 bridge says so and installs nothing: Whisper and Piper are not published for it. Several versions can live side by side:
 start the right one with `python3.14`, or `py -3.14` on Windows. Once the voice is installed, any Python from 3.8 on
 starts the bridge again. No graphics card needed.
@@ -64,12 +64,20 @@ python3 kenobi-voice.py [--whisper base|small|medium|large-v3-turbo] [--dossier 
                         [--nouveau-jeton]
 ```
 
-- `--whisper medium` (or `large-v3-turbo`): better transcription of code words, slower; `base`: lighter.
+- `--whisper medium` (or `large-v3-turbo`): better transcription of code words, slower, 1 GB more; `base`: lighter.
 - `--installer`: install, complete or repair the voice; `--oui`: without asking.
 - `--nouveau-jeton`: unplug every browser paired so far; each one needs a new code.
 - `--brancher`: open Kenobi to pair the default browser; `--sans-navigateur`: never open it.
 - `--kenobi ADDRESS`: trust another Kenobi page, e.g. `https://example.org/Kenobi-tutor-IA/`.
 - Port 8196 by default, or the next free one up to 8199.
+
+Environment variables, if you need another folder or start the bridge from a script:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KENOBI_VOICE_DIR` | the folder of the table above | folder of the voice, like `--dossier`; `server.py` and its installer read it too |
+| `KENOBI_VOICE_HOME` | `~/.config/kenobi-voice` (Linux), `~/Library/Application Support/kenobi-voice` (macOS), `%APPDATA%\kenobi-voice` (Windows) | folder of the bridge's settings: its token |
+| `KENOBI_VOICE_ORIGINS` | unset | other Kenobi pages that may use the bridge, separated by commas (`https://example.org`) |
 
 ### How the page and the bridge know each other
 
