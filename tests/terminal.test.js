@@ -513,3 +513,62 @@ test("a code pasted in another tab is found at the next try, and a vault emptied
   await h.clock.advance(2000);
   assert.equal(h.status(), "unpaired");
 });
+
+// ── « Débrancher », here and from the settings (« Oublier toutes les clés ») ─
+
+test("unplug() forgets the code everywhere, closes the terminal and tries nothing more, without a word", async () => {
+  const h = paired();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  h.terminal.unplug();
+  await h.settle();
+  assert.equal(h.status(), "unpaired");
+  assert.equal(h.last().readyState, 3);
+  assert.equal(h.tab.size, 0);
+  assert.deepEqual(h.toasts, []);
+  await h.clock.advance(60000);
+  assert.equal(h.sockets().length, 1);
+  h.terminal.open();
+  await h.settle();
+  assert.equal(h.status(), "unpaired");
+});
+
+test("unplug() also empties the vault of the web version, and writes nothing in one that is already empty", async () => {
+  const secrets = { "terminal-pairing": `8194-${TOKEN}` };
+  const written = [];
+  const vault = { get: async (name) => secrets[name] || "", set: async (name, value) => { written.push(value); if (value) secrets[name] = value; else delete secrets[name]; } };
+  const h = boot({ backend: "browser", vault, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await h.settle();
+  h.terminal.unplug();
+  await h.settle();
+  h.terminal.unplug();
+  await h.settle();
+  assert.deepEqual(secrets, {});
+  assert.deepEqual(written, [""]);
+  assert.equal(h.status(), "unpaired");
+});
+
+test("the other tabs of the browser are unplugged too, a closed drawer stays closed", async () => {
+  const h = paired();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  const other = paired({ stored: { "kenobi.terminal.v1": '{"open":false}' } });
+  await other.settle();
+  h.terminal.unplug();
+  const [key] = [...h.local.keys()].filter((name) => /unplugged/.test(name));
+  assert.ok(key, "a word is left for the other tabs");
+  assert.ok(![...h.local.values()].some((value) => value.includes(TOKEN)));
+  other.tellStorage(key);
+  await other.settle();
+  assert.equal(other.tab.size, 0);
+  assert.equal(other.status(), "off");
+});
+
+test("on the computer that runs the server there is no code to forget: the terminal stays", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  h.terminal.unplug();
+  await h.settle();
+  assert.equal(h.status(), "ready");
+});

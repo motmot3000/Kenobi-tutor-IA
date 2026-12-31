@@ -14,6 +14,7 @@
   const LEGACY_PAIRING_KEY = "kenobi.terminal.pairing.v1"; // the code in clear text in localStorage, before 1.4.0
   const PAIRING_KEY = "kenobi.terminal.pairing.v2"; // this tab's session storage, where the vault is not available
   const PAIRING_SECRET = "terminal-pairing"; // its name in the vault of the web version
+  const UNPLUGGED_KEY = "kenobi.terminal.unplugged.v1"; // when a tab unplugged this browser, for the others
   const SUBPROTOCOL = "kenobi-terminal.v1";
   const BRIDGE_PORTS = [8194, 8195, 8196, 8197, 8198, 8199];
   const DEFAULT_FILE = "exercice.py";
@@ -275,7 +276,7 @@
     knownPairing = null;
     sessionSet("");
     const keeper = vault();
-    if (keeper) keeper.set(PAIRING_SECRET, "").catch(() => {});
+    keeper?.get(PAIRING_SECRET).then((text) => text && keeper.set(PAIRING_SECRET, "")).catch(() => {});
   }
 
   // The bridge opens Kenobi with #terminal=<port>-<opening code>: good for one connection only, so it stays in
@@ -644,17 +645,30 @@
     connect();
   }
 
+  // Forgets the pairing code in this browser, so in its other tabs too, and closes the terminal at once: the settings
+  // call it when the learner forgets every key. A text not saved yet stays.
   function unplug() {
+    leaveBridge();
+    try {
+      localStorage.setItem(UNPLUGGED_KEY, new Date().toISOString());
+    } catch {
+      /* No storage: the other tabs have nothing in common with this one. */
+    }
+  }
+
+  function leaveBridge() {
+    if (config?.mode === "local") return; // the code comes from the server, there is none to forget
+    keepDraft();
     forgetPairing();
     config = { available: false, mode: "paired", reason: "unpaired" };
     connectSeq += 1;
     clearTimeout(reconnectTimer);
     dropSocket();
+    busy = false;
     typedCode = "";
     plugError = "";
-    setStatus("unpaired");
+    setStatus(settings.open ? "unpaired" : "off");
     updateMenu();
-    hooks.toast("Ce navigateur est débranché du terminal de cet ordinateur.");
   }
 
   // Not paired yet: look now and then for a bridge already running here, to say « colle son code » (or that an
@@ -2050,7 +2064,10 @@
     } else if (action === "font-up") setFontSize(1);
     else if (action === "font-down") setFontSize(-1);
     else if (action === "theme") toggleTheme();
-    else if (action === "unplug") unplug();
+    else if (action === "unplug") {
+      unplug();
+      hooks.toast("Ce navigateur est débranché du terminal de cet ordinateur.");
+    }
     else if (action === "keys") {
       $("terminal-menu").hidePopover?.();
       placeAndShow("terminal-keys", document.querySelector('[popovertarget="terminal-menu"]'), { alignEnd: true });
@@ -2181,6 +2198,7 @@
     // Changed in another tab: followed here, or the next change made in this one would undo it. Not « open »: the bridge
     // takes one tab at a time, and this one would take it from the other.
     window.addEventListener("storage", ({ key }) => {
+      if (key === UNPLUGGED_KEY) return leaveBridge();
       if (key !== STORAGE_KEY && key !== null) return;
       Object.assign(settings, readSettings(), { open: settings.open });
       applySettings();
@@ -2212,6 +2230,7 @@
     openFile,
     goToLine,
     currentFile,
+    unplug,
     ready: () => available && status === "ready",
     shellActivity,
     acknowledgeShellActivity: ({ commands }) => {
