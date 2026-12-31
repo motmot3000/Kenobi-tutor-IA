@@ -632,6 +632,9 @@
     }));
   }
 
+  // The trash with what is added after it: TRASH_MAX courses, or all those of `first` when they are more.
+  const fillTrash = (first, then) => [...first, ...then].slice(0, Math.max(TRASH_MAX, first.length));
+
   // Courses that leave the state go to the trash with their document, ahead of those already there.
   function* discard(kv, courses) {
     if (!courses.length) return;
@@ -641,7 +644,7 @@
       entries.unshift({ removedAt, course, document: (yield kv.get(`doc:${course.id}`)) || null });
       yield kv.delete(`doc:${course.id}`);
     }
-    yield kv.put([...entries, ...((yield kv.get("trash")) || [])].slice(0, TRASH_MAX), "trash");
+    yield kv.put(fillTrash(entries, (yield kv.get("trash")) || []), "trash");
   }
 
   async function courseDocument(courseId) {
@@ -978,26 +981,23 @@
   // The named settings of `source` that have the type of the default one (`null`, lists and the like are left out).
   const pick = (source, names, model) => Object.fromEntries(names
     .filter((name) => hasOwn(source, name) && typeof source[name] === typeof model[name]).map((name) => [name, source[name]]));
-  const documentFits = (markdown) => typeof markdown === "string" && [...markdown].length <= Shared.courses.MAX_DOCUMENT;
+  const documentFits = (markdown) => typeof markdown === "string" && lazy.providers()._py.length(markdown) <= Shared.courses.MAX_DOCUMENT;
 
-  // The removed courses of a backup, as the trash keeps them: {removedAt, course, document}, at most TRASH_MAX.
+  // The removed courses of a backup, as the trash keeps them: {removedAt, course, document}.
   function cleanTrash(value) {
-    if (!Array.isArray(value)) return null;
     const kept = [];
-    for (const item of value) {
+    for (const item of Array.isArray(value) ? value : []) {
       if (!isPlain(item) || !isPlain(item.course) || !COURSE_ID_RE.test(String(item.course.id || ""))) continue;
       kept.push({ removedAt: cleanText(item.removedAt, 40), course: item.course, document: documentFits(item.document) ? item.document : null });
     }
-    return kept.slice(0, TRASH_MAX);
+    return kept;
   }
 
-  // The settings of a backup follow the rules of the settings page: addresses checked, texts cut, and a saved key or
-  // token forgotten when its provider or address changes (a backup file must never send a saved key somewhere else).
-  // A part that does not pass is left out. A locked vault that has to forget a key stops the import: the parts that
-  // touch the vault come first, and the state, the documents and the trash are written only after all of them.
-  async function restoreSettings(saved) {
-    if (!isPlain(saved)) return;
-    const current = await loadSettings();
+  // The settings once those of a backup have taken their place, and the secrets that change with them. They follow the
+  // rules of the settings page: addresses checked, texts cut, and a saved key or token forgotten when its provider or
+  // address changes (a backup file must never send a saved key somewhere else). A part that does not pass is left out.
+  function settingsWith(file, current) {
+    const saved = isPlain(file) ? file : {};
     const model = defaults();
     const parts = [];
     if (isPlain(saved.ai) && PROVIDER_IDS[saved.ai.provider]) parts.push({ ai: pick(saved.ai, ["provider", "baseUrl", "model", "reasoning"], model.ai) });
@@ -1015,30 +1015,69 @@
       parts.push({ voice });
     }
     if (isPlain(saved.learner)) parts.push({ learner: pick(saved.learner, ["name", "about"], model.learner) });
+    let data = current;
+    const secrets = {};
     for (const part of parts) {
+      const next = JSON.parse(JSON.stringify(data));
       try {
-        await updateSettings(part);
+        Object.assign(secrets, applyPatch(next, part));
+        data = next;
       } catch (error) {
         if (error.name !== "SettingsError") throw error;
       }
     }
+    return { data, secrets };
   }
 
+  // A shipped course that holds nothing of the learner yet: the application has it anyway.
+  const untouched = (course) => !course.sessions?.length && !["facts", "profile", "skills", "journal"].some((key) => course.memory?.[key]?.length) &&
+    !course.modules?.some((module) => module.lessons?.some((lesson) => lesson.status === "done"));
+
+  // The state, the documents and the trash of a backup in place of those of this browser. What it changes goes to the
+  // trash first, and the trash of the file comes after what this browser had thrown away.
+  function* replaceState(kv, { record, documents, trash, shipped }) {
+    const print = (course) => JSON.stringify({ ...course, updatedAt: "" });
+    const incoming = new Map(record.state.courses.map((course) => [course.id, course]));
+    const leaving = [];
+    for (const course of coursesOf((yield kv.get("state"))?.state)) {
+      const document = yield kv.get(`doc:${course.id}`);
+      const same = incoming.has(course.id) && print(incoming.get(course.id)) === print(course) && document === documents[course.id];
+      if (!same && (document || !shipped.has(course.id) || !untouched(course))) leaving.push(course);
+    }
+    yield* discard(kv, leaving);
+    for (const id of incoming.keys()) yield hasOwn(documents, id) ? kv.put(documents[id], `doc:${id}`) : kv.delete(`doc:${id}`);
+    const thrown = (yield kv.get("trash")) || [];
+    const known = new Set(thrown.map((item) => `${item.removedAt} ${item.course?.id}`));
+    const added = trash.filter((item) => !known.has(`${item.removedAt} ${item.course.id}`));
+    if (added.length) yield kv.put(fillTrash(thrown, added), "trash");
+    yield kv.put(record, "state");
+  }
+
+  // A backup file takes the place of what this browser keeps, in one step: a file, a vault or a storage that refuses it
+  // leaves everything as it was. Its state passes the same rules as a save, under the same lock.
   async function importData(request) {
     const value = await readJson(request, { object: false });
     if (!value || value.app !== "kenobi" || value.kind !== "backup" || !value.state) {
       throw new ApiError(400, "Ce fichier n’est pas une sauvegarde de Kenobi.");
     }
     lazy.memory().validateState(value.state);
-    const record = stateRecord(value.state, await shippedPlan());
-    const documents = Object.entries(isPlain(value.documents) ? value.documents : {})
-      .filter(([id, markdown]) => COURSE_ID_RE.test(id) && documentFits(markdown));
-    const trash = cleanTrash(value.trash);
-    await restoreSettings(value.settings); // first: a locked vault refuses the backup before anything else is written
-    for (const [id, markdown] of documents) await Store.set(`doc:${id}`, markdown);
-    if (trash) await Store.set("trash", trash);
-    await Store.set("state", record);
-    return json(200, { ok: true, tag: record.tag, courses: value.state.courses.length });
+    const plan = await shippedPlan();
+    const record = stateRecord(value.state, plan);
+    const documents = Object.fromEntries(Object.entries(isPlain(value.documents) ? value.documents : {}).filter(([, markdown]) => documentFits(markdown)));
+    const shipped = new Set(coursesOf(plan).map((course) => course.id));
+    const forgets = (secrets) => Object.keys(secrets).length > 0;
+    if (forgets(settingsWith(value.settings, await loadSettings()).secrets) && (await Vault.status()).locked) throw new Vault.VaultLocked();
+    await withStateLock(() => withLock("kenobi-settings", async () => {
+      const secrets = await Store.atomic(function* (kv) {
+        yield* replaceState(kv, { record, documents, trash: cleanTrash(value.trash), shipped });
+        const settings = settingsWith(value.settings, merge(defaults(), yield kv.get("settings")));
+        yield kv.put(settings.data, "settings");
+        return settings.secrets;
+      });
+      // The backup is there: a key that cannot be forgotten now still opens nothing but its own address.
+      if (forgets(secrets)) await Vault.change(() => secrets).catch(() => {});
+    }));
+    return json(200, { ok: true, tag: record.tag, courses: record.state.courses.length });
   }
 
   async function vaultAction(request) {
