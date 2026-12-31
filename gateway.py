@@ -87,9 +87,8 @@ def create_token(path=None):
     path = Path(path) if path else token_path()
     if read_token(path):
         return path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if os.name != "nt":
-        os.chmod(path.parent, 0o700)
+    # A folder that is already there keeps its mode: with KENOBI_GATEWAY_TOKEN_FILE it may be anyone's, a home or /tmp.
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags, 0o600)
     with os.fdopen(descriptor, "w", encoding="ascii") as stream:

@@ -121,6 +121,15 @@ class GatewayTests(unittest.TestCase):
         os.chmod(path, 0o644)
         self.assertIsNone(gateway.read_token(path), "un jeton lisible par d'autres comptes est ignoré")
 
+    def test_the_folder_of_the_token_is_private_when_it_is_new_and_left_alone_otherwise(self):
+        shared = self.root / "partage"
+        shared.mkdir()
+        os.chmod(shared, 0o755)
+        for folder, expected in ((self.root / "neuf", 0o700), (shared, 0o755)):
+            path = gateway.create_token(folder / "gateway.token")
+            self.assertTrue(gateway.read_token(path))
+            self.assertEqual([stat.S_IMODE(os.stat(item).st_mode) for item in (folder, path)], [expected, 0o600])
+
     def test_refuses_bad_token_foreign_host_and_unknown_model(self):
         gateway.create_token(self.token_file)
         self.assertEqual(self.call("Bonjour", token="mauvais-jeton-0123456789abcdef")[0], 401)
