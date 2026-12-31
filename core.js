@@ -1118,7 +1118,7 @@
   const RECALL_SIZE = 4; // notions in a pack, at most
   const RECALL_OPEN = 3; // packs waiting in a course, at most: the rest waits in the memory
   const RECALL_KEPT = 40; // packs a course remembers, the ones done included
-  const RECALL_PASS = 0.8;
+  const RECALL_PASS = 0.75; // « about 80 % » of a pack of four: three notions, not all of them
   const RECALL_OK = /^(?:ok|oui|reussi|juste|acquis|bien|solide|valide)/;
   const RECALL_MISSED = /^(?:a revoir|a refaire|refaire|rate|ko|non|faux|echec|pas|insuffisant|fragile)/;
   const recallWord = (value) => stripAccents(String(value ?? "")).toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -1201,9 +1201,9 @@
     };
   }
 
-  // What Kenobi says at the end of a recall (kenobi-rappel): the result as a whole and notion by notion. Without a
-  // readable result, the notions decide: about 80 % of them right is a pass. A model that closes with a bilan instead
-  // is read the same way.
+  // What Kenobi says at the end of a recall (kenobi-rappel): the result as a whole and notion by notion. His result
+  // decides. Without a readable one, the notions of the pack do: about 80 % of them back is a pass, one he says nothing of
+  // not being one that came back. A model that closes with a bilan instead is read the same way.
   function recallFields(block) {
     if (block?.type === "rappel") return block.fields;
     if (block?.type !== "bilan") return null;
@@ -1225,11 +1225,10 @@
       const line = lines.find((entry) => sameItem(entry.name, name));
       return { name, ok: line ? line.ok : null };
     });
-    const judged = items.filter((item) => item.ok !== null);
     const word = recallWord(fields?.resultat);
     const passed = RECALL_MISSED.test(word) ? false
       : RECALL_OK.test(word) ? true
-      : judged.length > 0 && judged.filter((item) => item.ok).length / judged.length >= RECALL_PASS;
+      : items.length > 0 && items.filter((item) => item.ok).length / items.length >= RECALL_PASS;
     return { passed, items };
   }
 

@@ -128,6 +128,14 @@ test("about 80 % of the notions right is a pass, whatever the result line says o
   assert.equal(C.recallOutcome(recall, rappel("réussie", ["a | a-revoir"]).fields).passed, true, "Kenobi's result wins");
   assert.equal(C.recallOutcome(recall, rappel("à refaire", four).fields).passed, false);
   assert.equal(C.recallOutcome(recall, rappel("", []).fields).passed, false, "nothing readable is not a pass");
+  // A pack holds four notions at most: three out of four is « about 80 % », two out of three is not.
+  const passes = (items, lines) => C.recallOutcome({ items }, rappel("", lines).fields).passed;
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok", "b | ok", "c | ok", "d | a-revoir"]), true);
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok", "b | ok", "c | a-revoir", "d | a-revoir"]), false);
+  assert.equal(passes(["a", "b", "c"], ["a | ok", "b | ok", "c | a-revoir"]), false);
+  // The whole pack counts: a notion Kenobi says nothing of is not one that came back.
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok"]), false);
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok", "b | ok"]), false);
   const outcome = C.recallOutcome(recall, rappel("", ["A | ok", "x | ok", " b  | a-revoir"]).fields);
   assert.deepEqual(outcome.items, [{ name: "a", ok: true }, { name: "b", ok: false }, { name: "c", ok: null }, { name: "d", ok: null }, { name: "e", ok: null }]);
 });

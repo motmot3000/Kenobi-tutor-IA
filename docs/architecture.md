@@ -149,14 +149,16 @@ The on-demand reviews (« Révisions », `recalls` view) are short optional sess
 (`skills` of level `difficulte` or `fragile`). In each course's memory, `recalls` keeps packs
 `{id, number, items, attempts, status: todo | done, madeAt, triedAt, doneAt}`: `syncRecalls` (`core.js`) packs the weak
 notions in no pack yet once three of them wait (four at most, the ones in difficulty first, three packs waiting at
-most), drops a pack whose notions all got better, and runs when the page opens, after each reply and after the memory
-update of a validated lesson. A review is a session with `recallId` and no lesson (`lessonId: ""`); it never becomes the
-course to resume, and the voice gateway answers in lesson sessions only. The tutor gets `RECALL_RULES` and
-`RECALL_PROTOCOL` instead of the lesson's course and contract, the notions of the pack with what the memory says of them
-(`session_recall`, `_recall_lines`), and `recall_note` instead of `turn_note`: one quick question at a time, then the
-`kenobi-rappel` block, asked for after `min(8, 2 × notions + 1)` replies. `applyRecall` closes the session once: about
-80 % of the notions back (or Kenobi's `reussie`) marks the pack done and raises the notions that came back to `acquis`
-(`upsertSkill`, never lowering one); otherwise the pack stays as it is, to be tried again another day.
+most), takes a notion that got better off its pack, drops a pack left empty, and runs when the page opens, after each
+reply and after the memory update of a validated lesson. A review is a session with `recallId` and no lesson
+(`lessonId: ""`); it never becomes the course to resume, and the voice gateway answers in lesson sessions only. The tutor
+gets `RECALL_RULES` and `RECALL_PROTOCOL` instead of the lesson's course and contract, the notions of the pack with what
+the memory says of them (`session_recall`, `_recall_lines`), and `recall_note` instead of `turn_note`: one quick question
+at a time, then the `kenobi-rappel` block, asked for after `min(8, 2 × notions + 1)` replies. `applyRecall` closes the
+session once. Kenobi's `resultat` decides; when it cannot be read, about 80 % of the whole pack back does (three notions
+out of four, a notion without a `revu` line not being back). A review passed marks the pack done and raises the notions
+that came back to `acquis` (`upsertSkill`, never lowering one); otherwise the pack stays as it is, to be tried again
+another day.
 
 ## Keeping the two versions identical
 
