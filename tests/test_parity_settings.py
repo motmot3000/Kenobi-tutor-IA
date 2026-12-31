@@ -4,6 +4,7 @@ Both versions refuse or accept the same inputs, with the same message. One rule 
 the model itself and accepts plain HTTP towards its owner's network, the page only towards this computer. The two are
 compared with the rule of the page (`local_network=False`). No network, no browser.
 """
+import json
 import os
 import tempfile
 import unittest
@@ -70,6 +71,19 @@ PATCHES = [
     {"learner": {"name": "a" * 39 + "😀😀", "about": "😀" * 700}},
     {"learner": {"name": "  Alex\x00\n "}},
     "pas un objet",
+]
+
+
+# Settings stored by an older version, or edited by hand.
+STORED = [
+    {}, {"version": 0, "learner": {"name": "Alex"}}, {"version": True, "learner": {"name": "Alex"}},
+    {"version": "2", "ai": {"provider": "ollama", "model": "petit"}},
+    {"version": 1, "learner": None, "ai": "ollama", "voice": []}, {"learner": [], "ai": None, "voice": {"mistral": "x"}},
+    {"learner": {"name": 5, "about": True, "age": 12}, "profiles": [1]},
+    {"ai": {"provider": "custom", "baseUrl": 5, "model": ["m"], "reasoning": True}},
+    {"ai": {"provider": "custom", "baseUrl": "https://passerelle.exemple.test/v1", "model": "m", "reasoning": "low"}},
+    {"voice": {"engine": 3, "swissNumbers": 1, "fillers": 0}}, {"voice": {"engine": "gramophone", "swissNumbers": "oui", "fillers": None}},
+    {"voice": {"engine": "mistral", "swissNumbers": True, "fillers": False}},
 ]
 
 
@@ -149,6 +163,23 @@ class SettingsParityTests(unittest.TestCase):
                     expected.append({"error": str(error)})
         self.check_same(expected, js(HARNESS, "sequence", PATCHES), PATCHES)
         self.assertEqual(expected[1]["ai"]["baseUrl"], "http://127.0.0.1:11434/v1")
+
+    def test_stored_settings_are_read_the_same(self):
+        expected = []
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            for name in ("MISTRAL_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY"):
+                os.environ.pop(name, None)
+            settings = Settings(directory)
+            for record in STORED:
+                settings.path.write_text(json.dumps(record), encoding="utf-8")
+                os.chmod(settings.path, 0o600)
+                view = settings.public()
+                self.assertEqual(view["keyLost"], [])
+                expected.append({"ai": {name: view["ai"][name] for name in ("provider", "baseUrl", "model", "reasoning", "configured")},
+                                 "learner": view["learner"],
+                                 "voice": {name: view["voice"][name] for name in ("engine", "swissNumbers", "fillers")}})
+        self.check_same(expected, js(HARNESS, "stored", STORED), STORED)
+        self.assertEqual((expected[1]["learner"]["name"], expected[3]["ai"]["configured"]), ("Alex", True))
 
 
 if __name__ == "__main__":

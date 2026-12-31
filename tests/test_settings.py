@@ -122,6 +122,10 @@ class SettingsTests(unittest.TestCase):
         elif how == "broken":
             self.settings.path.write_bytes(original[:-20])
             original = self.settings.path.read_bytes()
+        elif how == "newer":
+            stored = dict(json.loads(original), version=settings_module.VERSION + 1, profiles=[{"name": "au travail"}])
+            self.settings.path.write_text(json.dumps(stored), encoding="utf-8")
+            original = self.settings.path.read_bytes()
         elif how == "link":
             target = self.settings.path.with_name("ailleurs.json")
             self.settings.path.rename(target)
@@ -130,7 +134,7 @@ class SettingsTests(unittest.TestCase):
         return original
 
     def test_an_ignored_file_is_never_overwritten(self):
-        for how in ("open", "broken", "link"):
+        for how in ("open", "broken", "link", "newer"):
             with self.subTest(how=how):
                 self.directory.cleanup()
                 self.directory = tempfile.TemporaryDirectory()
@@ -157,6 +161,24 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.settings.public()["keyLost"], [])
         self.settings.update({"learner": {"name": "Alex"}})
         self.assertEqual((self.settings.ai()["apiKey"], self.settings.load()["learner"]["name"]), ("clef-a-garder", "Alex"))
+
+    def test_an_older_file_is_read_and_saved_in_the_present_format(self):
+        self.plug_and_break("nothing")
+        stored = json.loads(self.settings.path.read_text(encoding="utf-8"))
+        for version in ({}, {"version": 0}, {"version": True}, {"version": "2"}, {"version": None}):
+            with self.subTest(version=version):
+                old = {name: value for name, value in stored.items() if name != "version"}
+                self.settings.path.write_text(json.dumps({**old, **version}), encoding="utf-8")
+                self.assertEqual(self.settings.public()["keyLost"], [])
+                self.assertEqual(self.settings.ai()["apiKey"], "clef-a-garder")
+                self.settings.update({"learner": {"name": "Alex"}})
+                saved = json.loads(self.settings.path.read_text(encoding="utf-8"))
+                self.assertEqual((repr(saved["version"]), saved["ai"]["apiKey"], saved["learner"]["name"]),
+                                 (repr(settings_module.VERSION), "clef-a-garder", "Alex"))
+
+    def test_a_value_of_another_type_is_not_read(self):
+        merged = settings_module._merge({"count": 1, "on": False, "name": ""}, {"count": True, "on": 1, "name": 5})
+        self.assertEqual(json.dumps(merged), '{"count": 1, "on": false, "name": ""}')  # in Python, True == 1
 
     def test_the_api_error_of_an_ignored_file_is_a_settings_error(self):
         self.assertTrue(issubclass(settings_module.SettingsFileError, SettingsError))
