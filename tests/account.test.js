@@ -354,6 +354,23 @@ test("an account read before a change of name does not bring the old one back", 
   assert.equal(label.textContent, "Grace");
 });
 
+test("a backup over the limit of an account is refused before it is read", async () => {
+  const { doc, calls } = await opened({ reply: server({ "POST api/backup": ok({ courses: 2 }) }) }, "data");
+  let read = 0;
+  const choose = async (size, text = "{}") => {
+    doc.getElementById("account-import-file").files = [{ name: "sauvegarde.json", size, text: async () => { read += 1; return text; } }];
+    click(doc, action(doc, "import"));
+    await tick();
+    await tick();
+    return doc.getElementById("account-import-status").textContent;
+  };
+  assert.match(await choose(24 * 1024 * 1024 + 1), /trop lourde.*24 Mio/);
+  assert.equal(read, 0);
+  assert.equal(await choose(10, "pas du JSON"), "Ce fichier n’est pas une sauvegarde de Kenobi.");
+  assert.match(await choose(24 * 1024 * 1024), /^Sauvegarde reprise/);
+  assert.equal(calls.filter((call) => call.url === "api/backup").length, 1);
+});
+
 test("a request the browser cannot send, or an answer with no sentence, is told in French with no code", async () => {
   const offline = await opened({ reply: server({ "POST api/account/profile": () => { throw new TypeError("Failed to fetch"); } }) });
   offline.doc.getElementById("account-name").value = "Ada";

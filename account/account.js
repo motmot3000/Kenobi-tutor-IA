@@ -58,6 +58,7 @@
   const TAB_SELECTOR = "#account-dialog [role=tab]";
   const tabButtons = () => [...document.querySelectorAll(TAB_SELECTOR)];
 
+  const MAX_BACKUP = 24 * 1024 * 1024; // bytes, the limit of the server for an account
   const NO_ANSWER = "Pas de réponse : vérifie ta connexion, puis réessaie.";
   const HTTP_PROBLEM = "Le serveur n’a pas répondu correctement : réessaie dans un instant.";
   const UNEXPECTED = "Quelque chose n’a pas marché : réessaie dans un instant.";
@@ -398,6 +399,7 @@
     } else if (action === "import") {
       const file = $("account-import-file").files?.[0];
       if (!file) return setStatus("account-import-status", "Choisis d’abord le fichier de sauvegarde.", "error");
+      if (file.size > MAX_BACKUP) return setStatus("account-import-status", "Cette sauvegarde est trop lourde pour un compte : 24 Mio au plus.", "error");
       try {
         const text = await file.text();
         JSON.parse(text);
