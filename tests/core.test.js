@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const C = require("../core.js");
 
@@ -149,6 +151,53 @@ test("a title keeps the hash glued to its last word, and drops a closing sequenc
   assert.equal(C.renderMarkdown("#Pas un titre"), "<p>#Pas un titre</p>");
 });
 
+test("a quote holds paragraphs, lists, code and other quotes, and ends with its marks", () => {
+  assert.equal(C.renderMarkdown("Avant\n> a\n> b\n> > c\n> d\nAprès"),
+    "<p>Avant</p><blockquote><p>a<br>b</p><blockquote><p>c</p></blockquote><p>d</p></blockquote><p>Après</p>");
+  assert.equal(C.renderMarkdown(">a\n\n> b"), "<blockquote><p>a</p></blockquote><blockquote><p>b</p></blockquote>");
+  assert.equal(C.renderMarkdown("> - un\n>   suite\n> - deux\n- trois"), "<blockquote><ul><li>un<br>suite</li><li>deux</li></ul></blockquote><ul><li>trois</li></ul>");
+  assert.equal(C.renderMarkdown("> | a | b |\n> |---|---|\n> | 1 | 2 |\n| 3 | 4 |").match(/<tr>/g).length, 2, "the table ends with the quote");
+  const code = (source) => {
+    const seen = [];
+    return [C.renderMarkdown(source, { code: (content) => { seen.push(content); return "<pre></pre>"; } }), ...seen];
+  };
+  assert.deepEqual(code("> ```\n> > 1\n> ```\n> fin"), ["<blockquote><pre></pre><p>fin</p></blockquote>", "> 1"], "a mark inside the code is code");
+  assert.deepEqual(code("> ```\n> x = 1\nFin"), ["<blockquote><pre></pre></blockquote><p>Fin</p>", "x = 1"], "code never closed stops with the quote");
+  assert.deepEqual(code("```\n> x\n```"), ["<pre></pre>", "> x"]);
+});
+
+test("quotes nest a few levels at most: what is quoted deeper stays readable, in one pass", () => {
+  const nested = (levels, inside) => "<blockquote>".repeat(levels) + inside + "</blockquote>".repeat(levels);
+  assert.equal(C.renderMarkdown(">".repeat(6) + " Bonjour"), nested(6, "<p>Bonjour</p>"));
+  assert.equal(C.renderMarkdown(">".repeat(7) + " a\n" + ">".repeat(9) + " b\n> c"), "<blockquote>" + nested(5, "<p>a</p><p>b</p>") + "<p>c</p></blockquote>");
+  assert.equal(C.renderMarkdown(["```", "x = 1", "```", "- un", "- deux"].map((line) => ">".repeat(40) + line).join("\n"), { code: (content) => `<pre>${content}</pre>` }),
+    nested(6, "<pre>x = 1</pre><ul><li>un</li><li>deux</li></ul>"));
+  // A line of marks, or many deep lines: neither the call stack nor the memory pays for the depth.
+  assert.equal(C.renderMarkdown(">".repeat(200000) + "Bonjour"), nested(6, "<p>Bonjour</p>"));
+  assert.equal(C.renderMarkdown("> ".repeat(100000) + "Bonjour"), nested(6, "<p>Bonjour</p>"));
+  const start = Date.now();
+  assert.equal(C.renderMarkdown(Array(200).fill("> ".repeat(5000) + "x").join("\n")), nested(6, `<p>${Array(200).fill("x").join("<br>")}</p>`));
+  assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`);
+});
+
+test("no line and no table makes the rendering explode", () => {
+  const many = 100000;
+  const spaces = " ".repeat(many);
+  const start = Date.now();
+  assert.equal(C.renderMarkdown("[".repeat(many)), `<p>${"[".repeat(many)}</p>`);
+  assert.equal(C.renderMarkdown("[a](https://b".repeat(10000)), `<p>${"[a](https://b".repeat(10000)}</p>`);
+  assert.equal(C.renderMarkdown(`# a${spaces}b`), `<h3>a${spaces}b</h3>`);
+  assert.equal(C.renderMarkdown(`|\n${spaces}x`), `<p>|<br>${spaces}x</p>`);
+  assert.equal(C.renderMarkdown(`|\n--${spaces}x`), `<p>|<br>--${spaces}x</p>`);
+  assert.equal(C.renderMarkdown(`\`\`\`\n\na${"\n".repeat(many)}b\n\n\`\`\``, { code: (content) => content }), `a${"\n".repeat(many)}b`);
+  // A wide head over short rows: one empty cell stands for all those that are missing.
+  const wide = C.renderMarkdown(`${"|a".repeat(5000)}|\n|--|\n${"|1|2|\n".repeat(5000)}`);
+  assert.ok(wide.length < 1000000, `${wide.length} characters`);
+  assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+  assert.match(C.renderMarkdown("| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 |"),
+    /<tbody><tr><td>1<\/td><td colspan="2"><\/td><\/tr><tr><td>1<\/td><td>2<\/td><td>3<\/td><\/tr><\/tbody>/);
+});
+
 test("emphasis never reaches the address of a link", () => {
   const html = C.renderMarkdown("[lien](https://a.com/__init__.py) et __init__ puis [**gras**](https://a.com/_x_/y_z_) ou [`code`](https://a.com/*a*b*)");
   assert.match(html, /<a href="https:\/\/a\.com\/__init__\.py" target="_blank" rel="noopener noreferrer">lien<\/a> et <strong>init<\/strong>/);
@@ -156,6 +205,8 @@ test("emphasis never reaches the address of a link", () => {
   assert.match(html, /<a href="https:\/\/a\.com\/\*a\*b\*" [^>]*><code>code<\/code><\/a>/);
   assert.doesNotMatch(html, /href="[^"]*<(?:strong|em)/);
   assert.match(C.renderMarkdown("[a & b](https://a.com/?x=1&y=\"2\")"), /<a href="https:\/\/a\.com\/\?x=1&amp;y=&quot;2&quot;"/);
+  // A bracket opened before the link is not part of its text; an address may hold brackets.
+  assert.match(C.renderMarkdown("[voir [ici](https://a.com/?x[]=1&y[0]=2)"), /^<p>\[voir <a href="https:\/\/a\.com\/\?x\[\]=1&amp;y\[0\]=2" [^>]*>ici<\/a><\/p>$/);
 });
 
 test("markdown keeps snake_case identifiers and sends fences to the code renderer", () => {
@@ -291,6 +342,11 @@ test("a notion keeps one line, the newest first; « stronger » never lowers it 
   assert.equal(full.skills[0].name, "nouvelle");
   assert.ok(full.skills.some((skill) => skill.name === "n199"), "a fragile notion is kept");
   assert.ok(!full.skills.some((skill) => skill.name === "n198"), "the oldest acquired one goes");
+  // Nothing acquired to give up: a fragile notion goes before one in difficulty, however old that one is.
+  const weak = { skills: Array.from({ length: 200 }, (_, index) => ({ name: `n${index}`, level: index % 2 ? "difficulte" : "fragile" })) };
+  C.upsertSkill(weak, { name: "nouvelle", level: "difficulte" });
+  assert.equal(weak.skills.length, 200);
+  assert.deepEqual(["n199", "n198", "n196"].map((name) => weak.skills.some((skill) => skill.name === name)), [true, false, true]);
 });
 
 test("what gave trouble during a lesson makes the notion fragile, and never hides a deeper trouble", () => {
@@ -383,7 +439,7 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
     say("t3", "Regarde le return."),
     ask("u3", "[Exécution]", { run: { status: "ok", attempt: 2 } }),
     say("t4", "Bravo.\n\n```kenobi-verdict\nrésultat: réussi\n```"),
-    say("t5", "Qu'affiche ce code ?\n\n```python\nprint(2 * 6)\n```\n\n```kenobi-qcm\nchoix: 26\nchoix: 12\nréponse: 2\n```"),
+    say("t5", "Qu'affiche ce code ?\n\n```python\n# 2 fois 6 ?\nprint(2 * 6)\n```\n\n```kenobi-qcm\nchoix: 26\nchoix: 12\nréponse: 2\n```"),
     ask("u4", "[QCM]", { qcm: { messageId: "t5", choice: "26", correct: false } }),
     say("t6", "Non.\n\n```kenobi-qcm\nquestion: Que renvoie f ?\nchoix: None\nchoix: 3\nréponse: 1\n```"),
     ask("u5", "[QCM]", { qcm: { messageId: "t6", choice: "None", correct: true } }),
@@ -397,11 +453,29 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
     "- QCM : 2 réponses, 1 fausse (« Qu'affiche ce code ? » → a choisi « 26 »).",
     "- Aide demandée : 1 × « Un indice », 2 × « Explique autrement ».",
     "- Messages de l'apprenant : 8.", tail].join("\n"));
+  // A reply cut on its way shows no verdict: it is not one that was given.
+  const whole = C.lessonDigest(clone, session);
+  const cut = { ...session, messages: [...session.messages, ask("u9", "[Exécution]", { run: { status: "ok" } }), { ...say("t7", "```kenobi-verdict\nrésultat: réussi\n```\nBra"), error: true, failure: "Coupée." }] };
+  assert.equal(C.lessonDigest(clone, cut), whole.replace("l'apprenant : 8", "l'apprenant : 9"));
   session.messages = session.messages.slice(9, 11);
   assert.equal(C.lessonDigest(clone, session), [head, "- QCM : 1 réponse, toutes justes.", "- Aide demandée : aucune.",
     "- Messages de l'apprenant : 1.", tail].join("\n"));
   assert.equal(C.lessonDigest(clone, { lessonId: "inconnue", title: "Séance libre" }).split("\n")[0],
     "[Interface — la leçon « Séance libre » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]");
+});
+
+test("the digest of a long session reads each message a few times, not once per reply", () => {
+  const readsOf = (count) => {
+    let reads = 0;
+    const messages = Array.from({ length: count }, (_, index) => Object.defineProperty(
+      index % 2 ? { role: "user", content: "[Exécution]", run: { status: "error" } } : { role: "tutor", content: "```kenobi-verdict\nrésultat: pas encore\n```" },
+      "id", { enumerable: true, get() { reads += 1; return `m${index}`; } }
+    ));
+    assert.match(C.lessonDigest(course, { lessonId: "functions-write", messages }), new RegExp(`- Verdicts rendus : 0 réussi\\(s\\), ${count / 2 - 1} « pas encore »`));
+    return reads / count;
+  };
+  const [short, long] = [readsOf(40), readsOf(400)];
+  assert.ok(long <= short + 1, `${short} then ${long} reads of a message`);
 });
 
 test("the review lines of a bilan schedule nothing: what it calls fragile waits in the notions", () => {
@@ -441,6 +515,17 @@ test("new sessions point to the requested lesson and contain no fake answer", ()
   assert.equal(session.status, "active");
   assert.equal(session.startedAt, now.toISOString());
   assert.deepEqual(session.messages, []);
+});
+
+test("sessions opened in the same millisecond, lesson or review, each have their own identifier", () => {
+  const now = new Date("2026-11-03T12:00:00Z");
+  const open = [
+    () => C.createSession(course, "functions-write", now),
+    () => C.createRecallSession(course, { id: "recall-1", number: 1, items: ["a"] }, now)
+  ];
+  const ids = Array.from({ length: 100 }, (_, index) => open[index % 2]().id);
+  assert.equal(new Set(ids).size, 100);
+  for (const id of ids) assert.match(id, /^session-[A-Za-z0-9.:-]{16,100}$/, "an identifier the tutor accepts");
 });
 
 test("resume prefers the active session attached to the current lesson", () => {
@@ -542,6 +627,45 @@ test("code that merely names a secret is left readable", () => {
     "    self._token_stamp = stamp"
   ].join("\n");
   assert.equal(C.maskSecrets(code), code);
+});
+
+test("a secret is masked under other names and in other shapes too", () => {
+  for (const [line, secret] of [
+    ["const key = \"abcd1234abcd1234\"", "abcd1234abcd1234"],
+    ["clef = 'abcd1234abcd1234'", "abcd1234abcd1234"],
+    ["Clé API : a8f9c7e6d5b4a3928171", "a8f9c7e6d5b4a3928171"],
+    ["ENCRYPTION_KEY=a8f9c7e6d5b4a3928171", "a8f9c7e6d5b4a3928171"],
+    ["token = \"x7Kp2mQ9\"", "x7Kp2mQ9"],
+    ["api_key: str = \"a8f9c7e6d5b4a3928171\"", "a8f9c7e6d5b4a3928171"],
+    ["password = \"my secret phrase\"", "my secret phrase"],
+    ["\"password\": \"S3cr3t!Pass@2024#x\"", "S3cr3t!Pass"],
+    ["passphrase = \"correcthorsebatterystaple\"", "correcthorse"],
+    ["Authorization: bearer abcdef123456789xyz", "abcdef123456789xyz"],
+    ["authorization: Bearer correcthorsebatterystaple", "correcthorse"],
+    ["Authorization: Basic dG9tOmh1bnRlcjI=", "dG9tOmh1bnRlcjI"],
+    ["mot de passe: hunter2hunter2", "hunter2hunter2"]
+  ]) {
+    const masked = C.maskSecrets(line);
+    assert.ok(!masked.includes(secret) && masked.includes("[masqué]"), masked);
+    assert.equal(C.maskSecrets(masked), masked);
+    assert.ok(!C.formatRunForKenobi({ ...failingRun, output: line }).includes(secret), line);
+    assert.ok(!C.formatAttachedFile({ name: "notes.txt", content: line, lines: 1 }).includes(secret), line);
+  }
+});
+
+test("what an exercise is made of stays readable: short values, words, hashes, long names, messages", () => {
+  for (const line of [
+    "cle = \"abc\"", "d = {\"cle\": \"valeur\"}", "sorted(mots, key=len)", "if (event.key === \"ArrowLeft\")", "const LAYOUT_KEY = \"kenobiLayoutVersion2\";",
+    "key = \"user_profile_2024_backup\"", "key = sha256HashOfTheFile", "article = \"REF2024ABC12345XYZ\"",
+    "commit 3f2a9c1e5b7d8f0a1b2c3d4e5f60718293a4b5c6", "sha = \"da39a3ee5e6b4b0d3255bfef95601890afd80709\"", "identifiant_de_session_tres_long_2024 = 1",
+    "mot_de_passe = \"python3\"", "secret = \"hunter2hunter2\"", "password: motDePasse2,", "message_secret = \"attaque a l aube demain\"",
+    "token = \"NOMBRE\"", "tokenizer = \"WhitespaceTokenizer\"", "def ouvre(token: str, password: str = None):",
+    "Mot de passe : incorrect", "Token : 12", "The Bearer authentication scheme",
+    "errors.password = \"Mot de passe trop court\"", "password: \"your password is too short\"", "password = \"^(?=.*[A-Z])(?=.*[0-9]).{8,}$\""
+  ]) assert.equal(C.maskSecrets(line), line);
+  const start = Date.now();
+  for (const text of ["token", "api_key_", "a.", "password = \"a"]) C.maskSecrets(text.repeat(100000 / text.length));
+  assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`);
 });
 
 test("a password inside an address is masked, a user name is not", () => {
@@ -705,7 +829,8 @@ test("a run sent to Kenobi carries the real command, code and output within budg
 });
 
 test("runs are kept in the conversation as a short record", () => {
-  assert.deepEqual(C.runRecord({ ...failingRun, lesson: "m0-types" }), {
+  assert.deepEqual(C.runRecord({ ...failingRun, id: "3f9a", lesson: "m0-types" }), {
+    id: "3f9a",
     cmd: failingRun.cmd,
     exit: 1,
     file: "exercice.py",
@@ -799,12 +924,79 @@ test("the bridge launch command runs the newest copy in the real downloads folde
   assert.equal(C.clientOs({ platform: "Win32" }), "windows");
   assert.equal(C.clientOs({ platform: "MacIntel" }), "macos");
   assert.equal(C.clientOs({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
-  assert.equal(C.bridgeLaunch("windows").command,
-    'py "$((ls $HOME\\Downloads\\kenobi-terminal*.py | sort LastWriteTime | select -Last 1).FullName)"');
+  // Windows gives the real place of the folder, which its properties can move to another drive; the usual one comes too.
+  assert.equal(C.bridgeLaunch("windows").command, 'py "$((ls "$((New-Object -ComObject Shell.Application).NameSpace(\'shell:Downloads\').Self.Path)'
+    + '\\kenobi-terminal*.py","$HOME\\Downloads\\kenobi-terminal*.py" -ea 0 | sort LastWriteTime | select -Last 1).FullName)"');
   assert.equal(C.bridgeLaunch("macos").command, 'python3 "$(ls -t ~/Downloads/kenobi-terminal*.py | head -n 1)"');
-  assert.equal(C.bridgeLaunch("linux").command,
-    'python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"');
-  for (const os of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(os).note, /dernière copie/);
+  for (const system of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(system).note, /dernière copie/);
+});
+
+test("on Linux the launch command finds the newest copy, whatever the folder is called and whatever the shell", (t) => {
+  const where = (program) => (spawnSync("sh", ["-c", `command -v ${program}`], { encoding: "utf8" }).stdout || "").trim();
+  if (process.platform === "win32" || !where("python3")) return t.skip("needs python3 and a Unix shell");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kenobi-launch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const tools = path.join(root, "bin");
+  fs.mkdirSync(tools);
+  for (const tool of ["sh", "ls", "head", "python3"]) fs.symlinkSync(where(tool), path.join(tools, tool));
+  // xdg-user-dir names the folder of the system language, or the home folder when nothing has set it.
+  const withXdg = path.join(root, "xdg");
+  fs.mkdirSync(withXdg);
+  fs.writeFileSync(path.join(withXdg, "xdg-user-dir"), '#!/bin/sh\necho "${TEST_DOWNLOADS:-$HOME}"\n', { mode: 0o755 });
+  const save = (folder, name, says, minutesAgo) => {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, name), `print(${JSON.stringify(says)})\n`);
+    const at = Date.now() / 1000 - minutesAgo * 60;
+    fs.utimesSync(path.join(folder, name), at, at);
+  };
+  const home = (name) => path.join(root, `chez ${name}`);
+  save(path.join(home("french"), "Téléchargements"), "kenobi-terminal.py", "vieux", 60);
+  save(path.join(home("french"), "Téléchargements"), "kenobi-terminal (1).py", "neuf", 5);
+  save(path.join(home("unset"), "Downloads"), "kenobi-terminal.py", "neuf", 5);
+  save(path.join(home("both"), "Téléchargements"), "kenobi-terminal.py", "vieux", 60);
+  save(path.join(home("both"), "Downloads"), "kenobi-terminal.py", "neuf", 5);
+  const { command } = C.bridgeLaunch("linux");
+  for (const shell of ["sh", "bash", "zsh"].map(where).filter(Boolean)) {
+    const run = (name, { xdg = true, downloads = "" } = {}) => spawnSync(shell, ["-c", command], {
+      encoding: "utf8",
+      env: { HOME: home(name), PATH: xdg ? `${withXdg}:${tools}` : tools, TEST_DOWNLOADS: downloads && path.join(home(name), downloads) }
+    });
+    for (const [label, result] of Object.entries({
+      "a folder in French": run("french", { downloads: "Téléchargements" }),
+      "a system without named folders": run("unset"),
+      "a system without xdg-user-dir": run("unset", { xdg: false }),
+      "a copy in each folder": run("both", { downloads: "Téléchargements" })
+    })) assert.deepEqual([result.stdout, result.stderr, result.status], ["neuf\n", "", 0], `${shell}: ${label}`);
+  }
+});
+
+test("on Windows the launch command finds the newest copy, wherever the downloads folder has been moved", (t) => {
+  if (process.platform === "win32" || spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status !== 0) return t.skip("needs PowerShell 7 on Unix");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kenobi-launch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const save = (folder, name, minutesAgo) => {
+    fs.mkdirSync(path.join(root, folder), { recursive: true });
+    fs.writeFileSync(path.join(root, folder, name), "");
+    const at = Date.now() / 1000 - minutesAgo * 60;
+    fs.utimesSync(path.join(root, folder, name), at, at);
+  };
+  save("Disque d'à côté", "kenobi-terminal.py", 60);
+  save("Disque d'à côté", "kenobi-terminal(1).py", 5);
+  save("usual/Downloads", "kenobi-terminal (2).py", 5);
+  fs.mkdirSync(path.join(root, "moved"));
+  // What Windows has and this computer has not: two aliases, the object that knows its folders, the Python launcher.
+  const script = `
+    Set-Alias ls Get-ChildItem; Set-Alias sort Sort-Object
+    function New-Object { [CmdletBinding()] param($ComObject)
+      if (!$env:TEST_DOWNLOADS) { $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new([Exception]::new("refused"), "refused", "PermissionDenied", $null)) }
+      [pscustomobject]@{} | Add-Member ScriptMethod NameSpace { param($name) if ($name -eq 'shell:Downloads') { @{ Self = @{ Path = $env:TEST_DOWNLOADS } } } } -PassThru }
+    function py { Write-Output "$($args.Count) $(Split-Path -Leaf $args[0])" }
+    ${C.bridgeLaunch("windows").command}`;
+  const launch = (home, downloads) => spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script],
+    { encoding: "utf8", env: { PATH: process.env.PATH, HOME: path.join(root, home), TEST_DOWNLOADS: downloads && path.join(root, downloads) } }).stdout.trim();
+  assert.equal(launch("moved", "Disque d'à côté"), "1 kenobi-terminal(1).py");
+  assert.equal(launch("usual", "usual/Downloads"), "1 kenobi-terminal (2).py");
+  assert.equal(launch("usual", ""), "1 kenobi-terminal (2).py", "a computer that refuses the question still has the usual folder");
 });
 
 const exerciseMessage = { id: "m1", role: "tutor", content: "Écris un programme qui affiche ton prénom en majuscules.\n\n```kenobi-exercice\nfichier: prenom.py\nattendu: TOM\n```" };
@@ -877,6 +1069,23 @@ test("a verdict only counts as the answer to a run, and a repeated block opens n
   assert.equal(C.repeatsOpenTask(session, "m11", { attendu: "tom" }), false);
 });
 
+test("a call that ends between an attempt and its reply takes nothing from the verdict, a question does", () => {
+  // The voice gateway adds the reply of a call at the end of the session, behind the attempt sent meanwhile.
+  const session = { messages: [
+    exerciseMessage,
+    { id: "call-1", role: "user", content: "[Appel vocal] C'est quoi upper ?", voice: true },
+    { id: "m2", role: "user", content: "…", run: { status: "ok", attempt: 1 }, reason: "exercise" },
+    { id: "call-2", role: "tutor", content: "Une méthode des chaînes.", voice: true },
+    verdictMessage("m3", "reussi")
+  ] };
+  assert.equal(C.answersAttempt(session, "m3"), true);
+  assert.equal(C.openTask(session), null);
+  // What the learner asked last is what a reply answers: a verdict nobody waits for closes nothing.
+  session.messages.splice(4, 0, { id: "m4", role: "user", content: "Et lower ?" });
+  assert.equal(C.answersAttempt(session, "m3"), false);
+  assert.deepEqual([C.openTask(session).attempts, C.openTask(session).verdict], [1, null]);
+});
+
 test("sessions from before the verdicts keep their handed-in exercises", () => {
   const session = { messages: [
     exerciseMessage,
@@ -928,6 +1137,9 @@ test("the verdict card does not say the verdict twice, and keeps the next step a
   assert.deepEqual(C.firstParagraph("Juste.\n\n**Écris une fonction** qui double."), ["Juste.", "**Écris une fonction** qui double."]);
   assert.deepEqual(C.firstParagraph("```python\nx = 1\n\ny = 2\n```\nSuite"), ["```python\nx = 1\n\ny = 2\n```\nSuite", ""]);
   assert.deepEqual(C.firstParagraph("\n\nSeul paragraphe."), ["Seul paragraphe.", ""]);
+  const start = Date.now();
+  assert.deepEqual(C.firstParagraph(`${"\n".repeat(40000)}Un.\n\nDeux.`), ["Un.", "Deux."]);
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms after many blank lines`);
 });
 
 test("the lesson theory, its neighbours in the plan and what a session brought", () => {
@@ -1024,6 +1236,9 @@ test("a QCM knows its right option whatever the way Kenobi names it", () => {
   assert.equal(C.quizAnswerIndex("5", ["6", "5", "4"]), 1);
   assert.equal(C.quizAnswerIndex("2 lignes", ["1 ligne", "3 lignes", "2 lignes"]), 2);
   assert.equal(C.quizAnswerIndex("a = 5", ["b = 5", "a = 5"]), 1);
+  // The option written exactly like the answer comes before one that only looks like it.
+  assert.equal(C.quizAnswerIndex("true", ["`True`", "`true`", "`TRUE`"]), 1);
+  assert.equal(C.quizAnswerIndex("`\"12\"`", ["`12`", "\"12\"", "une erreur"]), 1);
   // A one-letter option is its own text before being a position.
   assert.equal(C.quizAnswerIndex("c", ["c", "une erreur IndexError", "rien"]), 0);
   assert.equal(C.quizAnswerIndex("C)", ["c", "une erreur IndexError", "rien"]), 2);
@@ -1055,8 +1270,75 @@ test("a QCM card always asks its question, once", () => {
   assert.equal(C.quizPrompt(quiz, "Bien vu. Qu’affiche ce print ?"), "");
   // Asked nowhere: the options never stand alone.
   const bare = C.quizOf({ choix: ["1", "2"], reponse: "2" }, "q");
-  assert.equal(C.quizPrompt(bare, "Bien vu."), "Quelle est la bonne réponse ?");
+  const plain = "Quelle est la bonne réponse ?";
+  assert.equal(C.quizPrompt(bare, "Bien vu."), plain);
   assert.equal(C.quizPrompt(bare, "Que vaut `x` ?"), "");
+  // The « ? » of a program asks nothing, and the options do not answer « On continue ? ».
+  assert.equal(C.quizPrompt(bare, "Regarde.\n\n```js\nconst x = a ? b : c;\n```"), plain);
+  assert.equal(C.quizPrompt(bare, "Regarde `a ? b : c`."), plain);
+  assert.equal(C.quizPrompt(bare, "Bien vu ! On continue ?\n\n```python\nprint(1)\n```"), plain);
+  assert.equal(C.quizPrompt(bare, "Bien vu ! **On continue ?**"), plain);
+  assert.equal(C.quizPrompt(bare, "On continue ? Que vaut `x` ?\n\n```python\nx = 1\n```"), "");
+});
+
+test("a question asked in the text in nearly the same words is not asked again by the card, another one is", () => {
+  const shown = (question, text) => C.quizPrompt({ question }, text);
+  for (const [question, text] of [
+    ["Quelle est la sortie du programme ?", "Quelle est la sortie ?"],
+    ["Quelle est la sortie ?", "Bien vu. À ton avis, **quelle est la sortie de ce code ?**\n\n```python\nprint(1)\n```"],
+    ["Que va afficher `print(x)` ?", "Que va afficher le print(x) ci-dessus\u00a0?"],
+    ["Qu’affiche ce programme ?", "Qu'affiche l'extrait suivant ?"]
+  ]) assert.equal(shown(question, text), "", question);
+  for (const [question, text] of [
+    ["Que vaut `y` après la boucle ?", "Que vaut `x` après la boucle ? 3. Et ensuite :"],
+    ["Que vaut `d` ?", "Que vaut `l` ?"],
+    ["Que vaut `code` ?", "Que vaut `la` ?"],
+    ["Que vaut `a - b` ?", "Que vaut `a + b` ?"],
+    ["Que renvoie `f(1)` ?", "Que renvoie `f(2)` ?"],
+    ["Que renvoie `type(\"12\")` ?", "Que renvoie `type(12)` ? `int`. Et ici :"],
+    ["Que vaut `True` ?", "Que vaut `true` ?"],
+    ["Que vaut `x` après la boucle ?", "Que vaut `x` ?"],
+    ["Quelle est la sortie ?", "Voici quelle est la sortie : 12."],
+    ["Ce code ?", "Prêt ?"]
+  ]) assert.equal(shown(question, text), question, text);
+});
+
+test("a QCM without two different choices stays in the text, to be answered in words", () => {
+  const read = (body) => C.extractKenobiBlocks(`Regarde.\n\n\`\`\`kenobi-qcm\n${body}\n\`\`\`\n\nÀ toi.`);
+  assert.deepEqual(read("question: Que vaut `x` ?\nchoix: 12\nreponse: 1\nexplication: 3 fois 4,\ndonc 12"),
+    { text: "Regarde.\n\nQue vaut `x` ?\n- 12\n\nÀ toi.", blocks: [], pending: false }, "its answer is not given away");
+  assert.equal(read("question: Que vaut x ?\nA. 12\nB : 13\nchoix 3: 14\nréponse: A").text, "Regarde.\n\nQue vaut x ?\nA. 12\nB : 13\nchoix 3: 14\n\nÀ toi.");
+  assert.equal(read("question: Que vaut x ?\nréponse: 2\n- 12\n- 13").text, "Regarde.\n\nQue vaut x ?\n- 12\n- 13\n\nÀ toi.", "nothing named its choices");
+  assert.equal(read("choix:\n- oui\n- oui\nreponse: 1").text, "Regarde.\n\n- oui\n- oui\n\nÀ toi.", "the same choice twice is one choice");
+  assert.equal(read("choix: oui\nchoix: non").blocks.length, 1, "two choices are enough");
+  // It takes the place of nothing: the QCM before it still waits for its click.
+  const session = { status: "active", messages: [quizReply("q1"), { id: "q2", role: "tutor", content: "Et là ?\n\n```kenobi-qcm\nchoix: 12\n```" }] };
+  assert.equal(C.latestQuiz(session), "q1");
+  assert.equal(C.messageQuiz(session.messages[1]), null);
+});
+
+test("a reply has one QCM to click: a second one stays in the text", () => {
+  const quiz = (question, right) => `\`\`\`kenobi-qcm\nquestion: ${question}\nchoix: a\nchoix: b\nreponse: ${right}\n\`\`\``;
+  const { text, blocks } = C.extractKenobiBlocks(`Deux questions.\n\n${quiz("Un ?", 1)}\n\n${quiz("Deux ?", 2)}`);
+  assert.deepEqual(blocks.map((block) => block.fields.question), ["Un ?"], "a click is judged by the QCM it was made on");
+  assert.equal(text, "Deux questions.\n\nDeux ?\n- a\n- b");
+});
+
+test("the same choice written twice is one option, and the click and the message tell the same verdict", () => {
+  for (const [reponse, right] of [["1", "Oui"], ["2", "Oui"], ["3", "Non"], ["Non", "Non"]]) {
+    for (const seed of ["a", "b", "c", "d"]) {
+      const quiz = C.quizOf({ choix: ["Oui", "Oui", "Non"], reponse }, seed);
+      assert.deepEqual(quiz.options.map((option) => option.text).sort(), ["Non", "Oui"], reponse);
+      assert.deepEqual(quiz.options.filter((option) => option.correct).map((option) => option.text), [right], reponse);
+      for (const option of quiz.options) assert.equal(/: c'est la bonne réponse/.test(C.formatQuizAnswer(quiz, option.text)), option.correct);
+    }
+  }
+  assert.equal(C.quizOf({ choix: ["Oui", "Oui"], reponse: "1" }, "a"), null);
+  // Case, quotes and type matter in code: these are different choices.
+  assert.equal(C.quizOf({ choix: ["`True`", "`true`", "`\"True\"`"], reponse: "1" }, "a").options.length, 3);
+  // A choice too many is still a choice: the right one is not left out.
+  const long = C.quizOf({ choix: ["1", "2", "3", "4", "aucun"], reponse: "5" }, "a");
+  assert.deepEqual([long.options.length, long.options.find((option) => option.correct).text], [5, "aucun"]);
 });
 
 test("a QCM is answered once, with the newest one alone waiting for a click", () => {
@@ -1090,6 +1372,10 @@ test("a yes/no question is told apart from a question to answer in words", () =>
   assert.equal(C.closingQuestion("Bien vu : `x.append(3)` ajoute **à la fin**.\n\nTu veux un autre exemple ?"), "Tu veux un autre exemple ?");
   assert.equal(C.closingQuestion("Voici :\n```python\nprint('ok ?')\n```"), "");
   assert.equal(C.closingQuestion("Prêt ? Alors lance."), "");
+  assert.equal(C.closingQuestion("Vraiment ??"), "?");
+  const start = Date.now();
+  assert.equal(C.closingQuestion("un mot ".repeat(20000)), "");
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms for a long line without punctuation`);
 });
 
 test("answers in one click are offered when Kenobi asks a yes/no question without buttons", () => {

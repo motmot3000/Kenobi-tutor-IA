@@ -1073,6 +1073,8 @@ BLOCK_TEXTS = [
     "```kenobi-memoire\nretenir: un fait simple\n- Note libre : un fait\n- un autre fait derrière\n```",
     "```kenobi-bilan\n- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien\n```",
     "```kenobi-bilan\nacquis:\n- statut: acquise\n```",
+    "Un.\n```kenobi-qcm\nquestion: a ?\nchoix: 1\nchoix: 2\n```\nDeux.\n```kenobi-qcm\nquestion: b ?\nchoix: 3\nchoix: 4\nreponse: 1\n```",
+    "```kenobi-qcm\nchoix: 1\n```\n```kenobi-pret\n```\n```kenobi-qcm\nchoix: 1\nchoix: 2\n```",
 ]
 
 # Every short sequence of these lines is a block body: what one reader makes of a line depends on the lines before it.
@@ -1080,6 +1082,10 @@ BODY_LINES = ["acquis:", "acquis: a", "statut: b", "Note libre : c", "- d", "- B
               "- à revoir : h", "texte"]
 BODY_TEXTS = ["```kenobi-bilan\n" + "\n".join(lines) + "\n```"
               for length in (1, 2, 3) for lines in itertools.product(BODY_LINES, repeat=length)]
+# The same for a QCM: a card with two different choices, text without them.
+QUIZ_LINES = ["question: q ?", "choix:", "choix: a", "Choix : b", "- a", "- c : d", "A. e", "reponse: 1", "- pourquoi: f", "suite"]
+BODY_TEXTS += ["Lis.\n\n```kenobi-qcm\n" + "\n".join(lines) + "\n```\nFin."
+               for length in (0, 1, 2, 3) for lines in itertools.product(QUIZ_LINES, repeat=length)]
 
 
 class BlockParityTests(ParityTest):

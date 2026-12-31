@@ -831,6 +831,22 @@ class BlockReadingTests(unittest.TestCase):
         self.assertEqual(tutor.read_blocks(None), ("", [], False))
         self.assertEqual(tutor.read_blocks("```kenobi-constructor\nx\n```")[1], [])
 
+    def test_a_qcm_without_two_different_choices_is_text(self):
+        def read(body):
+            return tutor.read_blocks(f"Regarde.\n\n```kenobi-qcm\n{body}\n```\n\nÀ toi.")
+
+        self.assertEqual(read("question: Que vaut x ?\nchoix: 12\nreponse: 1\nexplication: 3 fois 4,\ndonc 12"),
+                         ("Regarde.\n\nQue vaut x ?\n- 12\n\nÀ toi.", [], False))
+        self.assertEqual(read("question: Que vaut x ?\nA. 12\nB : 13\nréponse: A")[0],
+                         "Regarde.\n\nQue vaut x ?\nA. 12\nB : 13\n\nÀ toi.")
+        self.assertEqual([block["type"] for block in read("choix: oui\nchoix: non")[1]], ["qcm"])
+        # Une réponse a une seule carte : un second QCM reste dans le texte.
+        quiz = "```kenobi-qcm\nquestion: {}\nchoix: a\nchoix: b\nreponse: 1\n```"
+        text, blocks, _opened = tutor.read_blocks("Deux.\n\n" + quiz.format("Un ?") + "\n\n" + quiz.format("Deux ?"))
+        self.assertEqual((text, [block["fields"]["question"] for block in blocks]), ("Deux.\n\nDeux ?\n- a\n- b", ["Un ?"]))
+        # Il n'a pas eu de carte à cliquer : le rappel de proposer un QCM reste dû.
+        self.assertEqual(tutor.replies_since_quiz({"messages": [says("Q ?\n```kenobi-qcm\nchoix: 12\n```")]}), 1)
+
     def test_only_closed_blocks_count_for_the_open_instruction_the_start_and_the_theory(self):
         self.assertFalse(tutor.has_open_task({"messages": [says("Voilà.\n```kenobi-exercice\nattendu: 3")]}))
         # Un verdict « réussi » non fermé ne clôt rien.

@@ -71,6 +71,22 @@ test("a notion that got better leaves its pack, and a pack with nothing left goe
   assert.deepEqual(course.memory.recalls, [], "the empty pack is dropped");
 });
 
+test("the pack that is saved loses its notions that got better too, a pack done keeps them all", () => {
+  const course = courseWith(WEAK);
+  const done = { id: "recall-0", number: 1, items: ["Afficher avec print"], attempts: 1, status: "done" };
+  course.memory.recalls = [done];
+  const [recall] = C.syncRecalls(course, { now: NOW });
+  const session = C.createRecallSession(course, recall);
+  course.sessions.push(session);
+  C.upsertSkill(course.memory, { name: "écrire une BOUCLE for", level: "acquis" });
+  C.syncRecalls(course, { now: NOW });
+  assert.deepEqual(C.sessionRecall(course, session).items, ["Comparer avec ==", "Lire une trace d'erreur", "Découper une chaîne"]);
+  assert.deepEqual(course.memory.recalls[0], { ...done, items: ["Afficher avec print"] });
+  // What the review took up is what is left of its pack: three notions out of three.
+  const result = C.applyRecall(course, session, rappel("", C.sessionRecall(course, session).items.map((name) => `${name} | ok`)).fields, { now: NOW });
+  assert.deepEqual([result.passed, result.items.length], [true, 3]);
+});
+
 test("what a pack shows: its notions, their modules, about how long it takes", () => {
   const course = courseWith(WEAK);
   const [recall] = C.syncRecalls(course, { now: NOW });
@@ -112,6 +128,14 @@ test("about 80 % of the notions right is a pass, whatever the result line says o
   assert.equal(C.recallOutcome(recall, rappel("réussie", ["a | a-revoir"]).fields).passed, true, "Kenobi's result wins");
   assert.equal(C.recallOutcome(recall, rappel("à refaire", four).fields).passed, false);
   assert.equal(C.recallOutcome(recall, rappel("", []).fields).passed, false, "nothing readable is not a pass");
+  // A pack holds four notions at most: three out of four is « about 80 % », two out of three is not.
+  const passes = (items, lines) => C.recallOutcome({ items }, rappel("", lines).fields).passed;
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok", "b | ok", "c | ok", "d | a-revoir"]), true);
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok", "b | ok", "c | a-revoir", "d | a-revoir"]), false);
+  assert.equal(passes(["a", "b", "c"], ["a | ok", "b | ok", "c | a-revoir"]), false);
+  // The whole pack counts: a notion Kenobi says nothing of is not one that came back.
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok"]), false);
+  assert.equal(passes(["a", "b", "c", "d"], ["a | ok", "b | ok"]), false);
   const outcome = C.recallOutcome(recall, rappel("", ["A | ok", "x | ok", " b  | a-revoir"]).fields);
   assert.deepEqual(outcome.items, [{ name: "a", ok: true }, { name: "b", ok: false }, { name: "c", ok: null }, { name: "d", ok: null }, { name: "e", ok: null }]);
 });
