@@ -74,6 +74,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
     offlinePosts: false, htmlPosts: false, stateFails: false, chatOffline: false,
     // A save refused with this answer: { status, error } (no `error`: an answer that is not Kenobi's).
     refusePosts: null,
+    // A save that goes through, but whose answer never reaches the page.
+    loseAnswers: false,
     // The Content-Length that the answer to GET api/state announces (none by default).
     stateLength: null, ...start
   };
@@ -91,7 +93,8 @@ async function bootApp({ backend = "server", server = createServer(), matches, g
       if (control.holdPosts) return new Promise((resolve) => control.heldPosts.push(resolve));
       if (control.failPosts) return Promise.resolve(jsonResponse({ error: "Disque plein." }, { status: 500 }));
       if (control.refusePosts) return Promise.resolve(jsonResponse({ error: control.refusePosts.error }, { status: control.refusePosts.status }));
-      return Promise.resolve(saveState(server, init));
+      const saved = saveState(server, init);
+      return control.loseAnswers ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve(saved);
     }
     if (method === "GET" && url === "api/health") {
       if (control.healthFails) return Promise.reject(new TypeError("Failed to fetch"));

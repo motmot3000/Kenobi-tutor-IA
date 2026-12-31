@@ -28,6 +28,8 @@ let state = null;
 // those saved elsewhere are told (see adoptSavedState).
 let stateTag = null;
 let syncedState = "";
+// The last saves sent without an answer, { updatedAt, body }: one of them may have gone through all the same.
+let unanswered = [];
 let checkingRemote = false;
 let health = null;
 // The last health check got no answer. The page keeps the previous answer then: a request that fails says nothing
@@ -260,8 +262,11 @@ async function fetchState() {
 // read in the save queue: behind a save of this page, an older answer would pass for changes that undo it.
 function adoptSavedState({ saved, body, tag }) {
   const onScreen = course()?.id;
-  const news = C.mergeStates(JSON.parse(syncedState), state, saved);
+  // This page's own save, whose answer was lost: what it holds is no change from elsewhere.
+  const sent = unanswered.find((item) => item.updatedAt === saved.updatedAt);
+  const news = C.mergeStates(JSON.parse(sent ? sent.body : syncedState), state, saved);
   drawn.reading = null;
+  unanswered = [];
   syncedState = body;
   stateTag = tag;
   if (news.removed.includes(onScreen)) {
@@ -287,10 +292,14 @@ function announceRemote({ changed, messages, added, removed }) {
 // One attempt to save the state as it is now; false when the saved state has changed elsewhere.
 async function postState() {
   const included = changes;
+  const { updatedAt } = state;
   const snapshot = snapshotState();
   const headers = { "Content-Type": "application/json" };
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
-  const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
+  const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot }).catch((error) => {
+    unanswered = [...unanswered.slice(-2), { updatedAt, body: snapshot }];
+    throw error;
+  });
   if (response.status === 409 && data.conflict) return false;
   if (!response.ok) {
     // The server says it in its own words; a proxy in front of it does not.
@@ -299,6 +308,7 @@ async function postState() {
     throw Object.assign(error, { status: response.status });
   }
   if (data.tag) stateTag = data.tag;
+  unanswered = [];
   syncedState = snapshot;
   savedChanges = included;
   return true;

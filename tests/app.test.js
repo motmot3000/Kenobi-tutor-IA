@@ -597,6 +597,40 @@ test("a save that failed is tried again on its own, less and less often, and say
   assert.equal(tries.length, settled, "and nothing more is sent");
 });
 
+test("what is undone after a save whose answer was lost stays undone", async () => {
+  for (const times of [1, 2]) {
+    const app = await bootApp();
+    app.control.loseAnswers = true;
+    for (let index = 0; index < times; index += 1) {
+      app.run(index ? "course().memory.nextFocus = 'Autre chose.'; persist()" : "toggleLesson('lists')");
+      await settle();
+    }
+    assert.equal(savedTick(app), "done", "the server has it, the page does not know");
+    app.control.loseAnswers = false;
+    app.run("toggleLesson('lists')");
+    await app.run("saveQueue");
+    assert.equal(savedTick(app), "todo", `after ${times} lost answers`);
+    assert.equal(app.json("C.getLesson(course(), 'lists').status"), "todo");
+  }
+});
+
+test("a change made while the lost answer is still awaited does not hide which version was saved", async () => {
+  const app = await bootApp();
+  // The save goes through at once, its answer takes for ever: the page gives up after the limit of a request.
+  app.control.holdPosts = true;
+  app.run("toggleLesson('lists')");
+  await settle();
+  const { state } = app.server;
+  app.run("globalThis.sentState = snapshotState()");
+  Object.assign(app.server, { state: JSON.parse(app.run("sentState")), tag: app.server.tag + 1 });
+  assert.notEqual(app.server.state, state);
+  app.control.holdPosts = false;
+  await sleep(20);
+  app.run("toggleLesson('lists')");
+  await app.run("saveQueue");
+  assert.equal(savedTick(app), "todo");
+});
+
 test("coming back to the page or online saves at once what is not saved yet", async () => {
   for (const back of ["window.dispatchEvent({ type: 'online' })", "window.dispatchEvent({ type: 'focus' })", "document.dispatchEvent({ type: 'visibilitychange' })"]) {
     const app = await bootApp();
