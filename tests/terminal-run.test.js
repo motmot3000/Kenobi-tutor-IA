@@ -210,12 +210,60 @@ test("the arrow keys keep the handle between the same bounds as the mouse", asyn
   const handle = bench.$("terminal-resize");
   const press = (key) => handle.dispatchEvent({ type: "keydown", key });
   press("ArrowDown");
-  assert.equal(stored(bench).height, 650, "an inflated value comes back to the shell height minus 150");
+  assert.equal(stored(bench).height, 586, "one step below what shows: styles.css stops at the shell height minus 190");
   for (let index = 0; index < 30; index += 1) press("ArrowUp");
-  assert.equal(stored(bench).height, 650);
-  assert.equal(height(bench), "650px");
+  assert.equal(stored(bench).height, 610);
+  assert.equal(height(bench), "610px");
   for (let index = 0; index < 40; index += 1) press("ArrowDown");
   assert.equal(stored(bench).height, 190);
   press("ArrowUp");
   assert.equal(stored(bench).height, 214);
+});
+
+// ── What a screen reader is told of the two separators ─────────────────────
+
+const range = (bench, id) => ["min", "now", "max"].map((name) => Number(bench.$(id).getAttribute(`aria-value${name}`)));
+
+test("both separators tell where they stand, at first and after each move of the keys or the mouse", async () => {
+  const bench = await boot({ settings: { height: 360, split: 0.52 } });
+  const handle = bench.$("terminal-resize");
+  const splitter = bench.$("pane-splitter");
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 360, 610]);
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 52, 72]);
+  assert.equal(handle.getAttribute("aria-valuetext"), "360 pixels");
+  assert.match(splitter.getAttribute("aria-valuetext"), /^52\s%$/);
+  handle.dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  splitter.dispatchEvent({ type: "keydown", key: "ArrowLeft" });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 384, 610]);
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 48, 72]);
+  handle.dispatchEvent({ type: "pointerdown", clientY: 500 });
+  pointer(bench, "pointermove", 600);
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 200, 610]);
+  pointer(bench, "pointerup");
+  bench.$("terminal-body").rect = { left: 0, width: 1000 };
+  splitter.dispatchEvent({ type: "pointerdown", clientX: 480 });
+  bench.realm.sandbox.dispatchEvent({ type: "pointermove", clientX: 610 });
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 61, 72]);
+});
+
+test("the announced range is the one the window allows, and follows it", async () => {
+  const bench = await boot({ settings: { height: 600, split: 0.3 } });
+  bench.$("terminal-drawer").parentElement = { getBoundingClientRect: () => ({ height: 700 }) };
+  bench.$("terminal-body").clientWidth = 675; // the editor keeps 270 px: 40 % of it
+  bench.realm.sandbox.dispatchEvent({ type: "resize" });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 510, 510]);
+  assert.deepEqual(range(bench, "pane-splitter"), [40, 40, 72]);
+  bench.$("pane-splitter").dispatchEvent({ type: "keydown", key: "ArrowRight" });
+  assert.deepEqual(range(bench, "pane-splitter"), [40, 44, 72], "a key moves from what shows");
+});
+
+test("a drawer grown to the window stands at the top of its range; the keys start from there", async () => {
+  const bench = await boot({ settings: { height: 360 } });
+  bench.$("terminal-maximize").dispatchEvent({ type: "click" });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 610, 610]);
+  bench.$("terminal-resize").dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  assert.equal(stored(bench).maximized, true, "it cannot grow");
+  bench.$("terminal-resize").dispatchEvent({ type: "keydown", key: "ArrowDown" });
+  assert.equal(stored(bench).maximized, false);
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 586, 610]);
 });

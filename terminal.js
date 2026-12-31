@@ -1081,6 +1081,7 @@
   }
 
   function applyLayout() {
+    describeSeparators(); // first: it reads sizes, which the lines below would make the browser compute again
     drawer.style.setProperty("--terminal-height", `${settings.height}px`);
     drawer.classList.toggle("is-maximized", settings.maximized);
     $("terminal-maximize").setAttribute("aria-pressed", String(settings.maximized));
@@ -1096,6 +1097,17 @@
     drawer.dataset.theme = settings.theme;
     drawer.style.setProperty("--editor-font-size", `${settings.fontSize}px`);
     scheduleFit();
+  }
+
+  // Where the two separators stand, for a screen reader: what shows, not only what was asked for.
+  function describeSeparators() {
+    const describe = (id, min, now, max, text) => {
+      for (const [name, value] of Object.entries({ min, now, max, text })) $(id).setAttribute(`aria-value${name}`, value);
+    };
+    const height = shownHeight();
+    const share = Math.round(clampSplit(settings.split) * 100);
+    describe("terminal-resize", LOWEST, height, highest(), `${height} pixels`);
+    describe("pane-splitter", Math.round(clampSplit(0) * 100), share, Math.round(clampSplit(1) * 100), `${share} %`);
   }
 
   function scheduleFit() {
@@ -1141,10 +1153,16 @@
     window.addEventListener("pointercancel", stop);
   }
 
-  // The drawer is never lower than 190 px, nor higher than the shell minus 150 px: mouse and keys alike.
-  function clampHeight(height) {
-    const shell = drawer.parentElement.getBoundingClientRect();
-    return Math.max(190, Math.min(Math.round(height), shell.height - 150));
+  // The drawer is never lower than 190 px, nor higher than the shell minus 190 px, and the editor keeps 270 px (see
+  // applyLayout and styles.css): mouse and keys alike.
+  const LOWEST = 190;
+  const highest = () => Math.max(LOWEST, Math.round(drawer.parentElement.getBoundingClientRect().height) - 190);
+  const clampHeight = (height) => Math.max(LOWEST, Math.min(Math.round(height), highest()));
+  const shownHeight = () => (settings.maximized ? highest() : clampHeight(settings.height));
+
+  function clampSplit(split) {
+    const editorShare = 270 / ($("terminal-body").clientWidth || Infinity);
+    return Math.min(0.72, Math.max(0.25, editorShare, split));
   }
 
   function dragResize(event) {
@@ -1158,7 +1176,7 @@
   function dragSplit(event) {
     const body = $("terminal-body").getBoundingClientRect();
     drag(event, (moveEvent) => {
-      settings.split = Math.max(0.25, Math.min(0.72, (moveEvent.clientX - body.left) / body.width));
+      settings.split = clampSplit((moveEvent.clientX - body.left) / body.width);
     });
   }
 
@@ -2064,11 +2082,15 @@
     });
     $("terminal-resize").addEventListener("pointerdown", dragResize);
     $("terminal-resize").addEventListener("keydown", (event) => {
-      if (nudge(event.key, 24, (delta) => { settings.height = clampHeight(settings.height + delta); settings.maximized = false; })) event.preventDefault();
+      if (nudge(event.key, 24, (delta) => {
+        if (settings.maximized && delta > 0) return;
+        settings.height = clampHeight(shownHeight() + delta);
+        settings.maximized = false;
+      })) event.preventDefault();
     });
     $("pane-splitter").addEventListener("pointerdown", dragSplit);
     $("pane-splitter").addEventListener("keydown", (event) => {
-      if (nudge(event.key, 0.04, (delta) => { settings.split = Math.max(0.25, Math.min(0.72, settings.split + delta)); })) event.preventDefault();
+      if (nudge(event.key, 0.04, (delta) => { settings.split = clampSplit(clampSplit(settings.split) + delta); })) event.preventDefault();
     });
     $("run-button").addEventListener("click", run);
     $("term-overlay").addEventListener("click", (event) => handlePlugAction(event.target));
@@ -2136,7 +2158,9 @@
     new ResizeObserver(() => {
       loadTerminal();
       scheduleFit();
+      describeSeparators();
     }).observe($("xterm-host"));
+    window.addEventListener("resize", describeSeparators);
     window.addEventListener("pagehide", keepDraft);
     window.addEventListener("focus", comeBack);
     document.addEventListener("visibilitychange", () => {

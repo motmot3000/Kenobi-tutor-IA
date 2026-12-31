@@ -193,6 +193,8 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     if (!nodes.has(id)) nodes.set(id, makeNode(registry));
     return nodes.get(id);
   };
+  // The drawer sits in a shell 800 px high.
+  documentNode.getElementById("terminal-drawer").parentElement = { getBoundingClientRect: () => ({ height: 800 }) };
   documentNode.visibilityState = "visible";
   documentNode.body = makeNode(registry);
   documentNode.activeElement = documentNode.body;
