@@ -20,7 +20,8 @@ serve:
 
 - `GET api/health` → `{status, version, mode: "server"|"browser", agent}`. `agent`: `{connected, configured, name,
   model, provider, providerId, problem, detail}` — is a model plugged (`connected` and `configured` say the same), and
-  the last error seen. `name` is the tutor's. No network call.
+  the last error of that model: a limit or an outage for 10 minutes, a refused key or an unknown model until a reply
+  works. `name` is the tutor's. No network call.
 - `GET api/state` → the whole state (courses, modules, lessons, sessions, messages, memories), header `ETag` with the
   version tag. On first read the built-in course (`data/default-state.json`) is copied.
 - `GET api/state/tag` → `{tag}`: cheap check used by open pages every few seconds.
