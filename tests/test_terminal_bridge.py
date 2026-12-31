@@ -2060,5 +2060,15 @@ class CompatibilityTests(unittest.TestCase):
                 self.assertEqual((result.returncode, "--kenobi" in result.stdout), (0, True), result.stdout)
 
 
+class DocumentationTests(unittest.TestCase):
+    def test_every_environment_variable_the_bridge_reads_is_documented(self):
+        source = Path(bridge_module.__file__).read_text(encoding="utf-8")
+        text = (ROOT / "docs" / "terminal.md").read_text(encoding="utf-8")
+        read = set(re.findall(r'environ(?:\.get\(|\[)"(KENOBI_[A-Z_]+)"', source))
+        documented = set(re.findall(r"`(KENOBI_[A-Z_]+)`", text))
+        self.assertIn("KENOBI_TERMINAL_PORT", read)
+        self.assertEqual(documented, read)
+
+
 if __name__ == "__main__":
     unittest.main()
