@@ -38,6 +38,10 @@ MAX_SECONDS = 60
 MIN_SECONDS = 0.25
 MAX_SPOKEN = 4000
 IDLE_SECONDS = 15 * 60
+# The local worker, as in voice_bridge.py: the longest wait for it to load its models, then to answer one request.
+START_SECONDS = 120
+REQUEST_SECONDS = 90
+LATE_SECONDS = 15  # a reply given up is waited for this long by the next request: about what a new start would take
 FILLER_DELAY_MS = 1100
 MISTRAL_API = "https://api.mistral.ai/v1"
 MISTRAL_STT_MODEL = "voxtral-mini-transcribe-3-0"
@@ -165,6 +169,7 @@ class LocalVoice:
         self.lock = threading.Lock()
         self.process = None
         self.replies = None
+        self.late = False  # the worker still owes the reply to a request that was given up
         self.last_used = 0.0
         self.install_lock = threading.Lock()
         self.install_state = {"running": False, "step": "", "label": "", "percent": None, "error": ""}
@@ -309,10 +314,12 @@ class LocalVoice:
         reader = threading.Thread(target=self._read_errors, args=(process, errors, loading), daemon=True)
         reader.start()
         try:
-            ready = self._receive(120)
+            ready = self._receive(START_SECONDS)
         except VoiceError as error:
             if error.status == 504:
-                raise  # still loading after two minutes: not told as a broken installation
+                self._stop()  # still loading: not told as a broken installation
+                raise VoiceError("La voix locale met trop de temps à démarrer (plus de "
+                                 f"{START_SECONDS // 60} minutes).", 504) from None
             # The worker ended before saying "ready" (a missing library, a broken model): say why.
             try:
                 process.wait(timeout=5)
@@ -347,15 +354,16 @@ class LocalVoice:
                     return
 
     def _stop(self):
-        process, self.process = self.process, None
+        process, self.process, self.late = self.process, None, False
         if not process:
             return
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
+        for end in (process.terminate, process.kill):
+            if process.poll() is None:
+                end()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
         for stream in (process.stdin, process.stdout, process.stderr):
             try:
                 if stream:
@@ -367,16 +375,29 @@ class LocalVoice:
         with self.lock:
             self._stop()
 
-    def _request(self, payload, timeout=90):
-        with self.lock:
+    def _drop_late_reply(self):
+        """The worker answers in order: what it owes to the request given up comes before the reply to the next one."""
+        if self.late:
+            self.late = False
             try:
-                self._start()
+                self._receive(LATE_SECONDS)
+            except VoiceError:
+                self._stop()  # still nothing, or it ended: the next request starts another one
+
+    def _request(self, payload):
+        with self.lock:
+            self._drop_late_reply()
+            self._start()
+            try:
                 self.last_used = time.monotonic()
                 self.process.stdin.write(json.dumps(payload) + "\n")
                 self.process.stdin.flush()
-                reply = self._receive(timeout)
-            except VoiceError:
-                self._stop()
+                reply = self._receive(REQUEST_SECONDS)
+            except VoiceError as error:
+                if error.status == 504:
+                    self.late = True  # slow is not broken: the worker and its models are kept
+                else:
+                    self._stop()
                 raise
             except (OSError, ValueError):
                 self._stop()

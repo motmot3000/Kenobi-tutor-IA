@@ -430,7 +430,7 @@ class VoiceParityTests(unittest.TestCase):
             local = voice.LocalVoice(tempfile.gettempdir())
             seen = {}
 
-            def request(payload, timeout=90, seen=seen):
+            def request(payload, seen=seen):
                 seen["prompt"] = payload["prompt"]
                 return {"ok": True, "text": ""}
 

@@ -380,6 +380,33 @@ for line in sys.stdin:
 """
 
 
+# Says which request it answers; « lent » waits for the file `go`, `start` keeps it from being ready.
+SLOW_WORKER = """
+import json, os, sys, time
+folder = os.path.dirname(os.path.abspath(__file__))
+def wait(name):
+    while os.path.exists(os.path.join(folder, name)): time.sleep(0.01)
+wait("start")
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["text"] == "lent": wait("busy")
+    try:
+        open(request["path"], "wb").write(b"RIFF" + request["text"].encode("utf-8"))
+        print(json.dumps({"ok": True}), flush=True)
+    except OSError:
+        print(json.dumps({"ok": False, "error": "failed"}), flush=True)
+"""
+
+
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class LocalWorkerTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -435,6 +462,48 @@ class LocalWorkerTests(unittest.TestCase):
         self.assertEqual(self.manager.local.speak("Bonjour.")[1], "audio/wav")
         with self.assertRaises(voice.NothingToSay):
             self.manager.local.speak("...")
+
+    def give_up(self, text, **seconds):
+        """The error of speak(text) when the worker is given only so many seconds."""
+        with mock.patch.multiple(voice, **seconds), self.assertRaises(voice.VoiceError) as caught:
+            self.manager.local.speak(text)
+        self.assertEqual(caught.exception.status, 504)
+        return caught.exception.message
+
+    @unittest.skipUnless(os.name == "posix", "signals")
+    def test_a_slow_reply_leaves_the_worker_there_and_is_not_taken_for_the_next_one(self):
+        self.worker(SLOW_WORKER)
+        local, busy = self.manager.local, self.root / "busy"
+        self.assertEqual(local.speak("un")[0], b"RIFFun")
+        pid = local.process.pid
+        busy.touch()
+        self.assertEqual(self.give_up("lent", REQUEST_SECONDS=0.2), "La voix locale ne répond pas.")
+        self.assertTrue(is_running(pid))  # its models stay loaded
+        busy.unlink()
+        self.assertEqual(local.speak("deux")[0], b"RIFFdeux")  # not the reply to « lent », which comes first
+        self.assertEqual(local.process.pid, pid)
+        # One that says nothing more is replaced, by the request that finds out.
+        busy.touch()
+        self.give_up("lent", REQUEST_SECONDS=0.2)
+        with mock.patch.object(voice, "LATE_SECONDS", 0.2):
+            self.assertEqual(local.speak("trois")[0], b"RIFFtrois")
+        self.assertNotEqual(local.process.pid, pid)
+        self.assertFalse(is_running(pid))
+
+    @unittest.skipUnless(os.name == "posix", "signals")
+    def test_a_worker_too_slow_to_start_is_stopped_and_the_next_request_starts_another(self):
+        self.worker(SLOW_WORKER)
+        local, loading, started = self.manager.local, self.root / "start", []
+        loading.touch()
+        popen = voice.subprocess.Popen
+        with mock.patch.object(voice.subprocess, "Popen",
+                               lambda *args, **options: started.append(popen(*args, **options)) or started[-1]):
+            self.assertIn("trop de temps à démarrer", self.give_up("un", START_SECONDS=0.2))
+        self.assertIsNone(local.process)
+        self.assertFalse(is_running(started[0].pid))
+        self.assertTrue(self.manager.status()["ready"])  # slow, not broken: nothing asks to install it again
+        loading.unlink()
+        self.assertEqual(local.speak("deux")[0], b"RIFFdeux")
 
     def test_a_text_without_sound_is_nothing_to_say_not_a_failure(self):
         self.worker(QUIET_WORKER)
