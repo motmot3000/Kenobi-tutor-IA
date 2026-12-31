@@ -35,6 +35,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -467,6 +468,14 @@ def powershell_path(path, home=None):
         return "~" + os.sep + text[len(home) + 1:]
     # PowerShell prend aussi ‘ ’ ‚ ‛ pour des guillemets simples : on double chacun, comme l'apostrophe.
     return "'" + re.sub("['\u2018\u2019\u201a\u201b]", lambda match: match.group(0) * 2, text) + "'"
+
+
+def descriptor_path(descriptor):
+    """Real place of an open file, links resolved, or None where the system does not say (Linux does, in /proc)."""
+    try:
+        return os.readlink(f"/proc/self/fd/{descriptor}")
+    except OSError:
+        return None
 
 
 def shell_kind(path):
@@ -1450,16 +1459,39 @@ class TerminalBridge:
         except (OSError, ValueError):
             return False
 
+    def _check_place(self, path, descriptor=None):
+        """Refuses a folder or a file that a link takes out of the work folders. With its `descriptor`, an open file is
+        judged on where it is, not on what its path has become since."""
+        real = descriptor_path(descriptor) if descriptor is not None else None
+        if not self._inside_root(real or path):
+            raise BridgeError("Le dossier de cette leçon est un lien qui sort de ton dossier de travail : "
+                              "utilise ses fichiers dans le terminal.")
+
+    def _read_text(self, path, limit):
+        """Text and date of a file of the work folders, both taken from the file once open: a version put in its place
+        meanwhile never lends its date to the text of the one before."""
+        self._check_place(path)
+        # O_NONBLOCK: a named pipe is refused below, not waited for.
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            self._check_place(path, descriptor)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise BridgeError("Ce nom ne désigne pas un fichier ordinaire.")
+            if info.st_size > limit:
+                raise BridgeError(f"Fichier trop grand pour l’éditeur ({limit // 1024} Kio au plus).")
+            with open(descriptor, encoding="utf-8", closefd=False) as stream:
+                return stream.read(), info.st_mtime
+        finally:
+            os.close(descriptor)
+
     def _read_script(self, script, cwd):
         path = Path(os.path.expanduser(script))
         if not path.is_absolute():
             path = Path(cwd) / path
         try:
-            if path.is_symlink() or not path.is_file() or not self._inside_root(path) \
-                    or path.stat().st_size > MAX_SCRIPT:
-                return None
-            return path.name, path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            return path.name, self._read_text(path, MAX_SCRIPT)[0]
+        except (BridgeError, OSError, ValueError):
             return None
 
     # Fichiers de la leçon
@@ -1474,7 +1506,9 @@ class TerminalBridge:
     def lesson_dir(self, lesson, course=None):
         if not isinstance(lesson, str) or not LESSON_RE.fullmatch(lesson):
             raise BridgeError("Leçon inconnue pour le dossier de travail.")
-        return self.course_dir(course) / lesson
+        folder = self.course_dir(course) / lesson
+        self._check_place(folder)
+        return folder
 
     def file_path(self, lesson, name, course=None):
         if not isinstance(name, str) or not FILE_RE.fullmatch(name):
@@ -1488,17 +1522,15 @@ class TerminalBridge:
 
     def open_file(self, lesson, name, course=None):
         path = self.file_path(lesson, name, course)
-        if not path.exists():
-            return {"exists": False, "code": "", "path": pretty_path(path, self.home)}
-        if not path.is_file():
+        if path.is_dir():
             raise BridgeError("Ce nom désigne un dossier, pas un fichier.")
-        if path.stat().st_size > MAX_FILE:
-            raise BridgeError("Fichier trop grand pour l'éditeur (512 Kio au plus).")
         try:
-            code = path.read_text(encoding="utf-8")
+            code, mtime = self._read_text(path, MAX_FILE)
+        except (FileNotFoundError, NotADirectoryError):
+            return {"exists": False, "code": "", "path": pretty_path(path, self.home)}
         except UnicodeDecodeError:
-            raise BridgeError("Ce fichier n'est pas du texte UTF-8.") from None
-        return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": path.stat().st_mtime}
+            raise BridgeError("Ce fichier n’est pas du texte UTF-8.") from None
+        return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": mtime}
 
     def save_file(self, lesson, name, code, course=None, mtime=None):
         """Write the file; `mtime` is the modification date the page last saw (0: it saw no file).

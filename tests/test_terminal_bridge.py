@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -407,6 +408,140 @@ class FileTests(unittest.TestCase):
                 bridge.lesson_dir("lecon", course)
         # Un dossier choisi à la main qui ne s'appelle pas « python » accueille les autres cours dedans.
         self.assertEqual(self.bridge.lesson_dir("l1", "git"), Path(self.folder.name).resolve() / "git" / "l1")
+
+    def linked(self, link, target):
+        """`link` leads to the folder `target`, or the test is skipped (Windows without the right to make links)."""
+        link.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except OSError:
+            self.skipTest("liens symboliques refusés")
+
+    def test_a_linked_folder_never_takes_the_editor_outside_the_work_folders(self):
+        root = Path(self.folder.name) / "Kenobi"
+        outside = Path(self.folder.name) / "ailleurs"
+        (outside / "lecon").mkdir(parents=True)
+        for folder in (outside, outside / "lecon"):
+            (folder / "prive.py").write_text("SECRET = 1\n", encoding="utf-8")
+        bridge = TerminalBridge(port=0, workspace=root / "python", origins=ORIGIN, token_file=root / "token")
+        self.linked(root / "python" / "lecon", outside)
+        self.linked(root / "git", outside)
+        self.linked(root / "linux", Path(self.folder.name) / "absent")
+        for lesson, course in (("lecon", None), ("lecon", "git"), ("lecon", "linux")):
+            for ask in (lambda: bridge.open_file(lesson, "prive.py", course), lambda: bridge.list_files(lesson, course),
+                        lambda: bridge.save_file(lesson, "neuf.py", "print(1)\n", course),
+                        lambda: bridge.run_command(lesson, "prive.py", course)):
+                with self.subTest(lesson=lesson, course=course), self.assertRaisesRegex(BridgeError, "est un lien"):
+                    ask()
+        self.assertEqual(sorted(path.name for path in outside.rglob("*")), ["lecon", "prive.py", "prive.py"])
+        self.assertFalse((Path(self.folder.name) / "absent").exists())
+        # A link that stays in the work folders is only another name.
+        bridge.save_file("boucles", "exercice.py", "print('ok')\n")
+        self.linked(root / "python" / "boucles-bis", root / "python" / "boucles")
+        self.assertEqual(bridge.open_file("boucles-bis", "exercice.py")["code"], "print('ok')\n")
+
+    def test_the_work_folder_itself_may_be_a_link(self):
+        disk = Path(self.folder.name) / "disque"
+        (disk / "python").mkdir(parents=True)
+        (disk / "mes-exercices").mkdir()
+        self.linked(Path(self.folder.name) / "Kenobi", disk)
+        self.linked(Path(self.folder.name) / "Autre" / "python", disk / "mes-exercices")
+        for workspace, real in (("Kenobi/python", disk / "python"), ("Autre/python", disk / "mes-exercices")):
+            with self.subTest(workspace=workspace):
+                bridge = TerminalBridge(port=0, workspace=Path(self.folder.name) / workspace, origins=ORIGIN,
+                                        token_file=Path(self.folder.name) / "token")
+                bridge.save_file("boucles", "exercice.py", "print('ok')\n")
+                self.assertEqual((real / "boucles" / "exercice.py").read_text(encoding="utf-8"), "print('ok')\n")
+                self.assertEqual(bridge.open_file("boucles", "exercice.py")["code"], "print('ok')\n")
+                self.assertEqual([item["name"] for item in bridge.list_files("boucles")["files"]], ["exercice.py"])
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "the system does not say where an open file is")
+    def test_a_folder_that_becomes_a_link_at_the_wrong_moment_leads_nowhere(self):
+        root = Path(self.folder.name)
+        lesson, away, link = root / "lecon", root / "ecarte", root / "lien"
+        elsewhere = tempfile.TemporaryDirectory()
+        self.addCleanup(elsewhere.cleanup)
+        outside = Path(elsewhere.name)
+        self.linked(link, outside)
+        self.bridge.save_file("lecon", "exercice.py", "print('ok')\n")
+        (outside / "exercice.py").write_text("SECRET = 1\n", encoding="utf-8")
+        stop = threading.Event()
+
+        def rename(source, target):
+            while True:
+                try:
+                    return os.rename(source, target)
+                except OSError:
+                    shutil.rmtree(target, ignore_errors=True)  # a save has just made the folder again
+
+        def swap():
+            while not stop.is_set():
+                for source, target in ((lesson, away), (link, lesson), (lesson, link), (away, lesson)):
+                    rename(source, target)
+
+        answers = []
+        swapper = threading.Thread(target=swap)
+        swapper.start()
+        try:
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                for ask in (lambda: self.bridge.open_file("lecon", "exercice.py"),
+                            lambda: self.bridge._script_of("python3 exercice.py", str(lesson))):
+                    try:
+                        answers.append(str(ask()))
+                    except (BridgeError, OSError):
+                        pass  # refused, or no folder at all between two renames
+        finally:
+            stop.set()
+            swapper.join()
+        self.assertTrue(any("print('ok')" in answer for answer in answers))
+        self.assertFalse(any("SECRET" in answer for answer in answers))
+
+    def test_the_text_and_the_date_of_a_file_belong_to_the_same_version(self):
+        path = Path(self.folder.name) / "lecon" / "exercice.py"
+        path.parent.mkdir()
+        versions = {1_700_000_000.0 + number: f"# version {number}\n" * 30_000 for number in (1, 2)}
+        stop = threading.Event()
+
+        def replace_forever():  # as another editor does: a whole new file takes the name
+            while not stop.is_set():
+                for date, version in versions.items():
+                    copy = path.with_name("copie")
+                    copy.write_text(version, encoding="utf-8")
+                    os.utime(copy, (date, date))
+                    os.replace(copy, path)
+
+        path.write_text(versions[1_700_000_001.0], encoding="utf-8")
+        os.utime(path, (1_700_000_001.0, 1_700_000_001.0))
+        writer = threading.Thread(target=replace_forever)
+        writer.start()
+        mixed, dates = 0, set()
+        try:
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline:
+                opened = self.bridge.open_file("lecon", "exercice.py")
+                dates.add(opened["mtime"])
+                mixed += opened["code"] != versions[opened["mtime"]]
+        finally:
+            stop.set()
+            writer.join()
+        self.assertEqual((mixed, dates), (0, set(versions)))
+
+    def test_a_folder_or_a_pipe_is_not_opened_as_a_file(self):
+        folder = Path(self.folder.name) / "lecon"
+        (folder / "dossier.py").mkdir(parents=True)
+        names = ["dossier.py"]
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(folder / "tube.py")  # without a writer, a plain open would wait for ever
+            names.append("tube.py")
+        for name in names:
+            with self.subTest(name=name), self.assertRaisesRegex(BridgeError, "pas un fichier"):
+                self.bridge.open_file("lecon", name)
+        (folder / "windows.py").write_bytes(b"print(1)\r\nprint(2)\r\n")
+        self.assertEqual(self.bridge.open_file("lecon", "windows.py")["code"], "print(1)\nprint(2)\n")
+        (Path(self.folder.name) / "fichier").write_text("", encoding="utf-8")
+        for lesson in ("lecon", "absente", "fichier"):
+            self.assertFalse(self.bridge.open_file(lesson, "absent.py")["exists"])
 
     def test_a_typed_script_is_found_after_cd_and_stays_in_the_course_folders(self):
         root = Path(self.folder.name)

@@ -31,7 +31,9 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
 
 - The default shell of your computer: zsh or bash on Linux and macOS, PowerShell 7 or Windows PowerShell on Windows
   (cmd as a last resort, without command tracking).
-- Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course).
+- Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course). The editor and Run stay
+  there: a course or lesson folder that is a link to somewhere else is refused, use its files in the terminal. The work
+  folder itself may be a link, to another disk for example (restart the bridge after making it one).
 - **Run local** (Ctrl+Enter) saves the editor's file and types the real command: `python3 exercice.py`, `node exercice.js`,
   `bash exercice.sh`, `ruby`, `php`, `go run`, `java`. A second Run is ignored until the shell says the command
   started, and a shell that has exited must be restarted first.
