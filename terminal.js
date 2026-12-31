@@ -18,6 +18,7 @@
   const SUBPROTOCOL = "kenobi-terminal.v1";
   const BRIDGE_PORTS = [8194, 8195, 8196, 8197, 8198, 8199];
   const DEFAULT_FILE = "exercice.py";
+  const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/; // the names the bridge takes
   const DEFAULTS = { open: false, height: 360, split: 0.52, fontSize: 13, theme: "kenobi", maximized: false };
   const FONT_SIZES = [11, 12, 13, 14, 15, 16, 18];
   const SCROLLBAR = {
@@ -1811,14 +1812,15 @@
     event.preventDefault();
     const input = $("file-new-name");
     const error = $("file-error");
-    let name = input.value.trim();
-    if (!name) {
-      error.textContent = "Donne un nom au fichier.";
+    const refuse = (reason) => {
+      error.textContent = reason;
       error.hidden = false;
       input.focus();
-      return;
-    }
+    };
+    let name = input.value.trim();
+    if (!name) return refuse("Donne un nom au fichier.");
     if (!/\.[A-Za-z0-9]+$/.test(name)) name += (lesson.file || DEFAULT_FILE).match(/\.[A-Za-z0-9]+$/)?.[0] || ".py";
+    if (!FILE_NAME.test(name)) return refuse("Nom refusé : lettres sans accent, chiffres, point, tiret ou souligné, 64 caractères au plus.");
     error.hidden = true;
     try {
       const opened = await request({ t: "open", lesson: lesson.id, course: lesson.course, file: name });
@@ -1828,8 +1830,7 @@
       await switchFile(name);
       editor?.focus();
     } catch (failure) {
-      error.textContent = failure.message;
-      error.hidden = false;
+      refuse(failure.message);
     }
   }
 
@@ -1985,7 +1986,7 @@
 
   async function openFile(name) {
     if (shellOnly() || !setOpen(true, { focus: true })) return;
-    if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
+    if (name && name !== file && FILE_NAME.test(name)) await switchFile(name);
     if (status === "ready") editor?.focus();
   }
 
@@ -1993,7 +1994,7 @@
     if (shellOnly()) return;
     if (lessonId && lessonId !== lesson.id) return hooks.toast("Ce code appartient à une autre leçon que celle ouverte.");
     if (!setOpen(true)) return;
-    if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
+    if (name && name !== file && FILE_NAME.test(name)) await switchFile(name);
     if (status === "ready") editor?.goToLine(line);
   }
 

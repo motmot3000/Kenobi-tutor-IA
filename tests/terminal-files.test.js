@@ -559,3 +559,23 @@ test("Ctrl+S on a file that is not loaded yet says so instead of staying silent"
   await bench.ctrlS();
   assert.match(bench.toasts.at(-1), /pas encore chargé/);
 });
+
+test("a name no file can have is refused before it is sent, and the field gets the focus back", async () => {
+  const bench = await boot();
+  const field = bench.$("file-new-name");
+  bench.clearSent();
+  for (const name of ["été.py", "mon fichier.py", "../ailleurs.py", ".cache", "a/b.py", `${"x".repeat(62)}`]) {
+    field.value = name;
+    bench.realm.focused = null;
+    bench.$("file-new-form").dispatchEvent({ type: "submit" });
+    await bench.settle();
+    assert.match(bench.$("file-error").textContent, /lettres sans accent/, name);
+    assert.equal(bench.$("file-error").hidden, false);
+    assert.equal(bench.realm.focused, field);
+  }
+  assert.deepEqual(bench.sent, []);
+  field.value = "Ma_solution-2";
+  bench.$("file-new-form").dispatchEvent({ type: "submit" });
+  await bench.settle();
+  assert.equal(bench.bridge.code("boucles-1/Ma_solution-2.py"), "");
+});
