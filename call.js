@@ -738,16 +738,20 @@
 
   // ── Phrase d'attente et accueil, dans la voix de Kenobi ───────────────────
 
-  function armFiller(t) {
+  // Said when the reply is late, then every FILLER_GAP_MS for as long as nothing comes. While someone is speaking, or too
+  // soon after the last one, it is only put off.
+  function armFiller(t, delay = Math.max(400, fillerDelay)) {
     clearTimeout(fillerTimer);
     if (!fillerBank.length) return;
     fillerTimer = setTimeout(() => {
-      if (!live(t) || t.received || t.finished || utt || player.playing()) return;
-      if (performance.now() - lastFillerAt < FILLER_GAP_MS) return;
+      if (!live(t) || t.received || t.finished) return;
+      const early = lastFillerAt + FILLER_GAP_MS - performance.now();
+      if (utt || player.playing() || early > 0) { armFiller(t, Math.max(500, early)); return; }
       lastFillerAt = performance.now();
       if (fillerNext >= fillerBank.length) fillerNext = 0;
       player.enqueue(fillerBank[fillerNext++], () => live(t) && !t.received && !utt);
-    }, Math.max(400, fillerDelay));
+      armFiller(t, FILLER_GAP_MS);
+    }, delay);
   }
 
   async function loadPhrases(owned) {

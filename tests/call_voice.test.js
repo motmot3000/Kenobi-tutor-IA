@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  flushAll, sse, element, feed, speak, advance, lastTurn, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
 } = require("./call_harness.js");
 
 // Sounds whose decoding ends when the test says so: `decoding[n].resolve({ duration })` or `.reject(error)`.
@@ -65,6 +65,75 @@ test("a short noise over Kenobi's voice still restores the voice level", async (
   await feed(env, 0.2, 320);
   await feed(env, 0.001, 900);
   assert.deepEqual(env.world.gainTargets.map((step) => step.value), [0.2, 1]);
+});
+
+// ── Waiting phrases ─────────────────────────────────────────────────────────
+
+const PHRASES = { fillers: [{ audio: "AAAA" }, { audio: "AAAA" }, { audio: "AAAA" }], delayMs: 1100 };
+
+async function callWithPhrases() {
+  const env = createEnv();
+  env.world.phrases = PHRASES;
+  await startCall(env);
+  return env;
+}
+
+async function ask(env, text) {
+  await speak(env);
+  lastTurn(env).stream.push(sse("transcript", { text, heard: text }));
+  await flushAll();
+}
+
+async function wait(env, ms) {
+  for (let done = 0; done < ms; done += 100) {
+    advance(env.world, 100);
+    await flushAll(2);
+  }
+}
+
+test("a late reply is waited for with a phrase, then another every eight seconds until it comes", async () => {
+  const env = await callWithPhrases();
+  await ask(env, "Une question difficile");
+  const said = () => env.world.started.length;
+  await wait(env, 1000);
+  assert.equal(said(), 0);
+  await wait(env, 1000);
+  assert.equal(said(), 1);
+  await wait(env, 7000);
+  assert.equal(said(), 1);
+  await wait(env, 1000);
+  assert.equal(said(), 2);
+  await wait(env, 8000);
+  assert.equal(said(), 3);
+  lastTurn(env).stream.push(sse("segment", { index: 0, text: "Voici.", ...SEGMENT_B }));
+  await flushAll();
+  await wait(env, 20000);
+  assert.deepEqual(env.world.decoded, [3, 3, 3, 6], "nothing more once the reply is there");
+});
+
+test("a noise at the wrong moment delays the waiting phrase, it does not cancel it", async () => {
+  const env = await callWithPhrases();
+  await ask(env, "Une question difficile");
+  await wait(env, 800);
+  await feed(env, 0.2, 320); // a noise, still going on when the phrase was due
+  assert.equal(env.world.started.length, 0);
+  await feed(env, 0.001, 800);
+  await wait(env, 1000);
+  assert.equal(env.world.started.length, 1);
+});
+
+test("a phrase said in the turn before delays the next one", async () => {
+  const env = await callWithPhrases();
+  await ask(env, "Un");
+  await wait(env, 1200);
+  assert.equal(env.world.started.length, 1);
+  lastTurn(env).stream.push(sse("done", { reply: "Oui.", segments: 0, voiceError: "" }));
+  await flushAll();
+  await ask(env, "Deux");
+  await wait(env, 2000);
+  assert.equal(env.world.started.length, 1, "less than eight seconds later");
+  await wait(env, 5000);
+  assert.equal(env.world.started.length, 2);
 });
 
 // ── Sounds on their way out ─────────────────────────────────────────────────
