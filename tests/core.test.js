@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const C = require("../core.js");
 
@@ -878,12 +880,50 @@ test("the bridge launch command runs the newest copy in the real downloads folde
   assert.equal(C.clientOs({ platform: "Win32" }), "windows");
   assert.equal(C.clientOs({ platform: "MacIntel" }), "macos");
   assert.equal(C.clientOs({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }), "linux");
-  assert.equal(C.bridgeLaunch("windows").command,
-    'py "$((ls $HOME\\Downloads\\kenobi-terminal*.py | sort LastWriteTime | select -Last 1).FullName)"');
+  // Windows gives the real place of the folder, which its properties can move to another drive; the usual one comes too.
+  assert.equal(C.bridgeLaunch("windows").command, 'py "$((ls "$((New-Object -ComObject Shell.Application).NameSpace(\'shell:Downloads\').Self.Path)'
+    + '\\kenobi-terminal*.py","$HOME\\Downloads\\kenobi-terminal*.py" -ea 0 | sort LastWriteTime | select -Last 1).FullName)"');
   assert.equal(C.bridgeLaunch("macos").command, 'python3 "$(ls -t ~/Downloads/kenobi-terminal*.py | head -n 1)"');
-  assert.equal(C.bridgeLaunch("linux").command,
-    'python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"');
-  for (const os of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(os).note, /dernière copie/);
+  for (const system of ["windows", "macos", "linux"]) assert.match(C.bridgeLaunch(system).note, /dernière copie/);
+});
+
+test("on Linux the launch command finds the newest copy, whatever the folder is called and whatever the shell", (t) => {
+  const where = (program) => (spawnSync("sh", ["-c", `command -v ${program}`], { encoding: "utf8" }).stdout || "").trim();
+  if (process.platform === "win32" || !where("python3")) return t.skip("needs python3 and a Unix shell");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kenobi-launch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const tools = path.join(root, "bin");
+  fs.mkdirSync(tools);
+  for (const tool of ["sh", "ls", "head", "python3"]) fs.symlinkSync(where(tool), path.join(tools, tool));
+  // xdg-user-dir names the folder of the system language, or the home folder when nothing has set it.
+  const withXdg = path.join(root, "xdg");
+  fs.mkdirSync(withXdg);
+  fs.writeFileSync(path.join(withXdg, "xdg-user-dir"), '#!/bin/sh\necho "${TEST_DOWNLOADS:-$HOME}"\n', { mode: 0o755 });
+  const save = (folder, name, says, minutesAgo) => {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, name), `print(${JSON.stringify(says)})\n`);
+    const at = Date.now() / 1000 - minutesAgo * 60;
+    fs.utimesSync(path.join(folder, name), at, at);
+  };
+  const home = (name) => path.join(root, `chez ${name}`);
+  save(path.join(home("french"), "Téléchargements"), "kenobi-terminal.py", "vieux", 60);
+  save(path.join(home("french"), "Téléchargements"), "kenobi-terminal (1).py", "neuf", 5);
+  save(path.join(home("unset"), "Downloads"), "kenobi-terminal.py", "neuf", 5);
+  save(path.join(home("both"), "Téléchargements"), "kenobi-terminal.py", "vieux", 60);
+  save(path.join(home("both"), "Downloads"), "kenobi-terminal.py", "neuf", 5);
+  const { command } = C.bridgeLaunch("linux");
+  for (const shell of ["sh", "bash", "zsh"].map(where).filter(Boolean)) {
+    const run = (name, { xdg = true, downloads = "" } = {}) => spawnSync(shell, ["-c", command], {
+      encoding: "utf8",
+      env: { HOME: home(name), PATH: xdg ? `${withXdg}:${tools}` : tools, TEST_DOWNLOADS: downloads && path.join(home(name), downloads) }
+    });
+    for (const [label, result] of Object.entries({
+      "a folder in French": run("french", { downloads: "Téléchargements" }),
+      "a system without named folders": run("unset"),
+      "a system without xdg-user-dir": run("unset", { xdg: false }),
+      "a copy in each folder": run("both", { downloads: "Téléchargements" })
+    })) assert.deepEqual([result.stdout, result.stderr, result.status], ["neuf\n", "", 0], `${shell}: ${label}`);
+  }
 });
 
 const exerciseMessage = { id: "m1", role: "tutor", content: "Écris un programme qui affiche ton prénom en majuscules.\n\n```kenobi-exercice\nfichier: prenom.py\nattendu: TOM\n```" };

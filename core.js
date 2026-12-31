@@ -1758,14 +1758,15 @@
   }
 
   // The command runs the newest copy in the downloads folder: a browser names the next download
-  // « kenobi-terminal(1).py », and an older copy may have been set for another address of Kenobi. On Linux the
-  // folder has the name of the system language (Téléchargements, Downloads…): xdg-user-dir gives it.
+  // « kenobi-terminal(1).py », and an older copy may have been set for another address of Kenobi. The system says where
+  // that folder is: on Linux it has the name of its language (Téléchargements…), on Windows it can be moved to another
+  // drive. Where it cannot say, browsers save in Downloads. `sh` because zsh refuses a pattern that finds nothing.
   const BRIDGE_GLOB = BRIDGE_FILE.replace(".py", "*.py");
 
   function bridgeLaunch(os) {
     if (os === "windows") {
       return {
-        command: `py "$((ls $HOME\\Downloads\\${BRIDGE_GLOB} | sort LastWriteTime | select -Last 1).FullName)"`,
+        command: `py "$((ls "$((New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path)\\${BRIDGE_GLOB}","$HOME\\Downloads\\${BRIDGE_GLOB}" -ea 0 | sort LastWriteTime | select -Last 1).FullName)"`,
         where: "Dans PowerShell",
         note: "Elle lance la dernière copie téléchargée. Ou double-clique sur le fichier. Il faut Python 3 : python.org, ou « winget install Python.Python.3.13 »."
       };
@@ -1778,7 +1779,7 @@
       };
     }
     return {
-      command: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} | head -n 1)"`,
+      command: `python3 "$(sh -c 'ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} ~/Downloads/${BRIDGE_GLOB}' 2>/dev/null | head -n 1)"`,
       where: "Dans ton terminal",
       note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
     };
