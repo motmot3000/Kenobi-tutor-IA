@@ -316,3 +316,13 @@ test("the error of a typed command shows in the editor of its lesson only, not o
 });
 
 // ── What a closed drawer leaves behind ─────────────────────────────────────
+
+test("closing the drawer right after a Run leaves no timer behind", async () => {
+  const bench = await boot({ ready: { integration: false } });
+  bench.bridge.captured = false;
+  await bench.ctrlEnter();
+  assert.ok(bench.waiting() > 0);
+  bench.$("terminal-toggle").dispatchEvent({ type: "click" });
+  await bench.settle();
+  assert.equal(bench.waiting(), 0);
+});

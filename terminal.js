@@ -150,7 +150,9 @@
   // Only the Run requested for this document and session can be submitted.
   let requestedRunId = null;
   let untrackedCode = null;
+  let untrackedTimer = 0;
   function resetRun() {
+    clearTimeout(untrackedTimer);
     requestedRunId = null;
     untrackedCode = null;
     lastRun = null;
@@ -1100,6 +1102,7 @@
   async function deactivate() {
     resetShellActivity();
     resetRun();
+    endLaunch();
     clearTimeout(reconnectTimer);
     clearTimeout(saveTimer);
     connectSeq += 1;
@@ -1847,9 +1850,8 @@
   // no marker came since the Run, as the first prompt of a shell just started may still be on its way.
   function watchUntracked(code) {
     const before = markerCount;
-    const id = requestedRunId;
-    setTimeout(() => {
-      if (connected() && requestedRunId === id && markerCount === before && !info.integration) {
+    untrackedTimer = setTimeout(() => {
+      if (connected() && markerCount === before && !info.integration) {
         untrackedCode = code;
         hooks.toast("Sortie non capturée. « Montrer à Kenobi » enverra seulement le fichier.");
       }
