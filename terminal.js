@@ -1381,11 +1381,26 @@
     }
   }
 
+  // The shell clears its screen too (Ctrl+L), or it would go on writing where it was. cmd has no such key: « cls » is
+  // typed for it, over what the prompt holds, and only at the prompt, since cmd does not say when a program runs.
   function clearScreen() {
     if (!term) return;
+    const keys = info.shell !== "cmd" ? "\x0c" : /^[A-Z]:\\[^<>:"|?*]*>/i.test(cursorLine()) ? "\x1b[1;5F\x1b[1;5Hcls\r" : "";
     term.clear();
-    if (!busy) send({ t: "input", d: "\x0c" });
+    if (keys && !busy) send({ t: "input", d: keys });
     term.focus();
+  }
+
+  // The line being typed, whole even when it wraps.
+  function cursorLine() {
+    const buffer = term.buffer.active;
+    let text = "";
+    for (let row = buffer.baseY + buffer.cursorY; row >= 0; row -= 1) {
+      const line = buffer.getLine(row);
+      text = (line?.translateToString(true) || "") + text;
+      if (!line?.isWrapped) break;
+    }
+    return text;
   }
 
   function setFontSize(direction) {

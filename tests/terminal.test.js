@@ -602,6 +602,27 @@ const plugged = async (ready, screen) => {
   return h;
 };
 
+test("« Effacer » asks the shell to clear its screen: Ctrl+L, and « cls » at the prompt of cmd", async () => {
+  const bash = await plugged({ shell: "bash" }, "ancien\n$ ");
+  click(bash, "clear");
+  assert.deepEqual(typed(bash.last()), ["\x0c"]);
+  const cmd = await plugged({ shell: "cmd", integration: false }, "ancien\nC:\\Users\\zoé\\Kenobi\\python>dir /w");
+  click(cmd, "clear");
+  // The keys that empty the line being typed, as the bridge sends them before a Run, then the command.
+  assert.deepEqual(typed(cmd.last()), ["\x1b[1;5F\x1b[1;5Hcls\r"]);
+  assert.doesNotMatch(cmd.term().screen, /ancien/);
+});
+
+test("« Effacer » types nothing into a program that runs, in cmd either, which does not tell", async () => {
+  const program = await plugged({ shell: "cmd", integration: false }, "C:\\Kenobi>python exercice.py\nTon nom : ");
+  click(program, "clear");
+  assert.deepEqual(typed(program.last()), []);
+  assert.doesNotMatch(program.term().screen, /exercice/, "the display is cleared all the same");
+  const busy = await plugged({ shell: "bash", busy: true }, "ancien\n");
+  click(busy, "clear");
+  assert.deepEqual(typed(busy.last()), []);
+});
+
 // ── Looking for a bridge ───────────────────────────────────────────────────
 
 const probes = (h) => h.fetches.filter((url) => url.includes("/health")).length;
