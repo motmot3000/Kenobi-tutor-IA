@@ -92,6 +92,9 @@ CAPTURE_TAIL = 64 * 1024
 HIGH_WATER = 1024 * 1024
 MAX_UNTERMINATED_MARK = 16 * 1024
 LEFTOVER_AGE = 60
+# Seconds between two looks at a running shell, and those left to a shell whose terminal is closed.
+END_CHECK = 1.0
+KILL_DELAY = 5
 LESSON_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 TEXT_SUFFIXES = {
@@ -912,10 +915,12 @@ class PosixPty:
 
     def __init__(self, loop, on_data, on_exit):
         self.loop, self.on_data, self.on_exit = loop, on_data, on_exit
-        self.pid = None
+        self.pid = None  # until the shell has been waited for: its number may then be another program's
         self.fd = None
+        self.closed_at = None
         self.reading = False
         self.write_buffer = bytearray()
+        self.timer = None
 
     def spawn(self, argv, env, cwd, cols, rows):
         pid, fd = pty.fork()
@@ -934,6 +939,7 @@ class PosixPty:
         os.set_blocking(fd, False)
         self.resize(cols, rows)
         self.resume()
+        self.timer = self.loop.call_later(END_CHECK, self._check_end)
 
     def resume(self):
         if self.fd is not None and not self.reading:
@@ -956,16 +962,45 @@ class PosixPty:
             self.on_data(data)
             return
         self._close_fd()
-        code = None
+        self._check_end()
+
+    def _check_end(self):
+        """Tells the end of the shell with its exit code, once there is one to read. The terminal does not say it: it
+        closes a little before, and a program left in the background may hold it open long after."""
+        self.timer.cancel()
+        if self.pid is None:
+            return
         try:
             pid, status = os.waitpid(self.pid, os.WNOHANG)
-            if pid:
-                code = exit_code(status)
-            else:
-                self.loop.call_later(1.0, self._reap)
-        except ChildProcessError:
-            pass
-        self.on_exit(code)
+        except ChildProcessError:  # waited for by someone else
+            pid, status = self.pid, None
+        if pid:
+            self.pid = None
+            self._read_last_words()
+            self._close_fd()
+            self.on_exit(None if status is None else exit_code(status))
+            return
+        delay = END_CHECK
+        if self.fd is None:
+            closed = self.loop.time() - self.closed_at
+            if closed > KILL_DELAY:
+                try:
+                    os.killpg(self.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            elif closed < END_CHECK:
+                delay = 0.02
+        self.timer = self.loop.call_later(delay, self._check_end)
+
+    def _read_last_words(self):
+        for _ in range(16):  # a program left in the background may write for ever
+            try:
+                data = os.read(self.fd, 65536) if self.fd is not None else b""
+            except OSError:
+                return
+            if not data:
+                return
+            self.on_data(data)
 
     def write(self, data):
         if self.fd is None or not data:
@@ -990,9 +1025,9 @@ class PosixPty:
         try:
             group = os.tcgetpgrp(self.fd)
         except OSError:
-            group = self.pid
+            group = 0
         try:
-            os.killpg(group, signal.SIGINT)
+            os.killpg(group or self.pid, signal.SIGINT)  # 0, no group in front: killpg would take the bridge's own
         except OSError:
             pass
 
@@ -1041,21 +1076,7 @@ class PosixPty:
         except OSError:
             pass
         self.fd = None
-
-    def _reap(self, attempts=10):
-        try:
-            pid, _ = os.waitpid(self.pid, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if pid:
-            return
-        if attempts <= 5:
-            try:
-                os.killpg(self.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        if attempts > 0:
-            self.loop.call_later(1.0, self._reap, attempts - 1)
+        self.closed_at = self.loop.time()
 
     def terminate(self):
         self._close_fd()
@@ -1064,7 +1085,7 @@ class PosixPty:
                 os.killpg(self.pid, signal.SIGHUP)
             except OSError:
                 pass
-            self.loop.call_later(0.2, self._reap)
+            self._check_end()
 
 
 class WindowsPty:

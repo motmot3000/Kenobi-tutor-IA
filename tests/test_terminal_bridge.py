@@ -181,18 +181,26 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(bridge.current_token(), "c" * 48)
 
 
-def run_in_pty(argv, timeout=10):
-    """Lance une commande dans un pseudo-terminal du pont et rend tout ce qu'elle a affiché."""
+def end_in_pty(argv, timeout=10):
+    """Lance une commande dans un pseudo-terminal du pont : (tout ce qu'elle a affiché avant sa fin, code de sortie)."""
     async def scenario():
         loop = asyncio.get_running_loop()
         chunks = []
         done = loop.create_future()
-        pty = bridge_module.PosixPty(loop, chunks.append, lambda code: done.done() or done.set_result(code))
+        pty = bridge_module.PosixPty(loop, lambda data: done.done() or chunks.append(data),
+                                     lambda code: done.done() or done.set_result(code))
         pty.spawn(argv, dict(os.environ), tempfile.gettempdir(), 80, 24)
-        await asyncio.wait_for(done, timeout)
-        return b"".join(chunks).decode("utf-8", "replace")
+        try:
+            code = await asyncio.wait_for(done, timeout)
+        finally:
+            pty.terminate()
+        return b"".join(chunks).decode("utf-8", "replace"), code
 
     return asyncio.run(scenario())
+
+
+def run_in_pty(argv, timeout=10):
+    return end_in_pty(argv, timeout)[0]
 
 
 @unittest.skipIf(os.name == "nt", "pseudo-terminal POSIX")
@@ -212,6 +220,45 @@ class ShellProcessTests(unittest.TestCase):
         self.assertIn("fin", text)
         self.assertNotIn("Broken pipe", text)
         self.assertNotIn("write error", text)
+
+    def test_the_exit_code_is_never_lost(self):
+        # The terminal closes a little before the process can be waited for: on a busy computer, one code in five was lost.
+        self.assertEqual({end_in_pty(["/bin/sh", "-c", "exit 3"])[1] for _ in range(20)}, {3})
+        self.assertEqual(end_in_pty(["/bin/sh", "-c", "kill -9 $$"])[1], -9)
+
+    def test_a_shell_that_closed_its_terminal_is_not_dead_yet(self):
+        self.assertEqual(end_in_pty(["/bin/sh", "-c", "trap '' HUP; exec <&- >&- 2>&-; sleep 0.5; exit 4"])[1], 4)
+        with mock.patch.object(bridge_module, "KILL_DELAY", 0.3):  # nobody can reach it any more: it is not kept for ever
+            self.assertEqual(end_in_pty(["/bin/sh", "-c", "trap '' HUP; exec <&- >&- 2>&-; sleep 30"])[1], -9)
+
+    def test_a_program_left_in_the_background_does_not_hide_the_end_of_the_shell(self):
+        started = time.monotonic()
+        # With job control (set -m), as at the prompt, the background program outlives the shell and keeps the terminal.
+        text, code = end_in_pty(["/bin/sh", "-c", "set -m; sleep 20 & echo derniers mots; exit 5"])
+        self.assertEqual((text.strip(), code), ("derniers mots", 5))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_shell_that_ended_is_never_signalled(self):
+        """Its number may belong to another program by then, and 0 would name the bridge's own group."""
+        async def scenario():
+            loop = asyncio.get_running_loop()
+            done = loop.create_future()
+            pty = bridge_module.PosixPty(loop, lambda data: None, lambda code: done.done() or done.set_result(code))
+            pty.spawn(["/bin/sh", "-c", "read x"], dict(os.environ), tempfile.gettempdir(), 80, 24)
+            with mock.patch.object(bridge_module.os, "killpg") as killpg:
+                pty.write_buffer += b"une saisie que rien ne lit"
+                with mock.patch.object(bridge_module.os, "tcgetpgrp", return_value=0):
+                    pty.interrupt()
+                self.assertEqual(killpg.call_args_list, [mock.call(pty.pid, signal.SIGINT)])
+                killpg.reset_mock()
+                pty.write(b"fin\r")
+                self.assertEqual(await asyncio.wait_for(done, 10), 0)
+                pty.interrupt()
+                pty.terminate()
+                await asyncio.sleep(0.3)
+                killpg.assert_not_called()
+
+        asyncio.run(scenario())
 
 
 class SmallFixTests(unittest.TestCase):
@@ -1237,6 +1284,15 @@ class RobustnessTests(unittest.TestCase):
         self.bridge.process.terminate()
         self.assertEqual(self.bridge.process.wait(timeout=10), 0)
         self.assertLess(time.monotonic() - started, 6)
+        client.close()
+
+    def test_the_end_of_the_shell_is_told_with_its_code(self):
+        client = self.connect()
+        self.type(client, "sleep 8 &")  # it keeps the terminal open after the shell
+        started = time.monotonic()
+        client.send({"t": "input", "d": "exit 5\r"})
+        self.assertEqual(client.wait_for(lambda event: event["t"] == "exit")["code"], 5)
+        self.assertLess(time.monotonic() - started, 5)
         client.close()
 
     def test_a_deleted_workspace_is_created_again_for_the_next_shell(self):
