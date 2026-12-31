@@ -35,7 +35,7 @@
   const VOICE_RE = /^[A-Za-z0-9_-]{1,64}$/;
   const PAIRING_RE = /^(\d{2,5})-([A-Za-z0-9_-]{16,128})$/;
   const PROVIDERS = Shared.settings.PROVIDERS;
-  const PROVIDER_IDS = Object.fromEntries(PROVIDERS.map((item) => [item.id, item]));
+  const PROVIDER_IDS = Object.assign(Object.create(null), Object.fromEntries(PROVIDERS.map((item) => [item.id, item])));
   const MISTRAL_VOICES = Shared.settings.MISTRAL_VOICES;
   const LOCAL_VOICES = Shared.settings.LOCAL_VOICES;
   const VOICE_ENGINES = Shared.settings.VOICE_ENGINES;
@@ -267,13 +267,27 @@
   const SECRET = { ai: "ai", mistral: "voice:mistral", elevenlabs: "voice:elevenlabs", local: "voice:local" };
   const KEY_PATHS = { [SECRET.ai]: "ai.apiKey", [SECRET.mistral]: "voice.mistral.apiKey", [SECRET.elevenlabs]: "voice.elevenlabs.apiKey" };
 
-  async function secret(name) {
+  // A key is saved with the address it opens, and serves nowhere else. The tabs share the settings, not the keys kept « for
+  // this visit only »: a provider chosen in one of them must not receive the key typed in another.
+  const homeOf = (name) => `${name}:for`;
+  const placeOf = (address) => address || "none";
+
+  // A secret, or why it cannot be read; with an address, only the one saved for it.
+  async function secret(name, address = null) {
+    let value;
+    let home;
     try {
-      return { value: await Vault.get(name), locked: false, known: false };
+      [value, home] = await Vault.read(address === null ? [name] : [name, homeOf(name)]);
     } catch (error) {
       if (error.name === "VaultLocked") return { value: "", locked: true, known: await Vault.has(name) };
       throw error;
     }
+    if (value && address !== null && home !== placeOf(address)) {
+      if (home) value = "";
+      // Saved before keys had their address: each change of address forgot it until now, so it is this one's.
+      else await Vault.change((all) => (all[name] && !all[homeOf(name)] ? { [homeOf(name)]: placeOf(address) } : {})).catch(() => {});
+    }
+    return { value, locked: false, known: false };
   }
 
   // The model config as providers.js expects it (settings.py Settings.ai()).
@@ -285,8 +299,8 @@
       return { provider: "", label: "", kind: "openai", baseUrl: "", model: "", apiKey: "", keySource: "",
         reasoning: "none", configured: false, keyless: false, locked: false };
     }
-    const { value, locked, known } = await secret(SECRET.ai);
     const base = preset.editableUrl ? (ai.baseUrl || preset.baseUrl) : preset.baseUrl;
+    const { value, locked, known } = await secret(SECRET.ai, base);
     const keyless = Boolean(preset.keyless || preset.keyOptional);
     const hasKey = Boolean(value) || Boolean(locked && known);
     return {
@@ -309,8 +323,8 @@
     const voice = data.voice;
     const engine = VOICE_ENGINES.includes(voice.engine) ? voice.engine : "local";
     let mistralKey = (await secret(SECRET.mistral)).value;
-    if (!mistralKey && data.ai.provider === "mistral") mistralKey = (await secret(SECRET.ai)).value;
-    const localSecret = (await secret(SECRET.local)).value;
+    if (!mistralKey && data.ai.provider === "mistral") mistralKey = (await secret(SECRET.ai, PROVIDER_IDS.mistral.baseUrl)).value;
+    const localSecret = (await secret(SECRET.local, voice.local.url)).value;
     const pairing = parsePairing(localSecret);
     return {
       engine,
@@ -335,9 +349,9 @@
   // calls a key that is only locked "missing".
   async function voiceKeys(data) {
     const own = await secret(SECRET.mistral);
-    const model = data.ai.provider === "mistral" ? await secret(SECRET.ai) : null;
+    const model = data.ai.provider === "mistral" ? await secret(SECRET.ai, PROVIDER_IDS.mistral.baseUrl) : null;
     const eleven = await secret(SECRET.elevenlabs);
-    const local = await secret(SECRET.local);
+    const local = await secret(SECRET.local, data.voice.local.url);
     const saved = (item) => Boolean(item && (item.value || (item.locked && item.known)));
     return {
       mistral: saved(own) || saved(model),
@@ -371,10 +385,26 @@
     return { data, config, status };
   }
 
-  async function updateSettings(patch) {
-    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new SettingsError("Réglages illisibles.");
-    const data = await loadSettings();
-    const secrets = [];
+  // The keys first: a vault that refuses them (locked, no room, no encryption) leaves the settings as they were. The patch
+  // is then applied to what is stored at that moment, in one step: what another tab has just changed stays.
+  function updateSettings(patch) {
+    return withLock("kenobi-settings", async () => {
+      if (!isPlain(patch)) throw new SettingsError("Réglages illisibles.");
+      const secrets = applyPatch(await loadSettings(), patch);
+      if (Object.keys(secrets).length) await Vault.change(() => secrets);
+      return Store.atomic(function* (kv) {
+        const data = merge(defaults(), yield kv.get("settings"));
+        applyPatch(data, patch);
+        yield kv.put(data, "settings");
+        return data;
+      });
+    });
+  }
+
+  // Checks a patch and applies it to `data`. Returns the secrets that change with it: {name: value}, empty to forget one.
+  function applyPatch(data, patch) {
+    const secrets = {};
+    const keep = (name, value, address) => Object.assign(secrets, { [name]: value, [homeOf(name)]: value && placeOf(address) });
     if (patch.learner && typeof patch.learner === "object") {
       if ("name" in patch.learner) data.learner.name = cleanText(patch.learner.name, 40);
       if ("about" in patch.learner) data.learner.about = cleanText(patch.learner.about, 600);
@@ -392,8 +422,8 @@
         : (preset.baseUrl || "");
       const previousBase = current.baseUrl || PROVIDER_IDS[current.provider]?.baseUrl || "";
       // A key stays tied to the address it was given for: another provider or address forgets it.
-      if (provider !== current.provider || base !== previousBase || next.clearKey) secrets.push([SECRET.ai, ""]);
-      if (next.apiKey) secrets.push([SECRET.ai, cleanKey(next.apiKey)]);
+      if (provider !== current.provider || base !== previousBase || next.clearKey) keep(SECRET.ai, "");
+      if (next.apiKey) keep(SECRET.ai, cleanKey(next.apiKey), base);
       let model = String(("model" in next ? next.model : current.model) || "").trim();
       if (provider !== current.provider && !("model" in next)) model = "";
       if (model && !MODEL_RE.test(model)) throw new SettingsError("Nom de modèle invalide.");
@@ -421,23 +451,23 @@
         current.local[name] = value;
       }
       if (local.clear) {
-        secrets.push([SECRET.local, ""]);
+        keep(SECRET.local, "");
         Object.assign(current.local, { url: "", ...SERVER_NAMES });
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
         if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8194-3f9a…");
-        secrets.push([SECRET.local, String(local.code).trim()]);
+        keep(SECRET.local, String(local.code).trim(), pairing.url);
         Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES });
       } else if ("url" in local) {
         // Any speech server that speaks the OpenAI audio API (address ending in /v1 or the bridge root).
         current.local.url = normalizeBaseUrl(local.url);
-        secrets.push([SECRET.local, local.token ? cleanKey(local.token) : ""]);
+        keep(SECRET.local, local.token ? cleanKey(local.token) : "", current.local.url);
       }
       for (const name of ["mistral", "elevenlabs"]) {
         const part = next[name] && typeof next[name] === "object" ? next[name] : {};
-        if (part.clearKey) secrets.push([SECRET[name], ""]);
-        if (part.apiKey) secrets.push([SECRET[name], cleanKey(part.apiKey)]);
+        if (part.clearKey) secrets[SECRET[name]] = "";
+        if (part.apiKey) secrets[SECRET[name]] = cleanKey(part.apiKey);
         if ("voice" in part) {
           const value = String(part.voice || "").trim();
           if (value && !VOICE_RE.test(value)) throw new SettingsError("Identifiant de voix invalide.");
@@ -452,9 +482,7 @@
         current.elevenlabs.model = model;
       }
     }
-    for (const [name, value] of secrets) await Vault.set(name, value);
-    await Store.set("settings", data);
-    return data;
+    return secrets;
   }
 
   async function publicSettings(data) {
@@ -703,7 +731,7 @@
     const base = preset.editableUrl ? (normalizeBaseUrl(wanted.baseUrl) || preset.baseUrl) : preset.baseUrl;
     let key = String(wanted.apiKey || "").trim();
     if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) {
-      const saved = await secret(SECRET.ai);
+      const saved = await secret(SECRET.ai, base);
       // A saved key that is only locked is not an absent key: nothing goes out without it.
       if (saved.locked && saved.known) throw new Vault.VaultLocked();
       key = saved.value;

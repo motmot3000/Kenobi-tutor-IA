@@ -415,7 +415,62 @@ test("a progress already saved opens and saves without the shipped courses", asy
   assert.equal((await first.api("state")).status, 500, "a first visit has nothing else to show");
 });
 
+test("settings changed in two tabs at the same time are both kept", async () => {
+  const { tab: a } = freshProfile({ latency: 1 });
+  const b = openTab();
+  const answers = await Promise.all([a.post("settings", { learner: { name: "Léa" } }), b.post("settings", { voice: { swissNumbers: true } }),
+    a.post("settings", { voice: { fillers: false } }), b.post("settings", { learner: { about: "Débute" } })]);
+  assert.deepEqual(answers.map((answer) => answer.status), [200, 200, 200, 200]);
+  const info = await a.json(await a.api("settings"));
+  assert.deepEqual([info.learner, info.voice.swissNumbers, info.voice.fillers], [{ name: "Léa", about: "Débute" }, true, false]);
+});
+
 const model = (host, apiKey) => ({ provider: "custom", baseUrl: `https://${host}.test/v1`, model: "stub-fast", ...(apiKey ? { apiKey } : {}) });
+
+test("a key only goes to the address it was typed for, whatever another tab has chosen since", async () => {
+  const { tab: a } = freshProfile();
+  await a.post("settings/vault", { action: "mode", mode: "session" });
+  const b = openTab();
+  await a.post("settings", { ai: model("first", "sk-first") });
+  await a.post("settings/test", {});
+  assert.deepEqual([outbound.at(-1).host, outbound.at(-1).headers.authorization], ["first.test", "Bearer sk-first"]);
+
+  await b.post("settings", { ai: model("second", "sk-second") });
+  const calls = outbound.length;
+  await a.post("settings/test", {});
+  await a.post("settings/models", { ai: model("second") });
+  assert.ok(outbound.slice(calls).every((call) => call.host === "second.test" && !call.headers.authorization), "nothing of the other key leaves");
+  assert.equal((await a.json(await a.api("settings"))).ai.hasKey, false, "and the page says that this tab has none");
+  await b.post("settings/test", {});
+  assert.equal(outbound.at(-1).headers.authorization, "Bearer sk-second");
+
+  await b.post("settings", { ai: model("first") });
+  await a.post("settings/test", {});
+  assert.equal(outbound.at(-1).headers.authorization, "Bearer sk-first", "back to its address, the key serves again");
+});
+
+test("the token of a speech server stays with its address too", async () => {
+  const { tab: a } = freshProfile();
+  await a.post("settings/vault", { action: "mode", mode: "session" });
+  const b = openTab();
+  await a.post("settings", { voice: { engine: "local", local: { url: "http://127.0.0.1:8000", token: "token-first" } } });
+  assert.equal((await a.Backend._internals.voiceConfig()).local.token, "token-first");
+  await b.post("settings", { voice: { local: { url: "http://127.0.0.1:9000", token: "token-second" } } });
+  assert.deepEqual([(await a.Backend._internals.voiceConfig()).local.url, (await a.Backend._internals.voiceConfig()).local.token], ["http://127.0.0.1:9000", ""]);
+  assert.equal((await b.Backend._internals.voiceConfig()).local.token, "token-second");
+});
+
+test("a key saved before keys had an address takes the one it is used with", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { ai: model("first") });
+  await tab.Vault.set("ai", "sk-old"); // as an earlier version saved it
+  const info = await tab.json(await tab.api("settings"));
+  assert.equal(info.ai.hasKey, true);
+  await tab.post("settings/vault", { action: "mode", mode: "session" });
+  const other = openTab();
+  await other.post("settings", { ai: model("second") });
+  assert.equal((await tab.json(await tab.api("settings"))).ai.hasKey, false);
+});
 
 test("a vault that refuses a key leaves the settings as they were", async () => {
   const { tab } = freshProfile();
@@ -459,4 +514,12 @@ test("without Web Crypto (a page served over plain HTTP) a key is refused with w
   assert.equal((await tab.post("state", value, ifMatch(tag))).status, 200, "nor does the progress");
   assert.equal((await tab.post("settings/vault", { action: "mode", mode: "session" })).status, 200);
   assert.equal((await tab.json(await tab.post("settings", { ai: model("first", KEY) }))).ai.hasKey, true);
+});
+
+test("a name of JavaScript is no provider", async () => {
+  const { tab } = freshProfile();
+  for (const provider of ["constructor", "__proto__", "toString"]) {
+    assert.equal((await tab.post("settings", { ai: { provider } })).status, 400, provider);
+    assert.equal((await tab.post("settings/models", { ai: { provider } })).status, 400, provider);
+  }
 });
