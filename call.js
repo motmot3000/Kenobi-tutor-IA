@@ -1095,7 +1095,6 @@
     $("call-hangup").addEventListener("click", () => hangup());
     $("call-skip").addEventListener("click", interrupt);
     $("call-mute").addEventListener("click", toggleMute);
-    orb.addEventListener("click", () => { if (phase() === "speak") interrupt(); });
     window.addEventListener("offline", () => { if (call) notice(OFFLINE_NOTICE); });
     window.addEventListener("online", () => clearNotice(OFFLINE_NOTICE));
     document.addEventListener("visibilitychange", () => {

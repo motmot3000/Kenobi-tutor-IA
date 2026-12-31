@@ -204,6 +204,18 @@ test("the page announces the sentences and lets the thread be read, without sayi
   assert.doesNotMatch(hidden[1], /display:\s*none|visibility:\s*hidden/, "hidden that way, it would not be announced");
 });
 
+test("the head is a picture: only « Interrompre », within reach of the keyboard, cuts Kenobi's voice", async () => {
+  assert.match(read("index.html"), /<div class="voice-orb" id="voice-orb" data-state="off" aria-hidden="true">/);
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("segment", { index: 0, text: "Une.", ...SEGMENT_A }));
+  await flushAll();
+  element(env, "voice-orb").click();
+  assert.equal(status(env), "Parle");
+  assert.equal(element(env, "call-skip").hidden, false);
+  element(env, "call-skip").click();
+  assert.equal(status(env), "Réfléchit");
+});
+
 // ── Reduced motion ──────────────────────────────────────────────────────────
 
 test("the orb follows the voice level, and holds still when the system asks for less motion", async () => {
