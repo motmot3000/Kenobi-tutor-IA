@@ -32,6 +32,30 @@ test("a bold or italic is not cut in two", () => {
   }
 });
 
+test("a delta may end anywhere", () => {
+  // In the middle of a ```, between a full stop and the spaces after it, inside a bold: the same words are said.
+  const text = 'Un exemple. \n```python\nprint("Salut. ")\n```\nIl dit « oui. » Puis **Attention. Lis** bien.\r\n'
+    + "Un *mot. Deux* mots (fin.)  \n``` x. ``` Le _reste. Et_ voilà.";
+  const said = "Un exemple. Il dit « oui. » Puis Attention. Lis bien. Un mot. Deux mots (fin. Le reste. Et voilà.";
+  const inTwo = Array.from({ length: text.length + 1 }, (_, cut) => [text.slice(0, cut), text.slice(cut)]);
+  for (const chunks of [[...text], ...inTwo]) {  // one character at a time, then in two
+    // A ")" after the full stop stays only at the end of a piece.
+    assert.equal(released(chunks).join(" ").replace(")", ""), said, JSON.stringify(chunks[0]));
+  }
+});
+
+test("a block or a bold never closed is not read again at each delta", () => {
+  // Reading them from their start at each delta took from seconds to minutes: the voice, and the page, stood still.
+  for (const [opening, sentence, length] of [["```python\n", "# a. b. c. \n", 51200], ["**Attention. ", "Il faut lire. ", 12800]]) {
+    const text = opening + sentence.repeat(length / sentence.length);
+    const segmenter = new S.StreamSegmenter();
+    const begin = process.cpuUsage();
+    for (let index = 0; index < text.length; index += 8) assert.deepEqual(segmenter.feed(text.slice(index, index + 8)), []);
+    const { user, system } = process.cpuUsage(begin);
+    assert.ok(user + system < 1e6, `${opening.trim()}: ${(user + system) / 1000} ms`);
+  }
+});
+
 test("a number with separators is read as one", () => {
   const cases = [
     ["2 500 euros", "deux mille cinq cents euros"], ["1 000 lignes", "mille lignes"],

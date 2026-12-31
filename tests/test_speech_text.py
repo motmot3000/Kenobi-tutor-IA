@@ -2,6 +2,7 @@
 
 The same cases as tests/speech.test.js for browser/speech.js; tests/test_parity_speech.py proves both agree.
 """
+import time
 import unittest
 
 try:
@@ -39,6 +40,26 @@ class SpeechFlowTests(unittest.TestCase):
         for text in ("Un point. * Puce. Suite. ", "Prix 2*3. Puis 4 * 5. ", "snake_case_name. Fin. "):
             with self.subTest(text=text):
                 self.assertTrue(speech_text.StreamSegmenter().feed(text))  # said at once, nothing held back
+
+    def test_a_delta_may_end_anywhere(self):
+        # In the middle of a ```, between a full stop and the spaces after it, inside a bold: the same words are said.
+        text = ('Un exemple. \n```python\nprint("Salut. ")\n```\nIl dit « oui. » Puis **Attention. Lis** bien.\r\n'
+                'Un *mot. Deux* mots (fin.)  \n``` x. ``` Le _reste. Et_ voilà.')
+        said = "Un exemple. Il dit « oui. » Puis Attention. Lis bien. Un mot. Deux mots (fin. Le reste. Et voilà."
+        for chunks in [text] + [[text[:cut], text[cut:]] for cut in range(len(text) + 1)]:  # one by one, then in two
+            # A ")" after the full stop stays only at the end of a piece.
+            self.assertEqual(" ".join(self.released(chunks)).replace(")", ""), said, repr(chunks[0]))
+
+    def test_a_block_or_a_bold_never_closed_is_not_read_again_at_each_delta(self):
+        # Reading them from their start at each delta took from seconds to minutes: the voice, and the page, stood still.
+        for opening, sentence, length in (("```python\n", "# a. b. c. \n", 25600), ("**Attention. ", "Il faut lire. ", 6400)):
+            text = opening + sentence * (length // len(sentence))
+            segmenter = speech_text.StreamSegmenter()
+            begin = time.process_time()
+            released = [piece for index in range(0, len(text), 8) for piece in segmenter.feed(text[index:index + 8])]
+            with self.subTest(opening=opening):
+                self.assertLess(time.process_time() - begin, 1)
+                self.assertEqual(released, [])
 
     def test_a_number_with_separators_is_read_as_one(self):
         for text, spoken in (("2 500 euros", "deux mille cinq cents euros"), ("1 000 lignes", "mille lignes"),

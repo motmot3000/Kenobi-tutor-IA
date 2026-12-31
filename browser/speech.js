@@ -42,6 +42,13 @@
   const WS_RUN = re(`[${WS}]+`);
   const STRIP = re(`^[${WS}]+|[${WS}]+$`);
   const EMPHASIS_OPEN = re(`\\*\\*|__|~~|(?<![${WORD}*])[*_](?![${WS}])`, "u");
+  const DOUBLE_MARKER = /\*\*|__|~~/u;
+  const ANY_MARKER = /[*_~]/u;
+  const CLOSING_MARKER = re(`\\*\\*|__|~~|[^${WS}][*_](?![${WORD}*])`, "u");
+  // What StreamSegmenter stops at: a ``` (a block opens or closes) and a sentence end; then the start of one of them at
+  // the very end of the text, which the next delta may complete.
+  const STOP = re(`\`\`\`|[.!?…]["»)\\]]*[${WS}]+`);
+  const STOP_BEGUN = re(`(?:\`{1,2}|[.!?…]["»)\\]]*[${WS}]*)$`);
   const HOUR = re(`(?<![${WORD}])(\\p{Nd}{1,2})[${WS}]*h(?:[${WS}]*(\\p{Nd}{2}))?(?![${WORD}])`);
   // A number of up to 6 digits, read as one: "2 500" and "1'000" (groups of three after a space or an apostrophe),
   // "0,5" (a decimal), "12.05.2026" and "192.168.1.1" (two separators or more: said part by part).
@@ -239,32 +246,69 @@
     return segments;
   }
 
-  // True if the last line of `text` opens a bold or an italic and does not close it (it closes on its line).
-  function insideEmphasis(text) {
-    const lines = text.split(LINE_BREAK);
-    return EMPHASIS_OPEN.test(lines[lines.length - 1].replace(STRONG, "$2").replace(EMPHASIS, "$1"));
+  // The matches of a global pattern from `index` on, like Python's finditer(text, index).
+  function matchesFrom(pattern, text, index) {
+    pattern.lastIndex = index;
+    return text.matchAll(pattern);
   }
 
   // Releases pieces to say from the model's stream, sentence by sentence.
   class StreamSegmenter {
     constructor() {
-      this.buffer = "";
       this.released = 0;
+      this._hold("");
+    }
+
+    // What is still to release. It is read once, from left to right: each feed() goes on where the last one stopped.
+    _hold(text) {
+      this.buffer = text;
+      this.read = 0;
+      this.inBlock = false;
+      // The current line: its start, its end so far, and what _insideEmphasis said of it.
+      this.line = 0;
+      this.seen = 0;
+      this.inside = false;
     }
 
     _ready() {
       // The last sentence end outside a code or interface block (an even number of ``` before it) and outside an
       // open bold or italic: normalize() strips the Markdown piece by piece, a cut asterisk would leak.
-      const matches = Array.from(this.buffer.matchAll(SENTENCE_END));
-      for (let index = matches.length - 1; index >= 0; index -= 1) {
-        const cut = matches[index].index + matches[index][0].length;
-        const before = this.buffer.slice(0, cut);
-        if ((before.split("```").length - 1) % 2 === 0 && !insideEmphasis(before)) {
-          this.buffer = this.buffer.slice(cut);
-          return this._emit(before);
+      let cut = 0, read = this.read;
+      for (const stop of matchesFrom(STOP, this.buffer, this.read)) {
+        const end = stop.index + stop[0].length;
+        if (stop[0] === "```") {
+          this.inBlock = !this.inBlock;
+          read = end;
+          continue;
         }
+        read = stop.index;
+        if (!this.inBlock && !this._insideEmphasis(end)) cut = end;
       }
-      return [];
+      const [begun] = matchesFrom(STOP_BEGUN, this.buffer, read);
+      this.read = begun ? begun.index : this.buffer.length;
+      if (!cut) return [];
+      const ready = this.buffer.slice(0, cut);
+      this._hold(this.buffer.slice(cut));
+      return this._emit(ready);
+    }
+
+    // True if the last line of the buffer up to `end` opens a bold or an italic and does not close it (it closes there).
+    _insideEmphasis(end) {
+      const lines = this.buffer.slice(this.seen, end).split(LINE_BREAK);
+      const last = lines[lines.length - 1];
+      this.seen = end;
+      if (lines.length > 1) {
+        this.line = end - last.length;
+        this.inside = false;
+      }
+      // The line is read again only when a marker that can change the answer has come.
+      if ((this.inside ? CLOSING_MARKER : ANY_MARKER).test(last)) {
+        const text = this.buffer.slice(this.line, end).replace(STRONG, "$2");
+        this.inside = EMPHASIS_OPEN.test(text.replace(EMPHASIS, "$1"));
+        // All that was opened is closed: what follows is read on its own.
+        if (!this.inside && !DOUBLE_MARKER.test(text)) this.line = end;
+      }
+      return this.inside;
     }
 
     _emit(raw) {

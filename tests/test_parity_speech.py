@@ -131,6 +131,13 @@ class SpeechParityTests(unittest.TestCase):
         for chunks, result in zip(cases, results):
             self.assertEqual(result, python_stream(chunks), repr("".join(chunks)[:200]))
 
+    def test_streams_full_of_markers_are_cut_at_the_same_places(self):
+        rng = random.Random(41)
+        parts = ["*", "**", "_", "__", "~~", "`", "``", "```", ". ", ". ", ".", "! ", "\n", "\r\n", " ", "»", '"', "mot", "a", "é😀"]
+        cases = [chunks for _ in range(300) for chunks in chunkings("".join(rng.choices(parts, k=rng.randint(5, 60))), rng)]
+        for chunks, result in zip(cases, js(HARNESS, "stream", cases)):
+            self.assertEqual(result, python_stream(chunks), repr(chunks))
+
     def test_numbers_from_0_to_999999(self):
         expected = hashlib.sha256(speech_text.spoken_fr(numbers_text(0, 1_000_000)).encode("utf-8")).hexdigest()
         if js(HARNESS, "numbersDigest", 0, 1_000_000) == expected:
