@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { ERROR_TEXT } = require("../core.js");
 const { voice: LIMITS } = require("../browser/shared.js");
 const {
   flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, recording, plain, notice, status, callWithTurn
@@ -282,4 +283,49 @@ test("a turn found empty after its words leaves no reply waiting on screen", asy
   assert.equal(plain(element(env, "call-thread").innerHTML), "Toi Parle-moi des listes");
   assert.doesNotMatch(element(env, "call-thread").innerHTML, /call-dots/);
   assert.equal(status(env), "Écoute");
+});
+
+// ── What the server answers ─────────────────────────────────────────────────
+
+test("the events of a turn are read whatever their line ends, and wherever the pieces are cut", async () => {
+  const body = [
+    sse("transcript", { text: "Et les tuples ?", heard: "Et les tuples ?" }), sse("delta", { text: "Un tuple ne change pas." }),
+    sse("segment", { index: 0, text: "Un tuple ne change pas.", audio: "AAAA" }),
+    sse("done", { reply: "Un tuple ne change pas.", segments: 1, voiceError: "" })
+  ].join("").replaceAll("\n", "\r\n");
+  for (let cut = body.indexOf("\r"); cut !== -1; cut = body.indexOf("\r", cut + 1)) {
+    const env = createEnv();
+    await startCall(env);
+    await speak(env);
+    const { stream } = lastTurn(env);
+    stream.push(body.slice(0, cut + 1)); // between \r and \n
+    await flushAll();
+    stream.push(body.slice(cut + 1));
+    await flushAll();
+    assert.deepEqual(env.world.decoded, [3], `cut at ${cut}`);
+    assert.equal(plain(element(env, "call-thread").innerHTML), "Toi Et les tuples ? Kenobi Un tuple ne change pas.", `cut at ${cut}`);
+  }
+});
+
+test("a recording the server refuses is told, and the call goes on", async () => {
+  const refusal = (status, value) => () => ({ ok: false, status, body: {}, json: async () => value() });
+  for (const [route, told] of [
+    [refusal(400, () => ({ error: "Enregistrement audio illisible." })), "Enregistrement audio illisible. L’appel continue."],
+    [refusal(413, () => ({ error: "Phrase trop longue (60 secondes au plus)." })), "Phrase trop longue (60 secondes au plus). L’appel continue."],
+    [refusal(502, () => { throw new SyntaxError("Unexpected token <"); }), `${ERROR_TEXT.http} L’appel continue.`]
+  ]) {
+    const env = createEnv();
+    await startCall(env);
+    const answer = env.world.routes["api/call/turn"];
+    env.world.routes["api/call/turn"] = route;
+    await speak(env);
+    assert.equal(notice(env), told);
+    assert.equal(status(env), "Écoute");
+    env.world.routes["api/call/turn"] = answer;
+    await speak(env);
+    assert.equal(env.world.turns.length, 1, "the next sentence is sent");
+    transcript(lastTurn(env), "Encore une question");
+    await flushAll();
+    assert.equal(status(env), "Réfléchit");
+  }
 });

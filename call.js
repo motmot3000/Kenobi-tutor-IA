@@ -144,7 +144,6 @@
   // ── Fil de l'appel : ce qui s'est dit, code compris (affiché ici, jamais lu) ──
 
   function renderSpoken(text) {
-    if (!C) return `<p>${String(text || "").replace(/[&<>"']/g, "")}</p>`;
     return C.renderMarkdown(C.extractKenobiBlocks(text).text, {
       code: (content, language) => `<pre class="call-code"><code>${C.highlightCode(content, language)}</code></pre>`
     });
@@ -492,21 +491,6 @@
     return !t.dead && call && t.serial === call.serial && (turn === t || t.replaced);
   }
 
-  function parseSse(raw) {
-    let type = "message";
-    const data = [];
-    for (const line of raw.split("\n")) {
-      if (line.startsWith("event:")) type = line.slice(6).trim();
-      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-    }
-    if (!data.length) return null;
-    try {
-      return { type, data: JSON.parse(data.join("\n")) };
-    } catch {
-      return null;
-    }
-  }
-
   // What Kenobi really said: the segments that began to play. The text received after a cut stays in the thread only.
   function saidText(t) {
     return t.said.filter(Boolean).join(" ").trim();
@@ -517,7 +501,7 @@
   function remember(t, { stopped = false } = {}) {
     if (t.remembered || !t.heard) return;
     t.remembered = true;
-    const shown = (C ? C.extractKenobiBlocks(t.reply).text : t.reply).trim();
+    const shown = C.extractKenobiBlocks(t.reply).text;
     const reply = stopped ? saidText(t) : shown;
     transcript.push(t.question = { role: "user", content: t.heard });
     if (reply) transcript.push(t.entry = { role: "assistant", content: reply });
@@ -607,7 +591,7 @@
       await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
       if (!live(t)) return;
       const body = {
-        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C?.localDate(),
+        place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C.localDate(),
         ...(request.text ? { text: request.text } : { audio: wavBase64(toPcm16(request.frames, request.rate)), carry })
       };
       watch(t);
@@ -615,24 +599,17 @@
         method: "POST", signal: t.controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
       });
       if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        endTurn(t, data.error || `Erreur ${response.status}.`);
+        endTurn(t, C.httpError(response, await response.json().catch(() => ({}))).message);
         return;
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      const eventsOf = C.eventReader();
       while (live(t)) {
         const chunk = await reader.read();
         if (chunk.done) break;
         watch(t);
-        buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-        let boundary;
-        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-          const event = parseSse(buffer.slice(0, boundary));
-          buffer = buffer.slice(boundary + 2);
-          if (event && live(t)) handleEvent(t, event);
-        }
+        for (const event of eventsOf(decoder.decode(chunk.value, { stream: true }))) if (live(t)) handleEvent(t, event);
       }
       if (live(t) && !t.finished) endTurn(t, "La réponse a été coupée.");
     } catch (error) {
