@@ -1854,19 +1854,20 @@ def main(argv=None):
         _pause_on_windows()
         return 1
     try:
-        bridge.start()
-    except OSError as error:
-        _print(f"Le pont de la voix n'a pas pu démarrer : {error.strerror or error}.")
-        _print("Un pont de la voix tourne sans doute déjà dans une autre fenêtre : utilise-la, ou ferme-la puis "
-               "relance celui-ci.")
-        _pause_on_windows()
-        return 1
-    _announce(bridge, manifest, root, kenobi, args)
-    try:
         signal.signal(signal.SIGTERM, _interrupt)
     except (ValueError, OSError, AttributeError):
         pass
     try:
+        try:
+            bridge.start()
+        except OSError as error:
+            _print(f"Le pont de la voix n'a pas pu démarrer : {error.strerror or error}.")
+            _print("Un pont de la voix tourne sans doute déjà dans une autre fenêtre : utilise-la, ou ferme-la puis "
+                   "relance celui-ci.")
+            _pause_on_windows()
+            return 1
+        # Already open: a Ctrl+C while this is being written closes the bridge too.
+        _announce(bridge, manifest, root, kenobi, args)
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:

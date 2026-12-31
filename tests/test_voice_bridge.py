@@ -1544,6 +1544,22 @@ class WorkerRoleTests(unittest.TestCase):
 
 # ── Command line ────────────────────────────────────────────────────────────
 
+SLOW_ANNOUNCEMENT = r'''
+import sys
+import time
+
+import voice_bridge
+
+
+def announce(*arguments):
+    print("announcing", flush=True)
+    time.sleep(60)
+
+
+voice_bridge._announce = announce
+sys.exit(voice_bridge.main())
+'''
+
 
 @unittest.skipIf(WINDOWS, "signals and select on pipes")
 class CommandLineTests(unittest.TestCase):
@@ -1585,10 +1601,23 @@ class CommandLineTests(unittest.TestCase):
         match, lines = read_line_matching(process.stdout, r"^\s+(\d+)-([0-9a-f]{48})\s*$")
         return process, int(match.group(1)), match.group(2), "\n".join(lines)
 
-    def stop(self, process):
-        process.send_signal(signal.SIGINT)  # Ctrl+C
-        self.assertEqual(process.wait(10), 0)
-        return process.stdout.read().decode("utf-8")
+    def stop(self, process, signum=signal.SIGINT):  # Ctrl+C
+        process.send_signal(signum)
+        code, text = process.wait(10), process.stdout.read().decode("utf-8")
+        self.assertEqual(code, 0, text)
+        return text
+
+    def test_a_stop_during_the_announcement_closes_the_bridge(self):
+        # The code is on the screen before the announcement returns: Ctrl+C may come right then.
+        self.install_fake_voice()
+        script = self.dir / "slow_announcement.py"
+        script.write_text(SLOW_ANNOUNCEMENT, encoding="utf-8")
+        self.env["PYTHONPATH"] = str(ROOT)
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum):
+                process = self.start("--sans-navigateur", "--port", "0", script=script)
+                read_line_matching(process.stdout, "^announcing$")
+                self.assertIn("Pont de la voix arrêté", self.stop(process, signum))
 
     def test_the_code_comes_last_and_kenobi_opens_on_its_own_page(self):
         self.install_fake_voice()
