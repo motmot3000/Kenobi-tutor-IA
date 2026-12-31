@@ -45,6 +45,15 @@ class SettingsTests(unittest.TestCase):
         ai = self.settings.ai()
         self.assertEqual((ai["baseUrl"], ai["apiKey"], ai["kind"]), ("https://api.mistral.ai/v1", "clef-secrete-de-test", "openai"))
 
+    def test_the_folder_is_private_when_it_is_new_and_left_alone_otherwise(self):
+        shared = Path(self.directory.name) / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o755)
+        for folder, expected in ((Path(self.directory.name) / "new", 0o700), (shared, 0o755)):
+            settings = Settings(folder)
+            settings.update({"ai": {"provider": "mistral", "apiKey": "clef", "model": "m"}})
+            self.assertEqual([stat.S_IMODE(os.stat(item).st_mode) for item in (folder, settings.path)], [expected, 0o600])
+
     def test_a_key_stays_bound_to_the_address_it_was_given_for(self):
         self.settings.update({"ai": {"provider": "custom", "baseUrl": "http://127.0.0.1:1234/v1/", "apiKey": "clef-a", "model": "m"}})
         self.assertEqual(self.settings.ai()["baseUrl"], "http://127.0.0.1:1234/v1")
@@ -122,6 +131,10 @@ class SettingsTests(unittest.TestCase):
         elif how == "broken":
             self.settings.path.write_bytes(original[:-20])
             original = self.settings.path.read_bytes()
+        elif how == "newer":
+            stored = dict(json.loads(original), version=settings_module.VERSION + 1, profiles=[{"name": "au travail"}])
+            self.settings.path.write_text(json.dumps(stored), encoding="utf-8")
+            original = self.settings.path.read_bytes()
         elif how == "link":
             target = self.settings.path.with_name("ailleurs.json")
             self.settings.path.rename(target)
@@ -130,7 +143,7 @@ class SettingsTests(unittest.TestCase):
         return original
 
     def test_an_ignored_file_is_never_overwritten(self):
-        for how in ("open", "broken", "link"):
+        for how in ("open", "broken", "link", "newer"):
             with self.subTest(how=how):
                 self.directory.cleanup()
                 self.directory = tempfile.TemporaryDirectory()
@@ -158,6 +171,31 @@ class SettingsTests(unittest.TestCase):
         self.settings.update({"learner": {"name": "Alex"}})
         self.assertEqual((self.settings.ai()["apiKey"], self.settings.load()["learner"]["name"]), ("clef-a-garder", "Alex"))
 
+    def test_an_ignored_file_without_any_key_is_reported_too(self):
+        # Ollama needs no key, but the learner has no model any more and nothing else on the page says why.
+        self.settings.update({"ai": {"provider": "ollama", "model": "petit"}})
+        os.chmod(self.settings.path, 0o644)
+        public = self.settings.public()
+        self.assertEqual((public["ai"]["configured"], public["keyLost"]), (False, list(settings_module.KEY_SLOTS)))
+
+    def test_an_older_file_is_read_and_saved_in_the_present_format(self):
+        self.plug_and_break("nothing")
+        stored = json.loads(self.settings.path.read_text(encoding="utf-8"))
+        for version in ({}, {"version": 0}, {"version": True}, {"version": "2"}, {"version": None}):
+            with self.subTest(version=version):
+                old = {name: value for name, value in stored.items() if name != "version"}
+                self.settings.path.write_text(json.dumps({**old, **version}), encoding="utf-8")
+                self.assertEqual(self.settings.public()["keyLost"], [])
+                self.assertEqual(self.settings.ai()["apiKey"], "clef-a-garder")
+                self.settings.update({"learner": {"name": "Alex"}})
+                saved = json.loads(self.settings.path.read_text(encoding="utf-8"))
+                self.assertEqual((repr(saved["version"]), saved["ai"]["apiKey"], saved["learner"]["name"]),
+                                 (repr(settings_module.VERSION), "clef-a-garder", "Alex"))
+
+    def test_a_value_of_another_type_is_not_read(self):
+        merged = settings_module._merge({"count": 1, "on": False, "name": ""}, {"count": True, "on": 1, "name": 5})
+        self.assertEqual(json.dumps(merged), '{"count": 1, "on": false, "name": ""}')  # in Python, True == 1
+
     def test_the_api_error_of_an_ignored_file_is_a_settings_error(self):
         self.assertTrue(issubclass(settings_module.SettingsFileError, SettingsError))
 
@@ -184,7 +222,7 @@ class SettingsTests(unittest.TestCase):
                         "http://192.168.1.20:11434/v1", "http://10.0.0.7/v1", "http://172.31.255.254:8080/v1",
                         "http://100.101.102.103:4000/v1", "http://[fd7a:115c:a1e0::1]:4000/v1", "http://ollama:11434/v1",
                         "http://Ollama.LAN:11434/v1", "http://kenobi-pi.local:4000/v1", "http://nas.home.arpa/v1",
-                        "http://minix.tail1234.ts.net:4000/v1",
+                        "http://poste.tail1234.ts.net:4000/v1",
                         "https://api.exemple.test/v1", "https://[2001:db8::1]:8443/v1", "https://passerelle_1/v1"):
             with self.subTest(address=address):
                 self.assertEqual(settings_module.normalize_base_url(address), address.rstrip("/"))
@@ -229,11 +267,14 @@ class SettingsTests(unittest.TestCase):
         for address in ("http://[::1/v1", "http://127.0.0.1:abc/v1", "http://127.0.0.1:99999/v1",
                         "http://127.0.0.1:0/v1", "http://127.0.0.1:/v1", "http://exa mple.com/v1", "http:///v1",
                         "https:v1", "ftp://x/v1", "http://user:pass@x/v1", "http://127.0.0.1@evil.test/v1",
-                        "https://exämple.test/v1", "https://x.test/v\u00e9", "https://x.test\\v1", "x.test/v1"):
+                        "https://exämple.test/v1", "https://x.test/v\u00e9", "https://x.test\\v1", "x.test/v1",
+                        # Several faults: the shape is told first, then the parameters, then plain HTTP.
+                        "http://api.exemple.test:99999/v1?a=b"):
             with self.subTest(address=address):
                 with self.assertRaisesRegex(SettingsError, "attendu http"):
                     settings_module.normalize_base_url(address)
-        for address in ("https://x.test/v1?a=b", "https://x.test?a=b", "https://x.test/v1#a", "https://x.test/" + "a" * 200):
+        for address in ("https://x.test/v1?a=b", "https://x.test?a=b", "https://x.test/v1#a", "https://x.test/" + "a" * 200,
+                        "http://api.exemple.test/v1?a=b"):
             with self.subTest(address=address):
                 with self.assertRaisesRegex(SettingsError, "sans paramètres"):
                     settings_module.normalize_base_url(address)

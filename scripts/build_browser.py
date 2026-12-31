@@ -66,7 +66,7 @@ def shared():
                    "PLAN_LESSON_FIELDS", "FIRST_BUILTIN_COURSES", "SKILL_LEVELS", "SKILL_TITLES", "LEGACY_MEMORY_KEYS",
                    "RECALL_STATUSES"),
         "providers": ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_EVENT", "MAX_STREAM", "MAX_REPLY",
-                      "ANTHROPIC_VERSION"),
+                      "ANTHROPIC_VERSION", "QUIRKS_KEPT"),
         "speech": ("FIRST_MIN", "FIRST_MAX", "SEGMENT_MAX"),
     }
     modules = {"tutor": tutor, "settings": settings, "voice": voice, "courses": courses, "memory": memory,

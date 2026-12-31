@@ -5,6 +5,7 @@ fetch, cut in random chunks. No network.
 """
 import base64
 import contextlib
+import http.client
 import io
 import json
 import random
@@ -36,10 +37,10 @@ def body_bytes(body):
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
-def reply(body=b"", status=200):
+def reply(body=b"", status=200, dropped=False):
     data = body_bytes(body)
     cuts = sorted(RNG.sample(range(1, len(data)), min(len(data) - 1, RNG.randint(0, 14)))) if len(data) > 1 else []
-    return {"status": status, "base64": base64.b64encode(data).decode("ascii"), "cuts": cuts}
+    return {"status": status, "base64": base64.b64encode(data).decode("ascii"), "cuts": cuts, "dropped": dropped}
 
 
 def fail(status, message="refused"):
@@ -70,6 +71,19 @@ def call(replies, cfg=None, system="Système.", messages=None, **options):
             "options": options, "replies": replies}
 
 
+class DroppedBody(io.BytesIO):
+    """A body whose connection is lost before its announced end, as http.client tells it."""
+
+    def read(self, size=-1):
+        raise http.client.IncompleteRead(super().read(size))
+
+    def readline(self, size=-1):
+        line = super().readline(size)
+        if not line.endswith(b"\n"):
+            raise http.client.IncompleteRead(line)
+        return line
+
+
 class FakeOpener:
     def __init__(self, replies, requests):
         self.replies, self.requests, self.index = replies, requests, 0
@@ -83,7 +97,7 @@ class FakeOpener:
         data = base64.b64decode(answer["base64"])
         if answer["status"] != 200:
             raise urllib.error.HTTPError(request.full_url, answer["status"], "error", None, io.BytesIO(data))
-        return io.BytesIO(data)
+        return DroppedBody(data) if answer["dropped"] else io.BytesIO(data)
 
 
 @contextlib.contextmanager
@@ -121,7 +135,7 @@ def python_run(calls):
             except Exception as caught:  # noqa: BLE001 - the kind of failure is compared
                 error = describe(caught)
         for request in requests:
-            request["headers"].pop("user-agent", None)  # browsers refuse to set it
+            request["headers"].pop("user-agent", None)  # the page leaves the one of the browser: headers() says why
         quirks = providers._quirks.get((item["config"].get("baseUrl"), item["config"].get("model")))
         results.append({"events": events, "error": error, "requests": requests, "quirks": dict(quirks) if quirks else None})
     return results
@@ -139,7 +153,7 @@ def scenarios():
     claude = config("anthropic")
     data = lambda event: f"data: {json.dumps(event, ensure_ascii=False)}\n\n"  # noqa: E731
     choice = lambda **fields: data({"choices": [fields]})  # noqa: E731
-    long_line = "data: " + json.dumps({"choices": [{"delta": {"content": "x" * (providers.MAX_LINE + 500)}}]}) + "\n\n"
+    padded = lambda size: choice(delta={"content": "ligne"}, note="x" * (size - len(choice(delta={"content": "ligne"}, note="")) + 1))  # noqa: E731
     out = {
         "openai basic": [call([reply(openai_sse("Bon", "jour", " !"))])],
         "no system, auto reasoning, no max, no temperature": [
@@ -176,6 +190,13 @@ def scenarios():
         "known, then a failure": [call([fail(400, "temperature unsupported"), reply(openai_sse("ok"))]),
                                   call([fail(400, "reasoning unsupported"), fail(429, "slow down")]),
                                   call([reply(openai_sse("ok"))])],
+        "learnt once the model accepts": [
+            call([fail(400, "temperature unsupported"), reply({"error": {"message": "Overloaded"}})]),
+            call([fail(400, "reasoning unsupported"), reply(b"", 307)]), call([reply(openai_sse("ok"))])],
+        "more models than are kept": [
+            call([fail(400, "temperature unsupported"), reply(openai_sse("ok"))], config(model=f"m{index}"))
+            for index in [*range(providers.QUIRKS_KEPT), 0, "autre"]]
+            + [call([reply(openai_sse("ok"))], config(model=f"m{index}")) for index in (0, 1, 2, "autre")],
         "anthropic temperature": [call([fail(400, "temperature is deprecated for this model"), reply(anthropic_sse("ok"))], claude)],
         "anthropic small max": [call([fail(400, "max_tokens is too large")], claude)],
         "anthropic caps": [call([fail(400, "max_tokens: 20000 > 8192"), reply(anthropic_sse("ok"))], claude, maxTokens=20000),
@@ -188,11 +209,18 @@ def scenarios():
             + "data: pas du JSON\n\n" + "   \n" + ' data: {"choices":[{"delta":{"content":"no"}}]}\n\n'
             + "event: vide\n\n" + "data:\ndata:\n\n" + "\r\n" + choice(delta={"content": "é😀 trois"})
             + 'data: [DONE]\n\ndata: {"choices":[{"delta":{"content":"après"}}]}\n\n')])],
-        "byte order mark": [call([reply("\ufeff" + choice(delta={"content": "perdu"}) + choice(delta={"content": "gardé"}))])],
+        "byte order mark": [call([reply(text)]) for text in (
+            "\ufeff" + choice(delta={"content": "un"}) + choice(delta={"content": "deux"}), "\ufeff", "\ufeff\n" + choice(delta={"content": "a"}),
+            "\ufeff\ufeff" + choice(delta={"content": "un"}) + choice(delta={"content": "deux"}),
+            choice(delta={"content": "un"}) + "\ufeff" + choice(delta={"content": "deux"}), "\ufeffdata: [DONE]\n\n",
+            "\ufeff: bonjour\r\n\r\n" + choice(delta={"content": "a"}))],
+        "byte order mark, anthropic": [call([reply("\ufeff" + anthropic_sse("a"))], claude)],
         "last event without blank line": [call([reply(choice(delta={"content": "a"}) + 'data: {"choices":[{"delta":{"content":"b"}}]}')])],
         "invalid utf-8": [call([reply(b'data: {"choices":[{"delta":{"content":"caf\xc3\xa9 \xff\xfe ok"}}]}\n\n')])],
         "nan elsewhere": [call([reply('data: {"choices":[{"delta":{"content":"N"}}],"x":NaN,"y":-Infinity}\n\n')])],
-        "long line": [call([reply(long_line + choice(delta={"content": "après la longue ligne"}))])],
+        "long lines": [call([reply(line + choice(delta={"content": "après la longue ligne"}))]) for line in (
+            padded(1500000), padded(providers.MAX_LINE), padded(providers.MAX_LINE + 1),
+            ": " + "k" * providers.MAX_LINE + "\n", "z" * (providers.MAX_LINE + 1))],
         "choices variants": [call([reply(
             data({"choices": None}) + data({"choices": {}}) + data({"choices": "abc"}) + data({"choices": {"a": 1}})
             + data({"choices": [1, "x", None]}) + choice(delta="pas un objet") + choice(delta={"content": 5})
@@ -223,6 +251,9 @@ def scenarios():
             + 'data: {"type": "message_stop"}\n\n' + 'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "C"}}\n\n')],
             claude)],
         "anthropic stop reasons": [call([reply(anthropic_sse("a", stop=stop))], claude) for stop in ("end_turn", "", "stop_sequence")],
+        "connection lost on the way": [call([reply(text, dropped=True)]) for text in (
+            "", choice(delta={"content": "a"}), choice(delta={"content": "a"}) + 'data: {"choices":[{"delta":{"con', openai_sse("entier"),
+            '{"error": {"message": "coup')],
         "no end marker, anthropic": [call([reply(anthropic_sse("a").split("event: message_delta")[0])], claude)],
         "no end marker": [call([reply(choice(delta={"content": "a"}))]),
                           call([reply(choice(delta={"content": "a"}) + "data: [DONE]\n\n")]),
@@ -242,7 +273,7 @@ def scenarios():
             call([reply({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})], claude)],
         "json error after an event": [call([reply(choice(delta={"content": "a"}) + '{"error": {"message": "tard"}}')])],
         "forbidden": [call([reply(body, 403)]) for body in (
-            {"error": {"message": "Requests from referer <https://lecagibi.ch/> are blocked."}}, {"error": {"message": "The API key is invalid."}},
+            {"error": {"message": "Requests from referer <https://kenobi.example.org/> are blocked."}}, {"error": {"message": "The API key is invalid."}},
             {"error": {"message": "Invalid API_KEY"}}, {"error": {"message": ""}}, b"", b"<html>Forbidden</html>", {"message": "top-level"},
             {"detail": [{"msg": "no access"}]})],
         "redirects": [call([reply(b"", status)]) for status in (300, 301, 302, 303, 307, 308)],
@@ -301,10 +332,13 @@ def model_cases():
         (config(), reply('"une chaîne"')),
         (config(), reply("<html>")),
         (config(), reply(b"\xff\xfe")),
+        (config(), reply('{"data": [{"id": "stub-fa', dropped=True)),
+        (config(), reply({"data": [{"id": "stub-fast"}]}, dropped=True)),
+        (config("anthropic"), reply("", dropped=True)),
         (config(), reply([f"m-{index:03d}" for index in range(600)])),
         (config(), fail(401, "nope")),
         (config(), fail(404, "nope")),
-        (config(), fail(403, "Requests from referer <https://lecagibi.ch/> are blocked.")),
+        (config(), fail(403, "Requests from referer <https://kenobi.example.org/> are blocked.")),
         (config(), fail(403, "The API key is invalid.")),
         (config(), reply(b"", 307)),
         (config(apiKey="cle\u200bfactice"), reply({"data": []})),

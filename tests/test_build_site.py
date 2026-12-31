@@ -141,10 +141,23 @@ class BuildSiteTests(unittest.TestCase):
         data = Path(self.base) / "elsewhere" / "kenobi-data"
         (data / "runtime").mkdir(parents=True)
         (data / "runtime" / "state.json").write_text("{}", encoding="utf-8")
-        for target in (data, data.parent):
-            result = run(self.repository, "--out", str(target), "--force", env={"KENOBI_DATA_DIR": str(data)})
-            self.assertNotEqual(result.returncode, 0, target)
-            self.assertTrue((data / "runtime" / "state.json").is_file())
+        (data / "empty").mkdir()
+        for target in (data, data.parent, data / "runtime", data / "empty", data / "new"):
+            for extra in ((), ("--force",)):
+                result = run(self.repository, "--out", str(target), *extra, env={"KENOBI_DATA_DIR": str(data)})
+                self.assertNotEqual(result.returncode, 0, f"{target} {extra}")
+                self.assertIn("never erases", result.stderr)
+        self.assertEqual(sorted(path.name for path in data.rglob("*")), ["empty", "runtime", "state.json"])
+
+    def test_a_data_folder_that_holds_the_repository_leaves_it_its_site(self):
+        around = {"KENOBI_DATA_DIR": str(self.repository.parent)}
+        for _ in range(2):
+            result = run(self.repository, env=around)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.repository / "_site" / "index.html").is_file())
+        beside = self.repository.parent / "runtime"
+        self.assertNotEqual(run(self.repository, "--out", str(beside), "--force", env=around).returncode, 0)
+        self.assertFalse(beside.exists())
 
     def test_the_guard_runs_before_any_deletion(self):
         module = load_module()

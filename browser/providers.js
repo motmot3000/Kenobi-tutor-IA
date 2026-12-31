@@ -14,6 +14,7 @@
   const MAX_EVENT = Shared.providers.MAX_EVENT;
   const MAX_STREAM = Shared.providers.MAX_STREAM;
   const MAX_REPLY = Shared.providers.MAX_REPLY;
+  const QUIRKS_KEPT = Shared.providers.QUIRKS_KEPT;
   const ANTHROPIC_VERSION = Shared.providers.ANTHROPIC_VERSION;
   const MODELS_TIMEOUT = 20000;
   const ERROR_BODY = 4096;
@@ -475,6 +476,8 @@
     return hint || unreachable(config, reason);
   }
 
+  // The headers of providers.py, but for the User-Agent, which stays the browser's instead of « Kenobi/1.0 »: Chrome drops
+  // the one a page sets, and elsewhere a provider that does not allow it (CORS) would refuse the request.
   function headers(config, stream) {
     if (/[^\x21-\x7e]/u.test(str(truthy(get(config, "apiKey")) ? config.apiKey : ""))) {
       // A header cannot carry that character: the request would never leave, and the error would pass for a network one.
@@ -543,15 +546,13 @@
   const quirkKey = (config) => JSON.stringify([get(config, "baseUrl"), get(config, "model")]);
   const getQuirks = (config) => ({ ...(quirks.get(quirkKey(config)) || {}) });
 
+  // Keeps what a call learnt once the model accepted it, along with what other calls learnt meanwhile. A call that ends
+  // up refused teaches nothing: the setting it dropped was not the cause.
   function learn(config, facts) {
-    const key = quirkKey(config);
-    quirks.set(key, { ...(quirks.get(key) || {}), ...facts });
-  }
-
-  // Forgets what was learnt during a call that failed anyway: the removed setting was not the cause.
-  function restore(config, facts) {
-    if (Object.keys(facts).length) quirks.set(quirkKey(config), { ...facts });
-    else quirks.delete(quirkKey(config));
+    const key = quirkKey(config), known = getQuirks(config);
+    quirks.delete(key);
+    quirks.set(key, { ...known, ...facts });
+    if (quirks.size > QUIRKS_KEPT) quirks.delete(quirks.keys().next().value);
   }
 
   function openaiPayload(config, system, messages, maxTokens, temperature, known) {
@@ -589,46 +590,30 @@
     return below.length ? Math.max(...below) : Math.max(Math.floor(sent / 2), 1);
   }
 
-  // An optional setting refused (400/422): learn which one and send again without it. Nothing was produced.
+  // What the refusal of an optional setting (400/422) teaches, to send again without it; null if no setting is at stake.
+  // Nothing was produced.
   function adapt(config, failure, payload) {
-    if (failure.status !== 400 && failure.status !== 422) return false;
+    if (failure.status !== 400 && failure.status !== 422) return null;
     const text = decode(failure.body).toLowerCase();
-    if (KEY_PROBLEM.test(text)) return false;  // a wrong key told in a 400: no setting to remove
+    if (KEY_PROBLEM.test(text)) return null;  // a wrong key told in a 400: no setting to remove
     const sent = (name) => has(payload, name);
     if (get(config, "kind") === "anthropic") {
       if (text.includes("max_tokens") && (sent("max_tokens") ? payload.max_tokens : 0) > 4096) {
-        learn(config, { max_cap: payload.max_tokens > 8192 ? 8192 : 4096 });
-        return true;
+        return { max_cap: payload.max_tokens > 8192 ? 8192 : 4096 };
       }
-      if (text.includes("temperature") && sent("temperature")) {
-        learn(config, { no_temperature: true });
-        return true;
-      }
-      return false;
+      return text.includes("temperature") && sent("temperature") ? { no_temperature: true } : null;
     }
-    if (text.includes("max_completion_tokens") && sent("max_tokens")) {
-      learn(config, { max_key: "max_completion_tokens" });
-      return true;
-    }
-    if (text.includes("reasoning") && sent("reasoning_effort")) {
-      learn(config, { no_reasoning: true });
-      return true;
-    }
-    if (text.includes("temperature") && sent("temperature")) {
-      learn(config, { no_temperature: true });
-      return true;
-    }
+    if (text.includes("max_completion_tokens") && sent("max_tokens")) return { max_key: "max_completion_tokens" };
+    if (text.includes("reasoning") && sent("reasoning_effort")) return { no_reasoning: true };
+    if (text.includes("temperature") && sent("temperature")) return { no_temperature: true };
     if ((text.includes("max_tokens") || text.includes("max_completion_tokens"))
         && (sent("max_tokens") || sent("max_completion_tokens"))) {
-      if (UNSUPPORTED.test(text)) learn(config, { max_key: "" });
-      else learn(config, { max_cap: lowerCap(text, truthy(payload.max_tokens) ? payload.max_tokens : payload.max_completion_tokens) });
-      return true;  // a value too large is not a refused setting: the cap stays, lowered
+      if (UNSUPPORTED.test(text)) return { max_key: "" };
+      // A value too large is not a refused setting: the cap stays, lowered.
+      return { max_cap: lowerCap(text, truthy(payload.max_tokens) ? payload.max_tokens : payload.max_completion_tokens) };
     }
-    if (["reasoning_effort", "temperature", "max_tokens", "max_completion_tokens"].some(sent)) {
-      learn(config, { no_reasoning: true, no_temperature: true, max_key: "" });
-      return true;
-    }
-    return false;
+    return ["reasoning_effort", "temperature", "max_tokens", "max_completion_tokens"].some(sent)
+      ? { no_reasoning: true, no_temperature: true, max_key: "" } : null;
   }
 
   // ── Reading the stream ───────────────────────────────────────────────────
@@ -649,7 +634,8 @@
   async function* sse(response, call, deadline, readTimeout) {
     const reader = response.body ? response.body.getReader() : null;
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    let buffer = EMPTY, start = 0, ended = !reader;
+    // The line being received is kept in pieces, joined at its end only: a long one costs its size, not its square.
+    let chunk = EMPTY, start = 0, pieces = [], held = 0, ended = !reader;
     let event = null, data = [];
     let seen = false, stray = [], strayLength = 0, eventSize = 0, total = 0;
     try {
@@ -658,16 +644,15 @@
         if (call.why === "deadline" || clock() > deadline) throw late();
         let line = null;
         while (line === null) {
-          const newline = buffer.subarray(start, Math.min(buffer.length, start + MAX_LINE + 1)).indexOf(0x0a);
-          if (newline !== -1) {
-            line = buffer.subarray(start, start + newline + 1);
-            start += newline + 1;
-          } else if (buffer.length - start >= MAX_LINE + 1) {
-            line = buffer.subarray(start, start + MAX_LINE + 1);
-            start += MAX_LINE + 1;
-          } else if (ended) {
-            line = buffer.subarray(start);
-            start = buffer.length;
+          const newline = chunk.indexOf(0x0a, start);
+          const piece = chunk.subarray(start, newline === -1 ? chunk.length : newline + 1);
+          if (piece.length) pieces.push(piece);
+          held += piece.length;
+          start += piece.length;
+          if (newline !== -1 || ended || held > MAX_LINE) {
+            line = concat(pieces);
+            pieces = [];
+            held = 0;
           } else {
             let result;
             try {
@@ -677,12 +662,9 @@
               if (call.why === "deadline") throw late();
               throw silent();
             }
-            if (result.done) {
-              ended = true;
-            } else {
-              buffer = concat([buffer.subarray(start), toBytes(result.value)]);
-              start = 0;
-            }
+            ended = Boolean(result.done);
+            chunk = ended ? EMPTY : toBytes(result.value);
+            start = 0;
           }
         }
         if (!line.length) {
@@ -690,8 +672,11 @@
           else if (!seen) errorInBody(concat(stray));
           return;
         }
+        // A byte order mark, allowed before the first line only: it would hide the first event.
+        if (!total && line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3);
         total += line.length;
-        if (total > MAX_STREAM) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
+        // A line cut at the limit would lose its end in silence.
+        if (total > MAX_STREAM || line.length > MAX_LINE) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
         const text = chomp(decoder.decode(line));
         if (!text) {
           if (data.length) yield [event, data.join("\n")];
@@ -802,9 +787,9 @@
     let first = null, finished = null;
     try {
       let response = null;
-      const known = getQuirks(config);
+      const learnt = {};
       for (let attempt = 0; attempt < 4 && !response; attempt += 1) {
-        const current = getQuirks(config);
+        const current = { ...getQuirks(config), ...learnt };
         const anthropic = get(config, "kind") === "anthropic";
         const payload = (anthropic ? anthropicPayload : openaiPayload)(config, system, history, maxTokens, temperature, current);
         try {
@@ -812,15 +797,13 @@
             { stream: true, call, connectTimeout, fetchImpl });
         } catch (error) {
           if (!(error instanceof HttpFailure)) throw error;
-          if (adapt(config, error, payload)) continue;
-          restore(config, known);
-          throw httpError(config, error.status, error.body);
+          const facts = adapt(config, error, payload);
+          if (!facts) throw httpError(config, error.status, error.body);
+          Object.assign(learnt, facts);
         }
       }
-      if (!response) {
-        restore(config, known);
-        throw new ProviderError(502, `${label(config)} refuse les réglages de la demande.`, "bad_request");
-      }
+      if (!response) throw new ProviderError(502, `${label(config)} refuse les réglages de la demande.`, "bad_request");
+      if (Object.keys(learnt).length) learn(config, learnt);
       const read = get(config, "kind") === "anthropic" ? readAnthropic : readOpenai;
       let total = 0;
       for await (const [kind, value] of read(sse(response, call, start + timeout / 1000, readTimeout))) {
@@ -874,7 +857,11 @@
       try {
         raw = await readAtMost(response, MODELS_BODY, MODELS_TIMEOUT, call.signal);
       } catch (error) {
-        throw call.cancelled ? cancelled() : unreachable(config, reasonOf(error));
+        if (call.cancelled) throw cancelled();
+        if (error && error.name === "TimeoutError") throw unreachable(config, reasonOf(error));
+        // The browser itself refuses a body that stops before its announced end, like Python's IncompleteRead. The
+        // provider did answer: calling it unreachable would send the learner looking for a wrong address.
+        throw new ProviderError(502, "La liste des modèles est arrivée incomplète : réessaie dans un instant.", "upstream");
       }
     } finally {
       call.close();
