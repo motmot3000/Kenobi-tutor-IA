@@ -414,3 +414,49 @@ test("a progress already saved opens and saves without the shipped courses", asy
   const first = openTab({ fetch: async () => { throw new TypeError("Failed to fetch"); } });
   assert.equal((await first.api("state")).status, 500, "a first visit has nothing else to show");
 });
+
+const model = (host, apiKey) => ({ provider: "custom", baseUrl: `https://${host}.test/v1`, model: "stub-fast", ...(apiKey ? { apiKey } : {}) });
+
+test("a vault that refuses a key leaves the settings as they were", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  await lockWithPassphrase(tab);
+  const refused = await tab.post("settings", { ai: model("second", "sk-second"), learner: { name: "Léa" } });
+  assert.equal(refused.status, 423);
+  const info = await tab.json(await tab.api("settings"));
+  assert.deepEqual([info.ai.baseUrl, info.learner.name], ["https://llm.test/v1", ""]);
+});
+
+test("a key that another tab keeps overtaking is refused with what to do, not as an internal error", async (context) => {
+  const { tab: a } = freshProfile();
+  const b = openTab();
+  await configure(a);
+  const { atomic } = a.Store;
+  let turns = 0;
+  a.Store.atomic = async (steps, mode) => {
+    if (mode !== "readonly") await b.Vault.set("noise", String(turns += 1));
+    return atomic(steps, mode);
+  };
+  const logged = context.mock.method(console, "error", () => {});
+  const refused = await a.post("settings", { ai: { apiKey: "sk-late" } });
+  assert.equal(refused.status, 409);
+  assert.equal((await a.json(refused)).error, "Les clés viennent de changer dans un autre onglet : réessaie.");
+  assert.equal((await a.post("settings/vault", { action: "mode", mode: "inconnu" })).status, 400);
+  assert.equal(logged.mock.callCount(), 0);
+});
+
+test("without Web Crypto (a page served over plain HTTP) a key is refused with what to do, the rest is saved", async (context) => {
+  const { tab } = freshProfile();
+  const { crypto } = globalThis;
+  context.after(() => Object.defineProperty(globalThis, "crypto", { value: crypto, configurable: true, writable: true }));
+  Object.defineProperty(globalThis, "crypto", { value: { getRandomValues: (array) => crypto.getRandomValues(array) }, configurable: true, writable: true });
+  const refused = await tab.post("settings", { ai: model("first", KEY) });
+  assert.equal(refused.status, 400);
+  assert.match((await tab.json(refused)).error, /pour cette visite seulement/);
+  const local = await tab.post("settings", { ai: { provider: "ollama", model: "petit" } });
+  assert.equal(local.status, 200, "a model without a key needs no encryption");
+  const { value, tag } = await tab.state();
+  assert.equal((await tab.post("state", value, ifMatch(tag))).status, 200, "nor does the progress");
+  assert.equal((await tab.post("settings/vault", { action: "mode", mode: "session" })).status, 200);
+  assert.equal((await tab.json(await tab.post("settings", { ai: model("first", KEY) }))).ai.hasKey, true);
+});

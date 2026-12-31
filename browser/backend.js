@@ -42,7 +42,7 @@
   const REASONING = Shared.settings.REASONING;
   const ELEVENLABS_MODEL = Shared.settings.ELEVENLABS_MODEL;
   const KNOWN_ERRORS = ["ApiError", "SettingsError", "StateValidationError", "CourseError", "ChatError", "ProviderError",
-    "VoiceError", "VaultLocked", "StorageError"];
+    "VoiceError", "VaultLocked", "VaultError", "StorageError"];
   const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
   const DOWNLOAD_FAILED = "Le téléchargement a échoué : réessaie dans un instant.";
 
@@ -999,14 +999,8 @@
     if (action === "unlock") {
       if (!(await Vault.unlock(String(payload.passphrase || "")))) throw new ApiError(403, "Phrase secrète incorrecte.");
     } else if (action === "lock") await Vault.lock();
-    else if (action === "mode") {
-      try {
-        await Vault.setMode(String(payload.mode || ""), payload.passphrase);
-      } catch (error) {
-        if (error.name === "VaultLocked" || error.name === "StorageError") throw error;
-        throw new SettingsError(error.message);
-      }
-    } else if (action === "forget") await Vault.clearAll();
+    else if (action === "mode") await Vault.setMode(String(payload.mode || ""), payload.passphrase);
+    else if (action === "forget") await Vault.clearAll();
     else throw new ApiError(400, "Action inconnue.");
     return json(200, await publicSettings(), { "Cache-Control": "no-store" });
   }
