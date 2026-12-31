@@ -101,7 +101,11 @@ test("a reply that takes long can still be stopped", async () => {
 });
 
 test("a reply that stops coming gives the page back, with a message", { timeout: 5000 }, async () => {
-  const app = await bootApp();
+  const patience = [];
+  const app = await bootApp({ globals: { setTimeout: (fn, ms, ...args) => {
+    if (ms >= 100000) patience.push(ms);
+    return quiet(setTimeout(fn, ms >= 100000 ? 150 : ms, ...args));
+  } } });
   const silent = app.run("sendMessage('Explique-moi les boucles')");
   await settle();
   const reply = await silent;
@@ -110,16 +114,18 @@ test("a reply that stops coming gives the page back, with a message", { timeout:
   assert.equal(app.run("isBusy()"), false, "the learner can write again");
   assert.equal(reply.stopped, undefined, "the learner did not stop it");
 
-  // Each piece that arrives gives it time again: 3 × 120 ms is longer than the 250 ms of a silence.
+  // Each piece that arrives gives it time again.
+  patience.length = 0;
   const talking = app.run("sendMessage('Encore')");
   await settle();
   const stream = app.control.chatStreams[1];
   for (const text of ["Une ", "boucle ", "répète."]) {
     stream.event("delta", { text });
-    await sleep(120);
+    await settle();
   }
   stream.event("done", { elapsed: 0.4, firstToken: 0.1, mode: "test" });
   assert.equal((await talking).content, "Une boucle répète.");
+  assert.deepEqual(patience, [200000, 100000, 100000, 100000, 100000]);
 });
 
 test("a reply that breaks off keeps what was written, says why, and can be asked again", async () => {
@@ -570,31 +576,30 @@ test("a save that gets no answer fails after a delay and the next one goes throu
 
 const savedTick = (app) => app.server.state.courses[0].modules.flatMap((module) => module.lessons).find((item) => item.id === "lists").status;
 
-test("a save that failed is tried again on its own, less and less often, and says it once", async () => {
-  // A hundred times faster than the page thinks: the gaps between two tries keep their proportions.
-  const app = await bootApp({ globals: { setTimeout: (fn, ms, ...args) => quiet(setTimeout(fn, ms / 100, ...args)) } });
-  const tries = [];
+test("a save that failed is tried again on its own, less and less often, and says it once", { timeout: 10000 }, async () => {
+  // A thousand times faster than the page thinks; the delays it asks for before each new try are kept.
+  const delays = [];
+  const app = await bootApp({ globals: { setTimeout: (fn, ms, ...args) => {
+    if (fn.name === "save") delays.push(ms);
+    return quiet(setTimeout(fn, ms / 1000, ...args));
+  } } });
   app.control.failPosts = true;
-  const log = app.log.push.bind(app.log);
-  app.log.push = (line) => { if (line === "POST api/state") tries.push(performance.now()); return log(line); };
   app.run("toggleLesson('lists')");
-  await sleep(10);
+  await settle();
   assert.match(app.toastText(), /non enregistrée\s: Disque plein\. Kenobi réessaie aussi tout seul\./);
   app.run("toast.querySelector('span').textContent = ''");
-  await sleep(480);
-  assert.ok(tries.length >= 4, `${tries.length} tries`);
-  const gaps = tries.slice(1, 4).map((time, index) => time - tries[index]);
-  assert.ok(gaps[1] > gaps[0] && gaps[2] > gaps[1], `growing gaps: ${gaps.map(Math.round).join(", ")} ms`);
+  while (delays.length < 5) await sleep(5);
+  assert.deepEqual(delays.slice(0, 5), [5000, 10000, 20000, 30000, 30000]);
   assert.equal(app.toastText(), "", "one message, not one per try");
   assert.match(app.node("save-status").textContent, /Échec/, "the bar keeps saying it");
 
   app.control.failPosts = false;
-  await sleep(350);
+  while (app.run("hasUnsaved()")) await sleep(5);
   assert.equal(savedTick(app), "done", "the change is saved without a gesture");
   assert.equal(app.node("save-status").textContent, "Enregistré localement");
-  const settled = tries.length;
-  await sleep(350);
-  assert.equal(tries.length, settled, "and nothing more is sent");
+  const [sent, asked] = [app.count("POST api/state"), delays.length];
+  await sleep(80);
+  assert.deepEqual([app.count("POST api/state"), delays.length], [sent, asked], "and nothing more is sent");
 });
 
 test("what is undone after a save whose answer was lost stays undone", async () => {
