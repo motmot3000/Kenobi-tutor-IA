@@ -1,11 +1,15 @@
 """Passerelle vocale (gateway.py) : une ligne d'appel extérieure parle à Kenobi comme à un agent."""
+import contextlib
 import http.client
 import io
 import json
 import os
+import socket
 import stat
 import tempfile
 import threading
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -198,6 +202,121 @@ class GatewayTests(unittest.TestCase):
         self.assertTrue(any("Première question" in content for content in contents))
         self.assertTrue(any("Première réponse." in content for content in contents))
         self.assertEqual(sum("Deuxième question" in content for content in contents), 1, "la question n'arrive qu'une fois")
+
+    def contents(self):
+        return [item["content"].replace("[Appel vocal] ", "") for item in self.session()["messages"]]
+
+    @contextlib.contextmanager
+    def model_held_on_its_first_reply(self):
+        """A model whose first reply waits for `release` ; `seen` : the discussion as each reply found it."""
+        model = types.SimpleNamespace(answering=threading.Event(), release=threading.Event(), seen=[])
+
+        def stream_reply(state, payload, **options):
+            session = gateway.tutor.find_session(state, payload["sessionId"])[1]
+            model.seen.append([item["content"].replace("[Appel vocal] ", "") for item in session["messages"]])
+            number = len(model.seen)
+            if number == 1:
+                model.answering.set()
+                model.release.wait(10)
+            yield "delta", {"text": f"Réponse {number}."}
+            yield "done", {}
+
+        with mock.patch.object(gateway.tutor, "stream_reply", stream_reply):
+            try:
+                yield model
+            finally:
+                model.release.set()
+
+    def later(self, action, *args, **options):
+        """`action` in a thread of its own, whose `join` gives the result."""
+        results = []
+        thread = threading.Thread(target=lambda: results.append(action(*args, **options)), daemon=True)
+        thread.start()
+
+        def result(timeout=5):
+            thread.join(timeout)
+            return results[0] if results else None
+
+        return result
+
+    def test_a_sentence_said_during_a_reply_waits_for_its_end(self):
+        gateway.create_token(self.token_file)
+        for stream in (True, False):
+            with self.subTest(stream=stream), self.model_held_on_its_first_reply() as model:
+                before = self.contents()
+                first = self.later(self.call, "Un", stream=stream)
+                self.assertTrue(model.answering.wait(5))
+                second = self.later(self.call, "Deux", stream=stream)
+                self.assertIsNone(second(0.3), "answered during the first reply")
+                model.release.set()
+                self.assertEqual([first()[0], second()[0]], [200, 200])
+                self.assertEqual(self.contents(), before + ["Un", "Réponse 1.", "Deux", "Réponse 2."])
+                self.assertEqual(model.seen[1], before + ["Un", "Réponse 1.", "Deux"], "it knows the first reply")
+
+    def test_a_sentence_that_waited_too_long_is_refused_and_leaves_no_trace(self):
+        gateway.create_token(self.token_file)
+        refused = {"error": {"message": "Kenobi répond encore à la phrase d’avant : réessaie dans un instant.",
+                             "type": "kenobi_error"}}
+        with self.model_held_on_its_first_reply() as model:
+            first = self.later(self.call, "Un")
+            self.assertTrue(model.answering.wait(5))
+            with mock.patch.object(gateway, "TURN_WAIT", 0.05):
+                status, _, raw = self.call("Deux", stream=False)
+                self.assertEqual((status, json.loads(raw)), (409, refused))
+                chunks, done = openai_chunks(self.call("Trois")[2])
+                self.assertEqual((chunks[-1], done), (refused, True))
+            model.release.set()
+            self.assertEqual(self.spoken(first()[2]), ("Réponse 1.", True))
+            self.assertEqual(self.spoken(self.call("Quatre")[2]), ("Réponse 2.", True))
+        self.assertEqual(self.contents(), ["Un", "Réponse 1.", "Quatre", "Réponse 2."])
+
+    def test_sentences_wait_in_the_order_they_came_and_one_that_was_cut_is_skipped(self):
+        def ask(text, cancel=None):
+            written = []
+            gateway.stream(self.server, {"messages": [{"role": "user", "content": text}]}, written.append, cancel)
+            return b"".join(written)
+
+        with self.model_held_on_its_first_reply() as model:
+            asked, cut = [self.later(ask, "Un")], gateway.new_cancel()
+            self.assertTrue(model.answering.wait(5))
+            line = gateway._lines[self.server]
+            for place, (text, cancel) in enumerate((("Deux", None), ("Coupée", cut), ("Trois", None)), 2):
+                asked.append(self.later(ask, text, cancel))
+                while len(line._turns) < place:
+                    time.sleep(0.001)
+            cut.set()  # its client has left
+            model.release.set()
+            for answer in asked:
+                self.assertTrue(answer().endswith(b"data: [DONE]\n\n"))
+        self.assertEqual(self.contents(), ["Un", "Réponse 1.", "Deux", "Réponse 2.", "Trois", "Réponse 3."])
+        self.assertEqual(line._turns, [])
+
+    def test_the_sentence_that_cuts_a_reply_comes_after_what_was_said(self):
+        token = gateway.read_token(gateway.create_token(self.token_file))
+        replies = []
+
+        def stream_reply(state, payload, *, cancel, **options):
+            replies.append(payload["message"])
+            if len(replies) > 1:
+                yield "delta", {"text": "Alors autrement."}
+            while len(replies) == 1:
+                yield "delta", {"text": "Une phrase. "}
+                time.sleep(0.01)
+            yield "done", {}
+
+        body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "Un"}]}).encode()
+        with mock.patch.object(gateway.tutor, "stream_reply", stream_reply):
+            with socket.create_connection((HOST, self.port), timeout=5) as connection:
+                connection.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nHost: 127.0.0.1\r\n"
+                                   b"Content-Type: application/json\r\nContent-Length: %d\r\n" % len(body)
+                                   + b"Authorization: Bearer %s\r\n\r\n" % token.encode() + body)
+                received = b""
+                while b"Une phrase." not in received:
+                    received += connection.recv(4096)
+            self.assertEqual(self.spoken(self.call("Deux")[2]), ("Alors autrement.", True))
+        question, said, *rest = self.contents()
+        self.assertEqual((question, said[:11], rest), ("Un", "Une phrase.", ["Deux", "Alors autrement."]))
+        self.assertEqual([item.get("stopped") for item in self.session()["messages"]], [None, True, None, None])
 
     def test_model_error_removes_the_unanswered_question(self):
         gateway.create_token(self.token_file)

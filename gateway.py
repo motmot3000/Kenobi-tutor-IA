@@ -13,6 +13,7 @@ La passerelle est fermée tant que son jeton n'existe pas :
 Seule une requête de cet ordinateur (client et en-tête Host en boucle locale) avec le bon jeton est servie.
 """
 import argparse
+import contextlib
 import hmac
 import json
 import os
@@ -21,8 +22,10 @@ import secrets
 import socket
 import stat
 import sys
+import threading
 import time
 import uuid
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,6 +38,7 @@ from state_store import ApiError
 MODEL = "kenobi"
 MAX_BODY = 512 * 1024
 MAX_HEARD = 4000
+TURN_WAIT = 30  # seconds a sentence waits for the reply in progress
 TOKEN_NAME = "gateway.token"
 # Consignes que l'application d'appel place avant la phrase entendue : Kenobi a les siennes (tutor.PHONE_RULES).
 _LEADING_RULES = re.compile(r"^(?:\s*\[[^\]\n]*\]\s*\n)+")
@@ -177,13 +181,48 @@ def _chunk(completion_id, created, delta=None, finish=None):
             "choices": [{"index": 0, "delta": delta or {}, "finish_reason": finish}]}
 
 
+class _Line:
+    """The sentences of a call get their reply one at a time, in the order they came: two replies written together would
+    mix in the session, and the second would be given without knowing the first."""
+
+    def __init__(self):
+        self._turns = []  # the one that is answered, then those that wait
+        self._moved = threading.Condition()
+
+    @contextlib.contextmanager
+    def turn(self, cancel):
+        mine = object()
+        try:
+            with self._moved:
+                self._turns.append(mine)
+                if not self._moved.wait_for(lambda: self._turns[0] is mine, TURN_WAIT):
+                    raise GatewayError(409, "Kenobi répond encore à la phrase d’avant : réessaie dans un instant.",
+                                       "kenobi_error")
+            if cancel is not None and cancel.is_set():  # its client left while it waited: nothing is written of it
+                raise GatewayError(499, "Réponse interrompue.", "kenobi_error")
+            yield
+        finally:
+            with self._moved:
+                self._turns.remove(mine)
+                self._moved.notify_all()
+
+
+_lines = weakref.WeakKeyDictionary()  # one for each server
+
+
 def answer(server, payload, cancel=None):
     """Évènements d'un tour : ('text', morceau à dire)…, puis ('done', {reply}) ; les erreurs lèvent GatewayError.
 
     La phrase entendue est enregistrée dans la séance avant la réponse, la réponse complète après ; un tour coupé
-    avant toute réponse est retiré (l'application d'appel reprend ces mots au tour suivant).
+    avant toute réponse est retiré (l'application d'appel reprend ces mots au tour suivant). Un tour qui arrive pendant
+    un autre attend sa fin.
     """
     heard = heard_text(payload)
+    with _lines.setdefault(server, _Line()).turn(cancel):
+        yield from _answer(server, heard, cancel)
+
+
+def _answer(server, heard, cancel):
     message = f"[Appel vocal] {heard}"
     user_id = _message_id()
     turn = {}

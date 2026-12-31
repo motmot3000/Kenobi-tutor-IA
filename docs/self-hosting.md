@@ -129,6 +129,10 @@ The call application then uses:
   are dropped: Kenobi has its own phone rules. With nothing left in that message, the one before it is used if it has
   had no reply yet; otherwise the request gets a 400, a sentence is never asked twice.
 
+One reply at a time: a sentence that arrives during a reply (the caller cut Kenobi off, for example) waits for its
+end, 30 seconds at most; after that it is refused (a 409, or an error in the stream) and leaves no trace. The discussion
+keeps the order in which things were said.
+
 A failure once the stream has started comes as `data: {"error": {"message", "type"}}`; `data: [DONE]` ends the stream
 either way.
 
