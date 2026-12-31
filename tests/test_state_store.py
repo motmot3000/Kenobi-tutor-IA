@@ -18,8 +18,10 @@ import state_store
 from state_store import DefaultPlan, StateStore
 
 try:
+    from test_memory import written_by_the_application
     from test_server import sample_state
 except ImportError:  # run as tests.test_state_store
+    from tests.test_memory import written_by_the_application
     from tests.test_server import sample_state
 
 
@@ -94,6 +96,15 @@ class StateStoreTests(unittest.TestCase):
         self.store.save_state(copy.deepcopy(self.state))
         self.assertEqual(sorted(json.loads((folder / "course.json").read_text(encoding="utf-8"))["title"] for folder in self.trashed()),
                          ["Git", "Git, remis en place"])
+
+    def test_what_the_application_writes_comes_back_as_it_was(self):
+        written = written_by_the_application()
+        self.store.save_state(copy.deepcopy(written))
+        stored = self.store.load_state()
+        self.assertEqual(stored["later"], written["later"])
+        for key in ("sessions", "memory", "tools", "later"):
+            with self.subTest(key=key):
+                self.assertEqual(stored["courses"][0][key], written["courses"][0][key])
 
     def test_an_unreadable_state_file_is_not_overwritten(self):
         self.store.state_path.write_text('{"version": 1, "courses": [', encoding="utf-8")

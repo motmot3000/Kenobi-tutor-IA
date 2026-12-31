@@ -590,9 +590,9 @@ def migrate_cases():
     base = written_by_the_application()
     course = base["courses"][0]
     course["memory"] = {"recalls": [{"id": "r", "items": [], "number": 1, "attempts": 0}]}
-    course["modules"], course["sessions"] = course["modules"][:1], course["sessions"][1:]
+    course["modules"] = course["modules"][:1]
     odd = REPLACEMENTS + (DELETE, "active", "completed", "Tutor", "USER", "x.py\ny", "20 min", "x" * 40, "x" * 41, "\U0001F600" * 41, "a" * 65)
-    cases += [mutated(base, path, value) for path in paths(base) for value in odd if len(path) > 2]
+    cases += [mutated(base, path, value) for path in paths(base) for value in odd if len(path) > 2 and "later" not in path]
     return cases
 
 

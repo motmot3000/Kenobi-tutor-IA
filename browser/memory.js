@@ -677,9 +677,14 @@
   const MESSAGE_ROLES = ["user", "tutor", "assistant", "kenobi"];
   const FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
   const DURATION_TEXT = /^[^\x00-\x1f\x7f<>"&]{0,40}$/u;
+  const isText = (value) => typeof value === "string";
   const isNumberOrNone = (value) => isNone(value) || isNumber(value);
+  const isRecallResult = (value) => isDict(value) && isText(value.messageId) && typeof value.passed === "boolean" &&
+    Array.isArray(value.items) && value.items.every((entry) => isDict(entry) && isText(entry.name) &&
+      (isNone(entry.ok) || typeof entry.ok === "boolean"));
+  const SESSION_FIELDS = { contract: isDict, recallResult: isRecallResult };
   const MESSAGE_FIELDS = { attempt: isNumber, elapsed: isNumberOrNone, firstToken: isNumberOrNone, run: isDict, qcm: isDict,
-    files: Array.isArray };
+    files: Array.isArray, failure: isText };
   const RUN_FIELDS = { attempt: isNumber, exit: isNumberOrNone, errorLine: isNumberOrNone, durationMs: isNumberOrNone };
   const RECALL_FIELDS = { number: isNumber, attempts: isNumber };
 
@@ -715,7 +720,7 @@
 
   function cleanSession(session) {
     let changed = cleanDuration(session);
-    changed = keepTyped(session, { contract: isDict }) || changed;
+    changed = keepTyped(session, SESSION_FIELDS) || changed;
     changed = keepTyped(get(session, "contract", {}), { criteria: Array.isArray }) || changed;
     if (typeof session.status === "string" && !SESSION_STATUSES.includes(session.status)) {
       session.status = "completed"; // as the interface reads anything but « active »
@@ -727,7 +732,7 @@
 
   // Puts back in order the secondary fields that the page shows, or the tutor reads, as they are (memory._clean_state):
   // an odd value comes from a file edited by hand or from a forged backup, and must not cost the learner the rest.
-  // Never throws. Mutates `state`; returns true if it changed.
+  // A field it does not know is left alone. Never throws. Mutates `state`; returns true if it changed.
   function cleanState(state) {
     let changed = false;
     for (const course of mappings(isDict(state) ? state.courses : null)) {

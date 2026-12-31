@@ -504,15 +504,28 @@ def _is_list(value):
     return isinstance(value, list)
 
 
+def _is_text(value):
+    return isinstance(value, str)
+
+
 def _is_number_or_none(value):
     return value is None or _is_number(value)
+
+
+def _is_recall_result(value):
+    """How a recall ended, drawn notion by notion. Without it, the page reads the reply that closed the recall."""
+    return (_is_mapping(value) and _is_text(value.get("messageId")) and isinstance(value.get("passed"), bool)
+            and _is_list(value.get("items"))
+            and all(_is_mapping(item) and _is_text(item.get("name"))
+                    and (item.get("ok") is None or isinstance(item["ok"], bool)) for item in value["items"]))
 
 
 _FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # a file name the terminal bridge opens
 _DURATION_TEXT = re.compile(r"[^\x00-\x1f\x7f<>\"&]{0,40}")  # « 20 min », in a hand-written state
 # Optional fields, by the type the application writes: numbers the page shows, objects and lists it walks through.
+_SESSION_FIELDS = {"contract": _is_mapping, "recallResult": _is_recall_result}
 _MESSAGE_FIELDS = {"attempt": _is_number, "elapsed": _is_number_or_none, "firstToken": _is_number_or_none,
-                   "run": _is_mapping, "qcm": _is_mapping, "files": _is_list}
+                   "run": _is_mapping, "qcm": _is_mapping, "files": _is_list, "failure": _is_text}
 _RUN_FIELDS = {"attempt": _is_number, "exit": _is_number_or_none, "errorLine": _is_number_or_none,
                "durationMs": _is_number_or_none}
 _RECALL_FIELDS = {"number": _is_number, "attempts": _is_number}
@@ -552,7 +565,7 @@ def _clean_message(message):
 
 
 def _clean_session(session):
-    changed = _clean_duration(session) | _keep_typed(session, {"contract": _is_mapping})
+    changed = _clean_duration(session) | _keep_typed(session, _SESSION_FIELDS)
     changed |= _keep_typed(session.get("contract", {}), {"criteria": _is_list})
     if isinstance(session.get("status"), str) and session["status"] not in SESSION_STATUSES:
         session["status"] = "completed"  # as the interface reads anything but « active »
@@ -564,9 +577,10 @@ def _clean_session(session):
 
 def _clean_state(state):
     """Puts back in order the secondary fields that the page shows, or the tutor reads, as they are: durations, status
-    of a session and its contract, author, counters and run of a message, numbers of a recall, file of the tools. The
-    application writes nothing else there: an odd value comes from a file edited by hand or from a forged backup, and
-    must not cost the learner the rest. Never raises. Returns True if the state changed."""
+    of a session, its contract and the result of its recall, author, counters, failure and run of a message, numbers of
+    a recall, file of the tools. The application writes nothing else there: an odd value comes from a file edited by
+    hand or from a forged backup, and must not cost the learner the rest. A field it does not know is left alone. Never
+    raises. Returns True if the state changed."""
     changed = False
     for course in _mappings(state.get("courses") if isinstance(state, dict) else None):
         tools = course.get("tools")

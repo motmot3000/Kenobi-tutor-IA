@@ -115,13 +115,16 @@ def sample_state():
 
 
 def written_by_the_application():
-    """Every optional field of a session and of its messages, as the page and the voice gateway write them."""
+    """Every optional field of a session and of its messages, as the page and the voice gateway write them, and a field
+    that only a later version knows, everywhere one may come."""
     state = sample_state()
     course = state["courses"][0]
     course["tools"] = {"terminal": True, "language": "shell", "file": "exercice.sh"}
     run = {"cmd": "python3 exercice.py", "exit": 1, "file": "exercice.py", "lesson": "variables", "source": "shell",
            "durationMs": 41.5, "status": "error", "errorType": "NameError", "errorLine": 2, "errorMessage": "name 'x'", "attempt": 2}
     stamp = "2026-11-02T09:01:00Z"
+    course["sessions"][0].update(recallId="recall-1-1793649600000", recallResult={"messageId": "m0", "passed": False, "items": [
+        {"name": "Indentation", "ok": True}, {"name": "Lire une condition", "ok": False}, {"name": "Boucle while", "ok": None}]})
     course["sessions"][1].update(status="active", duration=0, validatedAt=stamp, contract={
         "objective": "écrire une condition", "criteria": ["un if", "un else"]}, messages=[
         {"id": "m1", "role": "user", "createdAt": stamp, "content": "[Exécution]", "run": run, "reason": "exercise", "text": ""},
@@ -132,7 +135,11 @@ def written_by_the_application():
         {"id": "m4", "role": "user", "createdAt": stamp, "content": "B", "qcm": {"messageId": "m2", "choice": "B", "correct": None}},
         {"id": "m5", "role": "user", "createdAt": stamp, "content": "Lis.", "text": "Lis.", "files": [{"name": "a.py", "lines": 3, "chars": 40}]},
         {"id": "m6", "role": "assistant", "createdAt": stamp, "content": "Oui.", "voice": True, "via": "gateway", "stopped": True,
-         "elapsed": None, "firstToken": None}])
+         "elapsed": None, "firstToken": None},
+        {"id": "m7", "role": "tutor", "createdAt": stamp, "content": "Regarde la", "error": True,
+         "failure": "La réponse de Kenobi a été coupée."}])
+    for holder in (state, course, course["memory"], *course["sessions"], course["sessions"][0]["recallResult"], *course["sessions"][1]["messages"]):
+        holder["later"] = {"since": [2027, None]}
     return state
 
 
@@ -706,6 +713,8 @@ class BuiltinPlanTests(unittest.TestCase):
         message = lambda state, index: session(state)["messages"][index]  # noqa: E731
         lesson = lambda state: state["courses"][0]["modules"][0]["lessons"][0]  # noqa: E731
         tools = lambda state: state["courses"][0]["tools"]  # noqa: E731
+        recall = lambda state: state["courses"][0]["sessions"][0]  # noqa: E731
+        result = lambda **changes: {"messageId": "m0", "passed": True, "items": [{"name": "Indentation", "ok": True}], **changes}  # noqa: E731
         gone = object()
         for place, key, value, expected in (
             (lesson, "duration", markup, 0), (lesson, "duration", "x" * 41, 0), (lesson, "duration", "≈ 1 h 30", "≈ 1 h 30"),
@@ -719,6 +728,12 @@ class BuiltinPlanTests(unittest.TestCase):
             (lambda state: message(state, 0), "run", "texte", gone), (lambda state: message(state, 0)["run"], "errorLine", markup, gone),
             (lambda state: message(state, 0)["run"], "exit", "1", gone), (lambda state: message(state, 3), "qcm", ["B"], gone),
             (lambda state: message(state, 4), "files", "a.py", gone), (lambda state: message(state, 4), "files", [None, 3], []),
+            (lambda state: message(state, 6), "failure", {"a": 1}, gone), (lambda state: message(state, 6), "failure", None, gone),
+            (recall, "recallResult", result(), result()), (recall, "recallResult", result(items=[]), result(items=[])),
+            (recall, "recallResult", markup, gone), (recall, "recallResult", {}, gone), (recall, "recallResult", result(messageId=3), gone),
+            (recall, "recallResult", result(passed="oui"), gone), (recall, "recallResult", result(items="ab"), gone),
+            (recall, "recallResult", result(items=[None]), gone), (recall, "recallResult", result(items=[{"ok": True}]), gone),
+            (recall, "recallResult", result(items=[{"name": "Indentation", "ok": 0}]), gone),
         ):
             with self.subTest(key=key, value=str(value)[:30]):
                 state = written_by_the_application()
