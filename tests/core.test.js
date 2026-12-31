@@ -453,6 +453,10 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
     "- QCM : 2 réponses, 1 fausse (« Qu'affiche ce code ? » → a choisi « 26 »).",
     "- Aide demandée : 1 × « Un indice », 2 × « Explique autrement ».",
     "- Messages de l'apprenant : 8.", tail].join("\n"));
+  // A reply cut on its way shows no verdict: it is not one that was given.
+  const whole = C.lessonDigest(clone, session);
+  const cut = { ...session, messages: [...session.messages, ask("u9", "[Exécution]", { run: { status: "ok" } }), { ...say("t7", "```kenobi-verdict\nrésultat: réussi\n```\nBra"), error: true, failure: "Coupée." }] };
+  assert.equal(C.lessonDigest(clone, cut), whole.replace("l'apprenant : 8", "l'apprenant : 9"));
   session.messages = session.messages.slice(9, 11);
   assert.equal(C.lessonDigest(clone, session), [head, "- QCM : 1 réponse, toutes justes.", "- Aide demandée : aucune.",
     "- Messages de l'apprenant : 1.", tail].join("\n"));

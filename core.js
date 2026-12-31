@@ -849,7 +849,7 @@
     }
     const verdicts = { reussi: 0, "sortie-juste": 0, "pas-encore": 0 };
     for (const message of messages) {
-      const verdict = reading.answering.has(message.id) ? replyVerdict(message.content) : null;
+      const verdict = !message.error && reading.answering.has(message.id) ? replyVerdict(message.content) : null;
       if (verdict && hasOwn(verdicts, verdict)) verdicts[verdict] += 1;
     }
     if (verdicts.reussi + verdicts["sortie-juste"] + verdicts["pas-encore"]) {
