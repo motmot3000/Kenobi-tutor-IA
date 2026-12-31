@@ -33,20 +33,24 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
 3. The backend rebuilds the context from the **saved state** (`tutor.py` / `browser/tutor.js`):
    - a **system prompt**, stable during a session (good for prompt caching): Kenobi's persona and method
      (`PERSONA`), the session context (date, learner, course, module, lesson and its goals, lesson contract, terminal,
-     memory of the course — profile, notions by level, lessons done —, last sessions, excerpt of the course document
-     for the module), and the protocol of the interface blocks (`PROTOCOL_*`). A module's recap (`"kind": "recap"`,
-     « Récapitulatif » on screen) adds its rules (`RECAP_RULES`) and the lessons of the module to take up. Texts that
-     are only data (the excerpt, the lesson read, the statement of the open instruction) sit between two lines of
-     quotes longer than any run of quotes they hold, so they cannot close their frame. A list cut at its limit says
-     how many entries are left. The date is the learner's (`today`, sent by the page), not the server's;
+     memory of the course — profile, notions by level, lessons done —, last sessions, the module's section of the
+     course document), and the protocol of the interface blocks (`PROTOCOL_*`). A module's recap (`"kind": "recap"`,
+     « Récapitulatif » on screen) adds its rules (`RECAP_RULES`) and the lessons of the module to take up. The section
+     goes whole up to `PLAN_EXCERPT_LIMIT` characters, as every built-in module does; a longer one loses its middle and
+     says so. Texts that are only data (the section, the lesson read, the statement of the open instruction) sit between
+     two lines of quotes longer than any run of quotes they hold, so they cannot close their frame; the other texts of
+     the course and the memory (titles, goals, notes) each hold on one line. A list cut at its limit shows the notions
+     of the lesson, then of its module, first, and says how many entries are left. The date is the learner's (`today`,
+     sent by the page), not the server's;
    - while an instruction is open, its statement, file and expected result are in this context too, outside the history
      window like the contract (the reminder forbids repeating its block);
    - the **history** of the session, bounded (60 messages, 90 000 characters; the new message counts for at most half
      of the budget, so a very big attached file never empties the history);
    - the **message**, followed by a reminder for this turn only (`turn_note`): open the lesson with a course (a short
-     one when the lesson is already validated; a condensed sheet of the module for a recap, then one quick
-     question at a time), judge an attempt without correcting it — with or without a lesson contract —, ask a
-     multiple-choice question after two replies without one, etc.
+     one when the lesson is already validated, or when the learner says they know it: the first exercise then checks
+     it; a condensed sheet of the module for a recap, then one quick question at a time), judge an attempt without
+     correcting it — with or without a lesson contract —, ask a multiple-choice question after two replies without
+     one, etc.
 4. The provider client (`providers.py` / `browser/providers.js`) streams the answer (OpenAI-compatible
    `/chat/completions` or Anthropic `/messages`), and learns which optional parameters a model refuses
    (`reasoning_effort`, `temperature`, `max_tokens`) to stop sending them, and which `max_tokens` ceiling it announces
