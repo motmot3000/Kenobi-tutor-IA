@@ -260,9 +260,8 @@ class Settings:
             problem = self._read()[1]
             if problem:
                 raise SettingsFileError(problem, self.path)
-            self.directory.mkdir(parents=True, exist_ok=True)
-            if os.name != "nt":
-                os.chmod(self.directory, 0o700)
+            # A folder that is already there keeps its mode: with KENOBI_CONFIG_DIR it may be anyone's, a home or /tmp.
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             atomic_write(self.path, payload, 0o600)
 
     # Modèle d'IA

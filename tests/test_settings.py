@@ -45,6 +45,15 @@ class SettingsTests(unittest.TestCase):
         ai = self.settings.ai()
         self.assertEqual((ai["baseUrl"], ai["apiKey"], ai["kind"]), ("https://api.mistral.ai/v1", "clef-secrete-de-test", "openai"))
 
+    def test_the_folder_is_private_when_it_is_new_and_left_alone_otherwise(self):
+        shared = Path(self.directory.name) / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o755)
+        for folder, expected in ((Path(self.directory.name) / "new", 0o700), (shared, 0o755)):
+            settings = Settings(folder)
+            settings.update({"ai": {"provider": "mistral", "apiKey": "clef", "model": "m"}})
+            self.assertEqual([stat.S_IMODE(os.stat(item).st_mode) for item in (folder, settings.path)], [expected, 0o600])
+
     def test_a_key_stays_bound_to_the_address_it_was_given_for(self):
         self.settings.update({"ai": {"provider": "custom", "baseUrl": "http://127.0.0.1:1234/v1/", "apiKey": "clef-a", "model": "m"}})
         self.assertEqual(self.settings.ai()["baseUrl"], "http://127.0.0.1:1234/v1")
