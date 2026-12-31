@@ -26,14 +26,16 @@ serve:
   version tag. On first read the built-in course (`data/default-state.json`) is copied.
 - `GET api/state/tag` → `{tag}`: cheap check used by open pages every few seconds.
 - `POST api/state` (JSON, ≤ 64 MiB): saves the whole state. With `If-Match: "<tag>"`, refused with **409**
-  `{error, conflict: true, tag}` if the state changed since that version; the page then merges the messages it does
-  not have, drops the courses that were deleted elsewhere, and saves again. The page always sends the header; without
-  it the state is replaced as it is, whatever was saved meanwhile. Answer: `{ok: true, tag}`. Validation
-  errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste des cours est
-  illisible. »), never a field name. Past 64 MiB: 413, and the message tells the learner how to make room. A course
-  removed from the state goes to the trash with its sessions, memory and document. The page gives up a request that
-  gets no answer after 20 seconds, plus one second for every 32 KiB that it sends or that the answer announces, and
-  shows the save as failed.
+  `{error, conflict: true, tag}` if the state changed since that version; the page then reads the saved state, merges
+  both sides' changes against the version they share, and saves again. The page always sends the header; without it the
+  state is replaced as it is, whatever was saved meanwhile. Answer: `{ok: true, tag}`; the tag depends on the saved
+  content only. Validation errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste
+  des cours est illisible. »), never a field name. A secondary field of the wrong type is repaired or left out, and a
+  field the server does not know is kept as it is. Past 64 MiB: 413, and the message tells the learner how to make
+  room. A course removed from the state goes to the trash with its sessions, memory and document. The page gives up a
+  request that gets no answer after 20 seconds, plus one second for every 32 KiB that it sends or that the answer
+  announces, shows the save as failed and tries again; a refused save (400, 413) waits for a change, or for the learner
+  to come back to the page.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation
