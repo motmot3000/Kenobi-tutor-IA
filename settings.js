@@ -649,19 +649,25 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
-  function pollInstall() {
+  // Where the installation stands, every second and a half while the dialog is open; a server that no longer answers is
+  // asked less and less often.
+  function pollInstall(failures = 0) {
     clearTimeout(pollTimer);
+    if (!$("settings-dialog").open) return;
+    const last = turn("install");
     pollTimer = setTimeout(async () => {
-      if (!$("settings-dialog").open) return;
-      try {
-        voiceStatus = await requestJson("api/voice/status");
-      } catch {
-        return pollInstall();
+      const status = await requestJson("api/voice/status").catch(() => null);
+      if (!last()) return;
+      if (!status) {
+        setStatus("voice-status-line", "Le serveur ne répond plus : Kenobi réessaie tout seul.", "error");
+        return pollInstall(failures + 1);
       }
+      if (failures) setStatus("voice-status-line", "");
+      voiceStatus = status;
       if (tab === "voice") refreshLocalVoice();
       if (voiceStatus.local?.installing) pollInstall();
       else hooks.onSaved(info);
-    }, 1500);
+    }, Math.min(1500 * 2 ** failures, 30000));
   }
 
   // Profil
@@ -729,6 +735,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // The dialog opens or closes: what was typed in it goes away, and so does an answer still awaited by the last opening.
   function forgetPanel() {
+    clearTimeout(pollTimer);
+    turn("install");
     ready = false;
     drafts = {};
     shownTab = "";
@@ -1236,9 +1244,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     settingsDialog.addEventListener("keydown", (event) => handleTabKeys(event, (button) => selectTab(button.dataset.tab, { focus: true })));
     settingsDialog.addEventListener("input", handleSettingsInput);
     settingsDialog.addEventListener("close", () => {
-      if (settingsDialog.open) return; // the browser says it late: the dialog may be open again
-      clearTimeout(pollTimer);
-      forgetPanel();
+      if (!settingsDialog.open) forgetPanel(); // the browser says it late: the dialog may be open again
     });
     importDialog.addEventListener("click", handleImportClick);
     importDialog.addEventListener("keydown", (event) => handleTabKeys(event, (button) => selectImportTab(button.dataset.importMode)));

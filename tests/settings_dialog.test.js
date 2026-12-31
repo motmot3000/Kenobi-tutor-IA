@@ -663,6 +663,57 @@ test("installing the local voice does not undo what was chosen", async () => {
   doc.getElementById("settings-dialog").close();
 });
 
+test("a server that no longer answers during the installation is asked less and less often, and the page says so", async () => {
+  const step = (percent) => json(200, { ...VOICE_STATUS, ready: false, local: { installed: false, installing: true, percent, stepLabel: `Étape ${percent}` } });
+  let answer = () => step(5);
+  const { settings, doc, timers, calls } = mount({ routes: { "api/voice/status": () => answer() } });
+  await settings.open("voice");
+  await tick();
+  const next = async () => {
+    assert.equal(timers.length, 1, "one look at a time");
+    const [{ run, delay }] = timers.splice(0, 1);
+    run();
+    await tick(3);
+    return delay;
+  };
+  const shown = () => [q(doc, '.engine-body[data-engine="local"]').innerHTML.match(/Étape \d+/)?.[0], doc.getElementById("voice-status-line").textContent];
+  answer = () => step(20);
+  assert.equal(await next(), 1500);
+  assert.deepEqual(shown(), ["Étape 20", ""]);
+  answer = () => { throw new TypeError("Failed to fetch"); };
+  const delays = [];
+  for (let look = 0; look < 7; look += 1) delays.push(await next());
+  assert.deepEqual(delays, [1500, 3000, 6000, 12000, 24000, 30000, 30000]);
+  assert.equal(shown()[0], "Étape 20", "the last progress known stays");
+  assert.match(shown()[1], /ne répond plus/);
+  answer = () => step(40);
+  await next();
+  assert.deepEqual([...shown(), timers[0].delay], ["Étape 40", "", 1500]);
+
+  const late = later();
+  answer = late.route;
+  await next();
+  doc.getElementById("settings-dialog").close();
+  late.release(step(60));
+  await tick();
+  assert.equal(timers.length, 0, "closed, the dialog asks nothing more");
+  assert.equal(calls.filter((call) => call.path === "api/voice/status").length, 11);
+});
+
+test("closed before the installation has answered, the dialog does not follow it", async () => {
+  const started = later();
+  const voiceStatus = { ...VOICE_STATUS, ready: false, local: { installed: false, installing: false, command: "python3 installer" } };
+  const { settings, doc, timers } = mount({ voiceStatus, routes: { "api/voice/install": started.route } });
+  await settings.open("voice");
+  await tick();
+  q(doc, '[data-settings="install-voice"]').click();
+  await tick(3);
+  doc.getElementById("settings-dialog").close();
+  started.release(json(200, { ...voiceStatus, local: { installed: false, installing: true, percent: 1 } }));
+  await tick();
+  assert.equal(timers.length, 0);
+});
+
 test("what is typed in a tab is still there when the learner comes back to it", async () => {
   const { settings, doc } = mount();
   await settings.open("ai");

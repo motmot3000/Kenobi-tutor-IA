@@ -64,10 +64,17 @@ function streamOf(chunks) {
 function mount({ payload = publicInfo(), backend = "server", routes = {}, voiceStatus = VOICE_STATUS } = {}) {
   const doc = new Doc();
   const calls = [];
+  const timers = [];
   const ctx = {
-    console, TextEncoder, TextDecoder, AbortController, URL, Blob, clearTimeout,
-    // Long timers (install polling, reload after an import) never fire: they would keep the test process alive.
-    setTimeout: (fn, delay) => (delay > 100 ? 0 : setTimeout(fn, delay)),
+    console, TextEncoder, TextDecoder, AbortController, URL, Blob,
+    // Long timers (install polling, reload after an import) wait in `timers` for the test to run them: they would keep the
+    // process alive.
+    setTimeout: (run, delay) => {
+      if (!(delay > 100)) return setTimeout(run, delay);
+      timers.push({ run, delay });
+      return timers[timers.length - 1];
+    },
+    clearTimeout: (id) => (timers.includes(id) ? timers.splice(timers.indexOf(id), 1) : clearTimeout(id)),
     document: doc, navigator: {}, isSecureContext: false, KENOBI_BACKEND: backend,
     Audio: class { play() { return Promise.resolve(); } },
     location: { reload() { ctx.reloaded = true; } }
@@ -89,7 +96,7 @@ function mount({ payload = publicInfo(), backend = "server", routes = {}, voiceS
   const settings = ctx.KenobiSettings;
   settings.init({ onSaved() {}, onCourse() {}, toast() {} });
   const posted = (route) => calls.filter((call) => call.path === route && call.method === "POST");
-  return { settings, doc, calls, ctx, posted };
+  return { settings, doc, calls, ctx, posted, timers };
 }
 
 // A backup file, a course or a provider can hold anything: every value ends with markup, the ones that should be numbers
