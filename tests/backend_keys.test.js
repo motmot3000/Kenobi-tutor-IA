@@ -607,8 +607,8 @@ test("an old backup gets the courses shipped since, even where they had been rem
 });
 
 test("a backup and a save of another tab: whichever comes first, neither is lost in silence", async () => {
-  const outcomes = new Set();
-  for (let lead = -8; lead <= 8; lead += 2) { // milliseconds by which the backup starts first
+  // Milliseconds by which the backup starts first; at both ends, each one waits for the end of the other.
+  for (const lead of [-Infinity, -6, -3, 0, 3, 6, Infinity]) {
     const { idb, tab: a } = freshProfile({ latency: 1 });
     const b = openTab();
     const { value, tag } = await a.state();
@@ -616,17 +616,19 @@ test("a backup and a save of another tab: whichever comes first, neither is lost
     mine.courses.push(ownCourse(mine, "ici"));
     const file = structuredClone(value);
     file.courses.push(ownCourse(file, "fichier"));
-    const importBackup = async () => a.post("backup", { app: "kenobi", kind: "backup", state: file });
-    const save = async () => b.post("state", mine, ifMatch(tag));
-    const [imported, saved] = await Promise.all([sleep(Math.max(0, -lead)).then(importBackup), sleep(Math.max(0, lead)).then(save)]);
+    const importBackup = () => a.post("backup", { app: "kenobi", kind: "backup", state: file });
+    const save = () => b.post("state", mine, ifMatch(tag));
+    const [first, second] = lead < 0 ? [save, importBackup] : [importBackup, save];
+    const begun = first();
+    const answers = await Promise.all([begun, Number.isFinite(lead) ? sleep(Math.abs(lead)).then(second) : begun.then(second)]);
+    const [imported, saved] = lead < 0 ? answers.reverse() : answers;
     assert.equal(imported.status, 200);
+    if (!Number.isFinite(lead)) assert.equal(saved.status, lead < 0 ? 200 : 409, "replaced first, the other tab is told to merge");
     const ids = idb.read("kenobi", "state").state.courses.map((course) => course.id);
     assert.ok(ids.includes("fichier") && !ids.includes("ici"), `${lead} ms: the backup is there`);
     const trash = (idb.read("kenobi", "trash") || []).map((item) => item.course.id);
     assert.deepEqual(trash, saved.status === 200 ? ["ici"] : [], `${lead} ms: saved first, then replaced, its copy is in the trash`);
-    outcomes.add(saved.status);
   }
-  assert.deepEqual([...outcomes].sort(), [200, 409], "both orders were played: replaced first, the other tab is told to merge");
 });
 
 test("a backup that cannot be taken whole changes nothing, settings and keys included", async () => {
