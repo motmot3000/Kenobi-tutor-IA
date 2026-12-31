@@ -39,6 +39,7 @@ MODEL = "kenobi"
 MAX_BODY = 512 * 1024
 MAX_HEARD = 4000
 TURN_WAIT = 30  # seconds a sentence waits for the reply in progress
+SESSION_MESSAGES = 300  # messages of calls in one session, about an hour: the call then goes on in a new one
 TOKEN_NAME = "gateway.token"
 # Consignes que l'application d'appel place avant la phrase entendue : Kenobi a les siennes (tutor.PHONE_RULES).
 _LEADING_RULES = re.compile(r"^(?:\s*\[[^\]\n]*\]\s*\n)+")
@@ -154,18 +155,63 @@ def _moment(date):
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def _lesson_sessions(course):
+    # Une révision à la demande se fait à l'écran : la ligne vocale reste dans les séances de leçon.
+    return [item for item in course.get("sessions") or []
+            if isinstance(item, dict) and item.get("id") and not item.get("recallId")]
+
+
 def current_session(state):
     """La séance où l'appel répond : la plus récente du cours actif, une séance en cours de préférence."""
     course = tutor.course_of(state)
     if not course:
         return None, None
-    # Une révision à la demande se fait à l'écran : la ligne vocale reste dans les séances de leçon.
-    sessions = [item for item in course.get("sessions") or []
-                if isinstance(item, dict) and item.get("id") and not item.get("recallId")]
+    sessions = _lesson_sessions(course)
     if not sessions:
         return course, None
     active = [item for item in sessions if item.get("status") == "active"] or sessions
     return course, max(active, key=lambda item: _moment(item.get("updatedAt") or item.get("startedAt")))
+
+
+def _following(session, now):
+    """A new session that continues this one, made like the page makes one (core.js, createSession). It has the same
+    contract: the lesson does not start again."""
+    title = session.get("title")
+    following = {"id": f"session-{uuid.uuid4()}", "title": title, "startedAt": now, "updatedAt": now, "duration": 0,
+                 "status": session.get("status"), "lessonId": session.get("lessonId"),
+                 "summary": f"Séance consacrée à « {title} », suite de l’appel.", "messages": [],
+                 "continues": session["id"]}
+    if session.get("contract"):
+        following["contract"] = session["contract"]
+    return following
+
+
+def _with_room(course, session, now):
+    """The session that takes the sentence: this one or, once it is full of calls, the one that continues it. Nothing
+    is moved; the full one is over if it was in progress, as when the page opens a new session."""
+    seen = set()
+    while sum(isinstance(item, dict) and item.get("via") == "gateway"
+              for item in session.get("messages") or []) >= SESSION_MESSAGES:
+        seen.add(session["id"])
+        # It may be there already: a page that still shows the full session saves it as the latest one in progress.
+        following = next((item for item in _lesson_sessions(course)
+                          if item.get("continues") == session["id"] and item["id"] not in seen), None)
+        if following is None:
+            following = _following(session, now)
+            course["sessions"].append(following)
+            if session.get("status") == "active":
+                session["status"] = "completed"
+        session = following
+    return session
+
+
+def _join_former(state, session_id):
+    """Puts the messages of the session that this one continues in front of its own, in this copy of the state only:
+    the model follows the call as if it had not changed session."""
+    course, session = tutor.find_session(state, session_id)
+    former = next((item for item in _lesson_sessions(course) if item["id"] == session.get("continues")), None)
+    if former is not None:
+        session["messages"] = (former.get("messages") or []) + session["messages"]
 
 
 def _now():
@@ -232,6 +278,7 @@ def _answer(server, heard, cancel, streamed):
         if not session:
             return False
         now = _now()
+        session = _with_room(course, session, now)
         session.setdefault("messages", []).append({"id": user_id, "role": "user", "createdAt": now, "content": message,
                                                    "text": heard, "voice": True, "via": "gateway"})
         session["updatedAt"] = now
@@ -246,6 +293,7 @@ def _answer(server, heard, cancel, streamed):
         yield "text", "Ouvre d'abord une leçon dans Kenobi, puis rappelle-moi."
         yield "done", {"reply": "", "recorded": False}
         return
+    _join_former(turn["state"], turn["session"])
     segmenter = speech_text.StreamSegmenter()
     parts, result = [], {}
     events = tutor.stream_reply(turn["state"], {"sessionId": turn["session"], "message": message, "terminal": "closed"},

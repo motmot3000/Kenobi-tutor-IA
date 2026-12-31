@@ -374,6 +374,65 @@ class GatewayTests(unittest.TestCase):
                 state = {"activeCourseId": "python", "courses": [{"id": "python", "sessions": sessions}]}
                 self.assertEqual(gateway.current_session(state)[1]["id"], latest)
 
+    def sessions(self):
+        return json.loads(self.request("GET", "/api/state")[2])["courses"][0]["sessions"][1:]  # session-2 and after
+
+    def talk(self, first, last):
+        for number in range(first, last + 1):
+            self.stub.say(f"Réponse {number}.")
+            self.assertEqual(self.spoken(self.call(f"Question {number}")[2]), (f"Réponse {number}.", True))
+
+    def test_a_long_call_goes_on_in_a_new_session_of_the_same_lesson(self):
+        gateway.create_token(self.token_file)
+        with mock.patch.object(gateway, "SESSION_MESSAGES", 4):
+            self.talk(1, 5)
+        first, second, third = sessions = self.sessions()
+        self.assertEqual([[item["content"].split()[-1] for item in session["messages"]] for session in sessions],
+                         [["1", "1.", "2", "2."], ["3", "3.", "4", "4."], ["5", "5."]])
+        self.assertEqual([session["status"] for session in sessions], ["completed", "completed", "active"])
+        self.assertEqual([session.get("continues") for session in sessions], [None, first["id"], second["id"]])
+        for key in ("title", "lessonId", "contract"):
+            self.assertEqual([session[key] for session in sessions], [first[key]] * 3)
+        self.assertEqual(third["summary"], "Séance consacrée à « Variables », suite de l’appel.")
+        # Kenobi follows the conversation from one session to the next, and the lesson does not start again.
+        asked = json.dumps(self.stub.chat_requests()[2]["body"], ensure_ascii=False)
+        for text in ("Question 1", "Réponse 1.", "Question 2", "Réponse 2.", "Question 3", "Contrat de la leçon (déjà"):
+            self.assertEqual(asked.count(text), 1, text)
+        self.assertNotIn("Séance : début de séance", asked)
+
+    def test_a_full_session_that_a_page_still_shows_does_not_open_one_more_at_each_sentence(self):
+        gateway.create_token(self.token_file)
+        with mock.patch.object(gateway, "SESSION_MESSAGES", 4):
+            self.talk(1, 3)
+            state = json.loads(self.request("GET", "/api/state")[2])
+            shown = state["courses"][0]["sessions"][1]
+            shown.update(status="active", updatedAt="2099-01-01T00:00:00.000Z")
+            self.assertEqual(self.request("POST", "/api/state", json.dumps(state).encode(),
+                                          {"Content-Type": "application/json"})[0], 200)
+            self.talk(4, 4)
+        self.assertEqual([len(session["messages"]) for session in self.sessions()], [4, 4])
+
+    def test_the_room_of_a_session_is_counted_in_messages_of_calls(self):
+        def course(*sessions):
+            return {"id": "python", "sessions": [
+                {"id": name, "title": "Variables", "lessonId": "variables", "status": status, **extra,
+                 "messages": [{"via": "gateway"}] * calls + [{}] * page}
+                for name, status, calls, page, extra in sessions]}
+
+        with mock.patch.object(gateway, "SESSION_MESSAGES", 4):
+            # A long discussion in the page stays one session.
+            value = course(("a", "active", 3, 500, {}))
+            self.assertEqual(gateway._with_room(value, value["sessions"][0], "")["id"], "a")
+            # The lesson of a session that is over does not start again.
+            value = course(("a", "completed", 4, 0, {}))
+            following = gateway._with_room(value, value["sessions"][0], "")
+            self.assertEqual((following["status"], following["continues"]), ("completed", "a"))
+            self.assertNotIn("contract", following)
+            # Sessions that continue each other, in a state written by hand, do not hold the call.
+            value = course(("a", "active", 4, 0, {"continues": "b"}), ("b", "completed", 4, 0, {"continues": "a"}))
+            self.assertEqual(gateway._with_room(value, value["sessions"][0], "")["continues"], "b")
+            self.assertEqual(len(value["sessions"]), 3)
+
     def test_no_session_says_so_and_records_nothing(self):
         gateway.create_token(self.token_file)
         state = json.loads(self.request("GET", "/api/state")[2])

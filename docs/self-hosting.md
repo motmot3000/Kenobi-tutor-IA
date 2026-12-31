@@ -130,10 +130,14 @@ The call application then uses:
   had no reply yet; otherwise the request gets a 400, a sentence is never asked twice.
 
 One reply at a time: a sentence that arrives during a reply (the caller cut Kenobi off, for example) waits for its
-end, 30 seconds at most; after that it is refused (a 409, or an error in the stream) and leaves no trace. The discussion
-keeps the order in which things were said. Closing the connection stops Kenobi: the reply stays in the discussion, marked
-as stopped, once a first sentence of it was sent; otherwise the question goes too, and the call application sends these
-words again with the next ones.
+end, 30 seconds at most; after that it is refused (a 409, or an error in the stream) and leaves no trace. The
+discussion keeps the order in which things were said. Closing the connection stops Kenobi: the reply stays in the
+discussion, marked as stopped, once a first sentence of it was sent; otherwise the question goes too, and the call
+application sends these words again with the next ones.
+
+A session takes 300 messages of calls, about an hour. The call then goes on in a new session of the same lesson, which
+starts with the same contract (`continues` holds the id of the full one); nothing is removed, and Kenobi keeps the
+thread.
 
 A failure once the stream has started comes as `data: {"error": {"message", "type"}}`; `data: [DONE]` ends the stream
 either way.
