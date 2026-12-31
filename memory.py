@@ -7,8 +7,8 @@ import unicodedata
 
 
 COURSE_ID_RE = re.compile(r"[a-z0-9-]{1,100}")  # it names a folder
-# Any other id of the state: what the application writes (« m0-boucles », « session-1793… », « message-<uuid> ») and, with
-# some room, what a hand-written state may hold. Nothing that closes an HTML attribute, breaks a line or climbs a folder.
+# Any other id of the state: what the application writes (« m0-boucles », « session-1793… », « message-<uuid> »), with
+# some room for a hand-written state. Nothing that closes an HTML attribute, breaks a line or climbs a folder.
 ITEM_ID_RE = re.compile(r"(?!\.)[^\x00-\x1f\x7f<>\"'&`/\\]{1,200}")
 LESSON_STATUSES = {"done", "current", "todo", "review"}  # « review » is only read: the page writes the three others
 SESSION_STATUSES = ("active", "completed")
@@ -141,7 +141,7 @@ def _string(value, path, *, nonempty=False):
 
 
 def _is_number(value):
-    """A number both versions read the same: finite (JSON writes neither NaN nor the infinities), at most 2**53 in size."""
+    """A number both versions read the same: finite (JSON writes neither NaN nor the infinities), 2**53 at most."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and -2 ** 53 <= value <= 2 ** 53
 
 
@@ -174,7 +174,8 @@ def _required_string(mapping, key, path, *, nonempty=False):
 def _required_id(mapping, path):
     value = _required_string(mapping, "id", path, nonempty=True)
     if not ITEM_ID_RE.fullmatch(value):
-        raise _invalid("characters", f"{path}.id", f"{path}.id contient un caractère interdit ou dépasse 200 caractères.")
+        raise _invalid("characters", f"{path}.id",
+                       f"{path}.id contient un caractère interdit ou dépasse 200 caractères.")
     return value
 
 
@@ -198,7 +199,8 @@ def validate_state(state):
         _mapping(course, path)
         course_id = _required_string(course, "id", path, nonempty=True)
         if not COURSE_ID_RE.fullmatch(course_id):
-            raise _invalid("characters", f"{path}.id", f"{path}.id ne peut contenir que les caractères a-z, 0-9 et - (100 au plus).")
+            raise _invalid("characters", f"{path}.id",
+                           f"{path}.id ne peut contenir que les caractères a-z, 0-9 et - (100 au plus).")
         course_ids.append(course_id)
         for key in ("title", "description"):
             _required_string(course, key, path)
@@ -508,7 +510,7 @@ def _is_number_or_none(value):
 
 _FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # a file name the terminal bridge opens
 _DURATION_TEXT = re.compile(r"[^\x00-\x1f\x7f<>\"&]{0,40}")  # « 20 min », in a hand-written state
-# Optional fields, by the type the application writes: the numbers the page shows, the objects and lists it walks through.
+# Optional fields, by the type the application writes: numbers the page shows, objects and lists it walks through.
 _MESSAGE_FIELDS = {"attempt": _is_number, "elapsed": _is_number_or_none, "firstToken": _is_number_or_none,
                    "run": _is_mapping, "qcm": _is_mapping, "files": _is_list}
 _RUN_FIELDS = {"attempt": _is_number, "exit": _is_number_or_none, "errorLine": _is_number_or_none,
@@ -561,10 +563,10 @@ def _clean_session(session):
 
 
 def _clean_state(state):
-    """Puts back in order the secondary fields that the page shows, or the tutor reads, as they are: durations, status of
-    a session and its contract, author, counters and run of a message, numbers of a recall, file of the tools. The
-    application writes nothing else there: an odd value comes from a file edited by hand or from a forged backup, and must
-    not cost the learner the rest. Never raises. Returns True if the state changed."""
+    """Puts back in order the secondary fields that the page shows, or the tutor reads, as they are: durations, status
+    of a session and its contract, author, counters and run of a message, numbers of a recall, file of the tools. The
+    application writes nothing else there: an odd value comes from a file edited by hand or from a forged backup, and
+    must not cost the learner the rest. Never raises. Returns True if the state changed."""
     changed = False
     for course in _mappings(state.get("courses") if isinstance(state, dict) else None):
         tools = course.get("tools")

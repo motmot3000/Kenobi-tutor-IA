@@ -98,7 +98,8 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   uses the saved keys and what they cost. Open it only to a network where you trust every device.
 - **So is every account of the computer.** The server sees a loopback connection, not who opened it: another account of
   the same computer can change the settings (it never gets a key back) and obtain the token of the terminal service, so
-  a shell with the rights of the account that runs it. Do not run them on a computer shared with people you do not trust.
+  a shell with the rights of the account that runs it. Do not run them on a computer shared with people you do not
+  trust.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and
   only answers loopback requests with that token.
 - No HTTP log, no message content in any log. An unexpected error writes one line on stderr: what failed, the

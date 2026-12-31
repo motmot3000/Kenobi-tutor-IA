@@ -275,8 +275,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         except Exception as error:
             self._log_unexpected(error)
             if isinstance(error, OSError) and error.errno in DISK_FULL:
-                self._send_error_json(507, "Le disque de l’ordinateur qui héberge Kenobi est plein : rien ne s’enregistre tant "
-                                           "qu’il n’a pas de place libre.")
+                self._send_error_json(507, "Le disque de l’ordinateur qui héberge Kenobi est plein : rien ne "
+                                           "s’enregistre tant qu’il n’a pas de place libre.")
             else:
                 self._send_error_json(500, "Erreur interne de Kenobi.")
 
@@ -488,8 +488,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _post_state(self):
         expected = (self.headers.get("If-Match") or "").strip().strip('"') or None
-        too_big = (f"Ton parcours dépasse {_size_label(MAX_STATE_BYTES)} et ne s’enregistre plus. Supprime un cours dont tu "
-                   "n’as plus besoin : une copie part à la corbeille, et le reste s’enregistre.")
+        too_big = (f"Ton parcours dépasse {_size_label(MAX_STATE_BYTES)} et ne s’enregistre plus. Supprime un cours "
+                   "dont tu n’as plus besoin : une copie part à la corbeille, et le reste s’enregistre.")
         tag = self.space.save_state(self._read_json_body(MAX_STATE_BYTES, too_big), expected)
         self._send_json(200, {"ok": True, "tag": tag}, {"ETag": f'"{tag}"'})
 
@@ -652,15 +652,16 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     # ── Cours ───────────────────────────────────────────────────────────────
 
     def _taken_course_ids(self, document):
-        """The ids a new course cannot take: those of the state, those of the trash, and those of the other documents kept
-        by an import (a course joins the state when the page saves it). The same document finds its folder back. Called
-        under `state_lock`."""
+        """The ids a new course cannot take: those of the state, those of the trash, and those of the other documents
+        kept by an import (a course joins the state when the page saves it). The same document finds its folder back.
+        Called under `state_lock`."""
         space = self.space
         taken = {course.get("id") for course in space.load_state().get("courses") or []}
         trash = space.trash_dir()
         if trash.is_dir():
             taken |= {entry.name.rsplit("-", 2)[0] for entry in trash.iterdir()}
-        return taken | {path.parent.name for path in space.runtime_dir.glob("*/COURSE.md") if path.read_bytes() != document}
+        kept = space.runtime_dir.glob("*/COURSE.md")
+        return taken | {path.parent.name for path in kept if path.read_bytes() != document}
 
     def _keep_document(self, course, document):
         with self.space.state_lock:

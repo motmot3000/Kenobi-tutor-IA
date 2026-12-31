@@ -166,8 +166,8 @@ class StateStore:
             return None
 
     def _version(self):
-        """What tells two versions of the state file apart without reading them, or None without a file. The inode counts:
-        each save makes a new file, and a coarse clock may give two of them the same date."""
+        """What tells two versions of the state file apart without reading them, or None without a file. The inode
+        counts: each save makes a new file, and a coarse clock may give two of them the same date."""
         try:
             info = self.state_path.stat()
         except OSError:
@@ -232,8 +232,8 @@ class StateStore:
             return self._write_locked(state, data)
 
     def _write_locked(self, state, data):
-        """Writes the state and returns its tag. A removed course goes to the trash with its sessions, its memory and its
-        document: the copy of its sessions comes first, they are nowhere else once the state is written."""
+        """Writes the state and returns its tag. A removed course goes to the trash with its sessions, its memory and
+        its document: the copy of its sessions comes first, they are nowhere else once the state is written."""
         kept = {course["id"] for course in state["courses"]}
         copies = {}
         try:
@@ -262,8 +262,8 @@ class StateStore:
             print(f"Kenobi : {what} : {type(error).__name__}", file=sys.stderr, flush=True)
 
     def _write_memory(self, state, course):
-        """MEMORY.md of a course, written again only when it says something else than another date: a page saves at every
-        message, and changes one course at most."""
+        """MEMORY.md of a course, written again only when it says something else than another date: a page saves at
+        every message, and changes one course at most."""
         path = self.runtime_dir / course["id"] / "MEMORY.md"
         markdown = render_course_memory(state, course).encode("utf-8")
         stored = path.read_bytes() if path.is_file() else b""
@@ -280,7 +280,7 @@ class StateStore:
         return self.runtime_dir / "corbeille"
 
     def _saved_course_ids(self):
-        """The courses of the saved file, read again when it is not the one this server wrote last. Under `state_lock`."""
+        """The courses of the saved file, read again if something else wrote it since. Under `state_lock`."""
         version = self._version()
         if version is None:
             return frozenset()
@@ -290,7 +290,7 @@ class StateStore:
         return self._course_ids[1]
 
     def _copy_to_trash(self, removed, copies):
-        """Copies the courses `removed` to the trash, as the saved file still has them; `copies` receives their folders."""
+        """Copies the courses `removed` to the trash, as the saved file still has them; `copies` gets their folders."""
         if not removed:
             return
         for course in _courses(_read_json(self.state_path.read_bytes())):
