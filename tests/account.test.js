@@ -399,6 +399,14 @@ test("what the server says of the account, its messages and its devices is shown
   }
 });
 
+test("the ways to sign in make a sentence", async () => {
+  for (const [hasPassword, google, said] of [[true, false, "avec un mot de passe"], [false, true, "avec Google"],
+    [true, true, "avec un mot de passe ou avec Google"], [false, false, "avec ton adresse e-mail"]]) {
+    const { doc } = await opened({ reply: server({ "api/account": ok({ account: { ...ACCOUNT, hasPassword, google }, unread: 0 }) }) }, "account");
+    assert.ok(doc.getElementById("account-body-panel").innerHTML.includes(`Tu te connectes ${said}. Ton parcours`), said);
+  }
+});
+
 test("a request the browser cannot send, or an answer with no sentence, is told in French with no code", async () => {
   const offline = await opened({ reply: server({ "POST api/account/profile": () => { throw new TypeError("Failed to fetch"); } }) });
   offline.doc.getElementById("account-name").value = "Ada";

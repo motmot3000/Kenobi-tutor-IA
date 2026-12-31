@@ -125,10 +125,10 @@
   // ── Onglets ───────────────────────────────────────────────────────────────
 
   function renderAccount() {
-    const methods = [account.hasPassword ? "mot de passe" : "", account.google ? "Google" : ""].filter(Boolean).join(" et ");
+    const methods = [account.hasPassword ? "avec un mot de passe" : "", account.google ? "avec Google" : ""].filter(Boolean).join(" ou ");
     const passwordTitle = account.hasPassword ? "Changer de mot de passe" : "Choisir un mot de passe";
     return `
-      <p class="sheet-intro">Tu te connectes avec ${e(methods || "ton adresse e-mail")}. Ton parcours, la mémoire de Kenobi et tes réglages sont enregistrés sur ce compte.</p>
+      <p class="sheet-intro">Tu te connectes ${e(methods || "avec ton adresse e-mail")}. Ton parcours, la mémoire de Kenobi et tes réglages sont enregistrés sur ce compte.</p>
       <div class="account-facts">
         <div><span>Adresse e-mail</span><strong>${e(account.email)}</strong></div>
         <div><span>Compte créé le</span><strong>${e(formatDate(account.createdAt, false))}</strong></div>
