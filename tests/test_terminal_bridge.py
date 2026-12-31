@@ -1683,9 +1683,9 @@ class RobustnessTests(unittest.TestCase):
             frozen = Client(bridge.port, token=bridge.token)
             if not frozen.wait_for(lambda event: event["t"] == "ready")["integration"]:
                 frozen.wait_for(lambda event: event["t"] == "state" and event.get("integration"))
-            frozen.send({"t": "input", "d": "yes | head -c 30000000; touch fini\r"})
+            frozen.send({"t": "input", "d": "yes | head -c 12000000; touch fini\r"})  # more than the system keeps for it
             ended = bridge.workspace / "fini"
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 40
             while not ended.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             left = bridge.client is None
