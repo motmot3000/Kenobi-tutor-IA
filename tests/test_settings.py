@@ -171,6 +171,13 @@ class SettingsTests(unittest.TestCase):
         self.settings.update({"learner": {"name": "Alex"}})
         self.assertEqual((self.settings.ai()["apiKey"], self.settings.load()["learner"]["name"]), ("clef-a-garder", "Alex"))
 
+    def test_an_ignored_file_without_any_key_is_reported_too(self):
+        # Ollama needs no key, but the learner has no model any more and nothing else on the page says why.
+        self.settings.update({"ai": {"provider": "ollama", "model": "petit"}})
+        os.chmod(self.settings.path, 0o644)
+        public = self.settings.public()
+        self.assertEqual((public["ai"]["configured"], public["keyLost"]), (False, list(settings_module.KEY_SLOTS)))
+
     def test_an_older_file_is_read_and_saved_in_the_present_format(self):
         self.plug_and_break("nothing")
         stored = json.loads(self.settings.path.read_text(encoding="utf-8"))
