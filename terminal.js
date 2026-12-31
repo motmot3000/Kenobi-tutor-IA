@@ -731,8 +731,10 @@
   }
 
   function handleEvent(event) {
-    if (event.id && pending.has(event.id)) {
+    if (event.id) {
+      // An answer to a request given up on would speak of something else by now.
       const entry = pending.get(event.id);
+      if (!entry) return;
       pending.delete(event.id);
       clearTimeout(entry.timer);
       if (event.t === "error") entry.reject(new Error(event.message || "Demande refusée par le terminal."));

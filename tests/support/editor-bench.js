@@ -22,6 +22,7 @@ class FakeBridge {
     this.captured = true;
     this.saveReplies = true;
     this.refuseSaves = "";
+    this.listing = [];
   }
 
   code(key) {
@@ -50,6 +51,7 @@ class FakeBridge {
       this.files.set(key, { code: message.code, mtime: this.clock });
       return this.saveReplies ? { t: "saved", file: message.file, mtime: this.clock } : null;
     }
+    if (message.t === "list") return { t: "files", files: this.listing, path: `/tmp/kenobi-ws/${message.lesson}` };
     if (message.t === "ping") return { t: "pong" };
     if (message.t === "run") {
       return { t: "run-started", runId: `run${message.id}`, command: `python3 ${message.file}`, captured: this.captured };
@@ -192,6 +194,8 @@ async function boot({
       return settle();
     },
     settle,
+    // How many timers are still to come.
+    waiting: () => timers.length,
     editor: () => editors[editors.length - 1],
     value: () => editors[editors.length - 1].getValue(),
     input: () => editors[editors.length - 1].element,

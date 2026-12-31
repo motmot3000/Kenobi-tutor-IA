@@ -174,8 +174,9 @@ class FakeTerminal {
 const fakeEditor = () => {
   let value = "";
   return {
+    focused: 0,
     getValue: () => value, setValue: (text) => { value = text; }, replaceAll: (text) => { value = text; },
-    setReadOnly() {}, setDiagnostic() {}, setLanguage() {}, refresh() {}, focus() {}, goToLine() {}
+    setReadOnly() {}, setDiagnostic() {}, setLanguage() {}, refresh() {}, focus() { this.focused += 1; }, goToLine() {}
   };
 };
 
@@ -205,6 +206,7 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
   documentNode.head = { insertBefore: (node) => asked.push(node) };
   const nameOf = (node) => String(node.src || node.href).split("/").pop();
   const observers = [];
+  const editors = [];
   const width = { matches: narrow, listeners: [], addEventListener: (_, fn) => width.listeners.push(fn) };
   const local = new Map(Object.entries({ "kenobi.terminal.v1": JSON.stringify({ open: true, editor: false }), ...stored }));
   const tab = new Map(Object.entries(session));
@@ -247,7 +249,7 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     navigator: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/150.0", platform: "Linux x86_64" },
     isSecureContext: true,
     KENOBI_BACKEND: backend,
-    KenobiEditor: { create: () => fakeEditor() },
+    KenobiEditor: { create: () => { editors.push(fakeEditor()); return editors[editors.length - 1]; } },
     KenobiVault: vault || undefined,
     matchMedia: () => width,
     ResizeObserver: class { constructor(fn) { observers.push(fn); } observe() {} },
@@ -287,6 +289,12 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
       for (let i = 0; i < 6; i += 1) await clock.settle();
     },
     held: () => held.length,
+    // The tab goes behind another one, or comes back in front.
+    see(visible) {
+      documentNode.visibilityState = visible ? "visible" : "hidden";
+      documentNode.dispatchEvent({ type: "visibilitychange" });
+    },
+    editorFocused: () => editors.reduce((sum, editor) => sum + editor.focused, 0),
     // Another tab of the same browser wrote this key.
     tellStorage: (key) => windowNode.dispatchEvent({ type: "storage", key }),
     asked: () => asked.map(nameOf),

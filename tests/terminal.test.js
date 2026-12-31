@@ -572,3 +572,44 @@ test("on the computer that runs the server there is no code to forget: the termi
   await h.settle();
   assert.equal(h.status(), "ready");
 });
+
+// ── Answers that come too late ─────────────────────────────────────────────
+
+test("the refusal of a request given up on is not shown: it would speak of something else by now", async () => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  const socket = h.last();
+  await h.clock.advance(15000);
+  const { id } = socket.messages("ping")[0];
+  await h.clock.advance(5000);
+  socket.says({ t: "error", id, message: "Fichier trop grand pour l’éditeur (512 Kio au plus).", for: "save" });
+  assert.deepEqual(h.toasts, []);
+  socket.says({ t: "error", message: "Le terminal ne lit plus son entrée.", for: "input" });
+  assert.equal(h.toasts.length, 1, "a refusal that answers no request still shows");
+});
+
+// ── Clearing the screen ────────────────────────────────────────────────────
+
+const typed = (socket) => socket.messages("input").map((message) => message.d);
+const plugged = async (ready, screen) => {
+  const h = local();
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194, extra: [] });
+  h.last().says({ t: "ready", protocol: 3, shellLabel: "x", host: "poste-test", integration: true, busy: false, ...ready });
+  await h.shown();
+  h.last().prints(screen);
+  return h;
+};
+
+// ── Looking for a bridge ───────────────────────────────────────────────────
+
+const probes = (h) => h.fetches.filter((url) => url.includes("/health")).length;
+const unpaired = async () => {
+  const h = boot({ routes: { terminal: { available: false, reason: "remote" }, health: {} } });
+  await h.settle();
+  await h.clock.advance(400);
+  return h;
+};
+
+// ── The focus, when the panel is drawn again ───────────────────────────────

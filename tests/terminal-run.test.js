@@ -301,3 +301,7 @@ test("settings damaged in the browser give way to the usual ones", async () => {
   assert.deepEqual(range(bench, "pane-splitter"), [25, 52, 72]);
   assert.equal(bench.$("terminal-drawer").dataset.theme, "kenobi");
 });
+
+// ── Which lesson a typed command belongs to ────────────────────────────────
+
+// ── What a closed drawer leaves behind ─────────────────────────────────────
