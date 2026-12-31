@@ -318,6 +318,36 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((question, said[:11], rest), ("Un", "Une phrase.", ["Deux", "Alors autrement."]))
         self.assertEqual([item.get("stopped") for item in self.session()["messages"]], [None, True, None, None])
 
+    def test_a_caller_who_hangs_up_while_kenobi_thinks_frees_the_line(self):
+        token = gateway.read_token(gateway.create_token(self.token_file))
+        for stream in (True, False):
+            with self.subTest(stream=stream):
+                thinking, stopped = threading.Event(), threading.Event()
+
+                def stream_chat(config, system, messages, *, cancel=None, **options):
+                    if thinking.is_set():
+                        yield "delta", "Me revoilà."
+                        yield "done", {}
+                        return
+                    thinking.set()
+                    end = time.monotonic() + 10
+                    while time.monotonic() < end:
+                        if cancel.is_set():
+                            stopped.set()
+                            raise providers.ProviderError(499, "Réponse interrompue.", "cancelled")
+                        time.sleep(0.02)
+                    yield "done", {}
+
+                body = json.dumps({"stream": stream, "messages": [{"role": "user", "content": "Un"}]}).encode()
+                with mock.patch.object(providers, "stream_chat", stream_chat):
+                    with socket.create_connection((HOST, self.port), timeout=5) as connection:
+                        connection.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nHost: 127.0.0.1\r\n"
+                                           b"Content-Type: application/json\r\nContent-Length: %d\r\n" % len(body)
+                                           + b"Authorization: Bearer %s\r\n\r\n" % token.encode() + body)
+                        self.assertTrue(thinking.wait(5))
+                    self.assertTrue(stopped.wait(5), "the model went on for nobody")
+                    self.assertEqual(self.spoken(self.call("Deux")[2]), ("Me revoilà.", True))
+
     def test_a_whole_reply_stops_when_its_client_leaves(self):
         cancel, asked = gateway.new_cancel(), []
 

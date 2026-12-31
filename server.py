@@ -506,7 +506,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             raise gateway.GatewayError(error.status, error.message) from None
         gateway.heard_text(payload)  # une demande invalide reçoit son code d'erreur avant le flux
         if not payload.get("stream"):
-            self._send_json(200, gateway.complete(self.server, payload))
+            with self._cancel_if_client_leaves() as cancel:
+                reply = gateway.complete(self.server, payload, cancel=cancel)
+            self._send_json(200, reply)
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -521,7 +523,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            gateway.stream(self.server, payload, write, cancel=gateway.new_cancel())
+            # The caller who cuts in hangs up on the reply: it stops at once, or the next sentence would wait for it.
+            with self._cancel_if_client_leaves() as cancel:
+                gateway.stream(self.server, payload, write, cancel=cancel)
         except CLIENT_GONE:
             pass
 
