@@ -462,6 +462,8 @@ def _sse(response, call):
             elif not seen:
                 _error_in_body(stray)
             return
+        if not total and line.startswith(b"\xef\xbb\xbf"):
+            line = line[3:]  # a byte order mark, allowed before the first line only: it would hide the first event
         total += len(line)
         if total > MAX_STREAM or len(line) > MAX_EVENT:  # a line cut there would lose its end in silence
             raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")

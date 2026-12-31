@@ -619,6 +619,17 @@ test("an event and a stream have a size limit", async () => {
   assert.equal(error.code, "too_long");
 });
 
+test("a byte order mark before the stream hides nothing", async () => {
+  reset();
+  const read = async (kind, ...parts) => (await P.complete(config(kind), "", user("a"), { fetchImpl: server(finish(...parts)).fetchImpl }))[0];
+  assert.equal(await read("openai", "\ufeff" + delta("un"), delta(" deux")), "un deux");
+  const mark = encoder.encode("\ufeff");
+  assert.equal(await read("openai", mark.subarray(0, 1), mark.subarray(1), delta("en morceaux")), "en morceaux");
+  assert.equal(await read("anthropic", "\ufeff" + claudeDelta("un"), claudeDelta(" deux")), "un deux");
+  const error = await failure(read("openai", "\ufeff" + JSON.stringify({ error: { message: "Overloaded" } })));
+  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
+});
+
 test("a line is read whole up to the size of an event, and refused with a message past it", async () => {
   reset();
   const long = (size) => delta("dans la longue ligne", { note: "x".repeat(size) });

@@ -686,6 +686,8 @@
           else if (!seen) errorInBody(concat(stray));
           return;
         }
+        // A byte order mark, allowed before the first line only: it would hide the first event.
+        if (!total && line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3);
         total += line.length;
         // A line cut at the limit would lose its end in silence.
         if (total > MAX_STREAM || line.length > MAX_EVENT) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");

@@ -188,7 +188,12 @@ def scenarios():
             + "data: pas du JSON\n\n" + "   \n" + ' data: {"choices":[{"delta":{"content":"no"}}]}\n\n'
             + "event: vide\n\n" + "data:\ndata:\n\n" + "\r\n" + choice(delta={"content": "é😀 trois"})
             + 'data: [DONE]\n\ndata: {"choices":[{"delta":{"content":"après"}}]}\n\n')])],
-        "byte order mark": [call([reply("\ufeff" + choice(delta={"content": "perdu"}) + choice(delta={"content": "gardé"}))])],
+        "byte order mark": [call([reply(text)]) for text in (
+            "\ufeff" + choice(delta={"content": "un"}) + choice(delta={"content": "deux"}), "\ufeff", "\ufeff\n" + choice(delta={"content": "a"}),
+            "\ufeff\ufeff" + choice(delta={"content": "un"}) + choice(delta={"content": "deux"}),
+            choice(delta={"content": "un"}) + "\ufeff" + choice(delta={"content": "deux"}), "\ufeffdata: [DONE]\n\n",
+            "\ufeff: bonjour\r\n\r\n" + choice(delta={"content": "a"}))],
+        "byte order mark, anthropic": [call([reply("\ufeff" + anthropic_sse("a"))], claude)],
         "last event without blank line": [call([reply(choice(delta={"content": "a"}) + 'data: {"choices":[{"delta":{"content":"b"}}]}')])],
         "invalid utf-8": [call([reply(b'data: {"choices":[{"delta":{"content":"caf\xc3\xa9 \xff\xfe ok"}}]}\n\n')])],
         "nan elsewhere": [call([reply('data: {"choices":[{"delta":{"content":"N"}}],"x":NaN,"y":-Infinity}\n\n')])],

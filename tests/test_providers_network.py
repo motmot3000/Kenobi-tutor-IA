@@ -196,6 +196,16 @@ class EndOfStreamTests(NetworkCase):
         with mock.patch.object(providers, "MAX_STREAM", 5000):
             self.assertEqual(self.failure(keepalive.config()).code, "too_long")
 
+    def test_a_byte_order_mark_before_the_stream_hides_nothing(self):
+        for kind, part in (("openai", OPENAI_PART), ("anthropic", ANTHROPIC_PART)):
+            with self.subTest(kind=kind):
+                server = self.raw(lambda conn, request, part=part: (stream_headers(conn), conn.sendall(b"\xef\xbb\xbf" + part)))
+                self.assertEqual("".join(value for name, value in providers.stream_chat(server.config(kind), "", USER)
+                                         if name == "delta"), "Bonjour, je")
+        body = b"\xef\xbb\xbf" + json.dumps({"error": {"message": "Overloaded"}}).encode()
+        server = self.raw(lambda conn, request: send(conn, 200, {"Content-Length": len(body)}, body))
+        self.assertEqual(self.failure(server.config()).message, "Le modèle a signalé une erreur : Overloaded")
+
     def test_a_line_is_read_whole_up_to_the_size_of_an_event_and_refused_past_it(self):
         def line(size):
             event = {"choices": [{"delta": {"content": "Dans la longue ligne,", "reasoning_content": "x" * size}}]}
