@@ -58,17 +58,20 @@ class FakeBridge {
   }
 }
 
+// `browser` and `bridge`: those of an earlier page, for a page loaded again. `plugged: false` leaves the bridge out.
 async function boot({
   files = { "boucles-1/exercice.py": "print('a')\n", "boucles-2/exercice.py": "print('boucles 2')\n", "boucles-1/solution.py": "print('solution')\n" },
   lesson = LESSON,
   settings = {},
-  ready = {}
+  ready = {},
+  browser = new Map(),
+  bridge = new FakeBridge(files),
+  plugged = true
 } = {}) {
   const sockets = [];
   const sent = [];
   const toasts = [];
   const shares = [];
-  const bridge = new FakeBridge(files);
   const timers = [];
   let now = 0;
   let timerId = 0;
@@ -140,6 +143,7 @@ async function boot({
   FakeSocket.CLOSED = 3;
 
   const realm = createRealm({
+    storage: browser,
     fetch: async (url) => (url === "api/terminal"
       ? jsonResponse({ available: true, url: "ws://127.0.0.1:18200/terminal", token: TOKEN })
       : jsonResponse({ error: "unknown test route" }, { status: 404 })),
@@ -157,7 +161,8 @@ async function boot({
       return api;
     }
   };
-  realm.sandbox.localStorage.setItem("kenobi.terminal.v1", JSON.stringify({ open: true, editor: true, ...settings }));
+  const chosen = JSON.parse(browser.get("kenobi.terminal.v1") || '{"open":true,"editor":true}');
+  browser.set("kenobi.terminal.v1", JSON.stringify({ ...chosen, ...settings }));
   loadScript(realm, "terminal.js");
 
   const $ = (id) => realm.document.getElementById(id);
@@ -240,6 +245,12 @@ async function boot({
       }
       await api.ready(sockets[sockets.length - 1], extra);
     },
+    // F5: the page goes, and the same browser loads it again, with the same bridge.
+    async reload(options = {}) {
+      realm.sandbox.dispatchEvent({ type: "pagehide" });
+      await settle();
+      return boot({ lesson, browser, bridge, ...options });
+    },
     // An event of the bridge (command-start, command-done, state, exit…).
     async emit(event, socket = sockets[sockets.length - 1]) {
       socket.emit("message", { data: JSON.stringify(event) });
@@ -274,8 +285,8 @@ async function boot({
 
   await settle();
   await settle();
-  if (!sockets.length) throw new Error("the page did not open a socket");
-  await api.ready(sockets[0], ready);
+  if (plugged && !sockets.length) throw new Error("the page did not open a socket");
+  if (plugged) await api.ready(sockets[0], ready);
   return api;
 }
 

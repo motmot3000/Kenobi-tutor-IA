@@ -9,6 +9,8 @@
 
   const C = window.KenobiCore;
   const STORAGE_KEY = "kenobi.terminal.v1";
+  const DRAFTS_KEY = "kenobi.terminal.drafts.v1"; // text not saved yet (see storeDraft)
+  const DRAFTS_LIMIT = 2000000; // characters, less than half of what a browser gives a site
   const LEGACY_PAIRING_KEY = "kenobi.terminal.pairing.v1"; // the code in clear text in localStorage, before 1.4.0
   const PAIRING_KEY = "kenobi.terminal.pairing.v2"; // this tab's session storage, where the vault is not available
   const PAIRING_SECRET = "terminal-pairing"; // its name in the vault of the web version
@@ -141,8 +143,11 @@
   let barRunning = false;
   // Code of Kenobi waiting for the terminal: { key, text }, only for the file it was asked for.
   let queuedCode = null;
-  // Unsaved text of files the learner left (or could not save), by file key, until the bridge has it.
-  const drafts = new Map();
+  // Text not saved yet that the browser refuses to keep (storage full or forbidden), by file key: it lives as long as
+  // the page, which then asks before it closes.
+  const unkept = new Map();
+  // The file whose draft this page wrote or took up. One left by another tab is not this page's to forget.
+  let draftKey = "";
   const saves = new Set();
   let offlineNoted = false;
   let launching = false;
@@ -712,6 +717,7 @@
       updateTitle();
       updateMenu();
       if (!shellOnly()) resumeDocument();
+      flushDrafts();
     } else if (event.t === "state") {
       busy = Boolean(event.busy);
       if (event.integration) {
@@ -1046,6 +1052,7 @@
     clearTimeout(reconnectTimer);
     clearTimeout(saveTimer);
     connectSeq += 1;
+    keepDraft();
     if (connected() && dirty()) await save();
     if (saves.size) await settleSaves();
     if (settings.open) return;
@@ -1269,7 +1276,7 @@
       onRun: run,
       onSave: () => save({ announce: true })
     });
-    updateEditable();
+    enterDocument();
   }
 
   const docKey = () => `${lesson.course}/${lesson.id}/${file}`;
@@ -1297,7 +1304,7 @@
     dot.hidden = !dirty();
     dot.title = conflictHere() ? "Pas enregistré : le fichier a changé sur le disque"
       : connected() ? "Enregistrement en cours"
-        : "Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans cette page";
+        : `Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans ${unkept.has(docKey()) ? "cette page" : "ce navigateur"}`;
     const notice = $("file-conflict");
     if (notice) notice.hidden = !conflictHere();
   }
@@ -1372,6 +1379,54 @@
 
   // ── Saving, and the text that must not be lost ────────────────────────────
 
+  // Text not saved yet (the bridge is out, the file changed on disk, the save failed), by file key: { lesson, title,
+  // course, file, text, savedText, mtime, conflict }. The browser keeps it until the bridge has it: a reload, a closed
+  // tab or a crash loses nothing. Read again each time, because another tab may have saved it since.
+  function drafts() {
+    const stored = Object.entries(readJson(DRAFTS_KEY))
+      .filter(([, entry]) => ["lesson", "course", "file", "text", "savedText"].every((name) => typeof entry?.[name] === "string"));
+    return new Map([...stored, ...unkept]);
+  }
+
+  // Without an entry, forgets the draft of that file.
+  function storeDraft(key, entry) {
+    const all = { ...readJson(DRAFTS_KEY) };
+    if (!entry && !(key in all) && !unkept.has(key)) return;
+    unkept.delete(key);
+    if (entry) all[key] = entry;
+    else delete all[key];
+    try {
+      const text = JSON.stringify(all);
+      if (entry && text.length > DRAFTS_LIMIT) throw new Error("Too much text to keep.");
+      localStorage.setItem(DRAFTS_KEY, text);
+    } catch {
+      if (entry) unkept.set(key, entry);
+    }
+    if (unkept.size) window.addEventListener("beforeunload", confirmLeaving);
+    else window.removeEventListener("beforeunload", confirmLeaving);
+  }
+
+  function confirmLeaving(event) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+
+  // The text on screen: kept while it is not saved, forgotten once it is.
+  function keepDraft() {
+    if (!loaded()) return;
+    const key = docKey();
+    if (dirty()) {
+      draftKey = key;
+      storeDraft(key, {
+        lesson: lesson.id, title: lesson.title, course: lesson.course, file, text: editor.getValue(), savedText, mtime: fileMtime,
+        conflict: conflictHere() ? conflict.mtime : null
+      });
+    } else if (draftKey === key) {
+      draftKey = "";
+      storeDraft(key, null);
+    }
+  }
+
   // The save on its way, followed until it is answered: the socket is not closed on it (that would report a
   // failure for a request that had already left).
   function track(work) {
@@ -1410,29 +1465,29 @@
   }
 
   function afterSave(key, text, result) {
-    const kept = drafts.get(key);
-    const current = loadedKey === key && docKey() === key;
-    if (result.t === "conflict") {
-      if (current) conflict = { key, mtime: result.mtime };
-      else if (kept) kept.conflict = result.mtime;
-      return false;
+    const refused = result.t === "conflict";
+    if (loadedKey === key && docKey() === key) {
+      if (refused) conflict = { key, mtime: result.mtime };
+      else {
+        savedText = text;
+        fileMtime = result.mtime ?? fileMtime;
+        conflict = null;
+      }
+      keepDraft();
+      return !refused;
     }
-    if (kept) {
-      if (kept.text === text) drafts.delete(key);
-      else Object.assign(kept, { mtime: result.mtime ?? kept.mtime, savedText: text });
-    }
-    if (current) {
-      savedText = text;
-      fileMtime = result.mtime ?? fileMtime;
-      conflict = null;
-    }
-    return true;
+    const kept = drafts().get(key);
+    if (kept && refused) storeDraft(key, { ...kept, conflict: result.mtime });
+    else if (kept) storeDraft(key, kept.text === text ? null : { ...kept, mtime: result.mtime ?? kept.mtime, savedText: text });
+    return !refused;
   }
 
   function noteOffline(always = false) {
     if (offlineNoted && !always) return;
     offlineNoted = true;
-    hooks.toast("Le terminal n’est pas branché : ton texte reste dans la page et sera enregistré dès qu’il le sera.");
+    hooks.toast(unkept.has(docKey())
+      ? "Ce navigateur ne peut pas garder ton texte : laisse cette page ouverte, il sera enregistré dès que le terminal sera branché."
+      : "Le terminal n’est pas branché : ton texte est gardé dans ce navigateur et sera enregistré dès qu’il le sera.");
   }
 
   async function save({ announce = false, overwrite = false, create = false } = {}) {
@@ -1442,6 +1497,7 @@
       return false;
     }
     const text = editor.getValue();
+    if (text === savedText || !connected() || conflictHere()) keepDraft();
     if (text === savedText && !announce && !(create && fileMtime === 0)) return true;
     if (!connected()) {
       noteOffline(announce);
@@ -1463,6 +1519,7 @@
       if (announce) hooks.toast(`${name} enregistré.`);
       return true;
     } catch (error) {
+      keepDraft();
       hooks.toast(`${name} non enregistré : ${C.userMessage(error)}`);
       return false;
     }
@@ -1473,38 +1530,37 @@
   // stays, and is sent when the bridge is back or the file is opened again.
   function leaveDocument() {
     clearTimeout(saveTimer);
+    keepDraft();
     if (!dirty()) return;
-    const key = docKey();
-    const entry = {
-      key, lesson: lesson.id, course: lesson.course, file, text: editor.getValue(), savedText, mtime: fileMtime,
-      conflict: conflictHere() ? conflict.mtime : null
-    };
-    drafts.set(key, entry);
-    if (connected() && entry.conflict === null) flushDraft(key);
-    else if (entry.conflict === null) hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé dans la page, il le sera dès que le terminal sera de nouveau branché.`);
-    else hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
+    if (conflictHere()) hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
+    else if (connected()) flushDraft(docKey());
+    else hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé, il le sera dès que le terminal sera de nouveau branché.`);
   }
 
   async function flushDraft(key) {
-    const entry = drafts.get(key);
-    if (!entry || entry.conflict !== null || !connected()) return;
+    const entry = drafts().get(key);
+    if (!entry || typeof entry.conflict === "number" || !connected()) return;
+    // Every lesson has a file of the same name: one left behind is told by its lesson.
+    const elsewhere = entry.lesson !== lesson.id || entry.course !== lesson.course;
+    const name = elsewhere && entry.title ? `${entry.file} (« ${entry.title} »)` : entry.file;
     try {
       const outcome = await commit({ key, lesson: entry.lesson, course: entry.course, file: entry.file, text: entry.text }, entry.mtime);
-      if (outcome === "conflict") hooks.toast(`${entry.file} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
+      if (outcome === "conflict") hooks.toast(`${name} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
     } catch (error) {
-      hooks.toast(`${entry.file} non enregistré : ${C.userMessage(error)}. Ton brouillon est gardé dans la page.`);
+      hooks.toast(`${name} non enregistré : ${C.userMessage(error)} Ton brouillon est gardé.`);
     }
   }
 
+  // The file on screen is saved from the editor.
   function flushDrafts() {
-    for (const key of [...drafts.keys()]) flushDraft(key);
+    for (const key of drafts().keys()) if (!loaded() || key !== docKey()) flushDraft(key);
   }
 
   // The editor now shows the file named by the lesson and file, which just changed: its draft if one was kept,
   // otherwise nothing until the bridge gives the file.
   function enterDocument() {
     const key = docKey();
-    const draft = drafts.get(key);
+    const draft = drafts().get(key);
     loadedKey = "";
     savedText = "";
     fileMtime = null;
@@ -1515,11 +1571,11 @@
     }
     if (editor) {
       editor.setDiagnostic(null);
+      draftKey = draft ? key : "";
       if (draft) {
-        drafts.delete(key);
         ({ savedText, mtime: fileMtime } = draft);
         loadedKey = key;
-        if (draft.conflict !== null) conflict = { key, mtime: draft.conflict };
+        if (typeof draft.conflict === "number") conflict = { key, mtime: draft.conflict };
         editor.setValue(draft.text);
       } else editor.setValue("");
     }
@@ -1528,13 +1584,13 @@
   }
 
   // Back from the bridge (or the drawer opened again): save what was typed in the meantime where it belongs,
-  // otherwise read the file; then send the drafts of the files left behind.
+  // otherwise read the file.
   function resumeDocument() {
+    if (!loaded()) enterDocument();
     if (dirty()) save().then(applyQueuedCode);
     else loadFile();
     updateEditable();
     updateDirty();
-    flushDrafts();
   }
 
   // After a file change: bring the draft of the new file back to the bridge, or read the file.
@@ -1574,6 +1630,7 @@
       fileMtime = result.exists ? result.mtime ?? null : 0;
       conflict = null;
       editor.replaceAll(savedText);
+      keepDraft();
       updateDirty();
       hooks.toast("Version du disque rechargée. Ctrl+Z pour retrouver la tienne.");
     } catch (error) {
@@ -1982,6 +2039,7 @@
       else if (settings.open && available && RETRY_ON_RETURN.has(status) && !plugBusy) reconnectNow();
       else if (status === "unpaired") detectNow();
     };
+    window.addEventListener("pagehide", keepDraft);
     window.addEventListener("focus", comeBack);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") comeBack();

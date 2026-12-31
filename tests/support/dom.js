@@ -43,7 +43,7 @@ function makeNode(tag, realm) {
     set innerHTML(value) { this._html = String(value); appended.length = 0; subnodes.clear(); },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      if (!listeners.get(type).includes(fn)) listeners.get(type).push(fn);
     },
     removeEventListener(type, fn) {
       const list = listeners.get(type) || [];
@@ -96,9 +96,10 @@ function makeNode(tag, realm) {
   return node;
 }
 
-// A vm context with a document, a window and a storage; `fetch` comes from the test.
-function createRealm({ fetch, globals = {} } = {}) {
-  const realm = { focused: null, byId: new Map() };
+// A vm context with a document, a window and a storage; `fetch` comes from the test. Pages given the same `storage` are the
+// same browser: a page loaded again, another tab.
+function createRealm({ fetch, globals = {}, storage = new Map() } = {}) {
+  const realm = { focused: null, byId: new Map(), storage };
   const doc = makeNode("document", realm);
   doc.visibilityState = "visible";
   doc.activeElement = null;
@@ -124,7 +125,6 @@ function createRealm({ fetch, globals = {} } = {}) {
   };
   realm.document = doc;
 
-  const storage = new Map();
   const windowNode = makeNode("window", realm);
   const sandbox = {};
   Object.assign(sandbox, {
