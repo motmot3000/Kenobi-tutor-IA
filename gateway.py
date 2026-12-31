@@ -299,18 +299,21 @@ def _answer(server, heard, cancel, streamed):
     events = tutor.stream_reply(turn["state"], {"sessionId": turn["session"], "message": message, "terminal": "closed"},
                                 settings=server.settings, data_dir=server.data_dir, runtime_dir=server.runtime_dir,
                                 phone=True, cancel=cancel)
-    finished = said = False
-    try:
+
+    def pieces():
         for kind, data in events:
             if kind == "delta":
                 parts.append(data["text"])
-                for piece in segmenter.feed(data["text"]):
-                    yield "text", piece
-                    said = streamed
+                yield from segmenter.feed(data["text"])
             elif kind == "done":
-                result = data
-        for piece in segmenter.finish():
+                result.update(data)
+        yield from segmenter.finish()
+
+    finished = said = False
+    try:
+        for piece in pieces():
             yield "text", piece
+            said = streamed
         finished = True
     except tutor.ChatError as error:
         raise GatewayError(error.status if error.status >= 400 else 502, error.message, "kenobi_error") from None

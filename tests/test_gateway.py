@@ -341,19 +341,22 @@ class GatewayTests(unittest.TestCase):
 
     def test_a_cut_reply_is_kept_once_some_of_it_was_heard(self):
         question = {"messages": [{"role": "user", "content": "Une question"}]}
-        for heard, kept in ((0, []), (1, ["Une question", "Une phrase. Une autre."])):
-            sent = []
+        unbroken = "mot " * 200  # said in several pieces, all at the end
+        for reply, heard, kept in ((["Une phrase. ", "Une autre. ", "Une dernière."], 0, ""), ([unbroken], 0, ""),
+                                   (["Une phrase. ", "Une autre. ", "Une dernière."], 1, "Une phrase. Une autre."),
+                                   ([unbroken], 1, unbroken.strip())):
+            sent, before = [], self.contents()
 
             def write(data):
                 if len(sent) > heard:  # the first piece opens the stream, before any sentence
                     raise BrokenPipeError()
                 sent.append(data)
 
-            self.stub.say("Une phrase. ", "Une autre. ", "Une dernière.")
+            self.stub.say(*reply)
             with self.assertRaises(BrokenPipeError):
                 gateway.stream(self.server, question, write, gateway.new_cancel())
-            self.assertEqual(self.contents(), kept)
-        self.assertTrue(self.session()["messages"][-1]["stopped"])
+            self.assertEqual(self.contents(), before + (["Une question", kept] if kept else []))
+        self.assertEqual([item.get("stopped") for item in self.session()["messages"]], [None, True] * 2)
 
     def test_model_error_removes_the_unanswered_question(self):
         gateway.create_token(self.token_file)
