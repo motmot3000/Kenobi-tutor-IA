@@ -343,16 +343,21 @@ test("an announcement stands apart from the panel, and goes with the reply it co
   assert.equal(element(env, "call-unsaid").textContent, "");
 });
 
-test("the head is a picture: only « Interrompre », within reach of the keyboard, cuts Kenobi's voice", async () => {
-  assert.match(read("index.html"), /<div class="voice-orb" id="voice-orb" data-state="off" aria-hidden="true">/);
+test("a click on the head is a shortcut of « Interrompre », and does nothing when there is nothing to cut", async () => {
+  const html = read("index.html");
+  assert.match(html, /<div class="voice-orb" id="voice-orb" data-state="off" aria-hidden="true">/, "no stop for the keyboard, nothing for a screen reader");
   const { env, turn } = await callWithTurn();
+  element(env, "voice-orb").click();
+  assert.equal(notice(env), "");
   turn.stream.push(sse("segment", { index: 0, text: "Une.", ...SEGMENT_A }));
   await flushAll();
-  element(env, "voice-orb").click();
-  assert.equal(status(env), "Parle");
   assert.equal(element(env, "call-skip").hidden, false);
-  element(env, "call-skip").click();
+  element(env, "voice-orb").click();
+  assert.equal(notice(env), "À toi.");
   assert.equal(status(env), "Réfléchit");
+  const css = read("styles.css");
+  assert.match(css, /\.voice-orb\[data-state="speak"\] \{ cursor: pointer; \}/);
+  assert.equal([...css.matchAll(/[^}]*\.voice-orb[^{]*\{[^}]*cursor:[^}]*\}/g)].length, 1, "the pointer shows only then");
 });
 
 // ── Reduced motion ──────────────────────────────────────────────────────────

@@ -1140,6 +1140,8 @@
     $("call-hangup").addEventListener("click", () => hangup());
     $("call-skip").addEventListener("click", interrupt);
     $("call-mute").addEventListener("click", toggleMute);
+    // A shortcut of « Interrompre » for the mouse: the button says it, and takes the keyboard.
+    orb.addEventListener("click", () => { if (!$("call-skip").hidden) interrupt(); });
     window.addEventListener("offline", () => { if (call) notice(OFFLINE_NOTICE); });
     window.addEventListener("online", () => clearNotice(OFFLINE_NOTICE));
     document.addEventListener("visibilitychange", () => {
