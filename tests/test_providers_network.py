@@ -579,8 +579,8 @@ class AdaptiveSettingsTests(unittest.TestCase):
         self.assertEqual(self.sent(), [500, None, None])
 
     def test_a_403_that_is_not_about_the_key_tells_its_reason(self):
-        cases = (("Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden",
-                  "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."),
+        cases = (("Requests from referer <https://kenobi.example.org/> are blocked.", "forbidden",
+                  "Accès refusé par Stub : Requests from referer <https://kenobi.example.org/> are blocked."),
                  ("The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."),
                  ("", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."))
         for detail, code, message in cases:

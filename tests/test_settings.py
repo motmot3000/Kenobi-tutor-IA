@@ -215,7 +215,7 @@ class SettingsTests(unittest.TestCase):
                         "http://192.168.1.20:11434/v1", "http://10.0.0.7/v1", "http://172.31.255.254:8080/v1",
                         "http://100.101.102.103:4000/v1", "http://[fd7a:115c:a1e0::1]:4000/v1", "http://ollama:11434/v1",
                         "http://Ollama.LAN:11434/v1", "http://kenobi-pi.local:4000/v1", "http://nas.home.arpa/v1",
-                        "http://minix.tail1234.ts.net:4000/v1",
+                        "http://poste.tail1234.ts.net:4000/v1",
                         "https://api.exemple.test/v1", "https://[2001:db8::1]:8443/v1", "https://passerelle_1/v1"):
             with self.subTest(address=address):
                 self.assertEqual(settings_module.normalize_base_url(address), address.rstrip("/"))

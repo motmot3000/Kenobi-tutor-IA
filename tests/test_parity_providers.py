@@ -273,7 +273,7 @@ def scenarios():
             call([reply({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})], claude)],
         "json error after an event": [call([reply(choice(delta={"content": "a"}) + '{"error": {"message": "tard"}}')])],
         "forbidden": [call([reply(body, 403)]) for body in (
-            {"error": {"message": "Requests from referer <https://lecagibi.ch/> are blocked."}}, {"error": {"message": "The API key is invalid."}},
+            {"error": {"message": "Requests from referer <https://kenobi.example.org/> are blocked."}}, {"error": {"message": "The API key is invalid."}},
             {"error": {"message": "Invalid API_KEY"}}, {"error": {"message": ""}}, b"", b"<html>Forbidden</html>", {"message": "top-level"},
             {"detail": [{"msg": "no access"}]})],
         "redirects": [call([reply(b"", status)]) for status in (300, 301, 302, 303, 307, 308)],
@@ -338,7 +338,7 @@ def model_cases():
         (config(), reply([f"m-{index:03d}" for index in range(600)])),
         (config(), fail(401, "nope")),
         (config(), fail(404, "nope")),
-        (config(), fail(403, "Requests from referer <https://lecagibi.ch/> are blocked.")),
+        (config(), fail(403, "Requests from referer <https://kenobi.example.org/> are blocked.")),
         (config(), fail(403, "The API key is invalid.")),
         (config(), reply(b"", 307)),
         (config(apiKey="cle\u200bfactice"), reply({"data": []})),

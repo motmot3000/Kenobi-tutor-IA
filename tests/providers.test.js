@@ -531,7 +531,7 @@ test("a JSON error answered with status 200 gives the provider's sentence, not a
 
 test("a 403 that is not about the key tells its reason; the key problems stay key problems", async () => {
   const cases = [
-    ["Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."],
+    ["Requests from referer <https://kenobi.example.org/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://kenobi.example.org/> are blocked."],
     ["The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
     ["", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."],
   ];
@@ -549,10 +549,10 @@ test("a request the browser blocks says so and gives the remedy; other failures 
   assert.deepEqual([error.status, error.code], [503, "unreachable"]);
   assert.equal(error.message, "Stub est injoignable : il est arrêté, ou le navigateur refuse que cette page l’appelle. "
     + "Pour Ollama, règle OLLAMA_ORIGINS sur l’adresse de cette page.");
-  globalThis.location = { origin: "https://lecagibi.ch" };
+  globalThis.location = { origin: "https://kenobi.example.org" };
   try {
     error = await ask("http://localhost:11434/v1");
-    assert.match(error.message, /Pour Ollama, lance-le avec OLLAMA_ORIGINS=https:\/\/lecagibi\.ch ollama serve\.$/u);
+    assert.match(error.message, /Pour Ollama, lance-le avec OLLAMA_ORIGINS=https:\/\/kenobi\.example\.org ollama serve\.$/u);
     error = await ask("https://[::1]:8443/v1");
     assert.match(error.message, /OLLAMA_ORIGINS/u);
   } finally {
