@@ -79,6 +79,18 @@ test("a page whose api/terminal never answers stops waiting", async () => {
   assert.equal(h.status(), "offline");
 });
 
+test("a server or a bridge away when the page loads is tried again by itself", async () => {
+  for (const reason of ["bridge", "offline"]) {
+    const routes = { terminal: { available: false, reason }, health: { 8194: health() } };
+    const h = local({ routes });
+    await h.settle();
+    assert.equal(h.status(), reason);
+    routes.terminal = { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN };
+    await h.clock.advance(1600);
+    assert.equal(h.sockets().length, 1);
+  }
+});
+
 test("a frozen bridge is detected by its missing pongs and the usual reconnection starts", async () => {
   const h = local();
   await h.settle();

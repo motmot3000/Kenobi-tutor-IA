@@ -1124,8 +1124,8 @@
     if (socket) return;
     if (!config) await loadConfig();
     if (!settings.open || socket) return;
-    if (config?.available) connect();
-    else if (config) setStatus(unavailableStatus());
+    if (config && !config.available) setStatus(unavailableStatus());
+    connect();
   }
 
   // Closed: save the file, leave the bridge, forget what Kenobi would have received. The shell keeps running
