@@ -135,7 +135,7 @@ def python_run(calls):
             except Exception as caught:  # noqa: BLE001 - the kind of failure is compared
                 error = describe(caught)
         for request in requests:
-            request["headers"].pop("user-agent", None)  # browsers refuse to set it
+            request["headers"].pop("user-agent", None)  # the page leaves the one of the browser: headers() says why
         quirks = providers._quirks.get((item["config"].get("baseUrl"), item["config"].get("model")))
         results.append({"events": events, "error": error, "requests": requests, "quirks": dict(quirks) if quirks else None})
     return results

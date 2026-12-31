@@ -475,6 +475,8 @@
     return hint || unreachable(config, reason);
   }
 
+  // The headers of providers.py, but for the User-Agent, which stays the browser's instead of « Kenobi/1.0 »: Chrome drops
+  // the one a page sets, and elsewhere each provider would have to allow it (CORS) or refuse the request.
   function headers(config, stream) {
     if (/[^\x21-\x7e]/u.test(str(truthy(get(config, "apiKey")) ? config.apiKey : ""))) {
       // A header cannot carry that character: the request would never leave, and the error would pass for a network one.
