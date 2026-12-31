@@ -191,7 +191,9 @@ def _is_local(url):
 
 
 def _opener(url):
-    return _LOCAL_OPENER if _is_local(url) else _OPENER
+    """Plain HTTP only goes to this computer and its owner's network (settings.py): straight there, since a proxy of the
+    environment would read the key on the way and does not reach that network. HTTPS keeps it: the key is in the tunnel."""
+    return _LOCAL_OPENER if _is_local(url) or urlsplit(url).scheme == "http" else _OPENER
 
 
 def _abort(response):

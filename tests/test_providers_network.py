@@ -2,7 +2,9 @@
 
 A scripted TCP server stands in for the provider (loopback only, no real service, no real key).
 """
+import importlib.util
 import json
+import os
 import shutil
 import socket
 import socketserver
@@ -320,6 +322,45 @@ class RedirectTests(NetworkCase):
             providers.list_models(mover.config())
         self.assertEqual(caught.exception.code, "redirect")
         self.assertEqual(target.requests, [])
+
+
+class ProxyTests(NetworkCase):
+    """A server started where http_proxy and https_proxy are set."""
+
+    def setUp(self):
+        super().setUp()
+        self.proxy = self.raw(lambda conn, request: send(conn, 502, {"Content-Length": 0}))
+        address = self.proxy.url[:-len("/v1")]
+        spec = importlib.util.spec_from_file_location("providers_behind_a_proxy", providers.__file__)
+        self.providers = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"http_proxy": address, "https_proxy": address}):
+            spec.loader.exec_module(self.providers)  # the openers read the environment when they are built
+
+    def test_a_plain_http_address_is_reached_without_showing_the_key_to_the_proxy(self):
+        def script(conn, request):
+            if request["method"] == "GET":
+                send(conn, 200, {"Content-Length": 23}, b'{"data": [{"id": "m"}]}')
+            else:
+                stream_headers(conn)
+                conn.sendall(OPENAI_PART + OPENAI_END)
+        for host in ("127.0.0.1", "127.0.0.2"):  # this computer, then what stands for another one of the network
+            with self.subTest(host=host):
+                try:
+                    gateway = self.raw(script, host=host)
+                except OSError:
+                    self.skipTest(f"{host} is not available")
+                self.assertEqual(self.providers.list_models(gateway.config()), [{"id": "m", "label": ""}])
+                self.assertEqual(self.providers.complete(gateway.config(), "", USER)[0], "Bonjour, je fin")
+                self.assertEqual([request["headers"]["authorization"] for request in gateway.requests],
+                                 ["Bearer test-key-not-real"] * 2)
+        self.assertEqual(self.proxy.requests, [])
+
+    def test_https_goes_through_the_proxy_with_the_key_inside_the_tunnel(self):
+        with self.assertRaises(self.providers.ProviderError):
+            self.providers.list_models(provider_config("https://api.exemple.test/v1"))
+        self.assertEqual([(request["method"], request["path"]) for request in self.proxy.requests],
+                         [("CONNECT", "api.exemple.test:443")])
+        self.assertNotIn("test-key-not-real", repr(self.proxy.requests))
 
 
 class StopAndDeadlineTests(NetworkCase):
