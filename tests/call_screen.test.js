@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, notice, callWithTurn,
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, notice, status, callWithTurn,
   SEGMENT_A, SEGMENT_B
 } = require("./call_harness.js");
 
@@ -60,6 +60,16 @@ test("a lost microphone keeps the notice that says how to get it back", async ()
   await flushAll();
   advance(env.world, 9500);
   assert.match(notice(env), /Je ne t’entends pas/);
+});
+
+test("between two sentences the status waits a moment, then says that Kenobi is thinking", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("segment", { index: 0, text: "Une.", ...SEGMENT_A }));
+  await flushAll();
+  advance(env.world, 1000);
+  assert.equal(status(env), "Parle");
+  advance(env.world, 2000);
+  assert.equal(status(env), "Réfléchit");
 });
 
 test("the lost-network notice goes away when the network is back", async () => {

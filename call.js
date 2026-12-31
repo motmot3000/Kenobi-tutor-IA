@@ -923,8 +923,7 @@
       syncPlace();
       keepAwake(true);
       clearInterval(clockTimer);
-      clockTimer = setInterval(tickClock, 1000);
-      tickClock();
+      clockTimer = setInterval(display, 1000); // the time, and « Parle » that ends a moment after the last sound
       animate();
       watchQuiet();
       notice("");
