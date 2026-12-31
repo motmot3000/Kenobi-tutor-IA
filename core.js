@@ -1730,7 +1730,7 @@
     return {
       command: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} | head -n 1)"`,
       where: "Dans ton terminal",
-      note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
+      note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
     };
   }
 
