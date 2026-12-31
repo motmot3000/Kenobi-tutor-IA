@@ -144,8 +144,8 @@ Progress lives in `data/runtime/` (`state.json`, one folder per course with `MEM
 backup.
 
 `state.json` holds everything; a `MEMORY.md` is a readable summary of a course (its 20 latest sessions), written again
-when it changes. The page saves up to 64 MiB, thousands of sessions; past that it says so, and deleting a course makes
-room.
+when it changes. The page saves up to 64 MiB, hundreds of long sessions; past that it says so, and deleting a course
+makes room.
 
 **The trash.** A course you delete is kept in `data/runtime/corbeille/<course>-<date>-<time>/`: `course.json` (its plan,
 sessions and memory), `MEMORY.md` and `COURSE.md`. Kenobi never empties this folder: delete the copies you do not want
