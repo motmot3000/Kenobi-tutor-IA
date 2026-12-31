@@ -1314,6 +1314,7 @@ class LiveBridgeMixin:
         self.assertNotEqual(done["exit"], 0)
         self.assertIn("AttributeError", done["output"])
         self.assertEqual((self.bridge.workspace / "mimo-types" / "exercice.py").read_text(), code)
+        client.wait_for(lambda event: event["t"] == "state")  # the prompt, which tells the folder
 
         # Second Run from the lesson folder: no cd any more.
         client.send({"t": "open", "id": "o0", "lesson": "mimo-types", "file": "exercice.py"})
@@ -1397,8 +1398,10 @@ class LiveBridgeMixin:
 
     def test_busy_terminal_refuses_run_and_reconnection_replays(self):
         client = self.connect()
-        client.send({"t": "input", "d": "python3 -c \"input('pret' + ' ? ')\"\r"})
-        client.wait_output("pret ? ")  # the program itself is there: PowerShell keeps for itself a Ctrl+C that comes sooner
+        # The program itself has to be there: PowerShell keeps for itself a Ctrl+C that comes sooner. Not Python: it
+        # misses the one that falls right before `input` starts to read.
+        client.send({"t": "input", "d": "sh -c 'echo pr\"\"et; read x'\r"})
+        client.wait_output("pret")
         client.send({"t": "run", "id": "r1", "lesson": "mimo-types", "file": "exercice.py", "code": "print(1)\n"})
         refused = client.wait_for(lambda event: event.get("id") == "r1")
         self.assertEqual((refused["t"], refused["reason"]), ("run-refused", "busy"))
