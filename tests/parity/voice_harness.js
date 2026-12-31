@@ -95,10 +95,11 @@ async function localVoices(names) {
 }
 
 class FakeEngine {
-  constructor({ heard = "c'est quoi une boucle", failOn = null, problem = null, failStatus = null, failTimes = null, nothing = null } = {}) {
+  constructor({ heard = "c'est quoi une boucle", failOn = null, problem = null, failStatus = null, failTimes = null, nothing = null,
+    broken = null } = {}) {
     this.name = "fake";
     this.label = "Voix d'essai";
-    Object.assign(this, { heard, failOn, issue: problem, failStatus, failTimes, nothing });
+    Object.assign(this, { heard, failOn, issue: problem, failStatus, failTimes, nothing, broken });
     this.spoken = [];
     this.asked = [];
     this.terms = null;
@@ -116,6 +117,7 @@ class FakeEngine {
   async speak(text) {
     this.asked.push(text);
     if (this.nothing && text.includes(this.nothing)) throw new V.NothingToSay();
+    if (this.broken && text.includes(this.broken)) return null;
     const attempt = this.asked.filter((asked) => asked === text).length;
     if (this.failOn && text.includes(this.failOn) && (this.failTimes === null || attempt <= this.failTimes)) {
       throw new V.VoiceError("Voix en panne.", this.failStatus === null ? 502 : this.failStatus);
@@ -155,7 +157,7 @@ async function turns(scenarios) {
   const results = [];
   for (const scenario of scenarios) {
     const engine = new FakeEngine({ heard: scenario.heard, failOn: scenario.failOn, problem: scenario.problem,
-      failStatus: scenario.failStatus, failTimes: scenario.failTimes, nothing: scenario.nothing });
+      failStatus: scenario.failStatus, failTimes: scenario.failTimes, nothing: scenario.nothing, broken: scenario.broken });
     const events = [];
     for await (const event of V.turn({
       config: voiceConfig(scenario.swiss), engine: [engine, "voix"], startReply: replyFrom(scenario),

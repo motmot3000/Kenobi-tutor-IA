@@ -529,6 +529,15 @@ test("when the voice breaks, the text still arrives and nothing more is said", a
   assert.deepEqual(engine.spoken, ["Presque."]);
 });
 
+test("an engine that gives no sound for a piece stops the voice, not the turn", async () => {
+  const engine = new FakeEngine();
+  const speak = engine.speak.bind(engine);
+  engine.speak = (text, ...rest) => (text.includes("ligne") ? Promise.resolve(undefined) : speak(text, ...rest));
+  const { events } = await runTurn(engine, ["Presque. ", "Regarde la ligne 2. ", "Courage."], { audio: wav() });
+  const [kind, done] = events[events.length - 1];
+  assert.deepEqual([kind, done.reply, done.voiceError, done.segments], ["done", "Presque. Regarde la ligne 2. Courage.", "Voix indisponible.", 1]);
+});
+
 test("a service that is busy or restarting is asked once more, then the voice is given up", async () => {
   V._timing.retryMs = 1;
   try {

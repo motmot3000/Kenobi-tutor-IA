@@ -775,11 +775,13 @@
       return this.synth(text);
     }
 
+    // Nothing here may reject: `tail` would, and every piece after this one would be lost without a word.
     async say(text) {
       if (this.failed || this.signal.aborted || !SPEECH.test(text)) return;
-      let result;
+      let segment;
       try {
-        result = await this.attempt(text);
+        const { audio, mime } = await this.attempt(text);
+        segment = { index: this.count, text, mime, audio: base64(audio) };
       } catch (error) {
         if (error instanceof NothingToSay) return;
         this.failed = true;
@@ -788,7 +790,7 @@
       }
       if (this.signal.aborted) return;
       if (this.count === 0) this.firstReady = round2(clock() - this.started);
-      this.publish("segment", { index: this.count, text, mime: result.mime, audio: base64(result.audio) });
+      this.publish("segment", segment);
       this.count += 1;
     }
 

@@ -668,28 +668,30 @@ class _Speaker:
         return self.synth(text)
 
     def _run(self):
-        while True:
-            text = self.queue.get()
-            if text is None:
-                self.over.set()
-                return
-            if self.failed or self.cancel.is_set() or not _SPEECH.search(text):
-                continue
-            try:
-                audio, mime = self._synthesize(text)
-            except NothingToSay:
-                continue
-            except Exception as error:
-                self.failed = True
-                self.error = getattr(error, "message", "") or "Voix indisponible."
-                continue
-            if self.cancel.is_set():
-                continue
-            if self.count == 0:
-                self.first_ready = round(time.monotonic() - self.started, 2)
-            self.publish("segment", index=self.count, text=text, mime=mime,
-                         audio=base64.b64encode(audio).decode("ascii"))
-            self.count += 1
+        try:
+            for text in iter(self.queue.get, None):
+                self._say(text)
+        finally:
+            self.over.set()
+
+    def _say(self, text):
+        if self.failed or self.cancel.is_set() or not _SPEECH.search(text):
+            return
+        try:
+            audio, mime = self._synthesize(text)
+            sound = base64.b64encode(audio).decode("ascii")
+        except NothingToSay:
+            return
+        except Exception as error:
+            self.failed = True
+            self.error = getattr(error, "message", "") or "Voix indisponible."
+            return
+        if self.cancel.is_set():
+            return
+        if self.count == 0:
+            self.first_ready = round(time.monotonic() - self.started, 2)
+        self.publish("segment", index=self.count, text=text, mime=mime, audio=sound)
+        self.count += 1
 
     def close(self):
         """Attend que tout ce qui est en file soit dit (ou abandonné).

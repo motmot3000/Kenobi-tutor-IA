@@ -267,9 +267,9 @@ class FakeEngine:
     label = "Voix d'essai"
 
     def __init__(self, heard="c'est quoi une boucle", fail_on=None, problem=None, fail_status=None, fail_times=None,
-                 nothing=None):
+                 nothing=None, broken=None):
         self.heard, self.fail_on, self._problem = heard, fail_on, problem
-        self.fail_status, self.fail_times, self.nothing = fail_status, fail_times, nothing
+        self.fail_status, self.fail_times, self.nothing, self.broken = fail_status, fail_times, nothing, broken
         self.spoken, self.asked = [], []
         self.terms = None
 
@@ -284,6 +284,8 @@ class FakeEngine:
         self.asked.append(text)
         if self.nothing and self.nothing in text:
             raise voice.NothingToSay()
+        if self.broken and self.broken in text:
+            return None
         if self.fail_on and self.fail_on in text and (self.fail_times is None or self.asked.count(text) <= self.fail_times):
             raise voice.VoiceError("Voix en panne.", 502 if self.fail_status is None else self.fail_status)
         self.spoken.append(text)
@@ -328,7 +330,7 @@ def turn_scenarios():
     short = b64(wav_bytes(0.1))
     base = {"audio": None, "text": None, "carry": "", "terms": [], "heard": "c'est quoi une boucle", "failOn": None,
             "problem": None, "swiss": False, "raiseAt": None, "bug": False, "errorStatus": None, "errorMessage": None,
-            "failStatus": None, "failTimes": None, "nothing": None, "done": {}}
+            "failStatus": None, "failTimes": None, "nothing": None, "broken": None, "done": {}}
     scenarios = [
         {"audio": sound, "chunks": ["Une boucle répète. ", "Par exemple avec for. ", "Tu vois ?"], "carry": "Kenobi,", "terms": ["Python"]},
         {"audio": sound, "heard": "Sous-titres réalisés par la communauté d'Amara.org", "chunks": ["x"]},
@@ -364,6 +366,8 @@ def turn_scenarios():
         {"text": "Code", "chunks": ["Voici :\n", "```python\n", "print(\"Bonjour, je suis Kenobi.\")\n", "```", "\nFin de l'exemple."]},
         {"text": "Gras", "chunks": ["**Attention. Il faut", "** lire la suite. Voilà la fin. "]},
         {"text": "Nombres", "chunks": ["Il y a 2 500 élèves, ", "200 lignes à 21 h et 0,5 s. ", "Voilà."], "swiss": True},
+        # An engine that gives no sound at all for a piece: the voice stops, the reply goes on.
+        {"audio": sound, "broken": "ligne", "chunks": ["Presque. ", "Regarde la ligne 2. ", "Courage."]},
         # What the provider adds to the end of its reply never hides what the turn says of itself.
         {"text": "Fin", "chunks": ["Oui. ", "Voilà."], "done": {"reply": "autre", "segments": "x", "voiceError": "y", "sttMs": 3, "kind": "z",
                                                                 "model": "stub"}},
@@ -375,7 +379,7 @@ def python_turns(scenarios):
     results = []
     for scenario in scenarios:
         engine = FakeEngine(scenario["heard"], scenario["failOn"], scenario["problem"], scenario["failStatus"], scenario["failTimes"],
-                            scenario["nothing"])
+                            scenario["nothing"], scenario["broken"])
         voices = manager(scenario["swiss"])
         voices.engine = lambda config=None, engine=engine: (engine, "voix")
 
