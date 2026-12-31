@@ -158,9 +158,11 @@ class RouteParityTests(unittest.TestCase):
             handler = object.__new__(server.KenobiRequestHandler)
             handler.server = mock.Mock()
             handler.server.settings.learner_name.return_value = name
-            hosted.append([handler._voice_terms(state, {"courseId": course}) for course in ("linux", "inconnu")])
-        web = js_many([("backend", "_internals.voiceTerms", [state, course, name]) for name in names for course in ("linux", "inconnu")])
-        self.assertEqual([terms for pair in hosted for terms in pair], web)
+            hosted.append([handler._voice_terms(state, {"courseId": course}) for course in ("linux", "", "inconnu")])
+        web = js_many([("backend", "_internals.voiceTerms", [state, course, name]) for name in names for course in ("linux", "", "inconnu")])
+        self.assertEqual([terms for group in hosted for terms in group], web)
+        self.assertEqual(state["activeCourseId"], "python")
+        self.assertIn("Python", hosted[0][1], "from the home page, the words of the course being taken")
 
     def test_a_course_gets_the_same_free_id(self):
         taken = [[], ["rust"], ["rust", "rust-2"], ["a" * 24], ["a" * 24, "a" * 22 + "-2"], ["cours-de-python-avance-x"]]

@@ -738,7 +738,8 @@
 
   function voiceTerms(state, courseId, name) {
     const Tutor = lazy.tutor();
-    const course = (state.courses || []).find((item) => item && item.id === courseId) || null;
+    const wanted = courseId || state.activeCourseId; // on the home page, the course he is taking: see server.py
+    const course = (state.courses || []).find((item) => item && item.id === wanted) || null;
     const terms = ["Kenobi"];
     if (strip(name)) terms.push(strip(name).split(new RegExp(`[${lazy.providers()._py.WS}]`, "u"))[0]);
     if (course) terms.push(...(Shared.voiceTerms[Tutor.courseTools(course).language] || []));

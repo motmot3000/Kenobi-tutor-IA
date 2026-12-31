@@ -797,7 +797,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                               "problem": status["problem"], "engine": status["label"]}, {"Cache-Control": "no-store"})
 
     def _voice_terms(self, state, place):
-        course = tutor._course_by_id(state, place["courseId"])
+        # On the home page, the course he is taking: without its words, Whisper writes « piton » for « Python ».
+        course = tutor._course_by_id(state, place["courseId"] or state.get("activeCourseId"))
         terms = ["Kenobi"]
         name = self.space.settings.learner_name()
         if name:
