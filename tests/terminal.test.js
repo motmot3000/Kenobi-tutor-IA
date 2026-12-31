@@ -270,6 +270,28 @@ test("the opening code of the link stays in memory until the bridge hands over i
   assert.equal(again.messages("auth")[0].proof, h.core.bridgeProof("page", OTHER, 8194, hello.nonce, "e".repeat(32)));
 });
 
+test("an opening code refused (too old, already used) gives way to the code this browser knows", async () => {
+  const h = paired({ hash: `#terminal=8194-${"d".repeat(48)}` });
+  await h.settle();
+  const refuse = (socket) => {
+    socket.open();
+    socket.says({ t: "denied", reason: "token", message: "x", version: "1.5.0", protocol: 3 });
+    socket.fall(4401);
+  };
+  refuse(h.last());
+  await h.settle();
+  assert.equal(h.sockets().length, 2);
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  // Without any other code, the panel asks for it, and says that the bridge is there.
+  const alone = boot({ hash: `#terminal=8194-${"d".repeat(48)}`, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await alone.settle();
+  refuse(alone.last());
+  await alone.clock.advance(400);
+  assert.equal(alone.status(), "unpaired");
+  assert.match(alone.overlay(), /Pont détecté sur le port 8194/);
+});
+
 test("the code of an earlier version, in clear text in localStorage, is moved and wiped", async () => {
   const h = boot({
     stored: { [LEGACY_KEY]: JSON.stringify({ port: 8194, token: TOKEN, at: "2026-11-01T10:00:00Z" }) },

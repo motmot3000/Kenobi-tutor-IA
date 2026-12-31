@@ -530,6 +530,12 @@
         if (target.port === config.port) chain.pairedRefused = true;
         if (others.length) return openSocket(others, chain);
         if (!chain.pairedRefused) return retryLater(chain.missing, { port: config.port });
+        if (knownPairing?.opening) {
+          // The code of a link serves once, for two minutes: this browser may know the bridge's own.
+          knownPairing = config = null;
+          plugBusy = pasted = false;
+          return connect();
+        }
         return settle("rekey", { port: config.port });
       }
       if (!ready && paired) {
