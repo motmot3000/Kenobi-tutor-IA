@@ -83,6 +83,44 @@ test("a new sentence from the learner brings the thread back to the bottom", asy
   assert.match(plain(box.innerHTML), /Et ensuite/);
 });
 
+test("while a reply is being written, the lines above it are left alone", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("done", { reply: "Oui.", segments: 0, voiceError: "" }));
+  await flushAll();
+  await speak(env);
+  lastTurn(env).stream.push(sse("transcript", { text: "Et ensuite ?", heard: "Et ensuite ?" }));
+  await flushAll();
+  const box = element(env, "call-thread");
+  const lines = [...box.children];
+  assert.equal(lines.length, 4);
+  const writes = () => lines.map((line) => line.writes + line.children.reduce((sum, child) => sum + child.writes, 0));
+  const before = writes();
+  for (let index = 0; index < 5; index += 1) {
+    lastTurn(env).stream.push(sse("delta", { text: `Mot ${index}. ` }));
+    await flushAll();
+    advance(env.world, 20);
+  }
+  assert.deepEqual(box.children, lines, "the same lines, in the same places");
+  assert.deepEqual(writes().slice(0, 3), before.slice(0, 3));
+  assert.match(plain(box.innerHTML), /^Toi Parle-moi des listes Kenobi Oui\. Toi Et ensuite \? Kenobi Mot 0\. Mot 1\. Mot 2\. Mot 3\. Mot 4\.$/);
+});
+
+test("a long call keeps its last forty lines", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("done", { reply: "Réponse 0.", segments: 0, voiceError: "" }));
+  await flushAll();
+  for (let index = 1; index <= 25; index += 1) {
+    await speak(env);
+    lastTurn(env).stream.push(sse("transcript", { text: `Question ${index}`, heard: `Question ${index}` }));
+    lastTurn(env).stream.push(sse("done", { reply: `Réponse ${index}.`, segments: 0, voiceError: "" }));
+    await flushAll();
+  }
+  const { children } = element(env, "call-thread");
+  assert.equal(children.length, 40);
+  assert.match(plain(children[0].innerHTML), /^Toi Question 6$/);
+  assert.match(plain(children[39].innerHTML), /^Kenobi Réponse 25\.$/);
+});
+
 // ── Reduced motion ──────────────────────────────────────────────────────────
 
 test("the orb follows the voice level, and holds still when the system asks for less motion", async () => {

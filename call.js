@@ -51,7 +51,6 @@
   // Les échanges de l'appel en cours ({role: user | assistant, content}), et leur fil à l'écran.
   let transcript = [];
   let thread = [];
-  let threadSerial = 0;
   const vad = VoiceActivity ? new VoiceActivity() : null;
 
   // ── Voix de Kenobi ────────────────────────────────────────────────────────
@@ -140,8 +139,6 @@
 
   // ── Fil de l'appel : ce qui s'est dit, code compris (affiché ici, jamais lu) ──
 
-  let threadFrame = 0;
-
   function renderSpoken(text) {
     if (!C) return `<p>${String(text || "").replace(/[&<>"']/g, "")}</p>`;
     return C.renderMarkdown(C.extractKenobiBlocks(text).text, {
@@ -150,39 +147,53 @@
   }
 
   // `follow` forces the thread to the bottom (a new line); otherwise it only follows a reader who is already there.
-  function renderThread(follow = false) {
-    cancelAnimationFrame(threadFrame);
-    threadFrame = 0;
+  function changeThread(change, follow = false) {
     const box = $("call-thread");
     if (!box) return;
     const atBottom = follow || box.scrollHeight - box.scrollTop - box.clientHeight <= FOLLOW_PX;
     const top = box.scrollTop;
+    change(box);
     box.hidden = !thread.length;
-    box.innerHTML = thread.map((item) => {
-      const kenobi = item.role === "assistant";
-      const body = item.text ? renderSpoken(item.text)
-        : item.pending ? `<span class="call-dots" role="status" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
-      return `<div class="call-line ${kenobi ? "is-kenobi" : "is-learner"}"><span class="call-who">${kenobi ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}</span><div class="call-text">${body}</div></div>`;
-    }).join("");
     box.scrollTop = atBottom ? box.scrollHeight : top;
   }
 
-  function scheduleThread() {
-    if (!threadFrame) threadFrame = requestAnimationFrame(() => renderThread());
+  function fillLine(item) {
+    cancelAnimationFrame(item.frame);
+    item.frame = 0;
+    item.who.innerHTML = `${item.role === "assistant" ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}`;
+    item.body.innerHTML = item.text ? renderSpoken(item.text)
+      : item.pending ? `<span class="call-dots" role="status" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
+  }
+
+  function drawLine(item) {
+    changeThread(() => fillLine(item));
+  }
+
+  // While a reply is being written, its own line is drawn again, once per frame, and no other.
+  function scheduleLine(item) {
+    if (!item.frame) item.frame = requestAnimationFrame(() => drawLine(item));
   }
 
   function addLine(role, text, extra = {}) {
-    const item = { id: ++threadSerial, role, text, ...extra };
+    const box = (tag, className) => Object.assign(document.createElement(tag), { className });
+    const item = {
+      role, text, frame: 0, ...extra, who: box("span", "call-who"), body: box("div", "call-text"),
+      node: box("div", `call-line ${role === "assistant" ? "is-kenobi" : "is-learner"}`)
+    };
+    item.node.append(item.who, item.body);
+    fillLine(item);
     thread.push(item);
-    if (thread.length > THREAD_MAX) thread = thread.slice(-THREAD_MAX);
-    renderThread(true);
+    changeThread((list) => {
+      list.append(item.node);
+      while (thread.length > THREAD_MAX) thread.shift().node.remove();
+    }, true);
     return item;
   }
 
   function dropLine(item) {
     if (!item) return;
     thread = thread.filter((entry) => entry !== item);
-    renderThread();
+    changeThread(() => item.node.remove());
   }
 
   function phase() {
@@ -490,7 +501,7 @@
     if (!t.answer) return;
     if (!shown) { dropLine(t.answer); return; }
     Object.assign(t.answer, { pending: false, text: t.reply, stopped });
-    scheduleThread();
+    drawLine(t.answer);
   }
 
   // The voice is cut for this turn: the rest of the reply will not be said. A reply already remembered whole (the
@@ -618,7 +629,7 @@
       t.reply += data.text || "";
       if (t.answer) {
         t.answer.text = t.reply;
-        scheduleThread();
+        scheduleLine(t.answer);
       }
     } else if (type === "segment") {
       if (!Number.isInteger(data.index) || data.index < t.nextSegment) return; // dans l'ordre, une seule fois
@@ -882,7 +893,7 @@
       starting = false; muted = false; suspended = false;
       vad.reset(); ring = []; ringMs = 0; utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
       transcript = []; thread = [];
-      renderThread();
+      changeThread((box) => box.replaceChildren());
       syncPlace();
       keepAwake(true);
       clearInterval(clockTimer);
