@@ -944,9 +944,11 @@
   // plain one, so the options never stand alone: neither a « ? » in the code nor « On continue ? » is their question.
   function quizPrompt(quiz, text) {
     const question = quiz?.question || "";
-    const words = questionWords(question);
-    if (question) return /[\p{L}\p{N}]/u.test(words) && questionWords(text).includes(words) ? "" : question;
-    const asked = withoutCode(text).split("?").slice(0, -1).map((before) => `${before.split(/[.!…\n]/).pop()}?`);
+    if (question) {
+      const words = questionWords(question);
+      return /[\p{L}\p{N}]/u.test(words) && questionWords(text).includes(words) ? "" : question;
+    }
+    const asked = proseOf(text).split("?").slice(0, -1).map((before) => `${before.split(/[.!…\n]/).pop()}?`);
     return asked.some((sentence) => !closedQuestion(sentence)) ? "" : "Quelle est la bonne réponse ?";
   }
 
@@ -995,13 +997,13 @@
     return (labels.length ? labels : fallback).slice(0, 3);
   }
 
+  // A text with its code and its emphasis set aside.
   const CODE_FENCES = /```[\s\S]*?(?:```|$)/g;
-  const withoutCode = (text) => String(text || "").replace(CODE_FENCES, " ").replace(/`[^`\n]*`/g, "x");
+  const proseOf = (text) => String(text || "").replace(CODE_FENCES, " ").replace(/`[^`\n]*`/g, "x").replace(/[*_]+/g, "").trim();
 
-  // The question a reply ends on, if it ends on one: its last sentence, code and emphasis set aside.
+  // The question a reply ends on, if it ends on one: its last sentence.
   function closingQuestion(text) {
-    const plain = withoutCode(text).replace(/[*_]+/g, "").trim();
-    const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).pop() || "";
+    const last = proseOf(text).split("\n").map((line) => line.trim()).filter(Boolean).pop() || "";
     const match = last.match(/(?:^|[.!?…])([^.!?…]*\?)[\s»"’)]*$/);
     return match ? match[1].trim() : "";
   }

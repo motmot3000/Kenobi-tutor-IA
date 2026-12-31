@@ -1244,6 +1244,7 @@ test("a QCM card always asks its question, once", () => {
   assert.equal(C.quizPrompt(bare, "Regarde.\n\n```js\nconst x = a ? b : c;\n```"), plain);
   assert.equal(C.quizPrompt(bare, "Regarde `a ? b : c`."), plain);
   assert.equal(C.quizPrompt(bare, "Bien vu ! On continue ?\n\n```python\nprint(1)\n```"), plain);
+  assert.equal(C.quizPrompt(bare, "Bien vu ! **On continue ?**"), plain);
   assert.equal(C.quizPrompt(bare, "On continue ? Que vaut `x` ?\n\n```python\nx = 1\n```"), "");
 });
 
