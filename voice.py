@@ -104,8 +104,8 @@ def voice_dir():
 
 
 def _plain_pcm(audio):
-    """Python 3.8 and 3.9 refuse WAVE_FORMAT_EXTENSIBLE: a PCM one is given to `wave` as a plain PCM header, which is
-    how later versions (and browser/voice.js) read it. Anything else is left as it is."""
+    """Python before 3.12 refuses WAVE_FORMAT_EXTENSIBLE: a PCM one is given to `wave`, here and in the local worker, as
+    a plain PCM header, which is how later versions (and browser/voice.js) read it. Anything else is left as it is."""
     position = 12
     while audio[:4] == b"RIFF" and audio[8:12] == b"WAVE" and position + 8 <= len(audio):
         size = int.from_bytes(audio[position + 4:position + 8], "little")
@@ -481,7 +481,7 @@ class LocalVoice:
     def transcribe(self, audio, terms=()):
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
-            path.write_bytes(audio)
+            path.write_bytes(_plain_pcm(audio))
             # Whisper suit mieux un bout de phrase qu'une liste sèche : les mots du cours y sont donnés en contexte.
             prompt = ("Séance de tutorat en informatique. Vocabulaire : " + ", ".join(terms) + ".")[:380] if terms else ""
             reply = self._request({"op": "stt", "path": str(path), "language": "fr", "prompt": prompt})

@@ -640,6 +640,20 @@ class LocalWorkerTests(unittest.TestCase):
         loading.unlink()
         self.assertEqual(local.speak("deux")[0], b"RIFFdeux")
 
+    def test_the_worker_gets_a_header_that_every_python_reads(self):
+        # Its Python may be older than 3.12, which refuses the extensible header that check_wav() accepts.
+        self.worker("""
+import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    header = open(json.loads(line)["path"], "rb").read()[:22]
+    print(json.dumps({"ok": True, "text": header[20:].hex()}), flush=True)
+""")
+        pcm = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
+        for recording in (extensible_wav(pcm), wav_bytes(0.1)):
+            voice.check_wav(recording)
+            self.assertEqual(self.manager.local.transcribe(recording), "0100")  # WAVE_FORMAT_PCM
+
     def test_a_text_without_sound_is_nothing_to_say_not_a_failure(self):
         self.worker(QUIET_WORKER)
         with self.assertRaises(voice.NothingToSay) as caught:
