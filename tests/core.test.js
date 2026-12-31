@@ -1036,6 +1036,23 @@ test("a verdict only counts as the answer to a run, and a repeated block opens n
   assert.equal(C.repeatsOpenTask(session, "m11", { attendu: "tom" }), false);
 });
 
+test("a call that ends between an attempt and its reply takes nothing from the verdict, a question does", () => {
+  // The voice gateway adds the reply of a call at the end of the session, behind the attempt sent meanwhile.
+  const session = { messages: [
+    exerciseMessage,
+    { id: "call-1", role: "user", content: "[Appel vocal] C'est quoi upper ?", voice: true },
+    { id: "m2", role: "user", content: "…", run: { status: "ok", attempt: 1 }, reason: "exercise" },
+    { id: "call-2", role: "tutor", content: "Une méthode des chaînes.", voice: true },
+    verdictMessage("m3", "reussi")
+  ] };
+  assert.equal(C.answersAttempt(session, "m3"), true);
+  assert.equal(C.openTask(session), null);
+  // What the learner asked last is what a reply answers: a verdict nobody waits for closes nothing.
+  session.messages.splice(4, 0, { id: "m4", role: "user", content: "Et lower ?" });
+  assert.equal(C.answersAttempt(session, "m3"), false);
+  assert.deepEqual([C.openTask(session).attempts, C.openTask(session).verdict], [1, null]);
+});
+
 test("sessions from before the verdicts keep their handed-in exercises", () => {
   const session = { messages: [
     exerciseMessage,
