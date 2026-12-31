@@ -690,18 +690,6 @@ class BuiltinPlanTests(unittest.TestCase):
         self.assertEqual(levels, {"Lire une condition": "fragile", "Indentation": "fragile"})
         self.assertEqual(memory["skills"][0]["note"], "nickel")  # the existing entry keeps what it said
 
-    def test_migrating_hand_written_memories_never_fails(self):
-        for state in (None, [], {}, {"courses": "abc"}, {"courses": [None, 3, {"memory": None}, {"memory": []}]},
-                      {"courses": [{"memory": {"reviews": "abc", "acquired": {"a": 1}, "toReview": 5}}]},
-                      {"courses": [{"memory": {"reviews": [None, 3, {"item": 4}, {"item": "x", "step": True},
-                                                          {"item": "y", "step": "7"}], "skills": "abc"}}]}):
-            with self.subTest(state=str(state)):
-                migrate_memory(state)
-        state = {"courses": [{"memory": {"reviews": [{"item": "x", "step": True}, {"item": "y", "step": "7"}, {"item": 4}]}}]}
-        self.assertTrue(migrate_memory(state))
-        self.assertEqual(state["courses"][0]["memory"], {"skills": [{"name": "x", "level": "fragile"},
-                                                                   {"name": "y", "level": "fragile"}]})
-
     def test_what_the_application_writes_is_left_as_it_is(self):
         demo = json.loads((DATA.parent / "tests" / "fixtures" / "demo-state.json").read_text(encoding="utf-8"))
         for name, state in (("application", written_by_the_application()), ("demo", demo), ("shipped", copy.deepcopy(self.default)),
@@ -755,6 +743,18 @@ class BuiltinPlanTests(unittest.TestCase):
                         [{"sessions": [{"messages": [None, 3, {"role": None, "run": {}, "files": None}], "status": None, "contract": []}]}]):
             with self.subTest(courses=str(courses)[:60]):
                 migrate_memory({"courses": courses})
+
+    def test_migrating_hand_written_memories_never_fails(self):
+        for state in (None, [], {}, {"courses": "abc"}, {"courses": [None, 3, {"memory": None}, {"memory": []}]},
+                      {"courses": [{"memory": {"reviews": "abc", "acquired": {"a": 1}, "toReview": 5}}]},
+                      {"courses": [{"memory": {"reviews": [None, 3, {"item": 4}, {"item": "x", "step": True},
+                                                          {"item": "y", "step": "7"}], "skills": "abc"}}]}):
+            with self.subTest(state=str(state)):
+                migrate_memory(state)
+        state = {"courses": [{"memory": {"reviews": [{"item": "x", "step": True}, {"item": "y", "step": "7"}, {"item": 4}]}}]}
+        self.assertTrue(migrate_memory(state))
+        self.assertEqual(state["courses"][0]["memory"], {"skills": [{"name": "x", "level": "fragile"},
+                                                                   {"name": "y", "level": "fragile"}]})
 
     def test_sync_builtin_plan_keeps_progress_on_linux_and_git(self):
         state = copy.deepcopy(self.default)
