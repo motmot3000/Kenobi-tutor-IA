@@ -223,6 +223,7 @@ EDGE_MS = 50
 SILENCE_FRACTION = 0.02
 PEAK_TARGET = 30000
 STT_RATE = 16000
+PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
 
 
 class VoiceBridgeError(Exception):
@@ -779,6 +780,21 @@ def _text(parts, name):
     return item[1].decode("utf-8", "replace").strip() if item else ""
 
 
+def plain_pcm(audio):
+    """Some programs give a PCM recording the « extensible » header, which `wave` reads only from Python 3.12: it gets
+    the plain one. Anything else is left as it is."""
+    position = 12
+    while audio[:4] == b"RIFF" and audio[8:12] == b"WAVE" and position + 8 <= len(audio):
+        size = int.from_bytes(audio[position + 4:position + 8], "little")
+        if audio[position:position + 4] == b"fmt ":
+            body = audio[position + 8:position + 8 + size]
+            if size >= 40 and body[:2] == b"\xfe\xff" and body[24:40] == PCM_SUBFORMAT:
+                return audio[:position + 8] + b"\x01\x00" + audio[position + 10:]
+            return audio
+        position += 8 + size + size % 2
+    return audio
+
+
 def check_wav(audio):
     """Duration in seconds of a 16-bit PCM WAV recording (mono or stereo, 8 kHz or more), or VoiceBridgeError."""
     if not audio:
@@ -786,7 +802,7 @@ def check_wav(audio):
     if len(audio) > MAX_AUDIO:
         raise bad_request("Enregistrement trop volumineux (8 Mio au plus).", 413)
     try:
-        with wave.open(io.BytesIO(audio), "rb") as source:
+        with wave.open(io.BytesIO(plain_pcm(audio)), "rb") as source:
             width, channels = source.getsampwidth(), source.getnchannels()
             rate, frames = source.getframerate(), source.getnframes()
     except Exception:  # wave raises several kinds of errors on a damaged file
@@ -1639,7 +1655,7 @@ def pcm_normalize(data, target=PEAK_TARGET):
 def read_wav(path):
     """Mono float32 samples at 16 kHz, as Whisper expects them."""
     np = _numpy()
-    with wave.open(str(path), "rb") as source:
+    with wave.open(io.BytesIO(plain_pcm(Path(path).read_bytes())), "rb") as source:
         channels, width = source.getnchannels(), source.getsampwidth()
         rate, frames = source.getframerate(), source.getnframes()
         if width != 2 or channels not in (1, 2) or rate < 8000 or frames <= 0 or frames / rate > WORKER_MAX_SECONDS:

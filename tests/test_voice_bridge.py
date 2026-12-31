@@ -71,6 +71,14 @@ def wav_bytes(seconds=1.0, rate=16000, channels=1, width=2):
     return buffer.getvalue()
 
 
+def extensible_wav(seconds=1.0, rate=16000, subformat=vb.PCM_SUBFORMAT):
+    """The same recording with the « extensible » header (WAVE_FORMAT_EXTENSIBLE) that some programs write."""
+    data = struct.pack("<h", 1000) * int(seconds * rate)
+    header = struct.pack("<HHIIHHHHI", 0xFFFE, 1, rate, rate * 2, 2, 16, 22, 16, 4) + subformat
+    chunks = b"".join(name + struct.pack("<I", len(body)) + body for name, body in ((b"fmt ", header), (b"data", data)))
+    return b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks
+
+
 SPOKEN = wav_bytes(0.2, 22050)
 
 
@@ -299,7 +307,9 @@ class RequestHelperTests(unittest.TestCase):
     def test_recordings_are_checked(self):
         self.assertAlmostEqual(vb.check_wav(wav_bytes(1.5)), 1.5, places=2)
         self.assertAlmostEqual(vb.check_wav(wav_bytes(2, 44100, channels=2)), 2.0, places=2)
+        self.assertAlmostEqual(vb.check_wav(extensible_wav(1.5)), 1.5, places=2)  # `wave` alone: from Python 3.12
         for audio, status in ((b"", 400), (b"RIFF pas un wav", 400), (wav_bytes(1, width=1), 400),
+                              (extensible_wav(subformat=b"\x03" + vb.PCM_SUBFORMAT[1:]), 400),  # not PCM
                               (wav_bytes(1, rate=4000), 400), (wav_bytes(0), 400), (wav_bytes(61, 8000), 413),
                               (b"\x00" * (vb.MAX_AUDIO + 1), 413)):
             with self.subTest(size=len(audio)):
@@ -933,7 +943,8 @@ class ManifestTests(unittest.TestCase):
                     constants[node.targets[0].id] = ast.literal_eval(node.value)
         self.assertEqual(constants, {"MAX_TEXT": vb.MAX_TEXT, "MAX_SECONDS": vb.WORKER_MAX_SECONDS,
                                      "EDGE_MS": vb.EDGE_MS, "SILENCE_FRACTION": vb.SILENCE_FRACTION,
-                                     "PEAK_TARGET": vb.PEAK_TARGET, "STT_RATE": vb.STT_RATE})
+                                     "PEAK_TARGET": vb.PEAK_TARGET, "STT_RATE": vb.STT_RATE,
+                                     "PCM_SUBFORMAT": vb.PCM_SUBFORMAT})
 
     def test_the_manifest_is_written_field_for_field_like_the_installer(self):
         theirs, python = self.run_installer("medium")
@@ -1645,6 +1656,12 @@ class WorkerRoleTests(unittest.TestCase):
         with self.assertRaises(vb.VoiceBridgeError) as caught:
             engine.speak("   ", "pierre")
         self.assertEqual(caught.exception.status, 400)
+
+    def test_an_extensible_recording_is_heard(self):
+        for script in ((BRIDGE, "--worker"), (ROOT / "voice_worker.py",)):
+            with self.subTest(script=script[0].name):
+                self.assertEqual(self.engine(*script).transcribe(extensible_wav(), "fr", ""),
+                                 "small fr 16000 float32 None")
 
     def test_the_worker_role_answers_exactly_like_voice_worker_py(self):
         ours = self.engine(BRIDGE, "--worker")
