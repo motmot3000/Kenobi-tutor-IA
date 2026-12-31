@@ -452,6 +452,22 @@ class VoiceParityTests(unittest.TestCase):
             expected.append(seen["prompt"])
         self.assertEqual(js(HARNESS, "localPrompts", lists), expected)
 
+    def test_the_local_voice_asked_for_is_the_same(self):
+        names, expected = [None, "", "pierre", "jessica", "Pierre", "inconnue", "voice_589"], []
+        for name in names:
+            local, seen = voice.LocalVoice(tempfile.gettempdir()), []
+
+            def request(payload, seen=seen):
+                seen.append(payload["speaker"])
+                return {"ok": False, "error": "failed"}
+
+            local._request = request
+            with self.assertRaises(voice.VoiceError):
+                local.speak("Salut", name)
+            expected += seen
+        self.assertEqual(expected, ["pierre", "pierre", "pierre", "jessica", "pierre", "pierre", "pierre"])
+        self.assertEqual(js(HARNESS, "localVoices", names), expected)
+
     def test_phrases_are_built_the_same(self):
         results = js(HARNESS, "phrases", PHRASES)
         for item, result, wanted in zip(PHRASES, results, python_phrases(PHRASES)):

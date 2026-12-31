@@ -17,6 +17,7 @@
   const V = Shared.voice;
   const { MAX_AUDIO, MAX_SECONDS, MIN_SECONDS, MAX_SPOKEN, FILLER_DELAY_MS, MISTRAL_API, MISTRAL_STT_MODEL, MISTRAL_TTS_MODEL,
     ELEVEN_API, ELEVEN_STT_MODEL, FILLERS, GREETINGS_NAMED, GREETINGS, TEST_SENTENCE } = V;
+  const { LOCAL_VOICES } = Shared.settings;
   const MiB = 1024 * 1024;
   const LOCAL_TIMEOUT = 150000;
   const PCM_SUBFORMAT = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
@@ -460,8 +461,10 @@
     }
 
     async speak(text, voice = null, { signal = null } = {}) {
-      const payload = { model: this.ttsModel, input: Py.slice(String(text), MAX_SPOKEN), voice: voice || this.voice || "pierre",
-        response_format: "wav" };
+      let speaker = voice || this.voice || LOCAL_VOICES[0];
+      // An unknown name gives the default voice, as in voice.py: the bridge would refuse it. Another server has its own names.
+      if (this.bridge && !LOCAL_VOICES.includes(speaker)) speaker = LOCAL_VOICES[0];
+      const payload = { model: this.ttsModel, input: Py.slice(String(text), MAX_SPOKEN), voice: speaker, response_format: "wav" };
       const audio = await send(this.url + "/v1/audio/speech",
         { method: "POST", headers: this.headers(true), body: JSON.stringify(payload) }, this.request(64 * MiB, signal));
       if (audio.length < 44 || !isRiff(audio)) {

@@ -382,6 +382,9 @@ test("another speech server gets its own models and voice, and its errors name t
   assert.equal(calls[0].body.get("model"), "Systran/faster-whisper-small");
   await engine.speak("Salut", voice);
   assert.deepEqual(JSON.parse(calls[1].body), { model: "speaches-ai/piper-fr_FR-siwis-medium", input: "Salut", voice: "siwis", response_format: "wav" });
+  // Its voices are its own: an unknown name is sent as it is, where the bridge gets its default voice instead.
+  await engine.speak("Salut", "autre-voix");
+  assert.equal(JSON.parse(calls[2].body).voice, "autre-voix");
   // Nothing named: the bridge's names. A paired bridge keeps its own names whatever the other fields say.
   const plain = server(json({ text: "oui" }));
   await new V.LocalVoice({ url: "http://127.0.0.1:8000", bridge: false, fetchImpl: plain.fetchImpl }).transcribe(wav(0.2));

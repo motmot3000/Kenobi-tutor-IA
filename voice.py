@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import providers
+import settings as settings_module
 import speech_text
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -490,9 +491,11 @@ class LocalVoice:
         return str(reply.get("text") or "").strip()
 
     def speak(self, text, voice=None):
+        # An unknown name gives the default voice, as in the settings; the worker would take the first one of its model.
+        speaker = voice if voice in settings_module.LOCAL_VOICES else settings_module.LOCAL_VOICES[0]
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
-            reply = self._request({"op": "tts", "text": text[:MAX_SPOKEN], "path": str(path), "speaker": voice or "pierre"})
+            reply = self._request({"op": "tts", "text": text[:MAX_SPOKEN], "path": str(path), "speaker": speaker})
             if not reply.get("ok"):
                 if reply.get("error") in ("invalid_text", "empty_synthesis"):
                     raise NothingToSay()

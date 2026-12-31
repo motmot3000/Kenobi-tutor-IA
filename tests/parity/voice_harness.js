@@ -86,6 +86,14 @@ async function localPrompts(termsLists) {
   return prompts;
 }
 
+// The voice each name gives when it is asked to the bridge.
+async function localVoices(names) {
+  const requests = [];
+  const engine = new V.LocalVoice({ url: "http://127.0.0.1:5111", fetchImpl: fetcher([{ status: 500 }], requests) });
+  for (const name of names) await attempt(() => engine.speak("Salut", name));
+  return requests.map((request) => request.json.voice);
+}
+
 class FakeEngine {
   constructor({ heard = "c'est quoi une boucle", failOn = null, problem = null, failStatus = null, failTimes = null, nothing = null } = {}) {
     this.name = "fake";
@@ -158,4 +166,4 @@ async function turns(scenarios) {
   return results;
 }
 
-module.exports = { checkWav, noise, calls, localPrompts, phrases, turns };
+module.exports = { checkWav, noise, calls, localPrompts, localVoices, phrases, turns };
