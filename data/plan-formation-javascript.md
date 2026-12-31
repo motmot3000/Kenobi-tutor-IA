@@ -150,7 +150,7 @@ Un module est acquis lorsque l'apprenant peut, sur **une tâche nouvelle et sans
 
 **Question centrale :** comment JavaScript rend-il une page web vivante, réactive, sûre et utilisable au clavier ?
 
-**Principe :** à partir de ce module, on crée des pages `index.html` + `style.css` + `app.js` dans le dossier de leçon, servies localement et inspectées dans les DevTools du navigateur, tout en testant la logique pure avec `node`.
+**Principe :** à partir de ce module, on crée des pages `index.html` + `style.css` + `app.js` dans le dossier de leçon, servies localement (`npx serve` ou `python3 -m http.server` dans le terminal, puis l'adresse affichée) et inspectées dans les DevTools du navigateur. `Run local` lance `node`, sans page ni DOM : il reste utile pour la logique pure.
 
 **Compétences :**
 
@@ -193,6 +193,8 @@ Un module est acquis lorsque l'apprenant peut, sur **une tâche nouvelle et sans
 
 **Question centrale :** comment dialoguer de manière fiable avec des API HTTP et conserver l'état d'une application côté navigateur ?
 
+**En pratique :** comme au module 4, une page `index.html` et ses scripts dans le dossier de leçon, servis localement (`npx serve` ou `python3 -m http.server`) et ouverts dans le navigateur ; `Run local` garde la logique pure, sans DOM.
+
 **Compétences :**
 
 - Maîtriser l'essentiel de HTTP côté client (méthodes GET/POST/PUT/DELETE, statuts 2xx/4xx/5xx, en-têtes `Content-Type`/`Accept`, CORS) et construire des requêtes sûres avec `new URL()` et `URLSearchParams`.
@@ -212,6 +214,8 @@ Un module est acquis lorsque l'apprenant peut, sur **une tâche nouvelle et sans
 ## Module 7 — Jeux interactifs, Canvas 2D et animations fluides
 
 **Question centrale :** comment structurer un jeu fluide en JavaScript pur en séparant règles, boucle temporelle, entrées et rendu ?
+
+**En pratique :** comme au module 4, une page `index.html` et ses scripts dans le dossier de leçon, servis localement (`npx serve` ou `python3 -m http.server`) et ouverts dans le navigateur ; `Run local` garde la logique pure, sans DOM.
 
 **Compétences :**
 
