@@ -180,6 +180,16 @@ test("nothing is chosen at first: no provider is shown, and none is sent", async
   assert.ok(doc.getElementById("ai-key"), "choosing a provider shows its fields");
 });
 
+test("a device that cannot change the settings has every button of the forms off, « Écouter la voix » included", async () => {
+  const { settings, doc } = mount({ payload: publicInfo({ editable: false }) });
+  await settings.open("ai");
+  await tick();
+  for (const [tab, actions] of [["ai", ["load-models", "save-ai"]], ["voice", ["test-voice", "save-voice", "load-voices"]], ["profile", ["save-profile"]]]) {
+    tabButton(doc, tab).click();
+    for (const action of actions) assert.equal(q(doc, `[data-settings="${action}"]`).closest("fieldset")?.disabled, true, action);
+  }
+});
+
 test("the list of models only asks for the provider, the address and the key", async () => {
   const { settings, doc, posted } = mount({ routes: { "api/settings/models": () => json(200, { models: [] }) } });
   await settings.open("ai");

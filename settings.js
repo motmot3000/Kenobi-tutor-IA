@@ -608,7 +608,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   async function testVoice() {
-    if (info.editable && !(await saveVoice({ quiet: true }))) return;
+    if (!(await saveVoice({ quiet: true }))) return;
     setStatus("voice-status-line", "Kenobi prépare sa voix…");
     try {
       const sample = await requestJson("api/voice/test", {});
