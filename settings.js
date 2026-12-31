@@ -1132,8 +1132,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function openImport() {
     turn("file");
-    const state = { mode: "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
-      wish: "", draft: "", draftModel: "", incomplete: false, writing: false, writeController: null };
+    // Closed too soon, the dialog gives back what was asked for and what the model wrote.
+    const before = importState || {};
+    before.controller?.abort();
+    before.writeController?.abort();
+    const { wish = "", draft = "", draftModel = "" } = before;
+    const state = { mode: draft ? "write" : "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
+      wish, draft, draftModel, incomplete: Boolean(before.incomplete || before.writing), writing: false, writeController: null };
     importState = state;
     const dialog = $("import-dialog");
     if (!info) {
@@ -1222,7 +1227,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     else if (action === "copy-prompt") copyPrompt();
     else if (action === "settings") { $("import-dialog").close(); openSettings("ai"); }
     else if (action === "accept") {
-      const course = importState.course;
+      const { course, mode } = importState;
+      if (mode === "write") importState = null; // the document written has served
       $("import-dialog").close();
       hooks.onCourse(course);
     }

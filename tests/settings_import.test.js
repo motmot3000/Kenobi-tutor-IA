@@ -218,6 +218,41 @@ test("what is asked for and the draft edited by hand survive another tab, and a 
   assert.deepEqual(kept(), ["Python pour mes images", "# Cours A, relu\n"]);
 });
 
+test("closed by mistake, the dialog gives back the document written by the model, until a course is made of it", async () => {
+  const stream = heldStream();
+  const answers = [stream.route, () => streamOf(events(["done", { markdown: "# Cours A\n", model: "m", truncated: false }]))];
+  const { settings, doc } = await openWriting({ routes: {
+    "api/courses/write": (...request) => answers.shift()(...request),
+    "api/courses/import": () => streamOf(events(["done", { course: COURSE, notice: "" }]))
+  } });
+  const shown = () => ["course-wish", "course-draft"].map((id) => doc.getElementById(id)?.value);
+  const reopen = async () => { doc.getElementById("import-dialog").close(); await tick(); await settings.openImport(); await tick(); };
+  type(doc.getElementById("course-wish"), "Python");
+  q(doc, '[data-import="write"]').click();
+  stream.send(["delta", { text: "# Début\n" }]);
+  await tick();
+  await reopen();
+  assert.deepEqual(shown(), ["Python", "# Début\n"]);
+  assert.match(dialogHtml(doc, "import-dialog"), /incomplet/, "a writing that was cut is told as such");
+
+  q(doc, '[data-import="restart-write"]').click();
+  q(doc, '[data-import="write"]').click();
+  await tick(60);
+  type(doc.getElementById("course-draft"), "# Cours A, relu\n");
+  await reopen();
+  assert.deepEqual(shown(), ["Python", "# Cours A, relu\n"]);
+  assert.doesNotMatch(dialogHtml(doc, "import-dialog"), /incomplet/);
+
+  q(doc, '[data-import="use-draft"]').click();
+  await tick(60);
+  q(doc, '[data-import="accept"]').click();
+  await settings.openImport();
+  await tick();
+  assert.ok(doc.getElementById("import-drop"), "the next course starts from an empty dialog");
+  q(doc, '[data-import-mode="write"]').click();
+  assert.deepEqual(shown(), ["", undefined]);
+});
+
 test("an emptied draft is refused, not replaced by the old one", async () => {
   const { doc, posted } = await openWriting({ routes: {
     ...writeRoute(["done", { markdown: "# Cours A\n\n## Module 1\n### Leçon 1\n", model: "m", truncated: false }]),
