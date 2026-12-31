@@ -131,7 +131,9 @@ The call application then uses:
 
 One reply at a time: a sentence that arrives during a reply (the caller cut Kenobi off, for example) waits for its
 end, 30 seconds at most; after that it is refused (a 409, or an error in the stream) and leaves no trace. The discussion
-keeps the order in which things were said.
+keeps the order in which things were said. Closing the connection stops Kenobi: the reply stays in the discussion, marked
+as stopped, once a first sentence of it was sent; otherwise the question goes too, and the call application sends these
+words again with the next ones.
 
 A failure once the stream has started comes as `data: {"error": {"message", "type"}}`; `data: [DONE]` ends the stream
 either way.

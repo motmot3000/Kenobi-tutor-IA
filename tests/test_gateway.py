@@ -318,6 +318,43 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((question, said[:11], rest), ("Un", "Une phrase.", ["Deux", "Alors autrement."]))
         self.assertEqual([item.get("stopped") for item in self.session()["messages"]], [None, True, None, None])
 
+    def test_a_whole_reply_stops_when_its_client_leaves(self):
+        cancel, asked = gateway.new_cancel(), []
+
+        def stream_chat(config, system, messages, *, cancel=None, **options):
+            asked.append(cancel)
+            yield "delta", "Une phrase entière. "
+            cancel.set()
+            raise providers.ProviderError(499, "Réponse interrompue.", "cancelled")
+
+        question = {"messages": [{"role": "user", "content": "Une question"}]}
+        with mock.patch.object(providers, "stream_chat", stream_chat), \
+                self.assertRaises(gateway.GatewayError) as caught:
+            gateway.complete(self.server, question, cancel=cancel)
+        self.assertEqual((asked, caught.exception.status), ([cancel], 499))
+        self.assertEqual(self.contents(), [], "a reply that nobody received is not in the discussion")
+        # Without a client that leaves, `cancel` changes nothing.
+        self.stub.say("Réponse entière.")
+        reply = gateway.complete(self.server, question, cancel=gateway.new_cancel())
+        self.assertEqual(reply["choices"][0]["message"]["content"], "Réponse entière.")
+        self.assertEqual(self.contents(), ["Une question", "Réponse entière."])
+
+    def test_a_cut_reply_is_kept_once_some_of_it_was_heard(self):
+        question = {"messages": [{"role": "user", "content": "Une question"}]}
+        for heard, kept in ((0, []), (1, ["Une question", "Une phrase. Une autre."])):
+            sent = []
+
+            def write(data):
+                if len(sent) > heard:  # the first piece opens the stream, before any sentence
+                    raise BrokenPipeError()
+                sent.append(data)
+
+            self.stub.say("Une phrase. ", "Une autre. ", "Une dernière.")
+            with self.assertRaises(BrokenPipeError):
+                gateway.stream(self.server, question, write, gateway.new_cancel())
+            self.assertEqual(self.contents(), kept)
+        self.assertTrue(self.session()["messages"][-1]["stopped"])
+
     def test_model_error_removes_the_unanswered_question(self):
         gateway.create_token(self.token_file)
         self.stub.fail(401)

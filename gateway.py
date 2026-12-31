@@ -210,19 +210,19 @@ class _Line:
 _lines = weakref.WeakKeyDictionary()  # one for each server
 
 
-def answer(server, payload, cancel=None):
+def answer(server, payload, cancel=None, streamed=True):
     """Évènements d'un tour : ('text', morceau à dire)…, puis ('done', {reply}) ; les erreurs lèvent GatewayError.
 
     La phrase entendue est enregistrée dans la séance avant la réponse, la réponse complète après ; un tour coupé
-    avant toute réponse est retiré (l'application d'appel reprend ces mots au tour suivant). Un tour qui arrive pendant
-    un autre attend sa fin.
+    avant que rien ne soit dit est retiré (l'application d'appel reprend ces mots au tour suivant). Sans flux
+    (`streamed`), la réponse est dite entière ou pas du tout. Un tour qui arrive pendant un autre attend sa fin.
     """
     heard = heard_text(payload)
     with _lines.setdefault(server, _Line()).turn(cancel):
-        yield from _answer(server, heard, cancel)
+        yield from _answer(server, heard, cancel, streamed)
 
 
-def _answer(server, heard, cancel):
+def _answer(server, heard, cancel, streamed):
     message = f"[Appel vocal] {heard}"
     user_id = _message_id()
     turn = {}
@@ -251,13 +251,14 @@ def _answer(server, heard, cancel):
     events = tutor.stream_reply(turn["state"], {"sessionId": turn["session"], "message": message, "terminal": "closed"},
                                 settings=server.settings, data_dir=server.data_dir, runtime_dir=server.runtime_dir,
                                 phone=True, cancel=cancel)
-    finished = recorded = False
+    finished = said = False
     try:
         for kind, data in events:
             if kind == "delta":
                 parts.append(data["text"])
                 for piece in segmenter.feed(data["text"]):
                     yield "text", piece
+                    said = streamed
             elif kind == "done":
                 result = data
         for piece in segmenter.finish():
@@ -267,8 +268,9 @@ def _answer(server, heard, cancel):
         raise GatewayError(error.status if error.status >= 400 else 502, error.message, "kenobi_error") from None
     finally:
         events.close()
-        recorded = _record_reply(server, turn["session"], user_id, "".join(parts).strip(), result, finished)
-    yield "done", {"reply": "".join(parts).strip(), "recorded": recorded}
+        reply = "".join(parts).strip() if finished or said else ""
+        recorded = _record_reply(server, turn["session"], user_id, reply, result, finished)
+    yield "done", {"reply": reply, "recorded": recorded}
 
 
 def _record_reply(server, session_id, user_id, reply, result, finished):
@@ -355,12 +357,9 @@ def stream(server, payload, write, cancel=None):
         events.close()
 
 
-def complete(server, payload):
-    """Réponse entière (requête sans flux)."""
-    pieces = []
-    for kind, data in answer(server, payload):
-        if kind == "text":
-            pieces.append(data)
+def complete(server, payload, cancel=None):
+    """Réponse entière (requête sans flux). `cancel`, posé quand le client part, arrête Kenobi."""
+    pieces = [data for kind, data in answer(server, payload, cancel, streamed=False) if kind == "text"]
     return {"id": f"chatcmpl-kenobi-{uuid.uuid4().hex[:24]}", "object": "chat.completion", "created": int(time.time()),
             "model": MODEL, "choices": [{"index": 0, "message": {"role": "assistant", "content": " ".join(pieces)},
                                          "finish_reason": "stop"}]}
