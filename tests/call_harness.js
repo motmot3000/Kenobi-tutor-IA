@@ -136,7 +136,8 @@ function advance(world, ms) {
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 const unescape = (html) => html.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ENTITIES[name]);
 
-// An element holds HTML, then the children appended to it. `writes` counts how many times its HTML was set.
+// An element holds HTML, then the children appended to it. `writes` counts how many times its HTML was set, `texts` keeps
+// what its text was set to.
 function makeElement(world, id) {
   const listeners = {};
   let html = "";
@@ -145,11 +146,13 @@ function makeElement(world, id) {
     children: [],
     parent: null,
     writes: 0,
+    texts: [],
     get innerHTML() { return html + element.children.map((child) => child.outerHTML).join(""); },
     set innerHTML(value) { html = String(value); element.children = []; element.writes += 1; },
     get outerHTML() { return `<div class="${element.className}">${element.innerHTML}</div>`; },
     get textContent() { return unescape(element.innerHTML.replace(/<[^>]*>/g, "")); },
-    set textContent(value) { html = Core.escapeHtml(value); element.children = []; },
+    set textContent(value) { html = Core.escapeHtml(value); element.children = []; element.texts.push(String(value)); },
+    get innerText() { return element.textContent; },
     hidden: false,
     disabled: false,
     title: "",

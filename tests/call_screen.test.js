@@ -1,8 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const {
-  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, notice, callWithTurn, SEGMENT_A
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, notice, callWithTurn, SEGMENT_A, SEGMENT_B
 } = require("./call_harness.js");
+
+const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 
 // ── Notices ─────────────────────────────────────────────────────────────────
 
@@ -119,6 +123,48 @@ test("a long call keeps its last forty lines", async () => {
   assert.equal(children.length, 40);
   assert.match(plain(children[0].innerHTML), /^Toi Question 6$/);
   assert.match(plain(children[39].innerHTML), /^Kenobi Réponse 25\.$/);
+});
+
+// ── Screen readers ──────────────────────────────────────────────────────────
+
+test("each sentence is announced once, when it is said, and never piece by piece", async () => {
+  const { env, turn } = await callWithTurn();
+  const announced = () => element(env, "voice-caption").texts.filter(Boolean);
+  assert.deepEqual(announced(), ["« Parle-moi des listes »"]);
+  for (const text of ["Une liste ", "est une ", "suite. ", "Elle est ordonnée."]) {
+    turn.stream.push(sse("delta", { text }));
+    await flushAll();
+    advance(env.world, 20);
+  }
+  assert.equal(announced().length, 1, "nothing while the reply is being written");
+  turn.stream.push(sse("segment", { index: 0, text: "Une liste est une suite.", ...SEGMENT_A }));
+  turn.stream.push(sse("segment", { index: 1, text: "Elle est ordonnée.", ...SEGMENT_B }));
+  turn.stream.push(sse("done", { reply: "Une liste est une suite. Elle est ordonnée.", segments: 2, voiceError: "" }));
+  await flushAll();
+  advance(env.world, 100);
+  assert.deepEqual(announced().slice(1), ["Une liste est une suite."]);
+  advance(env.world, 2000);
+  assert.deepEqual(announced().slice(1), ["Une liste est une suite.", "Elle est ordonnée."]);
+});
+
+test("a reply that no voice says is announced whole, once it is complete", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Voici. " }));
+  await flushAll();
+  advance(env.world, 20);
+  turn.stream.push(sse("done", { reply: "Voici. **Une liste** garde l’ordre.", segments: 0, voiceError: "Voix indisponible." }));
+  await flushAll();
+  assert.deepEqual(element(env, "voice-caption").texts.filter(Boolean).slice(1), ["Voici. Une liste garde l’ordre."]);
+});
+
+test("the page announces the sentences and lets the thread be read, without saying everything twice", () => {
+  const html = read("index.html");
+  const tag = (id) => html.match(new RegExp(`<[^>]* id="${id}"[^>]*>`))[0];
+  assert.match(tag("voice-caption"), / aria-live="polite"/);
+  assert.match(tag("call-thread"), / role="log" aria-live="off"/);
+  const hidden = read("styles.css").match(/\.call-panel:has\(\.call-thread:not\(\[hidden\]\)\) \.voice-caption \{([^}]*)\}/);
+  assert.ok(hidden, "the thread takes the place of the caption");
+  assert.doesNotMatch(hidden[1], /display:\s*none|visibility:\s*hidden/, "hidden that way, it would not be announced");
 });
 
 // ── Reduced motion ──────────────────────────────────────────────────────────

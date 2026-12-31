@@ -122,6 +122,8 @@
     if (box && box.textContent === text) notice("");
   }
 
+  // The sentence being heard. Screen readers announce it from here, once: the thread, which changes with every piece of a
+  // reply, keeps quiet.
   function caption(text) {
     const box = $("voice-caption");
     if (box) box.textContent = text || "";
@@ -162,7 +164,7 @@
     item.frame = 0;
     item.who.innerHTML = `${item.role === "assistant" ? "Kenobi" : "Toi"}${item.stopped ? "<em> · interrompu</em>" : ""}`;
     item.body.innerHTML = item.text ? renderSpoken(item.text)
-      : item.pending ? `<span class="call-dots" role="status" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
+      : item.pending ? `<span class="call-dots" role="img" aria-label="Kenobi réfléchit"><i></i><i></i><i></i></span>` : "";
   }
 
   function drawLine(item) {
@@ -682,6 +684,8 @@
     }
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
+    // No voice says this reply: it is announced whole.
+    if (!t.received && !t.silenced && t.answer) caption(t.answer.body.innerText);
     t.resolve();
     // Segments held back by a noise are still to be said: the turn stays until they are released.
     if (turn === t && !player.playing() && !t.held.length) turn = null;
