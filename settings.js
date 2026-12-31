@@ -1164,7 +1164,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // What a chosen file changes in the import: its text, or why it cannot be read.
   async function readCourseFile(file) {
-    const most = window.KenobiShared.courses.MAX_DOCUMENT; // in characters, as the import counts them: four bytes each at most
+    // In characters, as the import counts them (four bytes each at most). Unknown, the import checks it alone.
+    const most = window.KenobiShared?.courses?.MAX_DOCUMENT ?? Infinity;
     const tooLong = { error: `Document trop long (${most.toLocaleString("fr-FR")} caractères au plus) : découpe-le en plusieurs cours.` };
     if (file.size > 4 * most) return tooLong;
     try {
@@ -1183,7 +1184,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const state = importState;
     if (!state.text || state.running) return;
     turn("file");
-    Object.assign(state, { running: true, error: "", stage: "analysis", received: 0, controller: new AbortController() });
+    Object.assign(state, { running: true, error: "", stage: info?.ai?.configured ? "analysis" : "outline", received: 0, controller: new AbortController() });
     renderImport();
     try {
       await readEvents("api/courses/import", { filename: state.name, markdown: state.text }, state.controller.signal, ({ type, data }) => {

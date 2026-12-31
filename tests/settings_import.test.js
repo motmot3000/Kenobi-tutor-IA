@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { mount, webInfo, tick, events, file, streamOf, q, qa, dialogHtml, type, MARKUP, poisoned } = require("./helpers/settings_app.js");
+const { mount, publicInfo, webInfo, tick, events, file, streamOf, q, qa, dialogHtml, type, MARKUP, poisoned } = require("./helpers/settings_app.js");
 
 async function openWriting(options) {
   const app = mount(options);
@@ -443,6 +443,16 @@ test("a document is measured in characters, like the server does, and a file tha
   await choose({ ...file("video.md", ""), size: 2 ** 31, arrayBuffer: async () => { read = true; return new ArrayBuffer(0); } });
   assert.ok(refusal());
   assert.equal(read, false);
+});
+
+test("without a model, the dialog does not say that one is at work", async () => {
+  for (const [configured, label] of [[true, />Analyse par gpt-test…</], [false, />Lecture des titres du document…</]]) {
+    const { doc, choose } = await openFiles({ payload: publicInfo({ ai: { configured } }), routes: { "api/courses/import": heldStream().route } });
+    await choose(file("cours-a.md", "# Cours A\n"));
+    q(doc, '[data-import="run"]').click();
+    assert.match(dialogHtml(doc, "import-dialog"), label);
+    doc.getElementById("import-dialog").close();
+  }
 });
 
 test("the file and the preview count one line, one lesson and one more module in the singular", async () => {
