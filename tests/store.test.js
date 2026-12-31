@@ -45,6 +45,12 @@ test("when the database cannot be opened, writes fail loudly and reads find noth
   await Store.remove("note");
 });
 
+test("data that only a newer Kenobi can open are not taken for no data", async () => {
+  const { Store } = freshStore({ openError: "VersionError" });
+  await assert.rejects(Store.get("state"), (error) => error.name === "StorageError" && /recharge la page/.test(error.message));
+  await assert.rejects(Store.set("state", {}), (error) => /recharge la page/.test(error.message));
+});
+
 test("before any operation the store does not claim to know, and says so once it tried", async () => {
   const { Store } = freshStore();
   assert.equal(await Store.ready(), true);
@@ -125,4 +131,31 @@ test("without a database a transaction that writes fails, one that only reads fi
   const { Store } = freshStore({ openError: "InvalidStateError" });
   await assert.rejects(Store.atomic(function* (kv) { yield kv.put(1, "note"); }), (error) => error.name === "StorageError" && error.status === 507);
   assert.equal(await Store.atomic(function* (kv) { return yield kv.get("note"); }, "readonly"), undefined);
+});
+
+test("an open that gets no answer is said after a while, and goes on when the other tab lets go", async (context) => {
+  const { idb, Store } = freshStore({ holdOpens: true });
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };
+  const outcomes = [];
+  const watch = (name, promise) => promise.then(() => outcomes.push(`${name} ok`), (error) => outcomes.push(`${name} ${error.name} ${error.status}`));
+  watch("read", Store.get("note"));
+  watch("write", Store.set("note", "lost"));
+  context.mock.timers.tick(5000);
+  await settle();
+  assert.deepEqual(outcomes, [], "a short wait is not a failure");
+  context.mock.timers.tick(10000);
+  await settle();
+  assert.deepEqual(outcomes.sort(), ["read StorageError 503", "write StorageError 503"], "neither waits for ever, nor finds nothing");
+  assert.equal(Store.available(), false);
+  await assert.rejects(Store.get("note"), (error) => /ferme les autres onglets/.test(error.message));
+  assert.equal(idb.opens, 1, "the open under way is not asked for again");
+  assert.equal(await Store.ready(), false);
+  assert.equal(await Store.persistent(), false);
+
+  idb.releaseOpens();
+  context.mock.timers.reset();
+  await Store.set("note", "kept");
+  assert.equal(Store.available(), true);
+  assert.equal(idb.read("kenobi", "note"), "kept");
 });
