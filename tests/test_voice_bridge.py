@@ -269,6 +269,32 @@ class TokenTests(unittest.TestCase):
                 self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
 
 
+    @unittest.skipIf(WINDOWS, "file modes and links")
+    def test_writing_the_token_touches_nothing_else(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shared, mine = Path(folder) / "shared", Path(folder) / "mine.txt"
+            shared.mkdir()
+            os.chmod(shared, 0o755)
+            mine.write_text("mine")
+            for name in ("token", f".token.{os.getpid()}"):  # links left where the token, or its draft, is written
+                os.symlink(mine, shared / name)
+            token = vb.VoiceBridge(FakeEngine(), port=0, token_file=shared / "token").load_or_create_token()
+            self.assertEqual(vb.read_token(shared / "token"), token)
+            self.assertEqual(mine.read_text(), "mine")
+            self.assertEqual(oct(shared.stat().st_mode & 0o777), "0o755")
+            new = Path(folder) / "new" / "folder"
+            vb.write_private(new / "token", token)
+            self.assertEqual([oct(path.stat().st_mode & 0o777) for path in (new, new / "token")], ["0o700", "0o600"])
+            self.assertEqual([path.name for path in new.iterdir()], ["token"])
+
+    def test_a_token_that_cannot_be_written_leaves_no_draft(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(vb.os, "replace", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                    self.assertRaises(OSError):
+                vb.write_private(Path(folder) / "token", "a" * 48)
+            self.assertEqual(os.listdir(folder), [])
+
+
 class RequestHelperTests(unittest.TestCase):
     def test_recordings_are_checked(self):
         self.assertAlmostEqual(vb.check_wav(wav_bytes(1.5)), 1.5, places=2)
