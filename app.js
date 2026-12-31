@@ -1058,7 +1058,7 @@ function renderOverview() {
           </div>
           <div class="next-lesson-action">
             <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
-            <button class="button primary" type="button" data-action="resume-course">${session ? "Reprendre la leçon" : "Reprendre le cours"}${icon("arrow")}</button>
+            <button class="button primary" type="button" data-action="resume-course">${session ? "Reprendre la leçon" : "Commencer la leçon"}${icon("arrow")}</button>
           </div>
         </section>` : `
         <section class="next-lesson"><div><h2>Cours terminé</h2><p class="next-lesson-description">Toutes les leçons sont validées. Tu peux rouvrir une leçon du plan pour réviser.</p></div></section>`}

@@ -1334,6 +1334,23 @@ test("every view opens on its own title, with nothing above it, and names only w
   }
 });
 
+test("the titles Kenobi writes come under those of the conversation, without a gap", async () => {
+  const app = await bootApp({ landing: "chat" });
+  tutorMessage(app, "# Le cours\n\nVoici.\n\n### À retenir\n\nUne liste garde l'ordre.");
+  app.run('setView("chat")');
+  const levels = [...app.html().matchAll(/<h([1-6])\b/g)].map((match) => Number(match[1]));
+  assert.ok(levels.includes(3) && levels.includes(4), levels.join(" "));
+  levels.forEach((level, index) => assert.ok(level <= (levels[index - 1] || 0) + 1, levels.join(" ")));
+});
+
+test("the plan offers to begin a lesson, and to resume only one that is open", async () => {
+  const app = await bootApp();
+  const label = () => { app.run('setView("overview")'); return app.html().match(/<div class="next-lesson-action">[\s\S]*?data-action="resume-course">([^<]*)/)[1]; };
+  assert.equal(label(), "Reprendre la leçon");
+  app.run('course().sessions.forEach((session) => { session.status = "completed"; })');
+  assert.equal(label(), "Commencer la leçon");
+});
+
 test("« Bien démarrer » can be hidden without a model too, and leaves the way to plug one", async () => {
   const app = await bootApp({ control: { healthAnswer: UNPLUGGED } });
   for (const view of ["overview", "home"]) {
