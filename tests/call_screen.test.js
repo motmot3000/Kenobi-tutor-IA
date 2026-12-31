@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, notice, callWithTurn, SEGMENT_A, SEGMENT_B
+  flushAll, sse, createEnv, startCall, element, feed, speak, advance, lastTurn, plain, notice, callWithTurn,
+  SEGMENT_A, SEGMENT_B
 } = require("./call_harness.js");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -33,6 +34,32 @@ test("the « I can't hear you » notice goes away as soon as speech is heard", a
   assert.match(notice(env), /Je ne t’entends pas/);
   await feed(env, 0.2, 300);
   assert.equal(notice(env), "");
+});
+
+test("a microphone muted at the start of the call is watched again once it opens", async () => {
+  const env = createEnv();
+  await startCall(env);
+  advance(env.world, 5000);
+  element(env, "call-mute").click();
+  advance(env.world, 20000);
+  assert.doesNotMatch(notice(env), /Je ne t’entends pas/, "muted: of course it hears nothing");
+  element(env, "call-mute").click();
+  advance(env.world, 8000);
+  assert.doesNotMatch(notice(env), /Je ne t’entends pas/, "the silence counts from there");
+  advance(env.world, 2000);
+  assert.match(notice(env), /Je ne t’entends pas/);
+});
+
+test("a lost microphone keeps the notice that says how to get it back", async () => {
+  const env = createEnv();
+  await startCall(env);
+  env.world.streams[0].track.onended();
+  advance(env.world, 20000);
+  assert.match(notice(env), /Reprendre le micro/);
+  element(env, "call-mute").click();
+  await flushAll();
+  advance(env.world, 9500);
+  assert.match(notice(env), /Je ne t’entends pas/);
 });
 
 test("the lost-network notice goes away when the network is back", async () => {

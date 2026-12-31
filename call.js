@@ -27,6 +27,7 @@
   const FOLLOW_PX = 40;            // the thread follows the reply while it is this close to the bottom
   const QUIET_NOTICE = "Je ne t’entends pas. Vérifie le micro.";
   const OFFLINE_NOTICE = "Réseau perdu. L’appel attend…";
+  const QUIET_MS = 9000;           // silence of the learner before the microphone is questioned
   const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
   const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
   const THREAD_MAX = 40;
@@ -412,6 +413,18 @@
     ringMs = 0;
   }
 
+  // The learner's silence since the microphone opened, counted once Kenobi has finished speaking (its greeting can last).
+  function watchQuiet(delay = QUIET_MS) {
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(() => {
+      if (!call || heardSpeech || muted || suspended) return; // starts again with the microphone
+      const busy = player.playing() || turn;
+      const quietFor = performance.now() - Math.max(player.lastEnd, call.startedAt);
+      if (busy || quietFor < QUIET_MS) watchQuiet(busy ? 3000 : QUIET_MS - quietFor);
+      else notice(QUIET_NOTICE);
+    }, Math.max(500, delay));
+  }
+
   async function connectMic(owned, captured) {
     owned.source?.disconnect?.();
     if (owned.meter) { owned.meter.port.onmessage = null; owned.meter.disconnect(); }
@@ -461,6 +474,7 @@
       if (call !== owned) return;
       suspended = owned.ctx.state !== "running";
       forgetSound();
+      watchQuiet();
       notice(suspended ? "Le micro attend le navigateur. Clique sur « Reprendre le micro »." : "Appel repris.", 2500);
     } catch (error) {
       if (call === owned) {
@@ -912,17 +926,7 @@
       clockTimer = setInterval(tickClock, 1000);
       tickClock();
       animate();
-      // Silence de la personne, compté une fois que Kenobi a fini de parler (son accueil peut durer).
-      const watchQuiet = (delay) => {
-        clearTimeout(quietTimer);
-        quietTimer = setTimeout(() => {
-          if (call !== owned || heardSpeech || muted) return;
-          const quietFor = performance.now() - Math.max(player.lastEnd, owned.startedAt);
-          if (player.playing() || turn || quietFor < 9000) watchQuiet(player.playing() || turn ? 3000 : 9000 - quietFor);
-          else notice(QUIET_NOTICE);
-        }, Math.max(500, delay));
-      };
-      watchQuiet(9000);
+      watchQuiet();
       notice("");
       caption("");
       display();
@@ -981,6 +985,7 @@
     call.stream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
     forgetSound();
     cancelUtterance();
+    if (!muted) watchQuiet();
     micLevel = 0;
     notice(muted ? "Micro coupé. Kenobi peut finir sa réponse." : "Micro ouvert.", 2500);
     display();
