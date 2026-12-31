@@ -207,8 +207,8 @@ body:is(.sidebar-open, .context-open) .skip-link { visibility: hidden; }
 .save-status.is-error { color: var(--danger); }
 .icon-button { display: inline-grid; place-items: center; width: max(36px, var(--tap)); height: max(36px, var(--tap)); padding: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-soft); transition: background 150ms var(--ease), color 150ms var(--ease); }
 .icon-button:hover { background: var(--surface-hover); color: var(--ink); }
-/* In the corner of a panel, the button grows over its margins: the title beside it keeps its room. */
-:is(.sheet-head, .context-head, .brand-row) .icon-button { margin: calc(18px - max(36px, var(--tap)) / 2); }
+/* In the corner of a panel, the button grows over its margins, and over what follows: the title beside it keeps its room. */
+:is(.sheet-head, .context-head, .brand-row) .icon-button { position: relative; margin: calc(18px - max(36px, var(--tap)) / 2); }
 .menu-button { display: none; flex: none; }
 .model-button { display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; max-width: 250px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); font-size: var(--text-xs); }
 .model-button:hover { border-color: var(--line-strong); color: var(--ink); }
