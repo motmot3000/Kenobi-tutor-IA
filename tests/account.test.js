@@ -10,7 +10,7 @@ const vm = require("node:vm");
 
 const SOURCE = fs.readFileSync(path.join(__dirname, "..", "account", "account.js"), "utf8");
 const ACCOUNT = { email: "eleve@example.test", name: "Ada", hasPassword: true, google: false, createdAt: "2026-01-01T10:00:00Z" };
-const SENT = { from: "me", body: "Bonjour", at: "2026-12-04T10:00:00Z" };
+const SENT = { id: "m-9", from: "user", body: "Bonjour", at: "2026-12-04T10:00:00Z" };
 const TAB_SELECTOR = "#account-dialog [role=tab]";
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -109,7 +109,10 @@ function boot({ baseURI = "https://exemple.test/", reply }) {
     },
     addEventListener() {},
     dispatchEvent: () => true,
-    URL, URLSearchParams, Request, CustomEvent, Intl, setTimeout, clearTimeout, setInterval: () => 0
+    URL, URLSearchParams, Request, CustomEvent, Intl, clearTimeout,
+    // The reload that follows an import never comes; the regular look at the account waits for the test to ask for it.
+    setTimeout: (run, delay) => (delay > 100 ? 0 : setTimeout(run, delay)),
+    setInterval: (run) => { window.refreshEvery = run; return 0; }
   };
   window.window = window;
   vm.runInContext(SOURCE, vm.createContext(window), { filename: "account/account.js" });
@@ -167,6 +170,188 @@ test("a 401 on the sign-in routes does not end the session, and a 401 anywhere e
   assert.deepEqual(replaced, []);
   await window.fetch("api/account/password", { method: "POST" });
   assert.deepEqual(replaced, ["./?session=expiree"]);
+});
+
+// The messages of the server, answered when the test says so: one gate for each request.
+const lateMessages = (gates) => ({ "GET api/account/messages": () => { const gate = later(); gates.push(gate); return gate.promise; } });
+const thread = (...bodies) => ok({ messages: bodies.map((body, index) => ({ id: `m-${index}`, from: "team", body, at: SENT.at })) });
+const selected = (doc) => tabs(doc).find((tab) => tab.getAttribute("aria-selected") === "true").dataset.tab;
+
+test("messages that arrive once another tab is shown do not draw it again, whether they come or fail", async () => {
+  for (const late of [thread("Bonjour"), { status: 500, body: { error: "Erreur serveur." } }]) {
+    const gates = [];
+    const { doc } = await opened({ reply: server(lateMessages(gates)) });
+    const [account, messages] = tabs(doc);
+    click(doc, messages);
+    assert.equal(selected(doc), "messages");
+    click(doc, account);
+    const field = doc.getElementById("account-new");
+    field.value = "nouveau-mot-de-passe";
+    gates[0].release(late);
+    await tick();
+    assert.ok(doc.getElementById("account-new") === field, "the form being filled in stays");
+    assert.equal(selected(doc), "account");
+  }
+});
+
+test("the last list of messages asked for is the one shown", async () => {
+  const gates = [];
+  const { doc } = await opened({ reply: server(lateMessages(gates)) });
+  const [account, messages] = tabs(doc);
+  for (const target of [messages, account, messages]) click(doc, target);
+  gates[1].release(thread("Première", "Seconde"));
+  await tick();
+  gates[0].release(thread("Première"));
+  await tick();
+  assert.match(doc.getElementById("account-thread").innerHTML, /Seconde/);
+});
+
+test("a tab chosen while the dialog opens is not drawn again when the account arrives", async () => {
+  let gate = null;
+  const page = boot({ reply: server({ "api/account": () => (gate ? gate.promise : ok({ account: ACCOUNT, unread: 0 })) }) });
+  await tick();
+  gate = later();
+  page.window.KenobiAccount.open("account");
+  click(page.doc, tabs(page.doc)[2]);
+  const field = page.doc.getElementById("account-delete-check");
+  field.value = "mot-de-passe";
+  gate.release(ok({ account: ACCOUNT, unread: 0 }));
+  await tick();
+  assert.ok(page.doc.getElementById("account-delete-check") === field);
+  assert.equal(selected(page.doc), "data");
+});
+
+test("the dialog closed before the messages arrive does not mark them as read", async () => {
+  const gates = [];
+  const { doc, calls } = await opened({ reply: server({ ...lateMessages(gates), "api/account": ok({ account: ACCOUNT, unread: 2 }), "api/account/messages/read": ok({ ok: true }) }) });
+  click(doc, tabs(doc)[1]);
+  doc.getElementById("account-dialog").close();
+  gates[0].release(thread("Bonjour"));
+  await tick();
+  assert.equal(calls.filter((call) => call.url === "api/account/messages/read").length, 0);
+});
+
+test("messages that cannot be marked as read are tried again at the next visit, not at each drawing", async () => {
+  const { doc, calls } = await opened({ reply: server({
+    "api/account": ok({ account: ACCOUNT, unread: 2 }), "GET api/account/messages": thread("Bonjour"),
+    "api/account/messages/read": { status: 500, body: {} }, "POST api/account/messages": { status: 201, body: { message: SENT } }
+  }) }, "messages");
+  const reads = () => calls.filter((call) => call.url === "api/account/messages/read").length;
+  assert.equal(reads(), 1);
+  doc.getElementById("account-body").value = "Merci";
+  click(doc, action(doc, "send-message"));
+  await tick();
+  await tick();
+  assert.equal(reads(), 1, "sending a message asks for nothing more");
+  click(doc, tabs(doc)[0]);
+  click(doc, tabs(doc)[1]);
+  await tick();
+  assert.equal(reads(), 2);
+  assert.equal(doc.getElementById("account-tab-badge").hidden, false, "they are still told as unread");
+});
+
+test("what is typed while a message is being sent stays, and what was sent leaves its field", async () => {
+  const gate = later();
+  const { doc } = await opened({ reply: server({ "POST api/account/messages": () => gate.promise }) }, "messages");
+  doc.getElementById("account-subject").value = "Un bug";
+  doc.getElementById("account-body").value = "Bonjour";
+  click(doc, action(doc, "send-message"));
+  doc.getElementById("account-body").value = "Bonjour, encore une chose";
+  gate.release({ status: 201, body: { message: SENT } });
+  await tick();
+  await tick();
+  assert.match(doc.getElementById("account-thread").innerHTML, /Bonjour/);
+  assert.deepEqual(["account-subject", "account-body"].map((id) => doc.getElementById(id).value), ["", "Bonjour, encore une chose"]);
+});
+
+test("a message sent while its tab is read again appears once, whichever answer comes first", async () => {
+  for (const sentFirst of [true, false]) {
+    const gates = [];
+    const sent = later();
+    const { doc } = await opened({ reply: server({ ...lateMessages(gates), "POST api/account/messages": () => sent.promise }) });
+    click(doc, tabs(doc)[1]);
+    gates[0].release(thread());
+    await tick();
+    doc.getElementById("account-body").value = "Bonjour";
+    click(doc, action(doc, "send-message"));
+    click(doc, tabs(doc)[0]);
+    click(doc, tabs(doc)[1]);
+    const answers = [() => sent.release({ status: 201, body: { message: SENT } }), () => gates[1].release(sentFirst ? thread() : ok({ messages: [SENT] }))];
+    for (const answer of sentFirst ? answers : answers.reverse()) {
+      answer();
+      await tick();
+      await tick();
+    }
+    gates[2]?.release(ok({ messages: [SENT] }));
+    await tick();
+    assert.equal(doc.getElementById("account-thread").innerHTML.match(/Bonjour/g)?.length, 1, sentFirst ? "sent, then read" : "read, then sent");
+  }
+});
+
+test("a password saved, or a message sent, while the learner is in another tab leaves that tab alone", async () => {
+  for (const [start, prepare, name, route, answer] of [
+    [0, "account-new", "save-password", "api/account/password", ok({ account: ACCOUNT })],
+    [1, "account-body", "send-message", "POST api/account/messages", { status: 201, body: { message: SENT } }]
+  ]) {
+    const gate = later();
+    const { doc } = await opened({ reply: server({ [route]: () => gate.promise }) }, ["account", "messages"][start]);
+    doc.getElementById(prepare).value = "nouveau-mot-de-passe";
+    click(doc, action(doc, name));
+    click(doc, tabs(doc)[2]);
+    const field = doc.getElementById("account-delete-check");
+    field.value = "mot-de-passe";
+    field.focus();
+    gate.release(answer);
+    await tick();
+    await tick();
+    assert.ok(doc.getElementById("account-delete-check") === field, name);
+    assert.ok(doc.activeElement === field, `${name}: the focus stays where the learner is`);
+  }
+});
+
+test("a first name being typed survives a change of password", async () => {
+  const { doc } = await opened({ reply: server({ "api/account/password": ok({ account: ACCOUNT }) }) });
+  doc.getElementById("account-name").value = "Grace";
+  doc.getElementById("account-new").value = "nouveau-mot-de-passe";
+  click(doc, action(doc, "save-password"));
+  await tick();
+  await tick();
+  assert.equal(doc.getElementById("account-name").value, "Grace");
+  assert.equal(doc.getElementById("account-new").value, "");
+});
+
+test("a message being written is still there after a look at another tab, and a click on its own tab", async () => {
+  const { doc } = await opened({ reply: server() }, "messages");
+  const write = (id, value) => { doc.getElementById(id).value = value; doc.dispatch("input", { target: doc.getElementById(id) }); };
+  write("account-subject", "Une idée");
+  write("account-body", "Et si…");
+  const written = () => ["account-subject", "account-body"].map((id) => doc.getElementById(id)?.value);
+  click(doc, tabs(doc)[1]);
+  await tick();
+  assert.deepEqual(written(), ["Une idée", "Et si…"]);
+  click(doc, tabs(doc)[0]);
+  click(doc, tabs(doc)[1]);
+  await tick();
+  assert.deepEqual(written(), ["Une idée", "Et si…"]);
+});
+
+test("an account read before a change of name does not bring the old one back", async () => {
+  let gate = null;
+  const renamed = { ...ACCOUNT, name: "Grace" };
+  const { doc, window } = await opened({ reply: server({
+    "api/account": () => (gate ? gate.promise : ok({ account: ACCOUNT, unread: 0 })), "api/account/profile": ok({ account: renamed })
+  }) });
+  const label = doc.register(new FakeElement(doc, "span", { id: "account-button-label" }));
+  doc.register(new FakeElement(doc, "span", { id: "account-badge" }));
+  doc.register(new FakeElement(doc, "button", { id: "account-button" }));
+  gate = later();
+  window.refreshEvery(); // the regular look at the account
+  click(doc, action(doc, "save-name"));
+  await tick();
+  assert.equal(label.textContent, "Grace");
+  gate.release(ok({ account: ACCOUNT, unread: 0 }));
+  await tick();
+  assert.equal(label.textContent, "Grace");
 });
 
 test("a request the browser cannot send, or an answer with no sentence, is told in French with no code", async () => {
