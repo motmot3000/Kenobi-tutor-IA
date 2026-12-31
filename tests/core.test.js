@@ -453,6 +453,20 @@ test("the digest of a validated lesson gives Kenobi what the interface counted",
     "[Interface — la leçon « Séance libre » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]");
 });
 
+test("the digest of a long session reads each message a few times, not once per reply", () => {
+  const readsOf = (count) => {
+    let reads = 0;
+    const messages = Array.from({ length: count }, (_, index) => Object.defineProperty(
+      index % 2 ? { role: "user", content: "[Exécution]", run: { status: "error" } } : { role: "tutor", content: "```kenobi-verdict\nrésultat: pas encore\n```" },
+      "id", { enumerable: true, get() { reads += 1; return `m${index}`; } }
+    ));
+    assert.match(C.lessonDigest(course, { lessonId: "functions-write", messages }), new RegExp(`- Verdicts rendus : 0 réussi\\(s\\), ${count / 2 - 1} « pas encore »`));
+    return reads / count;
+  };
+  const [short, long] = [readsOf(40), readsOf(400)];
+  assert.ok(long <= short + 1, `${short} then ${long} reads of a message`);
+});
+
 test("the review lines of a bilan schedule nothing: what it calls fragile waits in the notions", () => {
   const clone = structuredClone(course);
   const now = new Date("2026-11-08T12:00:00");

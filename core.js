@@ -826,14 +826,14 @@
     const messages = Array.isArray(session?.messages) ? session.messages : [];
     const learner = messages.filter((message) => normalizeRole(message.role) === "user");
     const lines = [`[Interface — la leçon « ${lesson ? lesson.title : session?.title || ""} » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]`];
-    const tasks = sessionTasks(session);
+    const reading = readSession(session);
+    const tasks = [...reading.tasks.values()];
     if (tasks.length) {
       lines.push(`- Consignes : ${tasks.length}, réussies : ${tasks.filter((task) => task.done).length}. Tentatives par consigne : ${tasks.map((task) => task.attempts).join(", ")}.`);
     }
     const verdicts = { reussi: 0, "sortie-juste": 0, "pas-encore": 0 };
     for (const message of messages) {
-      if (normalizeRole(message.role) !== "tutor" || !answersAttempt(session, message.id)) continue;
-      const verdict = replyVerdict(message.content);
+      const verdict = reading.answering.has(message.id) ? replyVerdict(message.content) : null;
       if (verdict && hasOwn(verdicts, verdict)) verdicts[verdict] += 1;
     }
     if (verdicts.reussi + verdicts["sortie-juste"] + verdicts["pas-encore"]) {
