@@ -2042,18 +2042,22 @@ async function handleShow({ run, activity, text, selection, file }) {
   if (run) {
     const record = C.runRecord(run);
     if (attempt) record.attempt = attempt;
-    terminal.setDelivery(run.id, "Envoi…");
-    const reply = await sendMessage(C.formatRunForKenobi(run, options), { ...extra, run: record });
-    const verdict = reply && !reply.error ? C.replyVerdict(reply.content) : null;
-    const label = !reply ? "Modèle à brancher" : reply.error ? "Envoi à réessayer" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "Réponse interrompue" : "Kenobi a répondu";
-    terminal.setDelivery(run.id, label, { reply: Boolean(reply && !reply.error), verdict });
-    return;
+    return deliverRun(record, () => sendMessage(C.formatRunForKenobi(run, options), { ...extra, run: record }));
   }
   const content = activity ? C.formatShellActivity(activity, options)
     : task ? C.formatCheckForKenobi(text, { ...options, selection })
     : C.formatTerminalSnapshot(text, { selection });
   const reply = await sendMessage(content, { ...extra, attempt, text: "" });
   if (activity && reply && !reply.error) terminal.acknowledgeShellActivity(activity);
+}
+
+// The terminal bar says how the run it shows got to Kenobi, the first time and when it is sent again.
+async function deliverRun({ id }, send) {
+  terminal?.setDelivery(id, "Envoi…");
+  const reply = await send();
+  const verdict = reply && !reply.error ? C.replyVerdict(reply.content) : null;
+  const label = !reply ? "Modèle à brancher" : reply.error ? "Envoi à réessayer" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "Réponse interrompue" : "Kenobi a répondu";
+  terminal?.setDelivery(id, label, { reply: Boolean(reply && !reply.error), verdict });
 }
 
 // From the terminal bar: bring Kenobi's latest answer into view, with a short highlight.
@@ -2201,7 +2205,9 @@ function retryMessage(messageId) {
   if (index < 1 || C.normalizeRole(previous.role) !== "user") return;
   session.messages.splice(index - 1, 2);
   // The same identifier: a save whose answer was lost may already hold this message.
-  sendMessage(previous.content, { ...carriedBy(previous), attach: false, id: previous.id });
+  const send = () => sendMessage(previous.content, { ...carriedBy(previous), attach: false, id: previous.id });
+  if (previous.run?.id) deliverRun(previous.run, send);
+  else send();
 }
 
 // A one-click answer under Kenobi's last message (« C'est parti ! », kenobi-boutons), sent as if typed.

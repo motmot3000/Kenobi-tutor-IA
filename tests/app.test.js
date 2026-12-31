@@ -1214,6 +1214,20 @@ test("trying again sends the same attempt, with all it carried", async () => {
   assert.equal(reply.error, undefined);
 });
 
+test("a run sent again after a failure tells the terminal bar how it went", async () => {
+  const said = [];
+  const app = await bootApp({ globals: { KenobiTerminal: terminalStub({ setDelivery: (id, label, options) => said.push([id, label, options?.verdict || ""]) }) } });
+  tutorMessage(app, EXERCISE, "python");
+  app.control.chatStatus = 500;
+  await app.run(`handleShow({ run: { id: "3f9a", cmd: "python3 test.py", file: "test.py", code: "print('bonjour')", output: "bonjour", exit: 0, source: "run" } })`);
+  assert.deepEqual(said, [["3f9a", "Envoi…", ""], ["3f9a", "Envoi à réessayer", ""]]);
+
+  app.control.chatStatus = 200;
+  app.run("retryMessage(activeSession().messages.at(-1).id)");
+  await answer(app, "```kenobi-verdict\nresultat: reussi\n```\nBien joué.");
+  assert.deepEqual(said.slice(2), [["3f9a", "Envoi…", ""], ["3f9a", "Bravo, c’est réussi\u00a0!", "reussi"]]);
+});
+
 test("sharing a run submits the executed file and output as a single graded attempt", async () => {
   const app = await bootApp({ globals: { KenobiTerminal: terminalStub() } });
   tutorMessage(app, EXERCISE, "python");

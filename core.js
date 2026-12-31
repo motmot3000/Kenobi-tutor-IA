@@ -1434,9 +1434,11 @@
     return `Erreur · code ${exit ?? "?"}`;
   }
 
-  // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut.
+  // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut. Its
+  // identifier leads back to the terminal bar, when the run is sent again.
   function runRecord(run) {
     return {
+      id: run.id || "",
       cmd: clip(maskCommand(run.cmd), 300),
       exit: Number.isInteger(run.exit) ? run.exit : null,
       file: run.file || "",

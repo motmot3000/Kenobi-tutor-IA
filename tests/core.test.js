@@ -825,7 +825,8 @@ test("a run sent to Kenobi carries the real command, code and output within budg
 });
 
 test("runs are kept in the conversation as a short record", () => {
-  assert.deepEqual(C.runRecord({ ...failingRun, lesson: "m0-types" }), {
+  assert.deepEqual(C.runRecord({ ...failingRun, id: "3f9a", lesson: "m0-types" }), {
+    id: "3f9a",
     cmd: failingRun.cmd,
     exit: 1,
     file: "exercice.py",
