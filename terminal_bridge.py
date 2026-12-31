@@ -2330,11 +2330,6 @@ def main(argv=None):
 
     async def run():
         await bridge.start()
-        if args.service:
-            print(f"Pont du terminal Kenobi {VERSION} prêt sur {bridge.host}:{bridge.port} · shell {bridge.shell} · "
-                  f"dossier {pretty_path(bridge.workspace, bridge.home)}", flush=True)
-        else:
-            _announce(bridge, kenobi, args, open_browser=bridge.token_created or new_origin or args.brancher, page=page)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for signum in (signal.SIGTERM, signal.SIGINT):
@@ -2342,6 +2337,11 @@ def main(argv=None):
                 loop.add_signal_handler(signum, stop.set)
             except (NotImplementedError, RuntimeError):
                 pass
+        if args.service:
+            print(f"Pont du terminal Kenobi {VERSION} prêt sur {bridge.host}:{bridge.port} · shell {bridge.shell} · "
+                  f"dossier {pretty_path(bridge.workspace, bridge.home)}", flush=True)
+        else:
+            _announce(bridge, kenobi, args, open_browser=bridge.token_created or new_origin or args.brancher, page=page)
         try:
             await stop.wait()
         finally:

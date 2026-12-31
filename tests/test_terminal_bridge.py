@@ -1861,6 +1861,13 @@ class OtherComputerTests(unittest.TestCase):
         match, lines = read_line_matching(process.stdout, r"^\s+(\d+)-([0-9a-f]{48})\s*$")
         return process, int(match.group(1)), match.group(2), "\n".join(lines)
 
+    def test_a_stop_is_clean_as_soon_as_the_bridge_says_it_is_ready(self):
+        for signum in (signal.SIGTERM, signal.SIGINT) * 5:
+            process = self.start("--service")
+            read_line_matching(process.stdout, r"sur 127\.0\.0\.1:\d+")
+            process.send_signal(signum)
+            self.assertEqual(process.wait(20), 0)
+
     def test_the_service_leaves_the_remembered_addresses_alone(self):
         settings = self.root / "config" / "settings.json"
         bridge_module.write_private(settings, json.dumps({"origins": [self.kenobi]}))
