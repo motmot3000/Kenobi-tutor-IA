@@ -65,8 +65,9 @@ Room goes to the work: the conversation, the input and the terminal take the cen
 ## Components
 
 - Buttons with an 8 px radius, blue main action, light outlined secondary action.
-- Home page, one 1,040 px column: the mascot and « Bonjour, <prénom> » (« Bonsoir » from 18 h) with one sentence on where
-  the learning stands (the lesson to take up, its rank in its course, the last session); the lesson to take up in a
+- Home page, one 1,040 px column: the mascot and « Bonjour, <prénom> » (« Bonsoir » from 18 h; without a first name,
+  « Bonjour, voici où tu en es ») with one sentence on where the learning stands (the lesson to take up, its rank in its
+  course, the last session); the lesson to take up in a
   white card (course emblem, module, « En cours » or « À commencer », title, objectives, duration, next lesson, blue
   « Reprendre la leçon » and « Plan du cours ») beside the « Révisions » card (a third of the row; pale orange with a
   count when a review is ready and, for a single one, its notions; white otherwise; midnight-blue « Voir les révisions »
@@ -140,9 +141,11 @@ Room goes to the work: the conversation, the input and the terminal take the cen
   reopens it.
 - Guided tour (TourGuide JS): white dialogs with a highlighted target, step dots and « Suivant » / « Retour »; its
   last step points at the model button and ends on « Brancher mon IA » when no model is plugged.
-- « Bien démarrer » card at the top of the plan and of the home page: pale orange background, numbered steps (plug your AI, start the first
-  lesson, then optional: add a course, talk aloud), each with its action on the right; a done step turns into a green
-  check. It goes away once a model is plugged and a first lesson is open, or with « Masquer ».
+- « Bien démarrer » card, under the title of the plan and of the home page: pale orange background, numbered steps (plug
+  your AI, start the first lesson, then optional: add a course, talk aloud), each with its action on the right; a done
+  step turns into a green check. It goes away once a model is plugged and a first lesson is open, or with « Masquer »;
+  without a model, a thin « Brancher un modèle » strip then stays.
+- « Supprimer ce cours », quiet, after the last module of the plan.
 - Terminal: midnight-blue surfaces (`#171c2e`, pane headers `#20283f`), JetBrains Mono (DejaVu Sans Mono as
   fallback). Editor on the left (line numbers, active line in orange, highlighting from `core.js`), terminal on the
   right (Kenobi palette or Konsole's Breeze). Run in blue, « Arrêter » in brick red while a program runs, with an
@@ -180,8 +183,10 @@ Going from the plan to the conversation uses View Transitions when available. Re
 have labels, a visible focus and suitable touch targets. Content stays visible without animation.
 
 - A sliding panel (the context under 960 px, the rail under 760 px) is hidden for good once closed, so Tab and screen
-  readers skip it; opening it moves the focus in, closing it gives the focus back to its button, and growing the
-  window past its breakpoint closes it.
+  readers skip it; opening it moves the focus in and makes what lies under the veil inert, closing it gives the focus
+  back to its button, and growing the window past its breakpoint closes it.
+- Drawing the page again keeps the focus: on the same button, otherwise on the message box or the page.
+- Every view opens on one `h1`; the conversation's is the session's title, for screen readers only.
 - The top bar never overflows: its buttons keep their size and the breadcrumb gives way (ellipsis). « Théorie » shrinks
   to its icon under 960 px and « Appeler le tuteur » under 760 px; their labels stay their names for screen readers.
 - Toasts sit under the top bar, at the right, and never take a click. A failed save shows as a red mark in the bar

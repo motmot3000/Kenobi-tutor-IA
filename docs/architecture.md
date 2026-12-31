@@ -129,8 +129,14 @@ zone; the percentage rounds halves up like the course list). A refused state is 
 (`StateValidationError`, whose `detail` keeps the technical path).
 
 Several pages can share a state (two tabs, or a call through the voice gateway): each save carries the version it
-started from; a page that saved on an old version gets a conflict, merges the messages it did not have, and saves
-again.
+started from. A page that saves on an old version gets a conflict: it reads the saved state, merges both sides' changes
+against the version they share (`mergeStates` in `core.js`: what only one side changed is kept, a lesson keeps its
+furthest status, a notion the level seen last), and saves again. A page left open looks for a newer state every five
+seconds and when it comes back to the front, and takes it in the same way.
+
+A save that fails is tried again after 5, 10, 20, then every 30 seconds, and at once when the page comes back online or
+to the front; until it goes through, the browser asks before closing the page. The turn that updates the memory after a
+validated lesson gives way to a message sent meanwhile, then starts again.
 
 ## The home page and the on-demand reviews
 
