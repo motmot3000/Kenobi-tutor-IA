@@ -768,6 +768,18 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // ── Import d'un cours ─────────────────────────────────────────────────────
 
+  // What the model is doing: drawn with the dialog, then written again as its answer arrives.
+  const analysisLabel = (state) => (state.stage === "analysis"
+    ? `Analyse par ${info?.ai?.model || "le modèle"}…${state.received ? ` ${state.received.toLocaleString("fr-FR")} caractères reçus` : ""}`
+    : "Lecture des titres du document…");
+  const writingLabel = (state) => `${info?.ai?.model || "Le modèle"} écrit le cours…${state.draft ? ` ${state.draft.length.toLocaleString("fr-FR")} caractères` : ""}`;
+  const progressBar = (label) => `<div class="install-progress" role="status"><div class="progress-track is-indeterminate"><span></span></div><span class="progress-label">${e(label)}</span></div>`;
+
+  function setProgress(label) {
+    const line = document.querySelector("#import-dialog .progress-label");
+    if (line) line.textContent = label;
+  }
+
   function renderImport() {
     const dialog = $("import-dialog");
     const state = importState;
@@ -795,7 +807,6 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     } else if (state.mode === "write") {
       body = renderWrite(state, ai, analysed);
     } else {
-      const progress = state.running ? `<div class="install-progress" role="status"><div class="progress-track is-indeterminate"><span></span></div><span class="progress-label">${state.stage === "analysis" ? `Analyse par ${e(ai?.model || "le modèle")}…${state.received ? ` ${state.received.toLocaleString("fr-FR")} caractères reçus` : ""}` : "Lecture des titres du document…"}</span></div>` : "";
       body = `
         <p class="sheet-intro">Donne à Kenobi le document Markdown d’un cours d’informatique ou de code : ses objectifs, ses modules, ses leçons. Il en tire le plan, ce que chaque leçon doit t’apprendre, et ouvre une mémoire propre à ce cours.</p>
         <button class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop" type="button" data-import="pick-file">
@@ -805,7 +816,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <input id="import-file" class="sr-only" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" tabindex="-1" aria-hidden="true">
         ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
         <p class="sheet-note">${icon(analysed ? "spark" : "info")}<span>${analysed ? `Analyse par <strong>${e(ai.model)}</strong> (${e(ai.label)}). Le document part chez ce fournisseur.` : `Aucun modèle d’IA branché : le plan sera tiré des titres du document (## module, ### leçon). <button class="link-button" type="button" data-import="settings">Brancher un modèle</button>`}</span></p>
-        ${progress}
+        ${state.running ? progressBar(analysisLabel(state)) : ""}
         <details class="format-help">
           <summary>${icon("info")}Le format d’un cours, et comment en faire écrire un par une IA</summary>
           <p>Un cours est un seul document Markdown : un titre <code>#</code>, une description, le niveau et les outils, les objectifs, puis des modules <code>##</code> qui contiennent des leçons <code>###</code>, chacune avec son objectif, ses notions et un exercice type.</p>
@@ -830,7 +841,6 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // in Kenobi's format (api/courses/write), the learner reads or edits it, then it is imported like a file.
   function renderWrite(state, ai, analysed) {
     const writing = state.writing;
-    const progress = writing ? `<div class="install-progress" role="status"><div class="progress-track is-indeterminate"><span></span></div><span class="progress-label">${e(ai?.model || "Le modèle")} écrit le cours…${state.draft ? ` ${state.draft.length.toLocaleString("fr-FR")} caractères` : ""}</span></div>` : "";
     const actions = writing
       ? `<button class="button secondary" type="button" data-import="stop-write">${icon("stop")}Arrêter</button>`
       : state.draft
@@ -845,7 +855,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         <textarea id="course-draft" class="course-draft" rows="14" spellcheck="false" ${writing ? "readonly" : ""}>${e(state.draft)}</textarea>
         <span class="field-hint">${writing ? "Il s’écrit sous tes yeux." : state.incomplete ? "Ce document est incomplet : termine-le ici avant de créer le cours, ou clique sur « Recommencer »." : "Relis-le : tu peux le modifier ici avant de créer le cours, ou le télécharger pour le garder."}</span></div>` : ""}
       ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
-      ${progress}
+      ${writing ? progressBar(writingLabel(state)) : ""}
       ${analysed ? `<p class="sheet-note">${icon("spark")}<span>Écrit par <strong>${e(ai.model)}</strong> (${e(ai.label)}) : ta demande part chez ce fournisseur.</span></p>` : ""}
       <div class="sheet-actions">${actions}</div>`;
   }
@@ -885,8 +895,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
               area.value = state.draft;
               area.scrollTop = area.scrollHeight;
             } else if (importState === state) renderImport();
-            const line = document.querySelector("#import-dialog .progress-label");
-            if (line) line.textContent = `${info?.ai?.model || "Le modèle"} écrit le cours… ${state.draft.length.toLocaleString("fr-FR")} caractères`;
+            setProgress(writingLabel(state));
           } else if (event.type === "done") {
             Object.assign(state, { draft: event.data.markdown || state.draft, draftModel: event.data.model || "" });
             // `truncated`: the model hit its limit, or the stream ended without any end (see providers.stream_chat).
@@ -1055,8 +1064,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
           if (event.type === "progress") {
             state.stage = event.data.stage || state.stage;
             state.received = event.data.received || state.received;
-            const line = document.querySelector("#import-dialog .progress-label");
-            if (line && state.stage === "analysis") line.textContent = `Analyse par ${info?.ai?.model || "le modèle"}…${state.received ? ` ${state.received.toLocaleString("fr-FR")} caractères reçus` : ""}`;
+            setProgress(analysisLabel(state));
           } else if (event.type === "done") {
             Object.assign(state, { course: event.data.course, notice: event.data.notice || "" });
             finished = true;

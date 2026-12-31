@@ -92,6 +92,13 @@ function mount({ payload = publicInfo(), backend = "server", routes = {}, voiceS
   return { settings, doc, calls, ctx, posted };
 }
 
+// A backup file, a course or a provider can hold anything: every value ends with markup, the ones that should be numbers
+// included. `kept` names the fields that choose what is drawn (an engine, a mode).
+const MARKUP = "\"'></textarea><img src=x onerror=alert(1)>";
+const poisoned = (value, kept = []) => (Array.isArray(value) ? value.map((item) => poisoned(item, kept))
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, kept.includes(key) ? item : poisoned(item, kept)]))
+  : typeof value === "string" || typeof value === "number" ? `${value}${MARKUP}` : value);
+
 const q = (doc, selector) => doc.querySelector(selector);
 const qa = (doc, selector) => doc.querySelectorAll(selector);
 const dialogHtml = (doc, id) => doc.getElementById(id).innerHTML;
@@ -104,5 +111,6 @@ function pick(doc, name, value) {
 }
 
 module.exports = {
-  publicInfo, webInfo, mount, tick, json, events, file, streamOf, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS
+  publicInfo, webInfo, mount, tick, json, events, file, streamOf, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS,
+  MARKUP, poisoned
 };

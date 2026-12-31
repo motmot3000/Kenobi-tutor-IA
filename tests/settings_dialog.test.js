@@ -5,8 +5,77 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  mount, publicInfo, webInfo, tick, json, file, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS
+  mount, publicInfo, webInfo, tick, json, file, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS, MARKUP, poisoned
 } = require("./helpers/settings_app.js");
+
+test("nothing of the settings, of a provider or of a backup reaches the dialog as markup", async () => {
+  const names = { sttModel: "whisper", ttsModel: "piper", ttsVoice: "pierre" };
+  const local = { voice: "pierre", url: "http://127.0.0.1:8196", ...names };
+  const eleven = { hasKey: true, voice: "v1", voiceName: "Léa", model: "m" };
+  const variants = {
+    "the server": [publicInfo({ ai: { provider: "custom" }, voice: { elevenlabs: eleven } }), "server"],
+    "the web version, not paired": [webInfo({ voice: { local: { ...local, paired: false }, elevenlabs: eleven }, vault: { mode: "passphrase", locked: true } }), "browser"],
+    "the web version, a paired bridge": [webInfo({ voice: { local: { ...local, paired: true } } }), "browser"],
+    "the web version, another speech server": [webInfo({ voice: { local: { ...local, paired: true, bridge: false } } }), "browser"]
+  };
+  const statuses = [
+    { installed: true, voice: "pierre", stt: "small" },
+    { installed: false, installing: true, percent: 5, stepLabel: "Téléchargement…" },
+    { installed: false, error: "Échec.", command: "python3 installer" }
+  ];
+  for (const [name, [payload, backend]] of Object.entries(variants)) {
+    // What chooses the drawing stays as it is, or most of it would not be drawn.
+    const poison = poisoned(payload, ["mode", "engine", "reasoning", "keySource", "provider"]);
+    poison.providers.forEach((item, index) => { item.id = payload.providers[index].id; });
+    for (const status of statuses) {
+      const { settings, doc } = mount({ payload: poison, backend, voiceStatus: poisoned({ ...VOICE_STATUS, local: status }), routes: {
+        "api/settings/models": () => json(200, poisoned({ models: [{ id: "gpt-4o", label: "Rapide" }] })),
+        "api/voice/voices": () => json(200, poisoned({ voices: [{ id: "v2", name: "Max", language: "fr", gender: "male" }] })),
+        "api/settings": (method) => (method === "POST" ? json(400, { error: `Refusé.${MARKUP}` }) : json(200, poison))
+      } });
+      const drawn = (what) => assert.equal(qa(doc, "img").length, 0, `${name}, ${what}`);
+      await settings.open("ai");
+      await tick();
+      drawn("the model");
+      doc.getElementById("ai-model").value = "";
+      q(doc, '[data-settings="load-models"]').click();
+      await tick();
+      assert.equal(qa(doc, "[data-model]").length, 1, "the list of models is drawn");
+      drawn("the list of models");
+      q(doc, "[data-model]").click();
+      q(doc, '[data-settings="save-ai"]').click();
+      await tick();
+      drawn("a refused model");
+      tabButton(doc, "voice").click();
+      drawn("the voice");
+      q(doc, '[data-settings="load-voices"]').click();
+      await tick();
+      drawn("the voices of the account");
+      tabButton(doc, "profile").click();
+      drawn("the profile");
+      if (backend === "browser") {
+        tabButton(doc, "data").click();
+        const input = doc.getElementById("backup-file");
+        input.files = [file(`sauvegarde${MARKUP}.json`, "{}")];
+        input.emit("change");
+        await tick();
+        assert.equal(doc.getElementById("confirm-dialog").open, true);
+        drawn("the name of a backup file");
+      }
+    }
+  }
+});
+
+test("a failure to read the settings and the words of a confirmation are shown as text", async () => {
+  const { settings, doc } = mount({ routes: { "api/settings": () => json(500, { error: `Illisible.${MARKUP}` }) } });
+  await settings.open("ai");
+  await tick();
+  assert.match(dialogHtml(doc, "settings-body"), /Illisible/);
+  settings.confirm(poisoned({ title: "Supprimer « Cours A » ?", text: "Il quitte Kenobi.", confirmLabel: "Supprimer" }));
+  await tick();
+  assert.match(dialogHtml(doc, "confirm-dialog"), /Cours A/);
+  assert.equal(qa(doc, "img").length, 0);
+});
 
 test("the backup is chosen with a button, and replaced only after a confirmation", async () => {
   const { settings, doc, posted } = mount({ payload: webInfo(), backend: "browser",

@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { mount, webInfo, tick, events, file, streamOf, q, dialogHtml } = require("./helpers/settings_app.js");
+const { mount, webInfo, tick, events, file, streamOf, q, qa, dialogHtml, MARKUP, poisoned } = require("./helpers/settings_app.js");
 
 async function openWriting(options) {
   const app = mount(options);
@@ -20,6 +20,42 @@ async function openWriting(options) {
 const writeRoute = (...pairs) => ({ "api/courses/write": () => streamOf(events(...pairs)) });
 const COURSE = { id: "cours-a", title: "Cours A", shortTitle: "Cours A", description: "Essai", level: "débutant",
   goals: ["Écrire un script"], tools: { terminal: false }, modules: [{ title: "Module 1", lessons: [{ title: "Leçon 1" }] }] };
+
+test("nothing of a course, of its document or of the model reaches the dialog as markup", async () => {
+  const answers = [];
+  const answer = () => answers.shift();
+  const { doc } = await openWriting({ payload: poisoned(webInfo(), ["mode"]), backend: "browser",
+    routes: { "api/courses/write": answer, "api/courses/import": answer } });
+  const drawn = (what) => assert.equal(qa(doc, "img").length, 0, what);
+  const click = async (action, ...pairs) => {
+    answers.push(streamOf(events(...pairs)));
+    q(doc, `[data-import="${action}"]`).click();
+    drawn(`${action}: at work`);
+    await tick(60);
+  };
+  drawn("the page where a course is asked for");
+  doc.getElementById("course-wish").value = `Python${MARKUP}`;
+  await click("write", ["delta", { text: `# Cours A${MARKUP}\n` }], ["error", { message: `Coupé.${MARKUP}` }]);
+  assert.match(dialogHtml(doc, "import-dialog"), /Coupé/);
+  drawn("a failure of the writing");
+  q(doc, '[data-import="restart-write"]').click();
+  await click("write", ["done", { ...poisoned({ markdown: "# Cours A\n", model: "m" }), truncated: false }]);
+  assert.match(doc.getElementById("course-draft").value, /onerror/, "the draft itself is kept as it is");
+  drawn("the draft");
+
+  q(doc, '[data-import-mode="file"]').click();
+  const input = doc.getElementById("import-file");
+  input.files = [file(`cours${MARKUP}.md`, "# Cours A\n")];
+  input.emit("change");
+  await tick();
+  drawn("the name of the file");
+  await click("run", ["progress", poisoned({ stage: "analysis", received: 120 })], ["error", { message: `Refusé.${MARKUP}` }]);
+  assert.match(dialogHtml(doc, "import-dialog"), /Refusé/);
+  drawn("a failure of the analysis");
+  await click("run", ["done", { course: poisoned({ ...COURSE, tools: { terminal: true, language: "autre", file: "notes.txt" } }, ["language"]), notice: `Remarque${MARKUP}` }]);
+  assert.ok(q(doc, '[data-import="accept"]'), "the course is shown");
+  drawn("the course");
+});
 
 test("a course cut before its end is shown as incomplete, whatever way it was cut", async () => {
   const partial = ["delta", { text: "# Cours partiel\n" }];
