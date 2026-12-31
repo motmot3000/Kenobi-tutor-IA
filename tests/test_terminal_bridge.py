@@ -295,8 +295,69 @@ class FakeConsole:
         self.output.put(None)
 
 
+class ShellConsole:
+    """A real shell behind the same few methods, to run the whole bridge on the Windows terminal."""
+
+    def __init__(self, argv, cwd, env, dimensions):
+        self.exitstatus = None
+        self.pid, self.fd = bridge_module.pty.fork()
+        if self.pid == 0:
+            try:
+                os.chdir(cwd)
+                os.execvpe(argv[0], argv, env)
+            finally:
+                os._exit(127)
+
+    def read(self, size):
+        try:
+            return os.read(self.fd, size).decode("utf-8", "replace")
+        except OSError:
+            raise EOFError("Pty is closed") from None
+
+    def write(self, text):
+        return os.write(self.fd, text.encode("utf-8"))
+
+    def isalive(self):
+        if self.exitstatus is None:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            self.exitstatus = bridge_module.exit_code(status) if pid else None
+        return self.exitstatus is None
+
+    def setwinsize(self, rows, cols):
+        pass
+
+    def terminate(self, force=False):
+        os.kill(self.pid, signal.SIGKILL)
+
+
 class WindowsPtyTests(unittest.TestCase):
     """The Windows terminal against a fake console: the loop never waits for it, and nothing piles up."""
+
+    @unittest.skipUnless(os.name != "nt" and shutil.which("bash"), "bash plays the part of the console")
+    def test_the_whole_bridge_keeps_its_limits_on_this_terminal(self):
+        waiting = []
+
+        def browse(bridge):
+            client = Client(bridge.port, token=bridge.token)
+            if not client.wait_for(lambda event: event["t"] == "ready")["integration"]:
+                client.wait_for(lambda event: event["t"] == "state" and event.get("integration"))
+            client.send({"t": "input", "d": "yes | head -c 10000000\r"})
+            client.wait_for(lambda event: event["t"] == "command-start")
+            # The page is late: what waits for it grows, then stays the same. After that, it reads everything.
+            while len(waiting) < 200 and not (len(set(waiting[-8:])) == 1 and waiting[-1]):
+                time.sleep(0.05)
+                waiting.append(bridge.client.buffered())
+            done = client.wait_for(lambda event: event["t"] == "command-done", timeout=60)
+            client.send({"t": "input", "d": "exit 5\r"})
+            ended = client.wait_for(lambda event: event["t"] == "exit")
+            client.close()
+            return done["exit"], len(client.output) >= 10_000_000, ended["code"]
+
+        winpty = types.SimpleNamespace(PtyProcess=types.SimpleNamespace(spawn=ShellConsole))
+        with mock.patch.dict(sys.modules, winpty=winpty), \
+                mock.patch.object(bridge_module, "PosixPty", bridge_module.WindowsPty):
+            self.assertEqual(serve(browse), (0, True, 5))
+        self.assertLess(max(waiting), 2 * bridge_module.HIGH_WATER)
 
     def play(self, scenario):
         """Runs `scenario(pty, console, data, ends)`, where `data` and `ends` are what the bridge was told."""
