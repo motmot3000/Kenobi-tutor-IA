@@ -1180,7 +1180,16 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // ── Confirmation ──────────────────────────────────────────────────────────
 
-  function confirm({ title, text, confirmLabel = "Confirmer", danger = false }) {
+  // One at a time: another question waits for the answer to the first. Shown at once, its words would take the place of the
+  // others under the pointer, and the first question would never be answered.
+  let lastQuestion = Promise.resolve();
+  function confirm(question) {
+    const answer = lastQuestion.then(() => ask(question));
+    lastQuestion = answer.catch(() => {});
+    return answer;
+  }
+
+  function ask({ title, text, confirmLabel = "Confirmer", danger = false }) {
     const dialog = $("confirm-dialog");
     dialog.innerHTML = `
       <div class="sheet-head"><h2 id="confirm-title">${e(title)}</h2></div>
@@ -1230,7 +1239,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     importDialog.addEventListener("close", () => { importState?.controller?.abort(); importState?.writeController?.abort(); });
     confirmDialog.addEventListener("click", (event) => {
       const answer = event.target.closest("[data-confirm]")?.dataset.confirm;
-      if (!answer) return;
+      if (!answer || event.detail > 1) return; // the end of a double click: the question it lands on has just appeared
       confirmDialog.close(answer);
     });
     confirmDialog.addEventListener("close", () => {

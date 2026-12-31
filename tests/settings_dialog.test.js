@@ -107,6 +107,30 @@ test("the backup is chosen with a button, and replaced only after a confirmation
   assert.equal(posted("api/backup").length, 1, "the backup is sent once it is confirmed");
 });
 
+test("a second confirmation waits for the answer of the first, and each one gets its own", async () => {
+  const { settings, doc } = mount();
+  const dialog = doc.getElementById("confirm-dialog");
+  const answers = [];
+  for (const title of ["Oublier les clés ?", "Remplacer les données ?", "Supprimer le cours ?"]) {
+    settings.confirm({ title, text: "" }).then((yes) => answers.push([title, yes]));
+  }
+  await tick();
+  const asked = () => dialogHtml(doc, "confirm-dialog").match(/confirm-title">([^<]*)/)[1];
+  assert.equal(asked(), "Oublier les clés ?", "the words do not change under the pointer");
+  q(doc, '[data-confirm="yes"]').click();
+  await tick();
+  assert.deepEqual([dialog.open, asked()], [true, "Remplacer les données ?"]);
+  q(doc, '[data-confirm="yes"]').emit("click", { detail: 2 });
+  assert.equal(dialog.open, true, "the second click of a double click does not answer a question just shown");
+  dialog.close(); // the Escape key
+  await tick();
+  assert.equal(asked(), "Supprimer le cours ?");
+  q(doc, '[data-confirm="yes"]').click();
+  await tick();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(answers, [["Oublier les clés ?", true], ["Remplacer les données ?", false], ["Supprimer le cours ?", true]]);
+});
+
 test("nothing is chosen at first: no provider is shown, and none is sent", async () => {
   const empty = publicInfo({ ai: { provider: "", label: "", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
   const { settings, doc, posted } = mount({ payload: empty });
