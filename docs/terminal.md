@@ -16,7 +16,8 @@ A web page cannot open a terminal on its own: a small program, the **terminal br
    - Linux: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"`
    - macOS: `python3 "$(ls -t ~/Downloads/kenobi-terminal*.py | head -n 1)"`
    - Windows (PowerShell): `py "$((ls $HOME\Downloads\kenobi-terminal*.py | sort LastWriteTime | select -Last 1).FullName)"`,
-     or a double-click. On first launch it offers to install `pywinpty` (needed for a real Windows console).
+     or a double-click. On first launch it offers to install `pywinpty` (needed for a real Windows console): a pinned
+     version, made for a 64-bit Python 3.8 to 3.15, that pip checks against the SHA-256 written in the bridge.
 4. On its first launch it **opens Kenobi already paired**: the link carries an *opening code* that is good for one
    connection and for two minutes (the bridge then hands the page its real code). Otherwise, paste in the panel the
    code printed under « Code à coller dans Kenobi » (`8194-…`).
@@ -31,13 +32,19 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
 
 - The default shell of your computer: zsh or bash on Linux and macOS, PowerShell 7 or Windows PowerShell on Windows
   (cmd as a last resort, without command tracking).
-- Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course).
+- Files in `~/Kenobi/<course>/<lesson>/` (`~/Kenobi/python/<lesson>/` for the Python course). The editor and Run stay
+  there: a course or lesson folder that is a link to somewhere else is refused, use its files in the terminal. The work
+  folder itself may be a link, to another disk for example (restart the bridge after making it one).
 - **Run local** (Ctrl+Enter) saves the editor's file and types the real command: `python3 exercice.py`, `node exercice.js`,
   `bash exercice.sh`, `ruby`, `php`, `go run`, `java`. A second Run is ignored until the shell says the command
   started, and a shell that has exited must be restarted first.
-- Saving keeps the file's permissions (an executable script stays executable). Each save carries the modification
-  date of the version the editor holds: if the file changed on disk since (another editor, a command of the
-  terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le
+- Run is refused while something else holds the terminal: a program that has not ended, or a question asked by the
+  start-up files of the shell. Two cases stay out of sight, where you have to wait for the prompt: anything that runs
+  in cmd, which has no command tracking, and the `read` of a plain `sh`.
+- Saving keeps the file's permissions (an executable script stays executable); a new file is yours only (0600). The
+  file is replaced whole: a crash, a full disk or a power cut leaves the version before. Each save carries the
+  modification date of the version the editor holds: if the file changed on disk since (another editor, a command of
+  the terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le
   fichier » instead of overwriting; Run waits for that choice.
 - While the bridge is unplugged, what you type stays in the page, tied to its file: changing lesson or file does
   not move it, and it is saved in its own file when the terminal is back.
@@ -61,13 +68,31 @@ terminal output you share; automatic masking only catches known patterns.
 ## Options
 
 ```text
-python3 kenobi-terminal.py [--port N] [--shell PATH] [--dossier DIR] [--kenobi ADDRESS]
+python3 kenobi-terminal.py [--port N] [--shell SHELL] [--dossier DIR] [--kenobi ADDRESS]
                            [--sans-navigateur] [--brancher] [--nouveau-jeton]
 ```
 
 - `--kenobi ADDRESS`: allow another Kenobi page, e.g. `https://example.org/Kenobi-tutor-IA/`.
 - `--nouveau-jeton`: new pairing code; every browser has to paste it again.
 - The bridge takes port 8194, or the next free one up to 8199.
+
+Environment variables, for a service above all (the example in `deploy/` sets the port):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KENOBI_TERMINAL_PORT` | `8194` | port of the bridge; once it is set, no other port is tried |
+| `KENOBI_TERMINAL_SHELL` | your usual shell | shell to plug in, like `--shell`: a name of the `PATH` (`fish`) or a full path |
+| `KENOBI_WORKSPACE` | `~/Kenobi/python` | folder of the Python course, like `--dossier`; the other courses go next to it, or inside it if its name is not `python` |
+| `KENOBI_TERMINAL_ORIGINS` | unset | addresses of Kenobi on the Internet that may use the bridge, separated by commas (`https://example.org`) |
+| `KENOBI_TERMINAL_HOME` | `~/.config/kenobi-terminal` (Linux), `~/Library/Application Support/kenobi-terminal` (macOS), `%APPDATA%\kenobi-terminal` (Windows) | folder of the bridge: pairing code, remembered addresses, shell integration |
+| `KENOBI_TERMINAL_TOKEN_FILE` | `token` in that folder | file of the pairing code (0600) |
+
+`server.py` reads the port, the folder and the file of the code too, to plug in the page of its own computer: give it the
+same values as the bridge.
+
+In the shell, `KENOBI_TERMINAL=1` tells your start-up files where they run. Test it before they start `tmux` or another
+shell: only the commands of the shell the bridge started are followed, and Run is refused while another program holds the
+terminal.
 
 ## Security
 
@@ -90,9 +115,18 @@ Bridge 1.4.0 speaks protocol 3 (`PROTOCOL` in `terminal_bridge.py`, `BRIDGE_PROT
 the WebSocket with the sub-protocol `kenobi-terminal.v1`, sends `{t: "hello", nonce}`, receives `{t: "challenge",
 nonce, proofs, protocol, version}`, checks a proof, answers `{t: "auth", proof}`, and gets `ready` (and `paired` with
 the real code first, when it came in with the opening code). `/health` tells the protocol, which lets the page warn
-about an old bridge before it connects. A page that still sends the code as a `token.<code>` sub-protocol is accepted.
+about an old bridge before it connects. The pages from before protocol 3 sent the code itself: they are refused.
 The bridge answers an `input`, `resize`, `interrupt` or `restart` it cannot do with `{t: "error", message, for}` (and
 the `id` of the request, if any).
+
+`open` and `saved` give the date of the file (`mtime`), and `save` sends back the date of the version the page holds, 0
+when it saw no file. A `save` that gives another date, or none, does not replace a file that exists: `{t: "conflict",
+mtime}`. `run` launches the file as it is on disk; if it brings a `code`, that text is saved first, under the same rule.
+
+While the page is late in reading, the bridge stops reading the shell, which waits. A page that reads nothing for 30
+seconds is disconnected, so that the program goes on: it plugs itself in again and gets the end of the output.
+The page sends a `ping` now and then, to notice a bridge that hangs. The bridge sends none: on the same computer, the
+system ends the connection of a browser that is gone at once, and the next page to come takes the place of a silent one.
 
 ## Browsers
 
