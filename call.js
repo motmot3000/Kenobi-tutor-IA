@@ -439,7 +439,7 @@
   // ── Un tour ───────────────────────────────────────────────────────────────
 
   function live(t) {
-    return !t.dead && call && t.serial === call.serial && turn === t;
+    return !t.dead && call && t.serial === call.serial && (turn === t || t.replaced);
   }
 
   function parseSse(raw) {
@@ -505,7 +505,15 @@
       dropLine(t.line);
       dropLine(t.answer);
     } else remember(t, { stopped: true });
-    t.resolve?.(null);
+    t.resolve();
+  }
+
+  // A new sentence takes over from this turn, and opens with its words if they got no answer. A turn whose words are still
+  // on their way (a long sentence takes a while to transcribe) goes on until they are known. Resolves when it is over.
+  function replace(t) {
+    t.replaced = true;
+    if (t.heard || t.finished) abandon(t);
+    return t.over;
   }
 
   // Waits for `task()` at most `ms`: a hook that never answers must not block the call. A failure is ignored.
@@ -525,20 +533,21 @@
 
   // `request` : {frames, rate}, la phrase dite par la personne.
   async function sendTurn(request) {
-    if (!call) return null;
-    if (turn) abandon(turn);
+    if (!call) return;
     const t = {
       serial: call.serial, controller: new AbortController(), received: 0, heard: "", reply: "", line: null,
       answer: null, remembered: false, held: [], said: [], entry: null, dead: false, finished: false,
-      silenced: false, resolve: null, idleTimer: 0
+      silenced: false, replaced: false, before: turn, over: null, resolve: null, idleTimer: 0
     };
-    const outcome = new Promise((resolve) => { t.resolve = resolve; });
+    t.over = new Promise((resolve) => { t.resolve = resolve; });
     turn = t;
     caption("");
     display();
     try {
+      if (t.before) await replace(t.before);
+      t.before = null;
       await within(() => hooks.beforeTurn(), BEFORE_TURN_MS);
-      if (!live(t)) return outcome;
+      if (!live(t)) return;
       const body = {
         place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C?.localDate(),
         audio: wavBase64(toPcm16(request.frames, request.rate)), carry
@@ -550,7 +559,7 @@
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
         endTurn(t, data.error || `Erreur ${response.status}.`);
-        return outcome;
+        return;
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -571,13 +580,13 @@
     } catch (error) {
       if (!t.dead) endTurn(t, error.name === "AbortError" ? "" : "Connexion perdue avec Kenobi.");
     }
-    return outcome;
   }
 
   function handleEvent(t, event) {
     const { type, data } = event;
     if (type === "transcript") {
       t.heard = data.text || "";
+      if (t.replaced) { abandon(t); return; }
       carry = "";
       caption(`« ${t.heard} »`);
       t.line = addLine("user", t.heard);
@@ -601,8 +610,8 @@
       t.finished = true;
       clearTimeout(fillerTimer);
       clearTimeout(t.idleTimer);
-      notice("Je n’ai rien entendu de clair.", 2500);
-      t.resolve(null);
+      if (!t.replaced) notice("Je n’ai rien entendu de clair.", 2500);
+      t.resolve();
       if (turn === t) turn = null;
     } else if (type === "done") finishTurn(t, data);
     else if (type === "error") endTurn(t, data.message || "Le tour a échoué.");
@@ -627,7 +636,7 @@
     }
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
-    t.resolve(t.reply);
+    t.resolve();
     // Segments held back by a noise are still to be said: the turn stays until they are released.
     if (turn === t && !player.playing() && !t.held.length) turn = null;
     display();
@@ -642,7 +651,7 @@
     try { t.controller.abort(); } catch { /* déjà fermé */ }
     if (t.reply.trim()) remember(t, { stopped: true });
     else dropLine(t.answer);
-    t.resolve(null);
+    t.resolve();
     if (turn === t) turn = null;
     if (message) notice(`${message} L’appel continue.`, 6000);
     display();
@@ -879,7 +888,7 @@
     call = null;
     starting = false; muted = false; suspended = false;
     clearTimeout(fillerTimer); clearTimeout(quietTimer); clearInterval(clockTimer);
-    if (turn) abandon(turn);
+    for (let t = turn; t; t = t.before) abandon(t);
     turn = null;
     utt = null; ring = []; ringMs = 0; carry = "";
     vad?.reset();

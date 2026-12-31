@@ -1,10 +1,11 @@
 "use strict";
-// Test bench for the call page: loads vad.js, call.js and sounds.js in a vm context with a fake DOM, a fake
-// AudioContext, a fake microphone, a fake fetch (scripted SSE streams) and a controlled clock.
+// Test bench for the call page: loads vad.js, call.js and sounds.js in a vm context with the real core.js, a fake DOM,
+// a fake AudioContext, a fake microphone, a fake fetch (scripted SSE streams) and a controlled clock.
 // No network, no browser.
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const Core = require("../core.js");
 
 const ROOT = path.join(__dirname, "..");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -87,6 +88,7 @@ function makeWorld() {
     voice: { ready: true, label: "Voix locale", problem: "" },
     health: { agent: { configured: true } },
     segmentSeconds: 0.5,
+    decode: () => Promise.resolve({ duration: world.segmentSeconds }),
     analyserLevel: 0,
     reducedMotion: false,
     requestsAtContext: [],
@@ -131,12 +133,23 @@ function advance(world, ms) {
   world.now = end;
 }
 
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+const unescape = (html) => html.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ENTITIES[name]);
+
+// An element holds HTML, then the children appended to it. `writes` counts how many times its HTML was set.
 function makeElement(world, id) {
   const listeners = {};
+  let html = "";
   const element = {
     id,
-    textContent: "",
-    innerHTML: "",
+    children: [],
+    parent: null,
+    writes: 0,
+    get innerHTML() { return html + element.children.map((child) => child.outerHTML).join(""); },
+    set innerHTML(value) { html = String(value); element.children = []; element.writes += 1; },
+    get outerHTML() { return `<div class="${element.className}">${element.innerHTML}</div>`; },
+    get textContent() { return unescape(element.innerHTML.replace(/<[^>]*>/g, "")); },
+    set textContent(value) { html = Core.escapeHtml(value); element.children = []; },
     hidden: false,
     disabled: false,
     title: "",
@@ -155,8 +168,9 @@ function makeElement(world, id) {
     querySelector() { return makeElement(world, "(child)"); },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     removeEventListener() {},
-    append() {},
-    remove() {},
+    append(...nodes) { for (const node of nodes) { node.parent = element; element.children.push(node); } },
+    replaceChildren(...nodes) { html = ""; element.children = []; element.append(...nodes); },
+    remove() { if (element.parent) element.parent.children = element.parent.children.filter((child) => child !== element); },
     focus() {},
     show() { element.open = true; },
     close() { element.open = false; },
@@ -239,13 +253,17 @@ function makeAudioContextClass(world) {
         startedAt: null,
         connect() {},
         disconnect() {},
-        start(at) { this.startedAt = at; world.started.push(this); },
+        start(at) {
+          this.startedAt = at;
+          world.started.push(this);
+          setTimer(world, () => { if (!this.stopped) this.onended?.(); }, (at + this.buffer.duration) * 1000 - world.now);
+        },
         stop() { this.stopped = true; }
       };
     }
     decodeAudioData(buffer) {
       world.decoded.push(buffer.byteLength);
-      return Promise.resolve({ duration: world.segmentSeconds });
+      return world.decode(buffer);
     }
   };
 }
@@ -298,12 +316,7 @@ function makeSandbox(world, windowListeners) {
     isSecureContext: true,
     AudioContext: makeAudioContextClass(world),
     AudioWorkletNode: makeWorkletNodeClass(world),
-    KenobiCore: {
-      extractKenobiBlocks: (value) => ({ text: String(value ?? "") }),
-      localDate: () => "2026-12-04",
-      renderMarkdown: (value) => String(value ?? ""),
-      highlightCode: (value) => String(value ?? "")
-    },
+    KenobiCore: { ...Core, localDate: () => "2026-12-04" },
     localStorage: { getItem: () => null, setItem() {} },
     matchMedia: (query) => ({ media: query, matches: world.reducedMotion, addEventListener() {}, removeEventListener() {} }),
     addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); }
@@ -361,13 +374,13 @@ function element(env, id) {
   return env.sandbox.document.getElementById(id);
 }
 
-// Makes the microphone hear something: one 40 ms frame every 40 ms of simulated time (constant rms).
-async function feed(env, rms, ms) {
-  const pcm = new Float32Array(1920).fill(rms);
-  for (let elapsed = 0; elapsed < ms; elapsed += 40) {
+// Makes the microphone hear something: one 40 ms frame every 40 ms of simulated time (constant rms). `sound(index)`
+// gives the samples of a frame; by default they hold the rms.
+async function feed(env, rms, ms, sound = () => new Float32Array(1920).fill(rms)) {
+  for (let index = 0; index * 40 < ms; index += 1) {
     advance(env.world, 40);
     const meter = env.world.meters[env.world.meters.length - 1];
-    meter?.port.onmessage?.({ data: { rms, ms: env.world.now, pcm } });
+    meter?.port.onmessage?.({ data: { rms, ms: env.world.now, pcm: sound(index) } });
     await flush();
   }
 }
@@ -381,6 +394,14 @@ async function speak(env, ms = 1200) {
 
 function lastTurn(env) {
   return env.world.turns[env.world.turns.length - 1];
+}
+
+// The sentence a turn carries: its samples (16 bits), their rate and its length.
+function recording(turn) {
+  const bytes = Buffer.from(turn.body.audio, "base64");
+  const rate = bytes.readUInt32LE(24);
+  const samples = Int16Array.from({ length: (bytes.length - 44) / 2 }, (_, index) => bytes.readInt16LE(44 + 2 * index));
+  return { rate, samples, seconds: samples.length / rate };
 }
 
 const notice = (env) => element(env, "call-notice").textContent;
@@ -407,5 +428,5 @@ function plain(html) {
 
 module.exports = {
   flush, flushAll, sse, createEnv, createSoundsEnv, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
-  hanging, notice, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
+  hanging, recording, notice, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
 };
