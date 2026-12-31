@@ -125,9 +125,9 @@ The call application then uses:
 - `GET http://127.0.0.1:8192/health` → `{"status": "ok", "app": "kenobi", "gateway": true}`;
 - `POST http://127.0.0.1:8192/v1/chat/completions` with `Authorization: Bearer <token>`, `"model": "kenobi"`,
   `"stream": true` and the caller's sentence as the last user message (body ≤ 512 KiB, else 413). Only loopback
-  requests are served. Leading
-  bracketed instruction lines that a call application may add (`[Mode appel vocal …]`) are dropped: Kenobi has its
-  own phone rules.
+  requests are served. Leading bracketed instruction lines that a call application may add (`[Mode appel vocal …]`)
+  are dropped: Kenobi has its own phone rules. With nothing left in that message, the one before it is used if it has
+  had no reply yet; otherwise the request gets a 400, a sentence is never asked twice.
 
 Delete the token file to close the gateway.
 

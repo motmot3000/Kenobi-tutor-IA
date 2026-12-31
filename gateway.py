@@ -109,7 +109,11 @@ def check_token(header, path=None):
 
 
 def heard_text(payload):
-    """La phrase entendue : le dernier message de l'utilisateur, sans les consignes de l'application d'appel."""
+    """La phrase entendue : le dernier message de l'utilisateur, sans les consignes de l'application d'appel.
+
+    S'il est vide, c'est celui d'avant, tant qu'aucune réponse ne les sépare : une phrase qui a eu la sienne n'est pas
+    posée une seconde fois.
+    """
     if not isinstance(payload, dict):
         raise GatewayError(400, "Corps JSON attendu.")
     model = payload.get("model")
@@ -118,17 +122,21 @@ def heard_text(payload):
     messages = payload.get("messages")
     if not isinstance(messages, list):
         raise GatewayError(400, "Champ messages manquant.")
+    empty = False
     for item in reversed(messages):
-        if isinstance(item, dict) and item.get("role") == "user":
+        role = item.get("role") if isinstance(item, dict) else None
+        if empty and role == "assistant":
+            break
+        if role == "user":
             content = item.get("content")
             if isinstance(content, list):
                 content = "".join(part.get("text", "") for part in content
                                   if isinstance(part, dict) and isinstance(part.get("text"), str))
             text = _LEADING_RULES.sub("", str(content or "")).strip()
             text = re.sub(r"\s+", " ", text)
-            if not text:
-                break
-            return text[:MAX_HEARD]
+            if text:
+                return text[:MAX_HEARD]
+            empty = True
     raise GatewayError(400, "Aucune phrase à transmettre à Kenobi.")
 
 

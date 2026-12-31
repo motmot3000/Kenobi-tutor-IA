@@ -139,6 +139,21 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(self.stub.chat_requests(), [], "rien n'est demandé au modèle")
 
+    def test_an_empty_last_message_never_asks_an_answered_sentence_again(self):
+        def heard(*messages):
+            return gateway.heard_text({"messages": [{"role": role, "content": content} for role, content in messages]})
+
+        rules = CALL_APP_PREFIX
+        self.assertEqual(heard(("user", "Avant"), ("assistant", "Oui."), ("user", rules + "Après")), "Après")
+        self.assertEqual(heard(("user", "Une question"), ("user", rules)), "Une question")  # its instructions, apart
+        self.assertEqual(heard(("user", "Une question"), ("assistant", "")), "Une question")
+        for messages in ([("user", "Avant"), ("assistant", "Oui."), ("user", "  ")],
+                         [("user", "Avant"), ("assistant", "Oui."), ("user", rules), ("user", "")], [("user", "")], []):
+            with self.assertRaises(gateway.GatewayError) as caught:
+                heard(*messages)
+            self.assertEqual((caught.exception.status, caught.exception.message),
+                             (400, "Aucune phrase à transmettre à Kenobi."))
+
     def test_spoken_turn_is_answered_without_blocks_and_recorded(self):
         gateway.create_token(self.token_file)
         self.assertTrue(json.loads(self.request("GET", "/health")[2])["gateway"])
