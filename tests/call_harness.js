@@ -1,11 +1,12 @@
 "use strict";
-// Test bench for the call page: loads vad.js, call.js and sounds.js in a vm context with the real core.js, a fake DOM,
-// a fake AudioContext, a fake microphone, a fake fetch (scripted SSE streams) and a controlled clock.
-// No network, no browser.
+// Test bench for the call page: loads vad.js, call.js and sounds.js in a vm context with the real core.js and
+// browser/speech.js, a fake DOM, a fake AudioContext, a fake microphone, a fake fetch (scripted SSE streams) and a
+// controlled clock. No network, no browser.
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const Core = require("../core.js");
+const Speech = require("../browser/speech.js");
 
 const ROOT = path.join(__dirname, "..");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -352,6 +353,7 @@ function makeSandbox(world, windowListeners, browser = createBrowser()) {
     AudioContext: makeAudioContextClass(world),
     AudioWorkletNode: makeWorkletNodeClass(world),
     KenobiCore: { ...Core, localDate: () => "2026-12-04" },
+    KenobiSpeech: Speech,
     localStorage: browser.localStorage,
     matchMedia: (query) => ({ media: query, matches: world.reducedMotion, addEventListener() {}, removeEventListener() {} }),
     addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); }

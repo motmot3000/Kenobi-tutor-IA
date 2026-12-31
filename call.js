@@ -15,6 +15,7 @@
 
   const VoiceActivity = window.KenobiVoiceActivity;
   const C = window.KenobiCore;
+  const Speech = window.KenobiSpeech;
   const $ = (id) => document.getElementById(id);
   const PREROLL_MS = 500;        // son gardé avant le début de la parole (première syllabe)
   const MIN_VOICED_MS = 300;     // plus court : un bruit, une toux, un clic ; jamais envoyé
@@ -33,6 +34,7 @@
   const QUIET_NOTICE = "Je ne t’entends pas. Vérifie le micro.";
   const OFFLINE_NOTICE = "Réseau perdu. L’appel attend…";
   const QUIET_MS = 9000;           // silence of the learner before the microphone is questioned
+  const YOUR_TURN_MS = 1500;       // after « Interrompre », the line is the learner's
   const GREETING_WINDOW_MS = 9000; // passé ce délai sans accueil prêt, Kenobi attend qu'on lui parle
   const HISTORY_SENT = 12;         // échanges de l'appel renvoyés à chaque tour (le serveur borne aussi)
   const THREAD_MAX = 40;
@@ -51,6 +53,8 @@
   let utt = null;                // la phrase en train d'être dite
   let turn = null;               // le tour que la ligne attend ou dit
   let carry = "";                // mots d'un tour remplacé avant toute réponse
+  let exchange = null;           // the last sentence understood and its reply, until what had no sound is announced
+  let interruptedAt = -1e9;      // the last « Interrompre »
   let wakeLock = null;
   let freeLine = null;           // gives back the line held by this tab
   let readiness = { ready: false, problem: "", label: "" };
@@ -67,8 +71,9 @@
     until: 0, chain: Promise.resolve(), gen: 0, pending: 0, lastEnd: -1e9,
     playing() { return this.sources.size > 0 || this.pending > 0; },
     // `wanted()` est redemandé une fois le son décodé : une réponse interrompue ne s'entend jamais.
-    // `onStart()` est appelé au moment où ce morceau commence vraiment à s'entendre (sous-titre).
-    enqueue(b64, wanted, onStart) {
+    // `onStart()` est appelé au moment où ce morceau commence vraiment à s'entendre (sous-titre), `onEnd()` once it was
+    // heard to its end.
+    enqueue(b64, wanted, onStart, onEnd) {
       if (!call || typeof b64 !== "string" || !b64) return;
       const gen = this.gen;
       const owned = call;
@@ -90,7 +95,7 @@
         source.start(at);
         this.until = at + buffer.duration;
         this.sources.set(source, onStart && setTimeout(onStart, Math.max(0, (at - owned.ctx.currentTime) * 1000)));
-        source.onended = () => { this.sources.delete(source); this.lastEnd = performance.now(); display(); };
+        source.onended = () => { this.sources.delete(source); this.lastEnd = performance.now(); onEnd?.(); display(); };
       }).catch(() => {}).then(() => {
         if (gen === this.gen) this.pending -= 1; // stop() starts a new count
         display();
@@ -130,11 +135,28 @@
     if (box && box.textContent === text) notice("");
   }
 
-  // The sentence being heard. Screen readers announce it from here, once: the thread, which changes with every piece of a
-  // reply, keeps quiet.
   function caption(text) {
     const box = $("voice-caption");
     if (box) box.textContent = text || "";
+  }
+
+  // Said by screen readers, seen by no one.
+  function announce(text) {
+    const box = $("call-unsaid");
+    if (box) box.textContent = text || "";
+  }
+
+  // What had no sound in a reply. It is cut here as it is on its way to the voice, into the same pieces: those that were not
+  // heard to their end are left. With none heard, it is the reply as the thread shows it, code included.
+  function unsaid(t) {
+    if (!t.ended.length) return t.answer.body.innerText;
+    const pieces = [...t.pieces, ...t.segmenter.finish()];
+    let from = 0;
+    for (const text of t.ended) {
+      const at = pieces.indexOf(text, from);
+      if (at !== -1) { pieces.splice(at, 1); from = at; }
+    }
+    return pieces.filter((piece) => /[\p{L}\p{N}]/u.test(piece)).join(" ");
   }
 
   // L'endroit que Kenobi connaît : rappelé dans le panneau, pour que l'apprenant sache de quoi il peut lui parler.
@@ -243,6 +265,13 @@
       button.title = active ? "Appel en cours : afficher le panneau" : "";
     }
     if (active) tickClock();
+    // A screen reader announces what had no sound, never what is heard: over Kenobi's voice it would say it twice, and
+    // without headphones the microphone would take it for the learner's. So only once the line is quiet.
+    if (exchange && mode === "listen" && !utt && performance.now() - interruptedAt >= YOUR_TURN_MS) {
+      const t = exchange;
+      exchange = null;
+      announce(unsaid(t));
+    }
   }
 
   // Ce que fait la ligne, en un mot : lisible dans la barre du haut même quand le panneau est réduit.
@@ -617,11 +646,12 @@
       serial: call.serial, controller: new AbortController(), received: 0, heard: "", reply: "", line: null,
       answer: null, remembered: false, held: [], said: [], question: null, entry: null, dead: false, finished: false,
       silenced: false, replaced: false, before: turn, over: null, resolve: null, idleTimer: 0, segmentTimer: 0,
-      nextSegment: 0, early: new Map()
+      nextSegment: 0, early: new Map(), segmenter: new Speech.StreamSegmenter(), pieces: [], ended: []
     };
     t.over = new Promise((resolve) => { t.resolve = resolve; });
     turn = t;
     caption("");
+    announce("");
     display();
     try {
       if (t.before) await replace(t.before);
@@ -664,10 +694,12 @@
       caption(`« ${t.heard} »`);
       t.line = addLine("user", t.heard);
       t.answer = addLine("assistant", "", { pending: true });
+      exchange = t;
       // S'il doit réfléchir, il le dit : la phrase d'attente part si rien n'est prêt à dire après le délai.
       armFiller(t);
     } else if (type === "delta") {
       t.reply += data.text || "";
+      t.pieces.push(...t.segmenter.feed(data.text));
       if (t.answer) {
         t.answer.text = t.reply;
         scheduleLine(t.answer);
@@ -686,10 +718,11 @@
   // in writing this time.
   function nothingHeard(t) {
     const { before } = t;
-    endTurn(t, "");
-    if (t.replaced) return;
     const cutOff = before?.heard && !before.said.length && (before.received || !before.finished);
     const question = carry || (cutOff ? before.heard : "");
+    if (question && !t.replaced) exchange = null; // its answer is still to come
+    endTurn(t, "");
+    if (t.replaced) return;
     if (!question) { notice("Je n’ai rien entendu de clair.", 2500); return; }
     if (cutOff) {
       dropLine(before.line);
@@ -723,7 +756,7 @@
       t.said.push(segment.text || "");
       if (segment.text) caption(segment.text);
     };
-    player.enqueue(segment.audio, () => !t.dead && !t.silenced, started);
+    player.enqueue(segment.audio, () => !t.dead && !t.silenced, started, () => t.ended.push(segment.text));
   }
 
   function finishTurn(t, result) {
@@ -737,8 +770,6 @@
     }
     t.reply = result.reply || t.reply;
     remember(t, { stopped: t.silenced });
-    // No voice says this reply: it is announced whole.
-    if (!t.received && !t.silenced && t.answer) caption(t.answer.body.innerText);
     t.resolve();
     // Segments held back by a noise are still to be said: the turn stays until they are released.
     if (turn === t && !player.playing() && !t.held.length) turn = null;
@@ -756,7 +787,10 @@
     else dropLine(t.answer);
     t.resolve();
     if (turn === t) turn = null;
-    if (message) notice(`${message} L’appel continue.`, 6000);
+    if (message) {
+      notice(`${message} L’appel continue.`, 6000);
+      exchange = t.answer ? t : null; // not the reply before, which the learner had left
+    }
     display();
   }
 
@@ -819,7 +853,7 @@
         addLine("assistant", text);
       };
       if (typeof info.audio === "string" && info.audio) player.enqueue(info.audio, quiet, greet);
-      else greet();
+      else { greet(); announce(text); }
     } catch {
       /* Sans accueil, la ligne attend simplement qu'on lui parle. */
     }
@@ -993,7 +1027,7 @@
       };
       starting = false; muted = false; suspended = false;
       vad = new VoiceActivity();
-      forgetSound(); utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
+      forgetSound(); utt = null; turn = null; carry = ""; exchange = null; heardSpeech = false; micLevel = 0;
       transcript = []; thread = [];
       changeThread((box) => box.replaceChildren());
       syncPlace();
@@ -1004,6 +1038,7 @@
       watchQuiet();
       notice("");
       caption("");
+      announce("");
       display();
       loadGreeting(owned);
       loadPhrases(owned);
@@ -1028,7 +1063,7 @@
     clearTimeout(fillerTimer); clearTimeout(quietTimer); clearInterval(clockTimer);
     for (let t = turn; t; t = t.before) abandon(t);
     turn = null;
-    utt = null; carry = "";
+    utt = null; carry = ""; exchange = null;
     forgetSound();
     player.stop();
     leaveLine();
@@ -1043,16 +1078,18 @@
     tickClock();
     animate();
     caption("");
+    announce("");
     if (panel) notice(reason || (ended ? "Appel terminé. Micro fermé." : readiness.problem));
     if (reason && panel && !panel.open) hooks.toast(reason);
     display();
   }
 
   function interrupt() {
+    interruptedAt = performance.now();
     silence(turn);
     clearTimeout(fillerTimer);
     player.stop();
-    notice("À toi.", 1500);
+    notice("À toi.", YOUR_TURN_MS);
   }
 
   function toggleMute() {

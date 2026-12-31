@@ -174,44 +174,173 @@ test("a long call keeps its last forty lines", async () => {
 
 // ── Screen readers ──────────────────────────────────────────────────────────
 
-test("each sentence is announced once, when it is said, and never piece by piece", async () => {
-  const { env, turn } = await callWithTurn();
-  const announced = () => element(env, "voice-caption").texts.filter(Boolean);
-  assert.deepEqual(announced(), ["« Parle-moi des listes »"]);
-  for (const text of ["Une liste ", "est une ", "suite. ", "Elle est ordonnée."]) {
-    turn.stream.push(sse("delta", { text }));
-    await flushAll();
-    advance(env.world, 20);
-  }
-  assert.equal(announced().length, 1, "nothing while the reply is being written");
-  turn.stream.push(sse("segment", { index: 0, text: "Une liste est une suite.", ...SEGMENT_A }));
-  turn.stream.push(sse("segment", { index: 1, text: "Elle est ordonnée.", ...SEGMENT_B }));
-  turn.stream.push(sse("done", { reply: "Une liste est une suite. Elle est ordonnée.", segments: 2, voiceError: "" }));
+const announced = (env) => element(env, "call-unsaid").texts.filter(Boolean);
+const PIECES = ["Une liste garde ses éléments dans l’ordre.", "Elle s’écrit entre crochets, avec des virgules."];
+const REPLY = PIECES.join(" ");
+
+// Streams a reply of two pieces; `voiced` are the segments the voice makes of it.
+async function reply(env, turn, voiced, voiceError = "") {
+  for (const text of REPLY.match(/.{1,9}/g)) turn.stream.push(sse("delta", { text }));
+  for (const index of voiced) turn.stream.push(sse("segment", { index, text: PIECES[index], ...SEGMENT_A }));
+  turn.stream.push(sse("done", { reply: REPLY, segments: voiced.length, voiceError }));
   await flushAll();
-  advance(env.world, 100);
-  assert.deepEqual(announced().slice(1), ["Une liste est une suite."]);
-  advance(env.world, 2000);
-  assert.deepEqual(announced().slice(1), ["Une liste est une suite.", "Elle est ordonnée."]);
+}
+
+async function wait(env, ms) {
+  for (let done = 0; done < ms; done += 100) {
+    advance(env.world, 100);
+    await flushAll(2);
+  }
+}
+
+test("what the voice says is shown, and left to the voice", async () => {
+  const env = createEnv();
+  env.world.greeting = { text: "Salut ! Des questions ?", audio: "AAAA" };
+  await startCall(env);
+  await wait(env, 1000);
+  await speak(env);
+  lastTurn(env).stream.push(sse("transcript", { text: "Parle-moi des listes", heard: "Parle-moi des listes" }));
+  await reply(env, lastTurn(env), [0, 1]);
+  await wait(env, 3000);
+  assert.deepEqual(element(env, "voice-caption").texts.filter(Boolean), ["Salut ! Des questions ?", "« Parle-moi des listes »", ...PIECES]);
+  assert.deepEqual(announced(env), []);
 });
 
-test("a reply that no voice says is announced whole, once it is complete", async () => {
+test("a reply without a voice is announced whole, code included", async () => {
   const { env, turn } = await callWithTurn();
   turn.stream.push(sse("delta", { text: "Voici. " }));
   await flushAll();
-  advance(env.world, 20);
-  turn.stream.push(sse("done", { reply: "Voici. **Une liste** garde l’ordre.", segments: 0, voiceError: "Voix indisponible." }));
+  turn.stream.push(sse("done", { reply: "Voici. **Une liste** garde l’ordre.\n\n```python\nprint(1)\n```", segments: 0, voiceError: "Voix indisponible." }));
   await flushAll();
-  assert.deepEqual(element(env, "voice-caption").texts.filter(Boolean).slice(1), ["Voici. Une liste garde l’ordre."]);
+  assert.deepEqual(announced(env), ["Voici. Une liste garde l’ordre.print(1)"]);
+  assert.deepEqual(element(env, "voice-caption").texts.filter(Boolean), ["« Parle-moi des listes »"], "the caption only shows what is said");
 });
 
-test("the page announces the sentences and lets the thread be read, without saying everything twice", () => {
+test("a greeting without a voice is announced", async () => {
+  const env = createEnv();
+  env.world.greeting = { text: "Salut ! Des questions ?" };
+  await startCall(env);
+  assert.deepEqual(announced(env), ["Salut ! Des questions ?"]);
+});
+
+test("the end of a reply whose voice stopped is announced, once Kenobi has said the rest", async () => {
+  const { env, turn } = await callWithTurn();
+  await reply(env, turn, [0], "La voix a échoué.");
+  assert.equal(status(env), "Parle");
+  assert.deepEqual(announced(env), [], "never over his voice");
+  await wait(env, 1000);
+  assert.deepEqual(announced(env), [PIECES[1]]);
+  await wait(env, 5000);
+  assert.equal(announced(env).length, 1);
+});
+
+test("so is the end of a reply whose connection was lost", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: `${PIECES[0]} ` }));
+  turn.stream.push(sse("segment", { index: 0, text: PIECES[0], ...SEGMENT_A }));
+  turn.stream.push(sse("delta", { text: "Elle s’écrit entre" }));
+  await flushAll();
+  turn.stream.end();
+  await flushAll();
+  assert.match(notice(env), /La réponse a été coupée/);
+  await wait(env, 1000);
+  assert.deepEqual(announced(env), ["Elle s’écrit entre"]);
+});
+
+test("a sentence that lost its sound is announced after the others", async () => {
+  const skipped = await callWithTurn();
+  await reply(skipped.env, skipped.turn, [1]);
+  await wait(skipped.env, 1000);
+  assert.deepEqual(announced(skipped.env), [PIECES[0]], "its segment never came");
+
+  const unread = await callWithTurn();
+  let sounds = 0;
+  unread.env.world.decode = async () => { if ((sounds += 1) === 1) throw new DOMException("Unable to decode audio data", "EncodingError"); return { duration: 0.5 }; };
+  await reply(unread.env, unread.turn, [0, 1]);
+  await wait(unread.env, 1000);
+  assert.deepEqual(announced(unread.env), [PIECES[0]], "its sound could not be read");
+});
+
+test("after « Interrompre », what was not said is announced if the learner says nothing", async () => {
+  const { env, turn } = await callWithTurn();
+  env.world.segmentSeconds = 5;
+  await reply(env, turn, [0, 1]);
+  await wait(env, 1000);
+  element(env, "call-skip").click();
+  assert.equal(notice(env), "À toi.");
+  await wait(env, 1000);
+  assert.deepEqual(announced(env), [], "it is the learner's turn first");
+  await wait(env, 2000);
+  assert.deepEqual(announced(env), [REPLY], "the sentence that was cut, and the next one");
+});
+
+test("once the learner goes on, the rest of the reply that was cut is left to the thread", async () => {
+  for (const cut of [(env) => element(env, "call-skip").click(), () => {}]) {
+    const { env, turn } = await callWithTurn();
+    env.world.segmentSeconds = 5;
+    await reply(env, turn, [0, 1]);
+    await wait(env, 1000);
+    cut(env);
+    await speak(env);
+    await wait(env, 1000);
+    lastTurn(env).stream.push(sse("transcript", { text: "Et les tuples ?", heard: "Et les tuples ?" }));
+    lastTurn(env).stream.push(sse("done", { reply: "", segments: 0, voiceError: "" }));
+    await flushAll();
+    await wait(env, 4000);
+    assert.deepEqual(announced(env), []);
+    assert.match(plain(element(env, "call-thread").innerHTML), new RegExp(`Kenobi · interrompu ${REPLY}`), "readable there, whole");
+  }
+});
+
+test("so it is when their sentence could not be understood", async () => {
+  const { env, turn } = await callWithTurn();
+  env.world.segmentSeconds = 5;
+  await reply(env, turn, [0, 1]);
+  await wait(env, 1000);
+  await speak(env);
+  lastTurn(env).stream.push(sse("error", { message: "Panne." }));
+  await flushAll();
+  await wait(env, 4000);
+  assert.equal(notice(env), "Panne. L’appel continue.");
+  assert.deepEqual(announced(env), [], "they are about to say it again");
+});
+
+test("a reply cut by a noise is announced from the sentence that was cut", async () => {
+  const { env, turn } = await callWithTurn();
+  env.world.segmentSeconds = 5;
+  await reply(env, turn, [0, 1]);
+  await wait(env, 6000); // the first sentence was heard to its end
+  await speak(env, 600);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  assert.deepEqual(announced(env), [PIECES[1]]);
+});
+
+test("a question asked again after a noise announces nothing of the reply it had", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Une liste garde ses éléments. " }));
+  await flushAll();
+  await speak(env, 600);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  assert.equal(lastTurn(env).body.text, "Parle-moi des listes");
+  assert.deepEqual(announced(env), []);
+});
+
+test("an announcement stands apart from the panel, and goes with the reply it completes", async () => {
   const html = read("index.html");
   const tag = (id) => html.match(new RegExp(`<[^>]* id="${id}"[^>]*>`))[0];
-  assert.match(tag("voice-caption"), / aria-live="polite"/);
+  assert.equal(tag("call-unsaid"), '<p class="sr-only" id="call-unsaid" aria-live="polite">');
+  const panel = html.match(/<dialog class="call-panel"[\s\S]*?<\/dialog>/)[0];
+  assert.ok(!panel.includes('id="call-unsaid"'), "the call goes on when the panel is put away");
+  assert.doesNotMatch(tag("voice-caption"), /aria-live/);
   assert.match(tag("call-thread"), / role="log" aria-live="off"/);
-  const hidden = read("styles.css").match(/\.call-panel:has\(\.call-thread:not\(\[hidden\]\)\) \.voice-caption \{([^}]*)\}/);
-  assert.ok(hidden, "the thread takes the place of the caption");
-  assert.doesNotMatch(hidden[1], /display:\s*none|visibility:\s*hidden/, "hidden that way, it would not be announced");
+
+  const { env, turn } = await callWithTurn();
+  await reply(env, turn, [], "Voix indisponible.");
+  assert.equal(element(env, "call-unsaid").textContent, REPLY);
+  await speak(env);
+  assert.equal(element(env, "call-unsaid").textContent, "");
 });
 
 test("the head is a picture: only « Interrompre », within reach of the keyboard, cuts Kenobi's voice", async () => {
