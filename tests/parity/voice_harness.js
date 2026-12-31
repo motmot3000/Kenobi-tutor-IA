@@ -147,7 +147,7 @@ function replyFrom(scenario) {
       }
       yield ["delta", { text: chunk }];
     }
-    yield ["done", { elapsed: 0.1, firstToken: 0.05, heardText: text }];
+    yield ["done", { elapsed: 0.1, firstToken: 0.05, heardText: text, ...scenario.done }];
   };
 }
 

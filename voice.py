@@ -806,7 +806,7 @@ class VoiceManager:
         out = queue.Queue()
         cancel = providers.Cancel()
 
-        def publish(kind, **data):
+        def publish(kind, /, **data):
             out.put((kind, data))
 
         def work():
@@ -859,10 +859,11 @@ class VoiceManager:
                     speaker.close()
                 if cancel.is_set():
                     return
-                publish("done", reply="".join(reply), segments=speaker.count if speaker else 0,
-                        voiceError=(speaker.error if speaker and speaker.failed else problem or ""),
-                        firstAudio=speaker.first_ready if speaker else None, sttMs=stt_ms,
-                        total=round(time.monotonic() - started, 2), **result)
+                # The turn's own fields go over whatever the model's reply says under the same name.
+                publish("done", **{**result, "reply": "".join(reply), "segments": speaker.count if speaker else 0,
+                                   "voiceError": speaker.error if speaker and speaker.failed else problem or "",
+                                   "firstAudio": speaker.first_ready if speaker else None, "sttMs": stt_ms,
+                                   "total": round(time.monotonic() - started, 2)})
             except Exception as error:
                 if not cancel.is_set():
                     publish("error", message=getattr(error, "message", None) or "Erreur pendant l’appel.",

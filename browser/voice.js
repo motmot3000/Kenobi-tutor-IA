@@ -902,10 +902,11 @@
           await speaker.close();
         }
         if (cancel.signal.aborted) return;
+        // The turn's own fields go over whatever the model's reply says under the same name.
         publish("done", {
-          reply: reply.join(""), segments: speaker ? speaker.count : 0,
+          ...result, reply: reply.join(""), segments: speaker ? speaker.count : 0,
           voiceError: speaker && speaker.failed ? speaker.error : problem || "",
-          firstAudio: speaker ? speaker.firstReady : null, sttMs, total: round2(clock() - started), ...result,
+          firstAudio: speaker ? speaker.firstReady : null, sttMs, total: round2(clock() - started),
         });
       } catch (error) {
         if (!cancel.signal.aborted) {

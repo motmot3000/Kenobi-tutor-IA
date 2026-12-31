@@ -213,6 +213,16 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(done["reply"], "Une boucle répète. Par exemple avec for. Tu vois ?")
         self.assertEqual(done["segments"], len(segments))
 
+    def test_the_end_of_a_turn_keeps_its_own_fields(self):
+        def start_reply(text, cancel):
+            yield "delta", {"text": "Oui."}
+            yield "done", {"reply": "autre", "total": "x", "kind": "y", "elapsed": 0.1}
+
+        self.manager.engine = lambda config=None: (FakeEngine(), "voix")
+        kind, done = list(self.manager.turn(start_reply, text="Salut"))[-1]
+        self.assertEqual((kind, done["reply"], done["elapsed"], done["kind"]), ("done", "Oui.", 0.1, "y"))
+        self.assertIsInstance(done["total"], float)
+
     def test_noise_or_silence_asks_nothing_of_the_tutor(self):
         events, seen = self.run_turn(FakeEngine(heard="Sous-titres réalisés par la communauté d'Amara.org"), ["x"], audio=wav_bytes())
         self.assertEqual([kind for kind, _ in events], ["stage", "empty"])

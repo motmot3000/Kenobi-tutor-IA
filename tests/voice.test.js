@@ -491,7 +491,7 @@ test("a spoken turn is transcribed, answered and said in order", async () => {
   assert.equal(segments.map((segment) => segment.text).join(" "), "Une boucle répète. Par exemple avec for. Tu vois?");
   assert.deepEqual(Buffer.from(segments[0].audio, "base64"), Buffer.from("RIFF" + segments[0].text));
   const done = events[events.length - 1][1];
-  assert.deepEqual(Object.keys(done), ["reply", "segments", "voiceError", "firstAudio", "sttMs", "total", "elapsed", "firstToken"]);
+  assert.deepEqual(Object.keys(done), ["elapsed", "firstToken", "reply", "segments", "voiceError", "firstAudio", "sttMs", "total"]);
   assert.deepEqual([done.reply, done.segments, done.voiceError], ["Une boucle répète. Par exemple avec for. Tu vois ?", 3, ""]);
   assert.equal(typeof done.firstAudio, "number");
   assert.equal(seen.signal.aborted, true);  // the turn is over: everything it started is released

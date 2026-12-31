@@ -328,7 +328,7 @@ def turn_scenarios():
     short = b64(wav_bytes(0.1))
     base = {"audio": None, "text": None, "carry": "", "terms": [], "heard": "c'est quoi une boucle", "failOn": None,
             "problem": None, "swiss": False, "raiseAt": None, "bug": False, "errorStatus": None, "errorMessage": None,
-            "failStatus": None, "failTimes": None, "nothing": None}
+            "failStatus": None, "failTimes": None, "nothing": None, "done": {}}
     scenarios = [
         {"audio": sound, "chunks": ["Une boucle répète. ", "Par exemple avec for. ", "Tu vois ?"], "carry": "Kenobi,", "terms": ["Python"]},
         {"audio": sound, "heard": "Sous-titres réalisés par la communauté d'Amara.org", "chunks": ["x"]},
@@ -364,6 +364,9 @@ def turn_scenarios():
         {"text": "Code", "chunks": ["Voici :\n", "```python\n", "print(\"Bonjour, je suis Kenobi.\")\n", "```", "\nFin de l'exemple."]},
         {"text": "Gras", "chunks": ["**Attention. Il faut", "** lire la suite. Voilà la fin. "]},
         {"text": "Nombres", "chunks": ["Il y a 2 500 élèves, ", "200 lignes à 21 h et 0,5 s. ", "Voilà."], "swiss": True},
+        # What the provider adds to the end of its reply never hides what the turn says of itself.
+        {"text": "Fin", "chunks": ["Oui. ", "Voilà."], "done": {"reply": "autre", "segments": "x", "voiceError": "y", "sttMs": 3, "kind": "z",
+                                                                "model": "stub"}},
     ]
     return [{**base, **scenario} for scenario in scenarios]
 
@@ -383,7 +386,7 @@ def python_turns(scenarios):
                         raise TypeError("x is not a function")
                     raise ChatError(scenario["errorStatus"], scenario["errorMessage"])
                 yield "delta", {"text": piece}
-            yield "done", {"elapsed": 0.1, "firstToken": 0.05, "heardText": text}
+            yield "done", {"elapsed": 0.1, "firstToken": 0.05, "heardText": text, **scenario["done"]}
 
         audio = base64.b64decode(scenario["audio"]) if scenario["audio"] is not None else None
         events = [[kind, data] for kind, data in voices.turn(start_reply, audio=audio, text=scenario["text"],
