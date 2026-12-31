@@ -625,6 +625,45 @@ test("code that merely names a secret is left readable", () => {
   assert.equal(C.maskSecrets(code), code);
 });
 
+test("a secret is masked under other names and in other shapes too", () => {
+  for (const [line, secret] of [
+    ["const key = \"abcd1234abcd1234\"", "abcd1234abcd1234"],
+    ["clef = 'abcd1234abcd1234'", "abcd1234abcd1234"],
+    ["Clé API : a8f9c7e6d5b4a3928171", "a8f9c7e6d5b4a3928171"],
+    ["ENCRYPTION_KEY=a8f9c7e6d5b4a3928171", "a8f9c7e6d5b4a3928171"],
+    ["token = \"x7Kp2mQ9\"", "x7Kp2mQ9"],
+    ["api_key: str = \"a8f9c7e6d5b4a3928171\"", "a8f9c7e6d5b4a3928171"],
+    ["password = \"my secret phrase\"", "my secret phrase"],
+    ["\"password\": \"S3cr3t!Pass@2024#x\"", "S3cr3t!Pass"],
+    ["passphrase = \"correcthorsebatterystaple\"", "correcthorse"],
+    ["Authorization: bearer abcdef123456789xyz", "abcdef123456789xyz"],
+    ["authorization: Bearer correcthorsebatterystaple", "correcthorse"],
+    ["Authorization: Basic dG9tOmh1bnRlcjI=", "dG9tOmh1bnRlcjI"],
+    ["mot de passe: hunter2hunter2", "hunter2hunter2"]
+  ]) {
+    const masked = C.maskSecrets(line);
+    assert.ok(!masked.includes(secret) && masked.includes("[masqué]"), masked);
+    assert.equal(C.maskSecrets(masked), masked);
+    assert.ok(!C.formatRunForKenobi({ ...failingRun, output: line }).includes(secret), line);
+    assert.ok(!C.formatAttachedFile({ name: "notes.txt", content: line, lines: 1 }).includes(secret), line);
+  }
+});
+
+test("what an exercise is made of stays readable: short values, words, hashes, long names, messages", () => {
+  for (const line of [
+    "cle = \"abc\"", "d = {\"cle\": \"valeur\"}", "sorted(mots, key=len)", "if (event.key === \"ArrowLeft\")", "const LAYOUT_KEY = \"kenobiLayoutVersion2\";",
+    "key = \"user_profile_2024_backup\"", "key = sha256HashOfTheFile", "article = \"REF2024ABC12345XYZ\"",
+    "commit 3f2a9c1e5b7d8f0a1b2c3d4e5f60718293a4b5c6", "sha = \"da39a3ee5e6b4b0d3255bfef95601890afd80709\"", "identifiant_de_session_tres_long_2024 = 1",
+    "mot_de_passe = \"python3\"", "secret = \"hunter2hunter2\"", "password: motDePasse2,", "message_secret = \"attaque a l aube demain\"",
+    "token = \"NOMBRE\"", "tokenizer = \"WhitespaceTokenizer\"", "def ouvre(token: str, password: str = None):",
+    "Mot de passe : incorrect", "Token : 12", "The Bearer authentication scheme",
+    "errors.password = \"Mot de passe trop court\"", "password: \"your password is too short\"", "password = \"^(?=.*[A-Z])(?=.*[0-9]).{8,}$\""
+  ]) assert.equal(C.maskSecrets(line), line);
+  const start = Date.now();
+  for (const text of ["token", "api_key_", "a.", "password = \"a"]) C.maskSecrets(text.repeat(100000 / text.length));
+  assert.ok(Date.now() - start < 2000, `${Date.now() - start} ms`);
+});
+
 test("a password inside an address is masked, a user name is not", () => {
   assert.equal(C.maskSecrets("postgres://tom:Motdepasse@localhost/db"), "postgres://tom:[masqué]@localhost/db");
   assert.equal(C.maskSecrets("git clone https://ghp_abcdefghijklmnopqrstuvwx@github.com/tom/x.git"), "git clone https://[masqué]@github.com/tom/x.git");

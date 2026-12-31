@@ -1306,12 +1306,19 @@
     /\bAIza[0-9A-Za-z_-]{35}\b/g,
     /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
   ];
-  // A long value under a secret name is masked even without a digit, on the same line. Code is not a secret: a call
-  // (`secrets.token_hex(16)`) or an unquoted attribute path (`self.bridge.token`) stays readable.
-  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=]{16,})(?![A-Za-z0-9_\-./+=(])/gi;
+  // What a name receives, on its line: `"token": "…"`, `token: str = "…"`, « Mot de passe : … ». Code is not a secret: a
+  // call (`secrets.token_hex(16)`) or an unquoted attribute path (`self.bridge.token`) stays readable.
+  const SIGN = String.raw`["']?(?:[ \t]*:[ \t]*[A-Za-z][\w.|[\] \t]{0,30})?[ \t]*[:=][ \t]*`;
+  const VALUE_END = String.raw`(?![A-Za-z0-9_\-./+=(])`;
+  const PASSWORD_NAMES = "passw(?:or)?d|passphrase|mot[_ -]?de[_ -]?passe";
+  const SECRET_ASSIGNMENT = new RegExp(`((?:api[_-]?key|secret|token(?!i[sz])|${PASSWORD_NAMES}|authorization)[A-Za-z0-9_]{0,60}${SIGN}["']?)([A-Za-z0-9_\\-./+=]{8,})${VALUE_END}`, "gi");
+  const KEY_ASSIGNMENT = new RegExp(`((?:key|(?:^|[^A-Za-zÀ-ÿ])cl[eé]f?(?: api)?)[A-Za-z0-9_]{0,60}${SIGN}["']?)([A-Za-z0-9_\\-./+=]{16,})${VALUE_END}`, "gi");
+  const PHRASE_ASSIGNMENT = new RegExp(`((?:${PASSWORD_NAMES})\\d?${SIGN}(["']))([^"'\\n()[\\]{}<>\\\\|^]{16,200})(?=\\2)`, "gi");
+  const BEARER = /((?:authorization["']?[ \t]*[:=][ \t]*["']?(?:bearer|basic)|\bbearer)\s+)([A-Za-z0-9._~+/-]{12,}=*)/gi;
   const ATTRIBUTE_PATH = /^[A-Za-z_]+(?:\.[A-Za-z_]+)+$/;
-  const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
-  const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
+  // A message for the user (`errors.password = "Mot de passe trop court"`), not a passphrase.
+  const SENTENCE = /^[A-ZÀ-Ý]\D*$|[:?!.…]\s*$|[Mm]ot de passe|[Pp]assword/;
+  const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
   // On a command line nothing is an exercise value: what a secret-looking variable or flag receives is a secret.
   const COMMAND_VARIABLE = /(\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*=)(?!=|\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
   // PowerShell allows spaces around the sign: `$env:API_TOKEN = "…"`.
@@ -1440,18 +1447,37 @@
     };
   }
 
+  // How many times a digit is followed by a letter: a drawn value has some, a word or a numbered name (`python3`,
+  // `layoutVersion2`) has none.
+  const draws = (value) => (value.match(/\d[A-Za-z]/g) || []).length;
+  const isQuoted = (prefix) => /["']$/.test(prefix);
+
+  // Under a secret name, a long value is a secret even without a digit. A short one may be what the exercise is about
+  // (`mot_de_passe = "python3"`): only a drawn one is, printed on a screen or given to a token or an API key.
+  function isSecret(prefix, value) {
+    if (value.length >= 16) return isQuoted(prefix) || !ATTRIBUTE_PATH.test(value);
+    return draws(value) > 0 && (isQuoted(prefix) ? /^(?:api|token)/i : /:[ \t]*$/).test(prefix);
+  }
+
+  // « key » and « clé » name many other things: only a long drawn value is a secret, and without quotes it can be the name
+  // of a variable (`key = sha256OfTheFile`).
+  const isDrawnKey = (prefix, value) => draws(value) >= (isQuoted(prefix) ? 1 : 2);
+
   // The generic masking pass. When `found` is an array, it also receives each secret taken out, as written.
   function redactSecrets(text, found) {
     const hide = (secret) => {
       if (found) found.push(secret);
       return "[masqué]";
     };
+    const hideIf = (test) => (whole, prefix, secret) => (test(prefix, secret) ? prefix + hide(secret) : whole);
     let value = String(text ?? "");
     for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, hide);
     return value
-      .replace(BEARER, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
+      .replace(BEARER, hideIf((prefix, secret) => /^a/i.test(prefix) || !/^[a-z]+$/.test(secret)))
       .replace(URL_PASSWORD, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
-      .replace(SECRET_ASSIGNMENT, (whole, prefix, secret) => (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : prefix + hide(secret)));
+      .replace(PHRASE_ASSIGNMENT, (whole, prefix, quote, phrase) => (SENTENCE.test(phrase) ? whole : prefix + hide(phrase)))
+      .replace(SECRET_ASSIGNMENT, hideIf(isSecret))
+      .replace(KEY_ASSIGNMENT, hideIf(isDrawnKey));
   }
 
   function maskSecrets(text) {
