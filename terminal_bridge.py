@@ -90,6 +90,7 @@ CAPTURE_TAIL = 64 * 1024
 HIGH_WATER = 1024 * 1024
 MAX_UNTERMINATED_MARK = 16 * 1024
 DRAIN_TIMEOUT = 30
+FIRST_MARK_DELAY = 20
 LEFTOVER_AGE = 60
 # Seconds between two looks at a running shell, and those left to a shell whose terminal is closed.
 END_CHECK = 1.0
@@ -1146,6 +1147,7 @@ class WindowsPty:
     def __init__(self, loop, on_data, on_exit):
         self.loop, self.on_data, self.on_exit = loop, on_data, on_exit
         self.process = None
+        self.started = 0.0
         self.stopped = False
         self.reading = threading.Event()  # cleared while the browser is late
         self.reading.set()
@@ -1156,6 +1158,7 @@ class WindowsPty:
         from winpty import PtyProcess  # noqa: PLC0415 - module propre à Windows
 
         self.process = PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
+        self.started = time.monotonic()
         threading.Thread(target=self._read, name="kenobi-pty", daemon=True).start()
         threading.Thread(target=self._type, name="kenobi-keys", daemon=True).start()
 
@@ -1218,8 +1221,10 @@ class WindowsPty:
             self._send(b"\x03")
 
     def unready(self, kind):
-        """Windows does not say who reads the console: PowerShell sends its first mark with its first prompt, cmd none."""
-        return "starting" if kind in POWERSHELL_KINDS else None
+        """Windows does not say who reads the console. PowerShell sends its first mark with its first prompt, but an old
+        Windows may not pass it on: Run waits for it a while only. cmd sends none."""
+        recent = time.monotonic() - self.started < FIRST_MARK_DELAY
+        return "starting" if recent and kind in POWERSHELL_KINDS else None
 
     def resize(self, cols, rows):
         if self.process is not None:

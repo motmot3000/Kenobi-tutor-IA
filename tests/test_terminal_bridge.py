@@ -352,6 +352,14 @@ class WindowsPtyTests(unittest.TestCase):
 
         self.play(scenario)
 
+    def test_run_waits_for_the_first_prompt_of_powershell_but_not_for_ever(self):
+        async def scenario(pty, console, data, ends):
+            self.assertEqual((pty.unready("powershell"), pty.unready("cmd"), pty.unready("bash")), ("starting", None, None))
+            pty.started -= 60  # an old Windows never passes the marks on
+            self.assertIsNone(pty.unready("powershell"))
+
+        self.play(scenario)
+
     def test_the_exit_code_comes_even_a_little_late(self):
         async def scenario(pty, console, data, ends):
             console.output.put("fin")
@@ -1754,6 +1762,11 @@ class HandshakeTests(unittest.TestCase):
         client.sock.sendall(encode_frame(0x1, b"[" * 200_000, mask=b"abcd"))  # deeper than Python can read
         self.assertEqual(client.denial()[1], 4401)
         client.close()
+        client = Client(self.bridge.port)
+        client.hello()
+        client.send({"t": "auth", "proof": "\ud800"})  # half a character
+        self.assertEqual(client.denial()[1], 4401)
+        client.close()
         # Not even the code itself, which the pages from before the proof put in the handshake of the WebSocket.
         client = Client(self.bridge.port, protocol=f"kenobi-terminal.v1, token.{self.bridge.token}")
         client.send({"t": "ping", "id": "p1"})
@@ -1762,11 +1775,6 @@ class HandshakeTests(unittest.TestCase):
 
     def test_the_open_code_lets_one_page_in_even_when_two_present_it_together(self):
         def browse(bridge):
-        client = Client(self.bridge.port)
-        client.hello()
-        client.send({"t": "auth", "proof": "\ud800"})  # half a character
-        self.assertEqual(client.denial()[1], 4401)
-        client.close()
             code = bridge.issue_open_code()
             pages = [Client(bridge.port) for _ in range(3)]
             started = [page.hello() for page in pages]  # each one is told that the bridge knows the code
