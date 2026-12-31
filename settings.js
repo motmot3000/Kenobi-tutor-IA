@@ -897,6 +897,20 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       <div class="sheet-body" tabindex="-1" autofocus>${body}</div>`;
   }
 
+  // Sends a request answered by events, and hands them over as they arrive until `onEvent` returns true or the answer ends.
+  async function readEvents(path, body, signal, onEvent) {
+    const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, signal, body: JSON.stringify(body) });
+    if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const eventsOf = C.eventReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      for (const event of eventsOf(decoder.decode(value, { stream: true }))) if (onEvent(event)) return;
+    }
+  }
+
   // « Écrire avec mon IA » : the learner says what they want to learn, the plugged model writes the course document
   // in Kenobi's format (api/courses/write), the learner reads or edits it, then it is imported like a file.
   function renderWrite(state, ai, analysed) {
@@ -927,43 +941,25 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     Object.assign(state, { wish, draft: "", draftModel: "", error: "", incomplete: false, writing: true, writeController: new AbortController() });
     renderImport();
     try {
-      const response = await fetch("api/courses/write", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: state.writeController.signal,
-        body: JSON.stringify({ wish })
-      });
-      if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        throw C.httpError(response, data);
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
       let finished = false;
-      while (!finished) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-        let boundary;
-        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-          const event = parseSse(buffer.slice(0, boundary));
-          buffer = buffer.slice(boundary + 2);
-          if (!event) continue;
-          if (event.type === "delta") {
-            state.draft += event.data.text || "";
-            const area = $("course-draft");
-            if (area) {
-              area.value = state.draft;
-              area.scrollTop = area.scrollHeight;
-            } else if (importState === state) renderImport();
-            setProgress(writingLabel(state));
-          } else if (event.type === "done") {
-            Object.assign(state, { draft: event.data.markdown || state.draft, draftModel: event.data.model || "" });
-            // `truncated`: the model hit its limit, or the stream ended without any end (see providers.stream_chat).
-            if (event.data.truncated) Object.assign(state, { error: CUT_WRITING, incomplete: true });
-            finished = true;
-          } else if (event.type === "error") throw new Error(event.data.message || "Écriture du cours impossible.");
+      await readEvents("api/courses/write", { wish }, state.writeController.signal, ({ type, data }) => {
+        if (type === "error") throw new Error(data.message || "Écriture du cours impossible.");
+        if (type === "delta") {
+          state.draft += data.text || "";
+          const area = $("course-draft");
+          if (area) {
+            area.value = state.draft;
+            area.scrollTop = area.scrollHeight;
+          } else if (importState === state) renderImport();
+          setProgress(writingLabel(state));
+        } else if (type === "done") {
+          Object.assign(state, { draft: data.markdown || state.draft, draftModel: data.model || "" });
+          // `truncated`: the model hit its limit, or the stream ended without any end (see providers.stream_chat).
+          if (data.truncated) Object.assign(state, { error: CUT_WRITING, incomplete: true });
+          finished = true;
         }
-      }
+        return finished;
+      });
       // No `done` and no `error`: the connection was cut. What was received is kept, but never passes for a whole course.
       if (!finished) throw new Error(state.draft ? CUT_WRITING : "L’écriture a été coupée avant la fin.");
     } catch (error) {
@@ -1084,20 +1080,6 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
-  function parseSse(raw) {
-    let type = "message";
-    const data = [];
-    for (const line of raw.split("\n")) {
-      if (line.startsWith("event:")) type = line.slice(6).trim();
-      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-    }
-    try {
-      return data.length ? { type, data: JSON.parse(data.join("\n")) } : null;
-    } catch {
-      return null;
-    }
-  }
-
   async function runImport() {
     const state = importState;
     if (!state.text || state.running) return;
@@ -1105,37 +1087,15 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     Object.assign(state, { running: true, error: "", stage: "analysis", received: 0, controller: new AbortController() });
     renderImport();
     try {
-      const response = await fetch("api/courses/import", {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: state.controller.signal,
-        body: JSON.stringify({ filename: state.name, markdown: state.text })
+      await readEvents("api/courses/import", { filename: state.name, markdown: state.text }, state.controller.signal, ({ type, data }) => {
+        if (type === "error") throw new Error(data.message || "Import impossible.");
+        if (type === "progress") {
+          state.stage = data.stage || state.stage;
+          state.received = data.received || state.received;
+          setProgress(analysisLabel(state));
+        } else if (type === "done") Object.assign(state, { course: data.course, notice: data.notice || "" });
+        return type === "done";
       });
-      if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        throw C.httpError(response, data);
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let finished = false;
-      while (!finished) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-        let boundary;
-        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-          const event = parseSse(buffer.slice(0, boundary));
-          buffer = buffer.slice(boundary + 2);
-          if (!event) continue;
-          if (event.type === "progress") {
-            state.stage = event.data.stage || state.stage;
-            state.received = event.data.received || state.received;
-            setProgress(analysisLabel(state));
-          } else if (event.type === "done") {
-            Object.assign(state, { course: event.data.course, notice: event.data.notice || "" });
-            finished = true;
-          } else if (event.type === "error") throw new Error(event.data.message || "Import impossible.");
-        }
-      }
       if (!state.course) throw new Error("L’analyse a été coupée avant la fin.");
     } catch (error) {
       if (error.name !== "AbortError") state.error = C.userMessage(error);

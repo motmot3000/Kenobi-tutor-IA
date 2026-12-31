@@ -94,6 +94,22 @@ test("a cut with nothing written says so, and a complete course says nothing", a
   assert.equal(app.doc.getElementById("course-draft").value, "# Cours complet\n");
 });
 
+test("an answer whose line ends are « \\r\\n », cut anywhere, is read like any other", async () => {
+  // One character per piece: every line end is cut in two.
+  const inPieces = (...pairs) => () => streamOf([...events(...pairs).join("").replace(/\n/g, "\r\n")]);
+  const { doc } = await openWriting({ routes: {
+    "api/courses/write": inPieces(["delta", { text: "# Cours A\n" }], ["done", { markdown: "# Cours A\n", model: "m", truncated: false }]),
+    "api/courses/import": inPieces(["progress", { stage: "analysis", received: 12 }], ["done", { course: COURSE, notice: "" }])
+  } });
+  q(doc, '[data-import="write"]').click();
+  await tick(400);
+  assert.equal(doc.getElementById("course-draft")?.value, "# Cours A\n");
+  assert.ok(!q(doc, "#import-dialog .is-error"), dialogHtml(doc, "import-dialog").match(/is-error.*/)?.[0]);
+  q(doc, '[data-import="use-draft"]').click();
+  await tick(800);
+  assert.ok(q(doc, '[data-import="accept"]'), "the course is shown");
+});
+
 test("stopping the writing marks the draft as incomplete, without an error", async () => {
   const encoder = new TextEncoder();
   const { doc } = await openWriting({ routes: {
