@@ -219,8 +219,8 @@ def scenarios():
         "invalid utf-8": [call([reply(b'data: {"choices":[{"delta":{"content":"caf\xc3\xa9 \xff\xfe ok"}}]}\n\n')])],
         "nan elsewhere": [call([reply('data: {"choices":[{"delta":{"content":"N"}}],"x":NaN,"y":-Infinity}\n\n')])],
         "long lines": [call([reply(line + choice(delta={"content": "après la longue ligne"}))]) for line in (
-            padded(1500000), padded(providers.MAX_EVENT), padded(providers.MAX_EVENT + 1),
-            ": " + "k" * providers.MAX_EVENT + "\n", "z" * (providers.MAX_EVENT + 1))],
+            padded(1500000), padded(providers.MAX_LINE), padded(providers.MAX_LINE + 1),
+            ": " + "k" * providers.MAX_LINE + "\n", "z" * (providers.MAX_LINE + 1))],
         "choices variants": [call([reply(
             data({"choices": None}) + data({"choices": {}}) + data({"choices": "abc"}) + data({"choices": {"a": 1}})
             + data({"choices": [1, "x", None]}) + choice(delta="pas un objet") + choice(delta={"content": 5})

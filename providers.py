@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 CONNECT_TIMEOUT = 30
 READ_TIMEOUT = 90
-MAX_EVENT = 4 * 1024 * 1024  # one line may hold a whole event
+MAX_LINE = MAX_EVENT = 4 * 1024 * 1024  # one line may hold a whole event
 MAX_STREAM = 32 * 1024 * 1024
 MAX_REPLY = 200_000
 ANTHROPIC_VERSION = "2023-06-01"
@@ -442,7 +442,7 @@ def _sse(response, call):
     while True:
         _check(call)
         try:
-            line = response.readline(MAX_EVENT + 1)
+            line = response.readline(MAX_LINE + 1)
         except (socket.timeout, OSError, ValueError, http.client.HTTPException):
             _check(call)
             raise ProviderError(504, "Le modèle ne répond plus.", "timeout") from None
@@ -456,7 +456,7 @@ def _sse(response, call):
         if not total and line.startswith(b"\xef\xbb\xbf"):
             line = line[3:]  # a byte order mark, allowed before the first line only: it would hide the first event
         total += len(line)
-        if total > MAX_STREAM or len(line) > MAX_EVENT:  # a line cut there would lose its end in silence
+        if total > MAX_STREAM or len(line) > MAX_LINE:  # a line cut there would lose its end in silence
             raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")
         text = line.decode("utf-8", "replace").rstrip("\r\n")
         if not text:

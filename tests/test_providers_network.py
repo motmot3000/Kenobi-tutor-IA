@@ -216,7 +216,7 @@ class EndOfStreamTests(NetworkCase):
         events = list(providers.stream_chat(server.config(), "", USER))
         self.assertEqual([value for name, value in events if name == "delta"], ["Dans la longue ligne,", " fin"])
         self.assertFalse(events[-1][1]["truncated"])
-        for long in (line(providers.MAX_EVENT), b": " + b"k" * providers.MAX_EVENT + b"\n"):
+        for long in (line(providers.MAX_LINE), b": " + b"k" * providers.MAX_LINE + b"\n"):
             server = self.raw(lambda conn, request, long=long: (stream_headers(conn), conn.sendall(OPENAI_PART + long + OPENAI_END)))
             error = self.failure(server.config())
             self.assertEqual((error.status, error.code, error.message), (502, "too_long", "Réponse du modèle trop longue."))

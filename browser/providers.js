@@ -10,6 +10,7 @@
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
   const CONNECT_TIMEOUT = Shared.providers.CONNECT_TIMEOUT * 1000;
   const READ_TIMEOUT = Shared.providers.READ_TIMEOUT * 1000;
+  const MAX_LINE = Shared.providers.MAX_LINE;
   const MAX_EVENT = Shared.providers.MAX_EVENT;
   const MAX_STREAM = Shared.providers.MAX_STREAM;
   const MAX_REPLY = Shared.providers.MAX_REPLY;
@@ -648,7 +649,7 @@
           if (piece.length) pieces.push(piece);
           held += piece.length;
           start += piece.length;
-          if (newline !== -1 || ended || held > MAX_EVENT) {
+          if (newline !== -1 || ended || held > MAX_LINE) {
             line = concat(pieces);
             pieces = [];
             held = 0;
@@ -675,7 +676,7 @@
         if (!total && line[0] === 0xef && line[1] === 0xbb && line[2] === 0xbf) line = line.subarray(3);
         total += line.length;
         // A line cut at the limit would lose its end in silence.
-        if (total > MAX_STREAM || line.length > MAX_EVENT) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
+        if (total > MAX_STREAM || line.length > MAX_LINE) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
         const text = chomp(decoder.decode(line));
         if (!text) {
           if (data.length) yield [event, data.join("\n")];
