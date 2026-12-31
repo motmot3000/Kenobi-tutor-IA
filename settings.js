@@ -332,13 +332,15 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     renderModels();
   }
 
-  function renderModels() {
+  function renderModels({ typing = false } = {}) {
     const list = $("ai-model-list");
     const input = $("ai-model");
     if (!list || !input) return;
-    // A name that is already one of the models filters nothing: the whole list stays visible around it.
+    // A name that is already one of the models filters nothing: the whole list stays visible around it. Nor does the name
+    // of a model that the provider no longer has, until the learner types.
     const query = models.some((item) => item.id === input.value.trim()) ? "" : input.value.trim().toLowerCase();
-    const shown = models.filter((item) => !query || item.id.toLowerCase().includes(query) || item.label.toLowerCase().includes(query)).slice(0, 80);
+    const found = models.filter((item) => !query || item.id.toLowerCase().includes(query) || item.label.toLowerCase().includes(query));
+    const shown = (found.length || typing ? found : models).slice(0, 80);
     list.hidden = !models.length;
     list.innerHTML = shown.length
       ? shown.map((item) => `<button type="button" role="option" class="model-choice" data-model="${e(item.id)}" aria-selected="${item.id === input.value}"><code>${e(item.id)}</code>${item.label ? `<span>${e(item.label)}</span>` : ""}</button>`).join("")
@@ -886,7 +888,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   function handleSettingsInput(event) {
     noteChange(event);
-    if (event.target.id === "ai-model") renderModels();
+    if (event.target.id === "ai-model") renderModels({ typing: true });
     else if (event.target.id === "ai-key" || event.target.id === "ai-base") forgetModels();
     else if (event.target.id === "voice-eleven-key") forgetVoices();
   }

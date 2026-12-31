@@ -262,6 +262,24 @@ test("a list that arrives for another provider or address is ignored", async () 
   assert.deepEqual(qa(doc, "#ai-model-list [data-model]").map((button) => button.dataset.model), ["gpt-4o"], "unchanged: the list is shown");
 });
 
+test("a list without the saved model is shown whole, and what is typed filters it", async () => {
+  const models = ["gpt-5", "gpt-5-mini", "o9"].map((id) => ({ id, label: "" }));
+  const { settings, doc } = mount({ payload: publicInfo({ ai: { model: "modele-retire" } }), routes: { "api/settings/models": () => json(200, { models }) } });
+  await settings.open("ai");
+  await tick();
+  const shown = () => qa(doc, "#ai-model-list [data-model]").map((item) => item.dataset.model);
+  const load = async () => { q(doc, '[data-settings="load-models"]').click(); await tick(); };
+  await load();
+  assert.deepEqual(shown(), ["gpt-5", "gpt-5-mini", "o9"]);
+  type(doc.getElementById("ai-model"), "rien de tel");
+  assert.deepEqual(shown(), []);
+  assert.match(dialogHtml(doc, "ai-model-list"), /Aucun modèle ne correspond/);
+  type(doc.getElementById("ai-model"), "mini");
+  assert.deepEqual(shown(), ["gpt-5-mini"]);
+  await load();
+  assert.deepEqual(shown(), ["gpt-5-mini"], "typed before the list comes, it filters it too");
+});
+
 test("the models of one key are not shown for another, whether they are awaited or already there", async () => {
   const old = later();
   const { settings, doc, posted } = mount({ routes: { "api/settings/models": (method, body) => (body.ai.apiKey === "cle-ancienne"
