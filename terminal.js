@@ -1473,6 +1473,7 @@
       onSave: () => save({ announce: true })
     });
     enterDocument();
+    updateFileLabels();
   }
 
   const docKey = () => `${lesson.course}/${lesson.id}/${file}`;

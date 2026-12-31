@@ -336,6 +336,18 @@ test("a draft waits for a drawer opened later", async () => {
   assert.equal(again.bridge.code(A), DRAFT);
 });
 
+test("a draft that comes back is coloured in the language of its file", async () => {
+  const lesson = { ...LESSON, course: "javascript", language: "javascript", file: "exercice.js" };
+  const bench = await boot({ lesson, files: { "boucles-1/exercice.js": "let a = 1;\n" } });
+  await bench.drop();
+  await bench.type("return in\n");
+  const again = await bench.reload({ settings: { open: false }, plugged: false });
+  again.$("terminal-toggle").dispatchEvent({ type: "click" });
+  await again.settle();
+  assert.equal(again.value(), "return in\n");
+  assert.equal(again.$("code-editor").querySelector(".editor-highlight code").innerHTML, "return in\n\n");
+});
+
 test("a draft in conflict in another lesson is told with the name of that lesson, once", async () => {
   const bench = await boot();
   await bench.drop();
