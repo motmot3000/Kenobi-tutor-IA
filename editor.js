@@ -336,7 +336,11 @@
       focus() {
         input.focus();
       },
-      refresh: paint
+      // Another size of the text or of the editor: only the error has to be placed again.
+      refresh() {
+        placeDiagnostic();
+        sync();
+      }
     };
   }
 

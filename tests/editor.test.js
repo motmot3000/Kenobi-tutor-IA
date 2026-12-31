@@ -185,9 +185,12 @@ test("a key repaints its line only, and Enter adds one, in a file of 2,000 lines
   assert.equal(created, 3, "the new line and its number");
   assert.equal(coloured(made).innerHTML, whole(made, lines.join("\n")));
   assert.equal(numbers(made).length, 2001);
+  const { value } = made.input;
+  Object.defineProperty(made.input, "value", { configurable: true, get() { throw new Error("read again"); } });
   made.editor.refresh();
   made.editor.setLanguage("python");
-  assert.equal(created, 3, "nothing changed: nothing is painted");
+  Object.defineProperty(made.input, "value", { configurable: true, writable: true, value });
+  assert.equal(created, 3, "another size, the same text: nothing is read nor painted");
   made.editor.setLanguage("text");
   assert.equal(coloured(made).innerHTML, whole(made, lines.join("\n"), "text"));
 });
