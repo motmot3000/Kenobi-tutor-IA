@@ -940,25 +940,6 @@ class FileTests(unittest.TestCase):
             self.bridge.start_run("lecon", "donnees.csv", "a,b\n")
         self.assertFalse((Path(self.folder.name) / "lecon" / "donnees.csv").exists())  # rien d'écrit pour un Run refusé
 
-    def test_run_empties_the_line_being_typed_with_the_keys_of_the_shell(self):
-        self.bridge.save_file("lecon", "exercice.py", "print(1)\n")
-        keys = {}
-        for kind in ("bash", "zsh", "sh", "pwsh", "powershell", "cmd"):
-            self.bridge.shell_kind = kind
-            with mock.patch.object(self.bridge, "ensure_session") as session:
-                session().unready.return_value = None
-                self.bridge.start_run("lecon", "exercice.py", None)
-                (typed,), _ = session().write.call_args
-            keys[kind] = typed[:typed.index(b"cd ")]
-            self.assertTrue(keys[kind])
-        self.assertEqual({keys[kind] for kind in ("bash", "zsh", "sh", "pwsh")}, {b"\x05\x15"})
-        # On Windows, PowerShell and cmd both delete to the end, then to the start of the line. An escape character would
-        # be read as Alt with the first letter of the command, and the line would stay.
-        with mock.patch.object(bridge_module, "WINDOWS", True):
-            self.assertEqual({bridge_module.clearing_keys(kind) for kind in ("powershell", "pwsh", "cmd")}, {keys["cmd"]})
-            self.assertEqual(bridge_module.clearing_keys("bash"), keys["bash"])  # Git Bash
-        self.assertEqual(keys["cmd"], b"\x1b[1;5F\x1b[1;5H")
-
     def test_run_command_changes_folder_only_when_needed(self):
         command = self.bridge.run_command("mimo-basics", "exercice.py")
         python = self.bridge.python_cmd or "python3"
@@ -981,6 +962,25 @@ class FileTests(unittest.TestCase):
                          "'/srv/Cours d\u2019\u2019Info/x'")
         self.assertEqual(bridge_module.powershell_path("/srv/\u2018a\u201a\u201b'", home="/home/t"),
                          "'/srv/\u2018\u2018a\u201a\u201a\u201b\u201b'''")
+
+    def test_run_empties_the_line_being_typed_with_the_keys_of_the_shell(self):
+        self.bridge.save_file("lecon", "exercice.py", "print(1)\n")
+        keys = {}
+        for kind in ("bash", "zsh", "sh", "pwsh", "powershell", "cmd"):
+            self.bridge.shell_kind = kind
+            with mock.patch.object(self.bridge, "ensure_session") as session:
+                session().unready.return_value = None
+                self.bridge.start_run("lecon", "exercice.py", None)
+                (typed,), _ = session().write.call_args
+            keys[kind] = typed[:typed.index(b"cd ")]
+            self.assertTrue(keys[kind])
+        self.assertEqual({keys[kind] for kind in ("bash", "zsh", "sh", "pwsh")}, {b"\x05\x15"})
+        # On Windows, PowerShell and cmd both delete to the end, then to the start of the line. An escape character would
+        # be read as Alt with the first letter of the command, and the line would stay.
+        with mock.patch.object(bridge_module, "WINDOWS", True):
+            self.assertEqual({bridge_module.clearing_keys(kind) for kind in ("powershell", "pwsh", "cmd")}, {keys["cmd"]})
+            self.assertEqual(bridge_module.clearing_keys("bash"), keys["bash"])  # Git Bash
+        self.assertEqual(keys["cmd"], b"\x1b[1;5F\x1b[1;5H")
 
     def test_powershell_receives_its_integration_without_a_script_file(self):
         self.bridge.shell, self.bridge.shell_kind = "/usr/bin/pwsh", "pwsh"
@@ -1268,22 +1268,6 @@ class LiveBridgeMixin:
         self.assertEqual(refused["t"], "error")
         client.close()
 
-    def assert_run_replaces_what_is_being_typed(self, client, move="\x1b[D"):
-        client.listen(0.3)
-        client.send({"t": "input", "d": "echo pas-fini"})
-        client.wait_output("pas-fini")
-        client.send({"t": "input", "d": move})  # one character to the left: the cursor is not at the end
-        client.listen(0.2)
-        client.send({"t": "run", "id": "r1", "lesson": "saisie", "file": "exercice.py", "code": "print('ok')\n"})
-        self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "run-started")
-        done = client.wait_for(lambda event: event["t"] == "command-done")
-        self.assertEqual((done["source"], done["exit"], done["output"]), ("run", 0, "ok"))
-
-    def test_run_replaces_what_is_being_typed(self):
-        client = self.connect()
-        self.assert_run_replaces_what_is_being_typed(client)
-        client.close()
-
     def test_linux_git_sequence_reports_directory_errors_and_silent_success(self):
         if self.shell not in ("bash", "zsh") or not shutil.which("git"):
             self.skipTest("nécessite Bash ou Zsh et Git")
@@ -1323,6 +1307,22 @@ class LiveBridgeMixin:
         self.assertNotIn("file", done)
         self.assertEqual([event["cmd"] for event in client.events if event["t"] == "command-done"], [command])
         self.assertNotIn("TOP_SECRET", json.dumps(client.events))
+        client.close()
+
+    def assert_run_replaces_what_is_being_typed(self, client, move="\x1b[D"):
+        client.listen(0.3)
+        client.send({"t": "input", "d": "echo pas-fini"})
+        client.wait_output("pas-fini")
+        client.send({"t": "input", "d": move})  # one character to the left: the cursor is not at the end
+        client.listen(0.2)
+        client.send({"t": "run", "id": "r1", "lesson": "saisie", "file": "exercice.py", "code": "print('ok')\n"})
+        self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "run-started")
+        done = client.wait_for(lambda event: event["t"] == "command-done")
+        self.assertEqual((done["source"], done["exit"], done["output"]), ("run", 0, "ok"))
+
+    def test_run_replaces_what_is_being_typed(self):
+        client = self.connect()
+        self.assert_run_replaces_what_is_being_typed(client)
         client.close()
 
     def test_busy_terminal_refuses_run_and_reconnection_replays(self):
