@@ -267,3 +267,37 @@ test("a drawer grown to the window stands at the top of its range; the keys star
   assert.equal(stored(bench).maximized, false);
   assert.deepEqual(range(bench, "terminal-resize"), [190, 586, 610]);
 });
+
+// ── Two tabs, one set of settings ──────────────────────────────────────────
+
+test("a setting changed in another tab is followed, and the next change made here does not undo it", async () => {
+  const here = await boot({ settings: { height: 300 } });
+  const there = await boot({ browser: here.realm.storage, bridge: here.bridge });
+  await there.action("theme");
+  there.$("terminal-resize").dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  const told = (bench) => bench.realm.sandbox.dispatchEvent({ type: "storage", key: "kenobi.terminal.v1" });
+  told(here);
+  assert.equal(here.$("terminal-drawer").dataset.theme, "konsole");
+  assert.equal(height(here), "324px");
+  assert.deepEqual(range(here, "terminal-resize"), [190, 324, 610]);
+  await here.action("font-up");
+  assert.deepEqual([stored(here).theme, stored(here).height, stored(here).fontSize], ["konsole", 324, 14]);
+});
+
+test("a drawer closed or opened in another tab stays as it is here: the bridge takes one tab at a time", async () => {
+  const here = await boot();
+  const there = await boot({ browser: here.realm.storage, bridge: here.bridge });
+  there.$("terminal-toggle").dispatchEvent({ type: "click" });
+  assert.equal(stored(here).open, false);
+  here.realm.sandbox.dispatchEvent({ type: "storage", key: "kenobi.terminal.v1" });
+  await here.settle();
+  assert.equal(here.$("terminal-drawer").dataset.state, "open");
+  assert.equal(here.last().closed, false);
+});
+
+test("settings damaged in the browser give way to the usual ones", async () => {
+  const bench = await boot({ settings: { height: "haut", split: null, fontSize: {}, theme: 3 } });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 360, 610]);
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 52, 72]);
+  assert.equal(bench.$("terminal-drawer").dataset.theme, "kenobi");
+});

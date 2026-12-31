@@ -89,8 +89,7 @@
   const $ = (id) => document.getElementById(id);
   const e = (value) => C.escapeHtml(value);
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-  const saved = readJson(STORAGE_KEY);
-  const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved?.[key] ?? value]));
+  const settings = readSettings();
   const pending = new Map();
 
   let hooks = { onShow: () => {}, toast: () => {} };
@@ -190,6 +189,11 @@
     } catch {
       return {};
     }
+  }
+
+  function readSettings() {
+    const saved = readJson(STORAGE_KEY);
+    return Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, typeof saved[key] === typeof value ? saved[key] : value]));
   }
 
   function storeSettings() {
@@ -1356,14 +1360,17 @@
     const index = FONT_SIZES.indexOf(settings.fontSize);
     settings.fontSize = FONT_SIZES[Math.max(0, Math.min(FONT_SIZES.length - 1, (index === -1 ? 2 : index) + direction))];
     storeSettings();
-    if (term) term.options.fontSize = settings.fontSize;
-    applyLayout();
+    applySettings();
   }
 
   function toggleTheme() {
     settings.theme = settings.theme === "konsole" ? "kenobi" : "konsole";
     storeSettings();
-    if (term) term.options.theme = THEMES[settings.theme];
+    applySettings();
+  }
+
+  function applySettings() {
+    if (term) Object.assign(term.options, { fontSize: settings.fontSize, theme: THEMES[settings.theme] || THEMES.kenobi });
     applyLayout();
     updateMenu();
   }
@@ -2161,6 +2168,13 @@
       describeSeparators();
     }).observe($("xterm-host"));
     window.addEventListener("resize", describeSeparators);
+    // Changed in another tab: followed here, or the next change made in this one would undo it. Not « open »: the bridge
+    // takes one tab at a time, and this one would take it from the other.
+    window.addEventListener("storage", ({ key }) => {
+      if (key !== STORAGE_KEY && key !== null) return;
+      Object.assign(settings, readSettings(), { open: settings.open });
+      applySettings();
+    });
     window.addEventListener("pagehide", keepDraft);
     window.addEventListener("focus", comeBack);
     document.addEventListener("visibilitychange", () => {
