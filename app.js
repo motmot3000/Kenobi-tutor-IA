@@ -11,7 +11,8 @@ const sidebarDrawer = window.matchMedia("(max-width: 760px)");
 const phoneScreen = window.matchMedia("(max-width: 560px)");
 // Under this width the terminal drawer is hidden (styles.css): no terminal on phones.
 const noTerminalScreen = window.matchMedia("(max-width: 760px)");
-noTerminalScreen.addEventListener?.("change", () => render());
+// Only the exercise cards depend on it.
+noTerminalScreen.addEventListener?.("change", () => redrawExercises());
 const settingsUi = window.KenobiSettings || null;
 const callUi = window.KenobiCall || null;
 const sounds = window.KenobiSounds || null;
@@ -23,10 +24,13 @@ const SAVED_LABEL = window.KENOBI_BACKEND === "cloud" ? "Enregistré sur ton com
 const QUICK_ACTIONS = C.QUICK_ACTIONS;
 
 let state = null;
-// Version tag of the saved state this page last read or wrote (see fetchState).
+// The saved state this page last read or wrote: its version tag, and its text, from which both this page's changes and
+// those saved elsewhere are told (see adoptSavedState).
 let stateTag = null;
+let syncedState = "";
+// The last saves sent without an answer, { updatedAt, body }: one of them may have gone through all the same.
+let unanswered = [];
 let checkingRemote = false;
-const removedCourses = new Set();
 let health = null;
 // The last health check got no answer. The page keeps the previous answer then: a request that fails says nothing
 // about whether a model is plugged.
@@ -42,12 +46,21 @@ let memoryText = "";
 let memoryError = "";
 let memoryRequest = 0;
 let saveQueue = Promise.resolve();
+// Every change asks for a save: how many did, and how many of them the saved state holds.
+let changes = 0;
+let savedChanges = 0;
+const hasUnsaved = () => savedChanges < changes;
+// A save that failed is tried again after this delay, which grows from one try to the next.
+const RETRY_FIRST_MS = 5000;
+const RETRY_LONGEST_MS = 30000;
+let retryDelay = RETRY_FIRST_MS;
+let retryTimer = null;
+// Why the last save failed, as the learner was told: it is only said again if it changes.
+let saveFailure = "";
 let toastTimer = null;
 let flashTimer = null;
 // Button that opened the sliding panel now open: the focus returns to it on close.
 let panelOpener = null;
-// A background save that failed was already announced: the next ones stay quiet until a save succeeds.
-let saveFailureShown = false;
 let scrollChatAfterRender = false;
 // The conversation is read from its bottom: it stays there through every redraw and resize, unless the learner
 // scrolls up to read; sending a message brings it back down.
@@ -56,9 +69,8 @@ let chatPinned = true;
 let streaming = null;
 let pendingFrame = 0;
 const terminal = window.KenobiTerminal || null;
-// Files explicitly attached to the next message of this session.
-let draftFiles = [];
-let draftSessionId = null;
+// Files explicitly attached to the next message of a session, by session.
+const drafts = new Map();
 let dragDepth = 0;
 const e = C.escapeHtml;
 const icon = (name, className = "") => `<svg class="icon ${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -88,6 +100,16 @@ function applyLayout({ store = false } = {}) {
   }
   window.dispatchEvent(new Event("resize"));
 }
+
+// Chosen in another tab: followed here, or the next change made in this one would undo it.
+window.addEventListener("storage", ({ key }) => {
+  if (key === LAYOUT_KEY || key === null) {
+    Object.assign(layout, readLayout());
+    applyLayout();
+    window.dispatchEvent(new Event("resize"));
+  }
+  if (key === START_KEY || key === null) render();
+});
 const capitalize = (text) => String(text || "").replace(/^\s*\p{Ll}/u, (letter) => letter.toUpperCase());
 
 // A request that never gets an answer must not freeze the save queue or the check for a newer state: it fails
@@ -157,15 +179,23 @@ function showToast(message, iconId = "check") {
 
 const panelsOpen = () => document.body.classList.contains("sidebar-open") || document.body.classList.contains("context-open");
 
-function syncBackdrop() {
-  document.getElementById("page-backdrop").hidden = !panelsOpen();
+// A panel that slides over the page is modal while it is open: what lies under the veil is out of reach of the keyboard
+// and of screen readers. Once closed the panel is out of reach itself, before the end of its movement.
+function syncPanels() {
+  const open = ["sidebar", "context"].find((name) => document.body.classList.contains(`${name}-open`));
+  const setInert = (node, inert) => { if (node) node.inert = inert; };
+  document.getElementById("page-backdrop").hidden = !open;
+  setInert(document.getElementById("sidebar"), open ? open !== "sidebar" : sidebarDrawer.matches);
+  setInert(contextPanel, open ? open !== "context" : narrowScreen.matches);
+  setInert(document.querySelector(".main-shell"), open === "sidebar");
+  for (const selector of [".topbar", ".terminal-drawer", ".primary-panel"]) setInert(document.querySelector(selector), open === "context");
 }
 
 // A sliding panel hides for good once closed, so the focus it held goes back to the button that opened it.
 function closePanels() {
   const wasOpen = panelsOpen();
   document.body.classList.remove("sidebar-open", "context-open");
-  syncBackdrop();
+  syncPanels();
   if (!wasOpen) return;
   const active = document.activeElement;
   const lost = !active || active === document.body || active.closest(".sidebar, .context-panel, #page-backdrop");
@@ -177,7 +207,7 @@ function openPanel(name, opener) {
   closePanels();
   panelOpener = opener;
   document.body.classList.add(`${name}-open`);
-  syncBackdrop();
+  syncPanels();
   const first = name === "sidebar" ? document.querySelector(".sidebar-close") : contextPanel.querySelector(".context-close");
   first?.focus({ preventScroll: true });
 }
@@ -186,20 +216,22 @@ function openPanel(name, opener) {
 function dropPanelsOutOfRange() {
   if (!sidebarDrawer.matches) document.body.classList.remove("sidebar-open");
   if (!narrowScreen.matches) document.body.classList.remove("context-open");
-  syncBackdrop();
+  syncPanels();
 }
 narrowScreen.addEventListener("change", dropPanelsOutOfRange);
 sidebarDrawer.addEventListener("change", dropPanelsOutOfRange);
+syncPanels();
 
 function transitionRender(update) {
   if (document.startViewTransition && !reducedMotion.matches) document.startViewTransition(update);
   else update();
 }
 
-// A view other than the conversation opens at its top; the conversation opens at its bottom (render).
+// A view other than the conversation opens at its top; the conversation opens at its bottom (render). The view changes at
+// once: only its drawing waits for the transition, which starts one frame later.
 function setView(view) {
+  currentView = view;
   transitionRender(() => {
-    currentView = view;
     render();
     if (view !== "chat") mainContent.scrollTop = 0;
   });
@@ -213,129 +245,144 @@ function snapshotState() {
 }
 
 // The saved state carries a version tag. It can change elsewhere: a call through the voice gateway adds its turns
-// to the session, another tab saves. This page then merges what it does not have yet instead of overwriting it.
+// to the session, another tab saves. This page then takes those changes in instead of overwriting them.
 async function fetchState() {
-  const { response, data } = await fetchWithin("api/state", { cache: "no-store" });
-  if (!response.ok) throw C.httpError(response, data);
-  stateTag = (response.headers.get("ETag") || "").replace(/"/g, "") || null;
-  return data;
+  const { response, data: body } = await fetchWithin("api/state", { cache: "no-store" }, (answer) => answer.text());
+  let saved = null;
+  try {
+    saved = JSON.parse(body);
+  } catch {
+    /* Not a state (a proxy answering in HTML): the error below says so. */
+  }
+  if (!response.ok || !saved) throw C.httpError(response, saved);
+  return { saved, body, tag: (response.headers.get("ETag") || "").replace(/"/g, "") || null };
 }
 
-// The courses the saved state had when this page last read or wrote it. One that the saved state no longer has was
-// deleted elsewhere; a course this page has just added is not in the set yet, and is kept.
-let syncedCourses = new Set();
-
-// Messages and sessions that only the saved state has join this page's state, in time order; this page stays the
-// authority for everything else (lessons, memory, contracts). A course deleted elsewhere leaves this page too:
-// saving it again would bring it back. Returns the number of messages added and of courses dropped.
-function mergeRemoteState(remote) {
-  let added = 0;
-  let removed = 0;
-  if (Array.isArray(remote?.courses)) {
-    const remoteIds = new Set(remote.courses.map((item) => item.id));
-    for (const local of state.courses.filter((item) => !remoteIds.has(item.id) && syncedCourses.has(item.id))) {
-      const onScreen = course()?.id === local.id;
-      state.courses = state.courses.filter((item) => item !== local);
-      removed += 1;
-      if (onScreen) {
-        leaveCourse();
-        if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
-        state.activeCourseId = state.courses[0]?.id || "";
-      }
-    }
-    syncedCourses = remoteIds;
+// Joins to this page's state what was saved elsewhere since the version they both come from. Only ever called on a state
+// read in the save queue: behind a save of this page, an older answer would pass for changes that undo it.
+function adoptSavedState({ saved, body, tag }) {
+  const onScreen = course()?.id;
+  // This page's own save, whose answer was lost: what it holds is no change from elsewhere.
+  const sent = unanswered.find((item) => item.updatedAt === saved.updatedAt);
+  const news = C.mergeStates(JSON.parse(sent ? sent.body : syncedState), state, saved);
+  drawn.reading = null;
+  unanswered = [];
+  syncedState = body;
+  stateTag = tag;
+  if (news.removed.includes(onScreen)) {
+    leaveCourse();
+    if (!GLOBAL_VIEWS.has(currentView)) currentView = "overview";
   }
-  for (const remoteCourse of remote?.courses || []) {
-    const local = state.courses.find((item) => item.id === remoteCourse.id);
-    if (!local) {
-      if (!removedCourses.has(remoteCourse.id)) {
-        state.courses.push(remoteCourse);
-        added += 1;
-      }
-      continue;
-    }
-    for (const remoteSession of remoteCourse.sessions || []) {
-      const session = local.sessions.find((item) => item.id === remoteSession.id);
-      if (!session) {
-        local.sessions.push(remoteSession);
-        added += Math.max(1, (remoteSession.messages || []).length);
-        continue;
-      }
-      const known = new Set(session.messages.map((message) => message.id));
-      const fresh = (remoteSession.messages || []).filter((message) => message?.id && !known.has(message.id));
-      if (!fresh.length) continue;
-      const pending = session.messages.filter((message) => message.pending);
-      const settled = session.messages.filter((message) => !message.pending).concat(fresh);
-      settled.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
-      session.messages = settled.concat(pending);
-      if (String(remoteSession.updatedAt || "") > String(session.updatedAt || "")) session.updatedAt = remoteSession.updatedAt;
-      added += fresh.length;
-    }
-  }
-  return { added, removed };
+  if (!state.courses.some((item) => item.id === state.activeCourseId)) state.activeCourseId = state.courses[0]?.id || "";
+  if (news.removed.length) forgetGoneCourses();
+  return news;
 }
 
-function announceRemote({ added, removed }) {
-  if (!added && !removed) return;
+function announceRemote({ changed, messages, added, removed }) {
+  if (!changed) return;
   render();
+  if (currentView === "memory" && course()) loadMemory();
   const notes = [];
-  if (added) notes.push(added > 1 ? `${added} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
-  if (removed) notes.push(removed > 1 ? `${removed} cours ont été supprimés ailleurs (autre onglet ou appareil).` : "Un cours a été supprimé ailleurs (autre onglet ou appareil).");
-  showToast(notes.join(" "));
+  if (messages) notes.push(messages > 1 ? `${messages} messages sont arrivés d’ailleurs (appel, autre onglet ou appareil).` : "Un message est arrivé d’ailleurs (appel, autre onglet ou appareil).");
+  if (added.length) notes.push(added.length > 1 ? `${added.length} cours ont été ajoutés ailleurs (autre onglet ou appareil).` : "Un cours a été ajouté ailleurs (autre onglet ou appareil).");
+  if (removed.length) notes.push(removed.length > 1 ? `${removed.length} cours ont été supprimés ailleurs (autre onglet ou appareil).` : "Un cours a été supprimé ailleurs (autre onglet ou appareil).");
+  if (notes.length) showToast(notes.join(" "));
 }
 
-async function postState(snapshot) {
+// One attempt to save the state as it is now; false when the saved state has changed elsewhere.
+async function postState() {
+  const included = changes;
+  const { updatedAt } = state;
+  const snapshot = snapshotState();
   const headers = { "Content-Type": "application/json" };
   if (stateTag) headers["If-Match"] = `"${stateTag}"`;
-  const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot });
-  if (response.status === 409 && data.conflict) return { conflict: true };
-  if (!response.ok) throw C.httpError(response, data);
+  const { response, data } = await fetchWithin("api/state", { method: "POST", headers, body: snapshot }).catch((error) => {
+    unanswered = [...unanswered.slice(-2), { updatedAt, body: snapshot }];
+    throw error;
+  });
+  if (response.status === 409 && data.conflict) return false;
+  if (!response.ok) {
+    // The server says it in its own words; a proxy in front of it does not.
+    const tooHeavy = response.status === 413 && !data.error;
+    const error = tooHeavy ? new Error("Ton parcours est trop lourd pour être enregistré : supprime un cours dont tu n’as plus besoin.") : C.httpError(response, data);
+    throw Object.assign(error, { status: response.status });
+  }
   if (data.tag) stateTag = data.tag;
-  return { conflict: false };
+  unanswered = [];
+  syncedState = snapshot;
+  savedChanges = included;
+  return true;
 }
 
-// One attempt to save the state as it is now; the courses sent become the ones the saved state is known to have.
-async function saveSnapshot() {
-  const courseIds = state.courses.map((item) => item.id);
-  const outcome = await postState(snapshotState());
-  if (!outcome.conflict) syncedCourses = new Set(courseIds);
-  return outcome;
-}
+// A save refused because another page has just saved is merged with it, then sent again.
+const SAVE_ATTEMPTS = 3;
 
-// Resolves to true once the state is saved, false when the save failed (the queue goes on either way).
-function persist({ silent = false } = {}) {
+// Something changed: asks for a save. Resolves to true once the state is saved, false when the save failed.
+function persist() {
   if (!state) return saveQueue;
   const timestamp = new Date().toISOString();
   state.updatedAt = timestamp;
   if (course()) course().updatedAt = timestamp;
+  if (!hasUnsaved()) window.addEventListener("beforeunload", confirmLeaving);
+  changes += 1;
+  return save();
+}
+
+// The browser asks before it closes the page: only while something is not saved.
+function confirmLeaving(event) {
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+// A turn of the save queue, which goes on whether it succeeds or not. The state is read when the turn comes: changes
+// that waited together leave together.
+function save() {
   saveQueue = saveQueue.then(async () => {
+    if (!hasUnsaved()) return true;
+    clearTimeout(retryTimer);
     saveStatus.textContent = "Enregistrement…";
     saveStatus.className = "save-status is-saving";
     try {
-      // Taken now, not when persist() was called: a merge may have happened in between.
-      let outcome = await saveSnapshot();
-      if (outcome.conflict) {
-        announceRemote(mergeRemoteState(await fetchState()));
-        outcome = await saveSnapshot();
-        if (outcome.conflict) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant");
+      let saved = await postState();
+      for (let attempt = 1; !saved && attempt < SAVE_ATTEMPTS; attempt += 1) {
+        announceRemote(adoptSavedState(await fetchState()));
+        saved = await postState();
       }
+      if (!saved) throw new Error("l’état change ailleurs en même temps, réessaie dans un instant.");
       saveStatus.textContent = SAVED_LABEL;
       saveStatus.className = "save-status";
       saveStatus.removeAttribute("title");
-      saveFailureShown = false;
+      saveFailure = "";
+      retryDelay = RETRY_FIRST_MS;
+      if (!hasUnsaved()) window.removeEventListener("beforeunload", confirmLeaving);
       return true;
     } catch (error) {
+      // Refused for what it is (too heavy, not valid), the same state would be refused again: it waits for a change,
+      // or for the learner to come back to the page.
+      const refused = error.status >= 400 && error.status < 500 && ![408, 409, 429].includes(error.status);
+      const reason = C.userMessage(error);
+      const told = refused ? reason : `${reason} Kenobi réessaie aussi tout seul.`;
       saveStatus.textContent = "Échec de l’enregistrement";
       saveStatus.className = "save-status is-error";
       // Under 1180 px the bar only shows a mark: the reason stays in its tooltip once the toast is gone.
-      const reason = C.userMessage(error);
-      saveStatus.title = reason;
-      if (!silent || !saveFailureShown) showToast(`Modification conservée à l’écran, mais non enregistrée : ${reason}`);
-      saveFailureShown = true;
+      saveStatus.title = told;
+      if (reason !== saveFailure) showToast(`Modification conservée à l’écran, mais non enregistrée : ${told}`, "info");
+      saveFailure = reason;
+      if (!refused) {
+        retryTimer = setTimeout(save, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, RETRY_LONGEST_MS);
+      }
       return false;
     }
   });
   return saveQueue;
+}
+
+// Back on the page, or online again: what is not saved goes at once, and takes in what changed elsewhere on its way.
+function catchUp() {
+  if (!hasUnsaved()) return checkRemoteState();
+  retryDelay = RETRY_FIRST_MS;
+  return save();
 }
 
 // Looks for a newer saved state while the page is visible (a call through the voice gateway, another tab).
@@ -345,11 +392,12 @@ async function checkRemoteState() {
   try {
     await saveQueue;
     const { tag } = await requestJson("api/state/tag");
-    if (tag && stateTag && tag !== stateTag) {
-      const merged = mergeRemoteState(await fetchState());
-      announceRemote(merged);
-      if (merged.added) persist({ silent: true });
-    }
+    if (!tag || !stateTag || tag === stateTag) return;
+    const reading = saveQueue.then(async () => {
+      if (tag !== stateTag) announceRemote(adoptSavedState(await fetchState()));
+    });
+    saveQueue = reading.catch(() => false);
+    await reading;
   } catch {
     /* Server unreachable for a moment: the next check will tell. */
   } finally {
@@ -357,8 +405,29 @@ async function checkRemoteState() {
   }
 }
 
+// Drawing again replaces the element that holds the focus. The same one (its data, and its rank among those that carry the
+// same) gets it back. When it is gone, or waits for a reply, the message box takes over from the buttons around it (not
+// on a phone, whose keyboard would hide the reply) and the page itself from the others: Tab goes on from there, not from
+// the top of the window.
+function keepFocus() {
+  const held = document.activeElement;
+  const root = [mainContent, contextPanel, document.getElementById("course-list")].find((panel) => panel !== held && panel.contains(held));
+  if (!root) return () => {};
+  const data = Object.entries(held.dataset).map(([key, value]) => `[data-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}="${CSS.escape(value)}"]`).join("");
+  const selector = held.id ? `#${CSS.escape(held.id)}` : data;
+  const rank = selector ? [...root.querySelectorAll(selector)].indexOf(held) : -1;
+  const writing = Boolean(held.closest(".composer-wrap")) && (!phoneScreen.matches || held.matches(":focus-visible"));
+  return () => {
+    if (held.isConnected) return;
+    const again = rank === -1 ? null : root.querySelectorAll(selector)[rank];
+    const next = (again && !again.disabled && again) || (writing && document.getElementById("message-input")) || (root === mainContent && mainContent);
+    if (next) next.focus({ preventScroll: true });
+  };
+}
+
 function render() {
   if (!state) return;
+  const giveFocusBack = keepFocus();
   const input = document.getElementById("message-input");
   const sameChat = currentView === "chat" && renderedChatSessionId === activeSessionId;
   const keepDraft = input && sameChat;
@@ -401,6 +470,7 @@ function render() {
       nextInput.setSelectionRange(draft.start, draft.end);
     }
   }
+  giveFocusBack();
   if (currentView === "chat") {
     // Another session, or a message just sent: back to the bottom. Otherwise the reader stays where he was.
     if (scrollChatAfterRender || !sameChat) chatPinned = true;
@@ -414,7 +484,9 @@ function render() {
 }
 
 function renderSidebar(currentCourse) {
-  document.getElementById("session-count").textContent = String(currentCourse?.sessions.length || 0);
+  const sessionCount = document.getElementById("session-count");
+  sessionCount.textContent = String(currentCourse?.sessions.length || 0);
+  sessionCount.hidden = !currentCourse?.sessions.length;
   document.getElementById("course-count").textContent = String(state.courses.length);
   document.getElementById("course-list").innerHTML = state.courses.map((item) => {
     const progress = C.getProgress(item);
@@ -629,14 +701,22 @@ function renderCourseTrack(item) {
   return `<div class="course-track" role="img" aria-label="${plural(progress.done, "leçon")} validée${progress.done > 1 ? "s" : ""} sur ${progress.total}">${segments}</div>`;
 }
 
+// Where « Reprendre » leads in a course, and what its cards announce: the session in progress touched last, whatever its
+// place in the plan, otherwise the next lesson. The home page picks its lesson the same way among all the courses
+// (C.resumePoint).
+function resumeTarget(item) {
+  const session = C.sortedSessions(item).find((entry) => entry.status === "active" && !entry.recallId) || null;
+  // A session whose lesson has left the plan still has its own title.
+  return { session, lesson: session ? C.getLesson(item, session.lessonId) || { title: session.title } : C.getProgress(item).current };
+}
+
 function renderHomeCourse(item) {
   const progress = C.getProgress(item);
-  const next = progress.current;
-  const after = next ? C.upcomingLessons(item, next.id)[0] : null;
-  const running = Boolean(next) && item.sessions.some((session) => session.status === "active" && session.lessonId === next.id);
+  const { session, lesson } = resumeTarget(item);
+  const after = lesson ? C.upcomingLessons(item, lesson.id)[0] : null;
   const tools = C.courseTools(item);
   const facts = [item.level ? capitalize(item.level) : "", tools.terminal ? tools.label : ""].filter(Boolean);
-  const row = (label, lesson) => lesson ? `<div><dt>${label}</dt><dd>${e(lesson.title)}</dd></div>` : "";
+  const row = (label, title) => title ? `<div><dt>${label}</dt><dd>${e(title)}</dd></div>` : "";
   return `
     <article class="home-course">
       <div class="home-course-head">
@@ -645,10 +725,10 @@ function renderHomeCourse(item) {
         <strong class="home-course-percent">${progress.percent} %</strong>
       </div>
       ${renderCourseTrack(item)}
-      <p class="home-course-where"><span>${e(next ? next.moduleTitle : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
-      ${next ? `<dl class="home-course-lessons">${row(running ? "En cours" : "À suivre", next)}${row("Ensuite", after)}</dl>` : ""}
+      <p class="home-course-where"><span>${e(lesson ? lesson.moduleTitle || "Séance en cours" : progress.total ? "Cours terminé" : "Aucune leçon dans ce cours")}</span><span>${progress.done} sur ${plural(progress.total, "leçon")}</span></p>
+      ${lesson ? `<dl class="home-course-lessons">${row(session ? "En cours" : "À suivre", lesson.title)}${row("Ensuite", after?.title)}</dl>` : ""}
       <div class="home-course-actions">
-        ${next ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${running ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
+        ${lesson ? `<button class="button secondary" type="button" data-action="resume-course" data-course-id="${e(item.id)}">${session ? "Reprendre" : progress.done ? "Continuer" : "Commencer"}${icon("arrow")}</button>` : ""}
         <button class="button ghost" type="button" data-action="switch-course" data-course-id="${e(item.id)}">Plan du cours</button>
       </div>
     </article>`;
@@ -658,11 +738,12 @@ function renderHome() {
   const point = C.resumePoint(state);
   const summary = C.learningSummary(state);
   const name = settingsInfo?.learner?.name?.trim();
+  const title = name ? e(name) : summary.sessions || summary.done ? "voici où tu en es" : "bienvenue dans Kenobi";
   return `
     <section class="home-view" aria-labelledby="home-title">
       <header class="home-hello">
         <img class="home-mascot" src="assets/kenobi-mascotte.svg" alt="" width="84" height="84">
-        <div><h1 id="home-title">${C.greeting()}${name ? `, ${e(name)}` : ""}</h1><p>${homeSentence(point, summary)}</p></div>
+        <div><h1 id="home-title">${C.greeting()}, ${title}</h1><p>${homeSentence(point, summary)}</p></div>
       </header>
       ${renderGetStarted(course())}
       <div class="home-now">${renderHomeResume(point)}${renderHomeRecalls()}</div>
@@ -797,46 +878,77 @@ function renderRecallStart(session) {
     </div>`;
 }
 
+const recallOutcome = (session, fields) => C.recallOutcome(C.sessionRecall(courseOf(session) || course(), session)
+  || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
+
+// How a recall session ended, as it was then: { messageId, passed, items }, null while it goes on. Its pack goes on
+// without it (tried again, passed another day), its notions too. A session closed before the result was kept with it is
+// read again from the reply that closed it.
+function recallEnd(session) {
+  if (session.status === "active") return null;
+  if (session.recallResult) return session.recallResult;
+  for (const message of session.messages) {
+    if (C.normalizeRole(message.role) !== "tutor" || message.pending || message.error) continue;
+    const fields = C.extractKenobiBlocks(message.content).blocks.map(C.recallFields).find(Boolean);
+    if (fields) return { messageId: message.id, ...recallOutcome(session, fields) };
+  }
+  return null;
+}
+
+// Where the pack of a session that did not pass stands now: still to do, passed since, or gone with its notions.
+function recallSince(session) {
+  const owner = courseOf(session) || course();
+  if (C.sessionRecall(owner, session)?.status === "done") return "passed";
+  return C.pendingRecalls(owner).some((recall) => recall.id === session.recallId) ? "todo" : "gone";
+}
+
+// The icon and its colour say how each notion went: a screen reader hears it in words.
+function renderRecallMarks(items, label = "") {
+  return `<ul class="recall-marks"${label ? ` aria-labelledby="${label}"` : ""}>${items.map(({ name, ok }) => `<li class="${ok === true ? "is-ok" : ok === false ? "is-miss" : ""}">${icon(ok === true ? "check" : "repeat")}<span>${C.inlineMarkdown(capitalize(name))}<span class="sr-only"> : ${ok === true ? "retrouvée" : ok === false ? "à revoir" : "sans avis"}</span></span></li>`).join("")}</ul>`;
+}
+
 // The end of a recall in the conversation: passed, or to be tried again another day, notion by notion.
 function renderRecallResult(fields, message, session) {
-  const recall = C.sessionRecall(courseOf(session) || course(), session);
-  const outcome = C.recallOutcome(recall || { items: (fields.revu || []).map((line) => String(line).split("|")[0].trim()).filter(Boolean) }, fields);
-  const mark = (item) => item.ok === true ? `<li class="is-ok">${icon("check")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`
-    : `<li class="${item.ok === false ? "is-miss" : ""}">${icon("repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`;
+  const end = recallEnd(session);
+  const outcome = end?.messageId === message.id ? end : recallOutcome(session, fields);
   const title = outcome.passed ? "Révision réussie" : "À refaire un autre jour";
+  const note = outcome.passed ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
+    : message.pending || recallSince(session) === "todo" ? "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."
+    : recallSince(session) === "passed" ? "Elle a quitté ta liste : tu l’as réussie depuis."
+    : "Elle a quitté ta liste : ses notions ont progressé depuis.";
   return `
-    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
+    <section class="verdict-card recall-result ${outcome.passed ? "is-ok" : "is-near"}" aria-label="Résultat de la révision : ${title}">
       <p class="verdict-title"><span class="verdict-mark" aria-hidden="true">${icon(outcome.passed ? "check" : "repeat")}</span><strong>${title}</strong></p>
       <div class="verdict-text">
-        ${outcome.items.length ? `<ul class="recall-marks">${outcome.items.map(mark).join("")}</ul>` : ""}
-        <p class="card-note">${outcome.passed
-          ? "Elle quitte ta liste. Une notion encore fragile reviendra dans une prochaine révision."
-          : "Elle reste dans ta liste, telle quelle. Réessaie demain, ou quand tu veux : rien d’obligatoire."}</p>
+        ${outcome.items.length ? renderRecallMarks(outcome.items) : ""}
+        <p class="card-note">${note}</p>
         ${message.pending ? "" : `<div class="card-actions"><button class="button secondary" type="button" data-view="recalls">${icon("repeat")}Révisions</button><button class="button ghost" type="button" data-action="go-home">Accueil</button></div>`}
       </div>
     </section>`;
 }
 
 // Under a closed recall, above the input: how it ended, and the way back to the list.
-function renderRecallNotice(currentCourse, session) {
-  const passed = C.sessionRecall(currentCourse, session)?.status === "done";
-  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${passed ? "Révision réussie." : "Révision à refaire un autre jour."} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
+function renderRecallNotice(session) {
+  const passed = Boolean(recallEnd(session)?.passed);
+  const said = passed ? "Révision réussie." : { todo: "Révision à refaire un autre jour.", passed: "Révision à refaire ce jour-là, réussie depuis.", gone: "Révision à refaire ce jour-là : ses notions ont progressé depuis." }[recallSince(session)];
+  return `<div class="closed-notice${passed ? "" : " is-retry"}">${icon(passed ? "check" : "repeat")}<span>${said} Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-view="recalls">Révisions${icon("arrow")}</button></div>`;
 }
 
-// The lesson panel during a recall: what is being reviewed.
+// The lesson panel during a recall: what is being reviewed, or what was.
 function renderRecallContext(session) {
   const currentCourse = course();
   const recall = C.sessionRecall(currentCourse, session);
-  const details = recall ? C.recallDetails(currentCourse, C.pendingRecalls(currentCourse).find((item) => item.id === recall.id) || recall) : null;
-  const done = recall?.status === "done";
+  const end = recallEnd(session);
+  const details = recall && !end ? C.recallDetails(currentCourse, C.pendingRecalls(currentCourse).find((item) => item.id === recall.id) || recall) : null;
   return `<div class="context-head"><h2>${session.status === "active" ? "Révision en cours" : "Révision terminée"}</h2>
     <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le panneau">${icon("close")}</button></div>
     <section class="context-lesson">
       <span>${e(C.courseShort(currentCourse))}</span>
       <h3>${e(session.title)}</h3>
-      ${details && !done ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
+      ${details ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
     </section>
-    ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">${done ? "Revu" : "À revoir"}</h3>
+    ${end?.items.length ? `<h3 class="path-heading" id="recall-heading">Revu</h3>${renderRecallMarks(end.items, "recall-heading")}` : ""}
+    ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">À revoir</h3>
     <ul class="recall-notions" aria-labelledby="recall-heading">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}`;
 }
 
@@ -869,8 +981,7 @@ function renderGetStarted(currentCourse) {
   const started = state.courses.some((item) => item.sessions.length);
   let hidden = false;
   try { hidden = localStorage.getItem(START_KEY) === "1"; } catch { /* private mode */ }
-  if (connected && (started || hidden)) return "";
-  if (!connected && !started && hidden) return renderSetupBanner();
+  if (hidden || (connected && started)) return renderSetupBanner();
   const step = (done, number, title, text, action) => `
     <li class="start-step ${done ? "is-done" : ""}">
       <span class="start-mark" aria-hidden="true">${done ? icon("check") : number}</span>
@@ -882,7 +993,7 @@ function renderGetStarted(currentCourse) {
     <section class="get-started" aria-labelledby="start-title">
       <div class="get-started-head">
         <div><h2 id="start-title">Bien démarrer avec Kenobi</h2><p>Deux étapes pour ta première leçon ; le reste quand tu veux.</p></div>
-        <div class="get-started-links"><button class="text-button" type="button" data-action="open-welcome">${icon("quiz")}Comment ça marche</button>${connected ? `<button class="text-button" type="button" data-action="hide-start">Masquer</button>` : ""}</div>
+        <div class="get-started-links"><button class="text-button" type="button" data-action="open-welcome">${icon("quiz")}Comment ça marche</button><button class="text-button" type="button" data-action="hide-start">Masquer</button></div>
       </div>
       <ol class="start-steps">
         ${step(connected, 1, "Branche ton IA", connected ? `Branchée : ${model}.` : "Choisis un fournisseur (Mistral, OpenAI, Anthropic, Google, OpenRouter…), colle ta clé d’API, choisis un modèle rapide.",
@@ -916,7 +1027,7 @@ function currentLesson() {
 function renderOverview() {
   const currentCourse = course();
   const progress = C.getProgress(currentCourse);
-  const next = progress.current;
+  const { session, lesson: next } = resumeTarget(currentCourse);
   const tools = C.courseTools(currentCourse);
   const goals = (currentCourse.goals || []).filter(Boolean);
   const hasDocument = Boolean(currentCourse.source) || ["python", "linux", "git"].includes(currentCourse.id);
@@ -926,25 +1037,24 @@ function renderOverview() {
     : "Kenobi commence par le cours et l’objectif du jour, te fait pratiquer (exercices, QCM), puis propose de valider la leçon quand tu réussis seul.";
   return `
     <section class="overview-view" aria-labelledby="course-title">
-      ${renderGetStarted(currentCourse)}
       <header class="course-heading">
         <div><h1 id="course-title">${e(currentCourse.title)}</h1><p>${e(currentCourse.description)}</p></div>
         <div class="course-heading-actions">
           ${hasDocument ? `<a class="button ghost" href="api/courses/source?courseId=${encodeURIComponent(currentCourse.id)}" target="_blank" rel="noopener" aria-label="Document du cours" title="Ouvrir le document Markdown du cours">${icon("file")}<span>Document</span></a>` : ""}
-          <button class="icon-button" type="button" data-action="delete-course" data-course-id="${e(currentCourse.id)}" aria-label="Supprimer ce cours" title="Supprimer ce cours">${icon("trash")}</button>
         </div>
       </header>
+      ${renderGetStarted(currentCourse)}
       ${next ? `
         <section class="next-lesson" aria-labelledby="next-lesson-title">
           <div class="next-lesson-copy">
-            <span class="lesson-position">${icon("play")}${next.kind === "recap" ? "Récapitulatif du module" : "Prochaine étape"} · ${e(next.moduleTitle)}</span>
+            <span class="lesson-position">${icon("play")}${session ? "Séance en cours" : next.kind === "recap" ? "Récapitulatif du module" : "Prochaine étape"}${next.moduleTitle ? ` · ${e(next.moduleTitle)}` : ""}</span>
             <h2 id="next-lesson-title">${e(next.title)}</h2>
             <p class="next-lesson-description">${e(intro)}</p>
-            <div class="lesson-meta"><span>${icon("clock")}${next.duration} min environ</span>${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
+            <div class="lesson-meta">${next.duration ? `<span>${icon("clock")}${e(next.duration)} min environ</span>` : ""}${currentCourse.level ? `<span>${icon("book")}${e(capitalize(currentCourse.level))}</span>` : ""}${tools.terminal ? `<span>${icon("terminal")}${e(tools.label)}</span>` : ""}</div>
           </div>
           <div class="next-lesson-action">
             <div class="progress-copy"><strong>${progress.done} sur ${plural(progress.total, "leçon")}</strong><span>${progress.percent} % du cours</span></div>
-            <button class="button primary" type="button" data-action="resume-course">Reprendre le cours${icon("arrow")}</button>
+            <button class="button primary" type="button" data-action="resume-course">${session ? "Reprendre la leçon" : "Reprendre le cours"}${icon("arrow")}</button>
           </div>
         </section>` : `
         <section class="next-lesson"><div><h2>Cours terminé</h2><p class="next-lesson-description">Toutes les leçons sont validées. Tu peux rouvrir une leçon du plan pour réviser.</p></div></section>`}
@@ -955,8 +1065,9 @@ function renderOverview() {
         </section>` : ""}
       <section class="curriculum" aria-labelledby="curriculum-title">
         <div class="section-heading"><h2 id="curriculum-title">Le plan du cours</h2><span>${plural(progress.total, "leçon")} · ${plural(currentCourse.modules.length, "module")}</span></div>
-        <div class="module-list">${currentCourse.modules.map((module) => renderModule(module, next)).join("")}</div>
+        <div class="module-list">${currentCourse.modules.map((module) => renderModule(module, progress.current)).join("")}</div>
       </section>
+      <footer class="course-foot"><button class="text-button" type="button" data-action="delete-course" data-course-id="${e(currentCourse.id)}">${icon("trash")}Supprimer ce cours</button></footer>
     </section>`;
 }
 
@@ -988,10 +1099,10 @@ function renderModule(module, next) {
         ${icon("chevron")}
       </summary>
       <ol class="lesson-list">${module.lessons.map((lesson) => `
-        <li class="lesson-row is-${lesson.status}">
+        <li class="lesson-row is-${e(lesson.status)}">
           <button class="lesson-check" type="button" data-action="toggle-lesson" data-lesson-id="${e(lesson.id)}" aria-label="${lesson.status === "done" ? `Rouvrir la leçon ${e(lesson.title)}` : `Marquer ${e(lesson.title)} comme validée`}">${icon("check")}</button>
           <button class="lesson-open" type="button" data-action="start-lesson" data-lesson-id="${e(lesson.id)}">${e(lesson.title)}${lesson.kind === "recap" ? `<span class="lesson-tag" title="Récapitulatif du module, avant son projet" aria-hidden="true">${icon("flag")}</span>` : ""}</button>
-          <span class="lesson-duration">${lesson.duration} min</span>
+          <span class="lesson-duration">${e(lesson.duration)} min</span>
         </li>`).join("")}</ol>
     </details>`;
 }
@@ -1005,7 +1116,7 @@ function renderContext() {
     <button class="icon-button context-close" type="button" data-action="close-panels" aria-label="Fermer le parcours">${icon("close")}</button></div>`;
   if (!total) return `${head}<p class="context-empty">Aucune leçon dans ce cours.</p>`;
 
-  const session = currentView === "chat" ? activeSession() : null;
+  const session = currentView === "chat" ? activeSession() : resumeTarget(currentCourse).session;
   if (session?.recallId) return renderRecallContext(session);
   const opened = session?.status === "active" && C.getLesson(currentCourse, session.lessonId);
   const focus = opened && opened.status !== "done" ? opened : current;
@@ -1109,13 +1220,14 @@ function renderChat(session) {
   const next = C.getProgress(currentCourse).current;
   const connected = !health || health.agent?.configured;
   return `
-    <section class="chat-view" aria-label="Séance : ${e(session.title)}">
-      <div class="message-list" aria-label="Messages de la séance">
+    <section class="chat-view" aria-labelledby="chat-title">
+      <h1 class="sr-only" id="chat-title">${e(session.title)}</h1>
+      <div class="message-list">
         ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : session.recallId ? renderRecallStart(session) : renderChatStart(lesson, session)}
       </div>
       <div class="composer-wrap">
         ${session.status !== "active" && validated && next && next.id !== session.lessonId ? `<div class="closed-notice">${icon("check")}<span>Leçon validée. Tu peux encore poser une question ici.</span><button class="text-button" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante${icon("arrow")}</button></div>` : ""}
-        ${session.recallId && session.status !== "active" ? renderRecallNotice(currentCourse, session) : ""}
+        ${session.recallId && session.status !== "active" ? renderRecallNotice(session) : ""}
         ${messages.length && connected && !awaitsStart(session) ? `<div class="quick-actions" role="group" aria-label="Demander de l’aide à Kenobi">${QUICK_ACTIONS.filter((action) => !session.recallId || action.id !== "bilan").map((action) => `<button class="quick-action" type="button" data-action="quick" data-quick="${action.id}" ${busy ? "disabled" : ""}>${e(action.label)}</button>`).join("")}</div>` : ""}
         ${renderComposer(session, tools)}
       </div>
@@ -1125,7 +1237,7 @@ function renderChat(session) {
 // « C'est parti ! » waits under Kenobi's last message: the help pills have nothing to help with yet.
 function awaitsStart(session) {
   const last = session.messages[session.messages.length - 1];
-  return Boolean(last && !last.pending && C.normalizeRole(last.role) === "tutor"
+  return Boolean(last && !session.recallId && !last.pending && C.normalizeRole(last.role) === "tutor"
     && C.extractKenobiBlocks(last.content).blocks.some((block) => block.type === "pret"));
 }
 
@@ -1172,7 +1284,7 @@ function shortCommand(command) {
 function renderRunPill(run) {
   const label = e(C.runLabel(run, run.exit));
   if (!terminal || !run.errorLine || !run.file || !run.lesson || currentLesson()?.id !== run.lesson) return `<span class="run-pill">${label}</span>`;
-  return `<button class="run-pill is-link" type="button" data-action="goto-line" data-file="${e(run.file)}" data-line="${run.errorLine}" data-lesson="${e(run.lesson)}" title="Voir la ligne ${run.errorLine} dans l’éditeur">${label}${icon("arrow")}</button>`;
+  return `<button class="run-pill is-link" type="button" data-action="goto-line" data-file="${e(run.file)}" data-line="${e(run.errorLine)}" data-lesson="${e(run.lesson)}" title="Voir la ligne ${e(run.errorLine)} dans l’éditeur">${label}${icon("arrow")}</button>`;
 }
 
 // What Kenobi received with the learner's words: run, editor file or joined files.
@@ -1210,7 +1322,7 @@ function renderCheckMessage(message, time) {
   return `
     <article class="message is-user is-run" data-message-id="${e(message.id)}">
       <div class="message-body">
-        <div class="message-meta"><strong>${e(learnerName())}</strong><span class="meta-subtle">Vérification n° ${message.attempt}</span>${time}</div>
+        <div class="message-meta"><strong>${e(learnerName())}</strong><span class="meta-subtle">Vérification n° ${e(message.attempt)}</span>${time}</div>
         <section class="run-card is-ok"><div class="run-card-head">${icon("terminal")}<code>${label}</code></div>${receivedDetails(message.content)}</section>
       </div>
     </article>`;
@@ -1286,7 +1398,7 @@ function renderMessage(message, session) {
   else if (message.firstToken) meta.push(`<span class="meta-subtle" title="Premier mot après ${e(C.formatSeconds(message.firstToken))}, réponse complète en ${e(C.formatSeconds(message.elapsed))}">${e(C.formatSeconds(message.elapsed || message.firstToken))}</span>`);
   if (message.stopped) meta.push(`<span class="meta-subtle">interrompu</span>`);
   return `
-    <article class="message is-tutor ${message.pending ? "is-pending" : ""} ${message.error ? "is-error" : ""}" data-message-id="${e(message.id)}">
+    <article class="message is-tutor ${message.pending ? "is-pending" : ""} ${message.error && !message.failure ? "is-error" : ""}" data-message-id="${e(message.id)}">
       <span class="message-avatar" aria-hidden="true"><img src="assets/kenobi.svg" alt="" width="32" height="32"></span>
       <div class="message-body">
         <div class="message-meta"><strong>Kenobi</strong>${spoken}${time}${meta.join("")}</div>
@@ -1295,8 +1407,22 @@ function renderMessage(message, session) {
     </article>`;
 }
 
+// The session being drawn, read once for all its messages (C.readSession), until one joins or leaves it or a reply ends.
+let drawn = { session: null, key: "", reading: null };
+
+function readingOf(session) {
+  const messages = session?.messages || [];
+  const last = messages[messages.length - 1];
+  const key = `${messages.length} ${last?.id} ${Boolean(last?.pending)}`;
+  if (!drawn.reading || drawn.session !== session || drawn.key !== key) drawn = { session, key, reading: C.readSession(session) };
+  return drawn.reading;
+}
+
 function renderTutorContent(message, session) {
-  if (message.error) return `<p>${e(message.content)}</p><button class="text-button" type="button" data-action="retry-message" data-message-id="${e(message.id)}">${icon("repeat")}Réessayer</button>`;
+  if (message.error) {
+    const said = message.failure ? `${renderRich(C.extractKenobiBlocks(message.content).text)}<div class="tool-status" role="note">${e(message.failure)}</div>` : `<p>${e(message.content)}</p>`;
+    return `${said}<button class="text-button" type="button" data-action="retry-message" data-message-id="${e(message.id)}">${icon("repeat")}Réessayer</button>`;
+  }
   // Kenobi thinking: a speech bubble with three dots next to his face, like a chat partner typing.
   if (message.pending && !message.content) {
     return `<div class="thinking" role="status"><span class="typing-bubble" aria-hidden="true"><i></i><i></i><i></i></span><span class="thinking-label">${e(message.status || "Kenobi réfléchit…")}</span></div>`;
@@ -1304,7 +1430,7 @@ function renderTutorContent(message, session) {
   const { text, blocks, pending } = C.extractKenobiBlocks(message.content);
   // The verdict on a run comes first, as a card in its colour: what works or not, and how to fix it. After a
   // success, only Kenobi's first paragraph stays in the card; what follows (the next step) comes after it.
-  const verdict = C.answersAttempt(session, message.id) ? C.replyVerdict(message.content) : null;
+  const verdict = readingOf(session).answering.has(message.id) ? C.replyVerdict(message.content) : null;
   let html = "";
   if (verdict) {
     const [inside, after] = verdict === "reussi" ? C.firstParagraph(C.stripVerdictLead(text)) : [C.stripVerdictLead(text), ""];
@@ -1346,8 +1472,9 @@ function renderQuiz(block, message, session) {
   const quiz = C.quizOf(block.fields, message.id);
   if (!quiz) return "";
   const question = C.quizPrompt(quiz, C.extractKenobiBlocks(message.content).text);
-  const answer = session ? C.quizAnswer(session, message.id) : null;
-  const latest = session ? C.latestQuiz(session) === message.id : false;
+  const { quizAnswers, latestQuiz } = readingOf(session);
+  const answer = quizAnswers.get(message.id) || null;
+  const latest = latestQuiz === message.id;
   const open = Boolean(!answer && !message.pending && latest);
   const chosen = answer?.qcm?.choice;
   const options = quiz.options.map((option, index) => {
@@ -1359,7 +1486,9 @@ function renderQuiz(block, message, session) {
   }).join("");
   let feedback = "";
   if (answer && answer.qcm.correct === null) {
-    feedback = `<p class="quiz-feedback">${icon("info")}<span>Réponse envoyée : Kenobi te dit si c’est juste.</span></p>`;
+    // Kenobi judges it in his reply, which nothing here can read for sure: the card says where to look.
+    const replied = session.messages.slice(session.messages.indexOf(answer) + 1).some((item) => C.normalizeRole(item.role) === "tutor" && !item.pending && !item.error);
+    feedback = `<p class="quiz-feedback">${icon("info")}<span>${replied ? "Kenobi t’a répondu juste après, dans la discussion." : "Réponse envoyée : Kenobi te dit si c’est juste."}</span></p>`;
   } else if (answer) {
     const right = quiz.options.find((option) => option.correct);
     const correct = answer.qcm.correct === true;
@@ -1379,6 +1508,8 @@ function renderQuiz(block, message, session) {
 
 function renderBlock(block, message, session) {
   const fields = block.fields;
+  // A review has neither a contract nor an opening course to end, whatever the model writes.
+  if (session?.recallId && ["lecon", "pret"].includes(block.type)) return "";
   if (block.type === "qcm") return renderQuiz(block, message, session);
   if (block.type === "pret") {
     // End of the course: one click to start practising, or a question first.
@@ -1401,9 +1532,9 @@ function renderBlock(block, message, session) {
       </section>`;
   }
   if (block.type === "exercice") {
-    if (C.repeatsOpenTask(session, message.id, fields)) return "";
+    const task = message.pending ? null : readingOf(session).tasks.get(message.id) || null;
+    if (message.pending ? C.repeatsOpenTask(session, message.id, fields) : session && !task) return "";
     const file = fields.fichier || C.courseTools(course()).file || "exercice.py";
-    const task = session && !message.pending ? C.taskState(session, message.id) : null;
     const done = Boolean(task?.done);
     const attempts = task?.attempts || 0;
     const tools = C.courseTools(course());
@@ -1448,7 +1579,7 @@ function renderBlock(block, message, session) {
     const note = acquired
       ? "Kenobi juge la leçon acquise : confirme pour passer à la suivante."
       : "Les points fragiles restent notés dans la mémoire, le récapitulatif du module les reprendra : tu peux valider maintenant ou continuer ici.";
-    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}">${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
+    actions = `<div class="card-actions"><button class="button primary" type="button" data-action="validate-lesson" data-message-id="${e(message.id)}" data-session-id="${e(session.id)}" ${isBusy() ? "disabled" : ""}>${icon("check")}Valider la leçon</button><span class="card-note">${note}</span></div>`;
   } else if (lesson?.status === "done") {
     actions = `<div class="card-actions"><span class="card-done">${icon("check")}Leçon validée</span>${next && next.id !== lesson.id ? `<button class="button primary" type="button" data-action="start-lesson" data-lesson-id="${e(next.id)}">Leçon suivante : ${e(next.title)}${icon("arrow")}</button>` : ""}</div>`;
   }
@@ -1541,16 +1672,13 @@ function startLesson(lessonId) {
   if (created) persist();
 }
 
-// The session in progress of a course, otherwise its next lesson. From the home page the course is named: it comes
-// on screen first.
+// From the home page the course is named: it comes on screen first.
 function resumeCourse(courseId) {
   if (courseId && !showCourse(courseId)) return;
-  const currentCourse = course();
-  const next = C.getProgress(currentCourse).current;
-  if (!next) return setView("sessions");
-  const session = C.getResumeSession(currentCourse, next.id);
+  const { session, lesson } = resumeTarget(course());
   if (session) openChat(session);
-  else startLesson(next.id);
+  else if (lesson) startLesson(lesson.id);
+  else setView("sessions");
 }
 
 function openSession(sessionId) {
@@ -1569,18 +1697,35 @@ function newSession() {
   persist();
 }
 
+// The last box ticked in the plan and the sessions it closed: a slip undone at once gives them back.
+let ticked = { lesson: null, closed: [] };
+
 function toggleLesson(lessonId) {
   const currentCourse = course();
-  for (const module of currentCourse.modules) {
-    const target = module.lessons.find((item) => item.id === lessonId);
-    if (target) target.status = target.status === "done" ? "todo" : "done";
+  const lesson = currentCourse.modules.flatMap((module) => module.lessons).find((item) => item.id === lessonId);
+  if (!lesson) return;
+  const running = currentCourse.sessions.filter((item) => item.status === "active" && !item.recallId);
+  if (lesson.status !== "done") {
+    // No session in progress on a validated lesson: « Reprendre » would lead back to it.
+    lesson.status = "done";
+    ticked = { lesson, closed: running.filter((item) => item.lessonId === lessonId) };
+    for (const session of ticked.closed) Object.assign(session, { status: "completed", validatedAt: new Date().toISOString() });
+  } else {
+    lesson.status = "todo";
+    if (ticked.lesson === lesson && !running.length) {
+      for (const session of ticked.closed) {
+        session.status = "active";
+        delete session.validatedAt;
+      }
+    }
+    ticked = { lesson: null, closed: [] };
   }
   C.normalizeCourseProgress(currentCourse);
   render();
   // The plan is drawn again: the keyboard focus goes back to the box that was just ticked.
   mainContent.querySelector(`[data-action="toggle-lesson"][data-lesson-id="${CSS.escape(lessonId)}"]`)?.focus({ preventScroll: true });
   persist();
-  showToast("Plan du cours mis à jour.");
+  showToast(ticked.closed.length ? "Leçon validée : sa séance en cours est close." : "Plan du cours mis à jour.");
 }
 
 // ── Cours ───────────────────────────────────────────────────────────────────
@@ -1592,13 +1737,21 @@ function leaveCourse() {
   memoryRequest += 1;
 }
 
+// What this page kept aside for courses that have left the state, deleted here or elsewhere.
+function forgetGoneCourses() {
+  const sessions = new Set(state.courses.flatMap((item) => item.sessions.map((session) => session.id)));
+  for (const id of drafts.keys()) if (!sessions.has(id)) drafts.delete(id);
+  const courses = new Set(state.courses.map((item) => item.id));
+  for (const key of moduleChoices.keys()) if (!courses.has(key.split("/")[0])) moduleChoices.delete(key);
+}
+
 // Puts a course on screen; false when it is not in the state any more.
 function showCourse(courseId) {
   if (!state.courses.some((item) => item.id === courseId)) return false;
   if (state.activeCourseId !== courseId) {
     leaveCourse();
     state.activeCourseId = courseId;
-    persist({ silent: true });
+    persist();
   }
   return true;
 }
@@ -1642,9 +1795,9 @@ async function deleteCourse(courseId) {
   });
   if (!confirmed) return;
   leaveCourse();
-  removedCourses.add(courseId);
   state.courses = state.courses.filter((item) => item.id !== courseId);
   state.activeCourseId = state.courses[0]?.id || "";
+  forgetGoneCourses();
   await persist();
   setView("overview");
   showToast(window.KENOBI_BACKEND === "browser" ? "Cours supprimé. Une copie est gardée dans ce navigateur." : "Cours supprimé. Une copie est dans la corbeille des données.");
@@ -1687,6 +1840,13 @@ function updateMessageNode(message) {
   if (stick) pinChat();
 }
 
+function redrawExercises() {
+  const session = currentView === "chat" ? activeSession() : null;
+  for (const message of session?.messages || []) {
+    if (C.normalizeRole(message.role) === "tutor" && C.extractKenobiBlocks(message.content).blocks.some((block) => block.type === "exercice")) updateMessageNode(message);
+  }
+}
+
 function scheduleMessageUpdate(message) {
   if (pendingFrame) return;
   pendingFrame = requestAnimationFrame(() => {
@@ -1695,73 +1855,85 @@ function scheduleMessageUpdate(message) {
   });
 }
 
-function parseSse(raw) {
-  let type = "message";
-  const data = [];
-  for (const line of raw.split("\n")) {
-    if (line.startsWith("event:")) type = line.slice(6).trim();
-    else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-  }
-  if (!data.length) return null;
+// A connection can die without a word (a laptop that sleeps, a network that changes). The page gives up on an answer
+// after a silence longer than the one its server allows a model (providers.py: 180 s to start, a local model that loads
+// included, then 90 s between two pieces): the server says so itself when it still can.
+const SILENCE_BEFORE_ANSWER_MS = 200000;
+const SILENCE_WHILE_ANSWERING_MS = 100000;
+
+// Asks the model and hands over the events of its answer as they arrive, until `onEvent` returns true or the stream ends.
+async function readAnswer(body, signal, onEvent) {
+  const request = new AbortController();
+  const stop = () => request.abort();
+  let timer = null;
+  let silent = false;
+  const allowSilence = (delay) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { silent = true; stop(); }, delay);
+  };
+  if (signal.aborted) stop();
+  signal.addEventListener("abort", stop);
+  allowSilence(SILENCE_BEFORE_ANSWER_MS);
   try {
-    return { type, data: JSON.parse(data.join("\n")) };
-  } catch {
-    return null;
+    const response = await fetch("api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // `today`: the learner's date, not the server's: the date of the context depends on it.
+      body: JSON.stringify({ ...body, today: C.localDate() }),
+      signal: request.signal
+    });
+    if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const eventsOf = C.eventReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      allowSilence(SILENCE_WHILE_ANSWERING_MS);
+      for (const event of eventsOf(decoder.decode(value, { stream: true }))) {
+        if (event.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
+        if (onEvent(event)) return;
+      }
+    }
+  } catch (error) {
+    throw silent ? new Error(C.ERROR_TEXT.noAnswer) : error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
   }
 }
 
+const CUT_SHORT = "La réponse de Kenobi a été coupée.";
+
 async function streamReply(session, reply, text, controller) {
-  const response = await fetch("api/chat/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // `today`: the learner's date, not the server's: the date of the context depends on it.
-    body: JSON.stringify({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed", today: C.localDate() }),
-    signal: controller.signal
-  });
-  if (!response.ok || !response.body) {
-    const data = await response.json().catch(() => ({}));
-    throw C.httpError(response, data);
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let finished = false;
-  while (!finished) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-    let boundary;
-    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-      const event = parseSse(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (!event) continue;
-      if (event.type === "delta") {
-        reply.content += event.data.text || "";
-        reply.status = "";
-        signalVerdict(session, reply);
-        if (streaming) armStop(streaming);
-      }
-      else if (event.type === "done") {
-        Object.assign(reply, { elapsed: event.data.elapsed, firstToken: event.data.firstToken, mode: event.data.mode });
-        // The reply stops before its end (token limit, cut stream): the message says so, a block cut in two is not one.
-        if (event.data.truncated) reply.truncated = true;
-        finished = true;
-      } else if (event.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
-      scheduleMessageUpdate(reply);
+  await readAnswer({ sessionId: session.id, message: text, terminal: terminal?.ready() ? "open" : "closed" }, controller.signal, ({ type, data }) => {
+    if (type === "delta") {
+      reply.content += data.text || "";
+      reply.status = "";
+      signalVerdict(session, reply);
+      if (streaming) armStop(streaming);
+    } else if (type === "done") {
+      Object.assign(reply, { elapsed: data.elapsed, firstToken: data.firstToken, mode: data.mode });
+      // The reply stops before its end (token limit, cut stream): the message says so, a block cut in two is not one.
+      if (data.truncated) reply.truncated = true;
+      finished = true;
     }
-  }
-  if (!finished) throw new Error("La réponse de Kenobi a été coupée.");
+    scheduleMessageUpdate(reply);
+    return finished;
+  });
+  if (!finished) throw new Error(CUT_SHORT);
   if (!reply.content.trim()) throw new Error("Kenobi a renvoyé une réponse vide.");
 }
 
 // The verdict on a run is heard as soon as it arrives in the reply (Kenobi writes it first), once per reply: the
 // right sound for « réussi » and « sortie juste », the wrong one otherwise.
-const heardVerdicts = new Set();
+const heardVerdicts = new WeakSet();
 function signalVerdict(session, reply) {
-  if (heardVerdicts.has(reply.id) || !C.answersAttempt(session, reply.id)) return;
+  if (heardVerdicts.has(reply) || !C.answersAttempt(session, reply.id)) return;
   const verdict = C.replyVerdict(reply.content);
   if (!verdict) return;
-  heardVerdicts.add(reply.id);
+  heardVerdicts.add(reply);
   sounds?.play(C.VERDICTS[verdict].sound);
 }
 
@@ -1775,9 +1947,13 @@ function applyReplyBlocks(message, session) {
   for (const block of C.extractKenobiBlocks(message.content).blocks) {
     if (session.recallId && ["rappel", "bilan", "lecon"].includes(block.type)) {
       // A recall has no contract and no bilan: its end closes its pack, or leaves it as it is.
-      const result = block.type === "lecon" ? null : C.applyRecall(currentCourse, session, C.recallFields(block));
-      if (result) notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
-      if (result && !result.passed) notes.icon = "repeat";
+      const fields = C.recallFields(block);
+      const result = fields ? C.applyRecall(currentCourse, session, fields) : null;
+      if (result) {
+        session.recallResult = { messageId: message.id, passed: result.passed, items: recallOutcome(session, fields).items };
+        notes.push(result.passed ? "Révision réussie : elle quitte ta liste." : "Révision à refaire : elle reste dans ta liste, telle quelle.");
+        if (!result.passed) notes.icon = "repeat";
+      }
     } else if (block.type === "lecon" && block.fields.objectif) {
       session.contract = { objective: block.fields.objectif, criteria: block.fields.critere || [] };
     } else if (block.type === "bilan") {
@@ -1799,7 +1975,7 @@ function applyReplyBlocks(message, session) {
 }
 
 function sessionDrafts(session) {
-  return session && draftSessionId === session.id ? draftFiles : [];
+  return drafts.get(session?.id) || [];
 }
 
 function renderAttachments(session) {
@@ -1812,19 +1988,16 @@ function updateAttachments() {
   if (slot) slot.innerHTML = renderAttachments(currentView === "chat" ? activeSession() : null);
 }
 
-// Files from the learner's computer, read here and sent with the next message (text files only, within the limits).
+// Files from the learner's computer, read here and sent with the next message (text files only, within the limits) of the
+// session they were given to: another one may be on screen once they are read.
 async function addFiles(list) {
   const session = currentView === "chat" ? activeSession() : null;
   if (!session) return showToast("Ouvre une séance pour joindre un fichier.");
-  if (draftSessionId !== session.id) {
-    draftFiles = [];
-    draftSessionId = session.id;
-  }
+  const others = (name) => sessionDrafts(session).filter((draft) => draft.name !== name);
   const problems = [];
   for (const item of Array.from(list || [])) {
     const name = C.cleanFileName(item.name);
-    const others = draftFiles.filter((draft) => draft.name !== name);
-    const problem = C.attachmentProblem({ name, size: item.size }, others);
+    let problem = C.attachmentProblem({ name, size: item.size }, others(name));
     if (problem) {
       problems.push(problem);
       continue;
@@ -1836,23 +2009,21 @@ async function addFiles(list) {
       problems.push(`${name} : lecture impossible.`);
       continue;
     }
-    const result = C.readAttachment(name, text, others);
+    // Files may have joined or left the message during the reading.
+    problem = C.attachmentProblem({ name, size: item.size }, others(name));
+    const result = problem ? { error: problem } : C.readAttachment(name, text, others(name));
     if (result.error) problems.push(result.error);
-    else draftFiles = [...others, { id: newId("file"), ...result.file }];
+    else drafts.set(session.id, [...others(name), { id: newId("file"), ...result.file }]);
   }
   updateAttachments();
   if (problems.length) showToast(problems.join(" "));
-  document.getElementById("message-input")?.focus({ preventScroll: true });
+  if (activeSession() === session) document.getElementById("message-input")?.focus({ preventScroll: true });
 }
 
 function dropDraft(fileId) {
-  draftFiles = draftFiles.filter((item) => item.id !== fileId);
+  const session = activeSession();
+  if (session) drafts.set(session.id, sessionDrafts(session).filter((item) => item.id !== fileId));
   updateAttachments();
-}
-
-function replyVerdict(reply) {
-  if (!reply || reply.error) return "";
-  return C.replyVerdict(reply.content) || "";
 }
 
 // Only an explicit click can submit work. A local Run never enters the conversation or its history.
@@ -1873,7 +2044,7 @@ async function handleShow({ run, activity, text, selection, file }) {
     if (attempt) record.attempt = attempt;
     terminal.setDelivery(run.id, "Envoi…");
     const reply = await sendMessage(C.formatRunForKenobi(run, options), { ...extra, run: record });
-    const verdict = replyVerdict(reply);
+    const verdict = reply && !reply.error ? C.replyVerdict(reply.content) : null;
     const label = !reply ? "Modèle à brancher" : reply.error ? "Envoi à réessayer" : verdict ? C.VERDICTS[verdict].short : reply.stopped ? "Réponse interrompue" : "Kenobi a répondu";
     terminal.setDelivery(run.id, label, { reply: Boolean(reply && !reply.error), verdict });
     return;
@@ -1902,6 +2073,10 @@ function showLatestReply() {
   });
 }
 
+// What a message of the learner carries besides its text: kept with it, and sent again as it was by « Réessayer ».
+const CARRIED = ["run", "auto", "reason", "text", "file", "files", "notice", "voice", "attempt", "qcm"];
+const carriedBy = (source) => Object.fromEntries(CARRIED.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
+
 // Sends a message to Kenobi and resolves with his reply (null when nothing left).
 async function sendMessage(override, extra = {}) {
   if (isBusy()) {
@@ -1917,19 +2092,22 @@ async function sendMessage(override, extra = {}) {
   const joined = extra.attach === false ? [] : sessionDrafts(session);
   if (!typed && !joined.length) return null;
   let text = typed;
-  const stored = {};
-  for (const key of ["run", "auto", "reason", "text", "file", "files", "notice", "voice", "attempt", "qcm"]) if (extra[key] !== undefined) stored[key] = extra[key];
-  const parts = joined.map(C.formatAttachedFile);
+  const stored = carriedBy(extra);
   if (joined.length) {
     stored.files = joined.map(({ name, lines, chars }) => ({ name, lines, chars }));
-    draftFiles = [];
-  }
-  if (parts.length) {
     stored.text = typed;
-    text = [typed, ...parts].filter(Boolean).join("\n\n");
+    text = [typed, ...joined.map(C.formatAttachedFile)].filter(Boolean).join("\n\n");
   }
+  const unplugged = Boolean(health && !health.agent?.configured);
+  const last = session.messages[session.messages.length - 1];
+  // No reply holds the buttons meanwhile: a second click would store the same message again.
+  if (unplugged && last?.content === text && C.normalizeRole(last.role) === "user") {
+    showToast("Ce message est déjà gardé. Branche un modèle d’IA dans les réglages pour que Kenobi réponde.");
+    return null;
+  }
+  if (joined.length) drafts.delete(session.id);
   const now = new Date().toISOString();
-  session.messages.push({ id: newId("message"), role: "user", createdAt: now, content: text, ...stored });
+  session.messages.push({ id: extra.id || newId("message"), role: "user", createdAt: now, content: text, ...stored });
   session.updatedAt = now;
   currentCourse.memory.lastSessionId = session.id;
   if (fromComposer && input) {
@@ -1938,7 +2116,7 @@ async function sendMessage(override, extra = {}) {
   }
   scrollChatAfterRender = true;
 
-  if (health && !health.agent?.configured) {
+  if (unplugged) {
     render();
     await persist();
     showToast("Message gardé. Branche un modèle d’IA dans les réglages pour que Kenobi réponde.");
@@ -1950,6 +2128,7 @@ async function sendMessage(override, extra = {}) {
   const controller = new AbortController();
   const current = { controller, messageId: reply.id, sessionId: session.id, stoppable: false };
   streaming = current;
+  yieldMemoryTurn();
   const stopTimer = setTimeout(() => armStop(current), STOP_AFTER_MS);
   render();
   try {
@@ -1963,7 +2142,9 @@ async function sendMessage(override, extra = {}) {
     } else {
       reply.error = true;
       const reason = C.userMessage(error);
-      reply.content = error.notSaved ? reason : `Kenobi n’a pas pu répondre : ${reason}`;
+      // What was already written stays, with the reason beside it.
+      if (reply.content.trim()) reply.failure = reason === CUT_SHORT ? reason : `${CUT_SHORT} ${reason}`;
+      else reply.content = error.notSaved ? reason : `Kenobi n’a pas pu répondre : ${reason}`;
       if (!error.notSaved) showToast(reason);
     }
   } finally {
@@ -1980,6 +2161,7 @@ async function sendMessage(override, extra = {}) {
   // A run sent from the terminal leaves the focus where the learner is working.
   if (!extra.background) requestAnimationFrame(() => document.getElementById("message-input")?.focus({ preventScroll: true }));
   if (reply.error) refreshHealth();
+  nextMemoryTurn();
   return reply;
 }
 
@@ -2018,11 +2200,8 @@ function retryMessage(messageId) {
   const previous = session.messages[index - 1];
   if (index < 1 || C.normalizeRole(previous.role) !== "user") return;
   session.messages.splice(index - 1, 2);
-  sendMessage(previous.content, {
-    attach: false, run: previous.run, auto: previous.auto, reason: previous.reason, text: previous.text,
-    file: previous.file, files: previous.files, notice: previous.notice, qcm: previous.qcm,
-    ...(previous.voice ? { text: previous.text, voice: true } : {})
-  });
+  // The same identifier: a save whose answer was lost may already hold this message.
+  sendMessage(previous.content, { ...carriedBy(previous), attach: false, id: previous.id });
 }
 
 // A one-click answer under Kenobi's last message (« C'est parti ! », kenobi-boutons), sent as if typed.
@@ -2047,7 +2226,7 @@ function answerQuiz(messageId, index) {
 function validateLesson(sessionId) {
   const currentCourse = course();
   const session = currentCourse?.sessions.find((item) => item.id === sessionId) || activeSession();
-  if (!session) return;
+  if (!session || refuseWhileBusy()) return;
   const result = C.completeLesson(currentCourse, session);
   C.recordJournal(currentCourse, session);
   currentCourse.memory.lastSessionId = session.id;
@@ -2059,39 +2238,44 @@ function validateLesson(sessionId) {
 
 // What Kenobi answers to the turn that updates the memory: only the text of the reply, which never enters a session.
 async function requestMemoryUpdate(session, digest, signal) {
-  const response = await fetch("api/chat/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId: session.id, message: digest, purpose: "memory", today: C.localDate() }),
-    signal
-  });
-  if (!response.ok || !response.body) throw C.httpError(response, await response.json().catch(() => ({})));
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let reply = "";
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
-    let boundary;
-    while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-      const event = parseSse(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (event?.type === "delta") reply += event.data.text || "";
-      else if (event?.type === "error") throw new Error(event.data.message || "Kenobi a rencontré une erreur.");
-    }
-  }
+  await readAnswer({ sessionId: session.id, message: digest, purpose: "memory" }, signal, ({ type, data }) => {
+    if (type === "delta") reply += data.text || "";
+    return type === "done";
+  });
   return reply;
 }
 
 // A lesson has just been validated: Kenobi reads the whole session against the memory and updates it (the level of each
 // notion, the profile, a line for the journal). Without a model, or if it fails, the memory stays as the bilan left it.
-const MEMORY_UPDATE_TIMEOUT_MS = 120000;
-async function updateMemoryAfterLesson(courseId, sessionId) {
+// The model does one thing at a time. These turns wait for each other, so that each starts from the memory the previous
+// one left, and for the reply being written. A message sent meanwhile goes first: the turn under way stops, what it
+// received is dropped, and it starts again after the reply.
+const memoryTurns = [];
+let memoryTurn = null;
+
+function updateMemoryAfterLesson(courseId, sessionId) {
   if (health && !health.agent?.configured) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), MEMORY_UPDATE_TIMEOUT_MS);
+  memoryTurns.push({ courseId, sessionId });
+  nextMemoryTurn();
+}
+
+async function nextMemoryTurn() {
+  if (memoryTurn || streaming || !memoryTurns.length) return;
+  memoryTurn = { ...memoryTurns.shift(), controller: new AbortController(), answered: false };
+  await runMemoryTurn(memoryTurn);
+  memoryTurn = null;
+  nextMemoryTurn();
+}
+
+function yieldMemoryTurn() {
+  if (!memoryTurn || memoryTurn.answered || memoryTurn.controller.signal.aborted) return;
+  memoryTurns.unshift({ courseId: memoryTurn.courseId, sessionId: memoryTurn.sessionId });
+  memoryTurn.controller.abort();
+}
+
+async function runMemoryTurn(turn) {
+  const { courseId, sessionId, controller } = turn;
   try {
     await saveQueue;
     const lookup = () => {
@@ -2099,11 +2283,13 @@ async function updateMemoryAfterLesson(courseId, sessionId) {
       return { owner, session: owner?.sessions.find((item) => item.id === sessionId) };
     };
     const asked = lookup();
-    if (!asked.session) return;
+    if (!asked.session || controller.signal.aborted) return;
     const reply = await requestMemoryUpdate(asked.session, C.lessonDigest(asked.owner, asked.session), controller.signal);
+    turn.answered = true;
     const fields = C.extractKenobiBlocks(reply).blocks.find((block) => block.type === "memoire")?.fields;
     const { owner, session } = lookup();
-    if (!fields || !session) throw new Error("la réponse de Kenobi n’était pas lisible.");
+    if (!session) return; // deleted meanwhile, here or elsewhere
+    if (!fields) throw new Error("la réponse de Kenobi n’était pas lisible.");
     const done = C.applyMemoryUpdate(owner, session, fields);
     C.syncRecalls(owner);
     render();
@@ -2114,10 +2300,8 @@ async function updateMemoryAfterLesson(courseId, sessionId) {
     if (done.profile) parts.push("profil refait");
     showToast(parts.length ? `Mémoire mise à jour : ${parts.join(", ")}.` : "Mémoire relue : rien à changer.");
   } catch (error) {
-    const reason = controller.signal.aborted ? "Kenobi a mis trop de temps à répondre." : C.userMessage(error);
-    showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${reason}`);
-  } finally {
-    clearTimeout(timer);
+    if (controller.signal.aborted) return;
+    showToast(`Leçon validée. La mémoire n’a pas pu être mise à jour : ${C.userMessage(error)}`);
   }
 }
 
@@ -2387,15 +2571,16 @@ async function handleSettingsSaved(info) {
 async function init() {
   applyLayout();
   try {
-    [state, health, settingsInfo] = await Promise.all([
+    const [opened, ...rest] = await Promise.all([
       fetchState(),
       requestJson("api/health"),
       requestJson("api/settings").catch(() => null)
     ]);
+    [health, settingsInfo] = rest;
+    ({ saved: state, body: syncedState, tag: stateTag } = opened);
     for (const item of state.courses) for (const session of item.sessions) session.messages = session.messages.filter((message) => !message.pending);
     // A memory that already holds enough weak notions (an older course, a backup) gets its recalls at once.
     for (const item of state.courses) C.syncRecalls(item);
-    syncedCourses = new Set(state.courses.map((item) => item.id));
     saveStatus.textContent = SAVED_LABEL;
     saveStatus.className = "save-status";
     updateAgentIndicator();
@@ -2414,11 +2599,13 @@ async function init() {
       onShowReply: showLatestReply
     });
     render();
-    persist({ silent: true });
+    persist();
     setInterval(async () => { if (await refreshHealth()) render(); }, 60000);
     setInterval(checkRemoteState, 5000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) checkRemoteState(); });
-    window.addEventListener("focus", checkRemoteState);
+    // Leaving the page counts too: on a phone it may never come back.
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("focus", catchUp);
+    window.addEventListener("online", catchUp);
     window.addEventListener("kenobi:toast", (event) => showToast(String(event.detail || "")));
     // Online version: the first name changed in « Mon compte » is the one Kenobi uses.
     window.addEventListener("kenobi:profile", () => {

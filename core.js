@@ -1730,7 +1730,304 @@
     return {
       command: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} | head -n 1)"`,
       where: "Dans ton terminal",
-      note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
+      note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
+    };
+  }
+
+  // ── A whole session at once ────────────────────────────────────────────────
+
+  // What drawing a session asks message after message (taskState, answersAttempt, quizAnswer, latestQuiz), read in one
+  // pass: each of them reads the whole session again. A settled message whose instruction is not in `tasks` only says
+  // again the one already open (repeatsOpenTask).
+  function readSession(session) {
+    const reading = {
+      tasks: new Map(sessionTasks(session).map((task) => [task.messageId, task])),
+      answering: new Set(),
+      quizAnswers: new Map(),
+      latestQuiz: latestQuiz(session)
+    };
+    let asked = null;
+    for (const message of Array.isArray(session?.messages) ? session.messages : []) {
+      if (normalizeRole(message.role) === "user") {
+        asked = message;
+        const quiz = message.qcm?.messageId;
+        if (quiz && !reading.quizAnswers.has(quiz)) reading.quizAnswers.set(quiz, message);
+      } else if (carriesAttempt(asked)) reading.answering.add(message.id);
+    }
+    return reading;
+  }
+
+  // ── Server-sent events ─────────────────────────────────────────────────────
+
+  // Reads a stream of events piece by piece: each call returns the events that end with this piece, { type, data }, their
+  // data read as JSON (an event whose data is not JSON is dropped). A line ends with \n, \r\n or \r, and a piece can
+  // stop anywhere, between the two characters of a \r\n included.
+  function eventReader() {
+    let buffer = "";
+    let halfEnd = false;
+    return (text) => {
+      const piece = String(text ?? "");
+      if (!piece) return [];
+      buffer += (halfEnd && piece.startsWith("\n") ? piece.slice(1) : piece).replace(/\r\n?/g, "\n");
+      halfEnd = piece.endsWith("\r");
+      const events = [];
+      let end;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        const event = parseEvent(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+        if (event) events.push(event);
+      }
+      return events;
+    };
+  }
+
+  function parseEvent(raw) {
+    let type = "message";
+    const data = [];
+    for (const line of raw.split("\n")) {
+      if (line.startsWith("event:")) type = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    try {
+      return data.length ? { type, data: JSON.parse(data.join("\n")) } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ── Several pages, one saved state ─────────────────────────────────────────
+  // Two tabs, a phone or a call through the voice gateway can save while a page holds changes of its own. Both started
+  // from the same saved state, the common ancestor: each side's changes are read against it, and the saved ones join
+  // the page's state in place (the page holds its sessions and messages, the reply being written among them).
+  // What only one side changed is kept. Lists of objects are merged entry by entry: what each side added stays, what
+  // one side removed goes unless the other changed it. What both changed stays as the page has it, except where the
+  // other version knows more: the furthest status of a lesson or a recall, the latest date, the notion seen last.
+
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const entryId = (entry) => String(entry?.id ?? "");
+  const skillId = (skill) => stripAccents(skill?.name).toLowerCase().replace(/\s+/g, " ").trim();
+  // Written by looking at a course, not by working in it: no reason to bring back one deleted on the other side, nor to
+  // draw the page again.
+  const VISIT_FIELDS = new Set(["updatedAt", "lastSessionId"]);
+  const LESSON_PROGRESS = ["todo", "current", "review", "done"];
+
+  function moment(value) {
+    const time = Date.parse(value ?? "");
+    return Number.isNaN(time) ? -Infinity : time;
+  }
+
+  // The same JSON data: neither the order of the keys nor a key without a value makes a difference.
+  function sameData(a, b, ignored = null) {
+    if (a === b) return true;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, index) => sameData(item, b[index], ignored));
+    if (!isObject(a) || !isObject(b)) return false;
+    const keys = (value) => Object.keys(value).filter((key) => value[key] !== undefined && !ignored?.has(key));
+    const left = keys(a);
+    return left.length === keys(b).length && left.every((key) => hasOwn(b, key) && sameData(a[key], b[key], ignored));
+  }
+
+  // One field. `settle(page, saved)` picks the value when both sides changed it, the page's by default.
+  function mergeField(base, page, saved, key, settle = (own) => own) {
+    const [before, own, other] = [base?.[key], page[key], saved[key]];
+    if (sameData(own, other) || sameData(before, other)) return false;
+    const value = sameData(before, own) || own === undefined ? other : other === undefined ? own : settle(own, other);
+    if (sameData(value, own)) return false;
+    if (value === undefined) delete page[key];
+    else page[key] = value;
+    return true;
+  }
+
+  // Every field but those of `skip`, merged by their own rule. True when what the page shows changed.
+  function mergeFields(base, page, saved, settle = {}, skip = []) {
+    let changed = false;
+    for (const key of new Set([...Object.keys(page), ...Object.keys(saved)])) {
+      if (skip.includes(key) || key === "__proto__") continue;
+      if (mergeField(base, page, saved, key, hasOwn(settle, key) ? settle[key] : undefined) && !VISIT_FIELDS.has(key)) changed = true;
+    }
+    return changed;
+  }
+
+  // Entries by key. Two entries that share one (an old collision of identifiers) are told apart by their rank.
+  function keyed(list, keyOf) {
+    const seen = new Map();
+    return (Array.isArray(list) ? list : []).map((entry) => {
+      const key = keyOf(entry);
+      const rank = seen.get(key) || 0;
+      seen.set(key, rank + 1);
+      return [rank ? `${key}\u0000${rank}` : key, entry];
+    });
+  }
+
+  // The saved entries the page did not have, each after the one it follows there.
+  function insertEntries(kept, theirs, fresh) {
+    const ours = new Set(kept.map(([key]) => key));
+    const followers = new Map([[null, []]]);
+    let anchor = null;
+    for (const [key, entry] of theirs) {
+      if (fresh.has(entry)) followers.get(anchor).push(entry);
+      else if (ours.has(key)) followers.set((anchor = key), []);
+    }
+    return [...followers.get(null), ...kept.flatMap(([key, entry]) => [entry, ...(followers.get(key) || [])])];
+  }
+
+  // The same for messages, one exchange (a question and what answers it) at a time: in time order with the exchanges
+  // the page added at the same place, and never in the middle of one. A verdict is read on the answer that comes right
+  // after an attempt.
+  function insertExchanges(kept, theirs, fresh) {
+    const list = kept.map(([, message]) => message);
+    const ours = new Map(kept);
+    const shared = new Set(theirs.map(([key]) => ours.get(key)));
+    const asks = (message) => normalizeRole(message?.role) === "user";
+    const nextQuestion = (from) => {
+      let at = from;
+      while (at < list.length && !asks(list[at])) at += 1;
+      return at;
+    };
+    let previous = null;
+    for (let index = 0; index < theirs.length; index += 1) {
+      const [key, message] = theirs[index];
+      if (!fresh.has(message)) {
+        previous = ours.get(key) || previous;
+        continue;
+      }
+      const exchange = [message];
+      while (index + 1 < theirs.length && fresh.has(theirs[index + 1][1]) && !asks(theirs[index + 1][1])) {
+        index += 1;
+        exchange.push(theirs[index][1]);
+      }
+      let at = previous ? list.indexOf(previous) + 1 : 0;
+      if (asks(message)) {
+        at = nextQuestion(at);
+        while (at < list.length && !shared.has(list[at]) && moment(list[at].createdAt) <= moment(message.createdAt)) at = nextQuestion(at + 1);
+      }
+      list.splice(at, 0, ...exchange);
+      previous = exchange[exchange.length - 1];
+    }
+    return list;
+  }
+
+  // Merges a list of objects in place. `mergeEntry(base, page, saved)` merges an entry both sides have and tells whether
+  // the page's changed; `insert` places the entries only the saved list has. A list that only the other side changed is
+  // taken in its order.
+  function mergeList(base, page, saved, { keyOf = entryId, mergeEntry = mergeFields, ignored = null, insert = insertEntries } = {}) {
+    const news = { changed: false, added: [], removed: [] };
+    if (sameData(base, saved)) return news;
+    const untouched = sameData(base, page);
+    const before = new Map(keyed(base, keyOf));
+    const theirs = keyed(saved, keyOf);
+    const others = new Map(theirs);
+    const unchanged = (key, entry) => before.has(key) && sameData(before.get(key), entry, ignored);
+    const kept = keyed(page, keyOf).filter(([key, entry]) => {
+      if (others.has(key)) {
+        if (mergeEntry(before.get(key), entry, others.get(key))) news.changed = true;
+        return true;
+      }
+      if (!unchanged(key, entry)) return true;
+      news.removed.push(entry);
+      return false;
+    });
+    const ours = new Map(kept);
+    news.added = theirs.filter(([key, entry]) => !ours.has(key) && !unchanged(key, entry)).map(([, entry]) => entry);
+    const fresh = new Set(news.added);
+    const merged = untouched ? theirs.map(([key, entry]) => ours.get(key) || entry) : insert(kept, theirs, fresh);
+    if (merged.length !== page.length || merged.some((entry, index) => entry !== page[index])) {
+      page.length = 0;
+      for (const entry of merged) page.push(entry);
+      news.changed = true;
+    }
+    return news;
+  }
+
+  // A list inside an object: merged by its entries when both sides have one, like any other field otherwise.
+  function mergeListOf(base, page, saved, key, options) {
+    if (!Array.isArray(page[key]) || !Array.isArray(saved[key])) return mergeField(base, page, saved, key);
+    return mergeList(base?.[key], page[key], saved[key], options).changed;
+  }
+
+  // An entry that only makes sense as a whole (a level with the note that goes with it): one version or the other.
+  function mergeWhole(prefersSaved) {
+    return (base, page, saved) => {
+      if (sameData(page, saved) || sameData(base, saved)) return false;
+      if (!sameData(base, page) && !prefersSaved(page, saved)) return false;
+      for (const key of Object.keys(page)) delete page[key];
+      Object.assign(page, saved);
+      return true;
+    };
+  }
+
+  // The facts of the memory, newest first.
+  function mergeFacts(base, page, saved) {
+    const has = (list, text) => (Array.isArray(list) ? list : []).some((item) => sameItem(item, text));
+    if (sameData(base, saved) || sameData(page, saved)) return false;
+    const merged = sameData(base, page) ? [...saved]
+      : [...saved.filter((text) => !has(page, text) && !has(base, text)), ...page.filter((text) => has(saved, text) || !has(base, text))];
+    if (sameData(merged, page)) return false;
+    page.splice(0, page.length, ...merged);
+    return true;
+  }
+
+  const latest = (own, other) => (moment(other) > moment(own) ? other : own);
+  const furthest = (steps) => (own, other) => (steps.indexOf(other) > steps.indexOf(own) ? other : own);
+  const RECALL_SETTLE = { status: furthest(["todo", "done"]), attempts: (own, other) => Math.max(Number(own) || 0, Number(other) || 0), triedAt: latest, doneAt: latest };
+  const LESSON_SETTLE = { status: furthest(LESSON_PROGRESS) };
+
+  function mergeMemory(base, page, saved) {
+    const parts = [
+      mergeListOf(base, page, saved, "skills", { keyOf: skillId, mergeEntry: mergeWhole((own, other) => moment(other.updatedAt) > moment(own.updatedAt)) }),
+      mergeListOf(base, page, saved, "journal", { mergeEntry: mergeWhole((own, other) => moment(other.date) > moment(own.date)) }),
+      mergeListOf(base, page, saved, "recalls", { mergeEntry: (before, own, other) => mergeFields(before, own, other, RECALL_SETTLE) }),
+      Array.isArray(page.facts) && Array.isArray(saved.facts) ? mergeFacts(base?.facts, page.facts, saved.facts) : mergeField(base, page, saved, "facts"),
+      mergeFields(base, page, saved, {}, ["skills", "journal", "recalls", "facts"])
+    ];
+    return parts.some(Boolean);
+  }
+
+  function mergeSession(base, page, saved) {
+    const messages = mergeListOf(base, page, saved, "messages", { insert: insertExchanges });
+    return mergeFields(base, page, saved, { updatedAt: latest }, ["messages"]) || messages;
+  }
+
+  function mergeModule(base, page, saved) {
+    const lessons = mergeListOf(base, page, saved, "lessons", { mergeEntry: (before, own, other) => mergeFields(before, own, other, LESSON_SETTLE) });
+    return mergeFields(base, page, saved, {}, ["lessons"]) || lessons;
+  }
+
+  // Two pages that open on the same memory each pack its weak notions: the pack already saved is the one kept, unless
+  // the learner has started the other.
+  function dropTwinRecalls(base, course, saved) {
+    const known = new Set(recallList(base?.memory).map(entryId));
+    const theirs = recallList(saved.memory);
+    const news = theirs.filter((recall) => !known.has(entryId(recall)));
+    const twin = (recall) => news.some((other) => other.items.length === recall.items.length && other.items.every((name) => recall.items.some((item) => sameItem(item, name))));
+    const extra = recallList(course.memory).filter((recall) => !known.has(entryId(recall)) && !theirs.some((other) => entryId(other) === entryId(recall))
+      && twin(recall) && !(course.sessions || []).some((session) => session.recallId === recall.id));
+    if (extra.length) course.memory.recalls = course.memory.recalls.filter((recall) => !extra.includes(recall));
+  }
+
+  function mergeCourse(base, page, saved) {
+    const modules = mergeListOf(base, page, saved, "modules", { mergeEntry: mergeModule });
+    const sessions = mergeListOf(base, page, saved, "sessions", { mergeEntry: mergeSession });
+    const memory = isObject(page.memory) && isObject(saved.memory) ? mergeMemory(base?.memory, page.memory, saved.memory) : mergeField(base, page, saved, "memory");
+    const fields = mergeFields(base, page, saved, { updatedAt: latest }, ["modules", "sessions", "memory"]);
+    // One lesson in progress, the first that is not validated, whatever each side had.
+    if (modules) normalizeCourseProgress(page);
+    if (memory) dropTwinRecalls(base, page, saved);
+    return modules || sessions || memory || fields;
+  }
+
+  // Merges the saved state into the page's, `base` being the one both started from. The course on screen stays the
+  // page's own. Returns what came in: `changed`, the number of messages, the identifiers of the courses that joined or
+  // left.
+  function mergeStates(base, page, saved) {
+    const messageIds = () => page.courses.flatMap((course) => (course.sessions || []).flatMap((session) => (session.messages || []).map(entryId)));
+    const known = new Set(messageIds());
+    const courses = mergeList(base?.courses, page.courses, saved.courses, { mergeEntry: mergeCourse, ignored: VISIT_FIELDS });
+    const fields = mergeFields(base, page, saved, { updatedAt: latest }, ["courses", "activeCourseId"]);
+    return {
+      changed: courses.changed || fields,
+      messages: messageIds().filter((id) => !known.has(id)).length,
+      added: courses.added.map(entryId),
+      removed: courses.removed.map(entryId)
     };
   }
 
@@ -1855,6 +2152,9 @@
     hmacSha256Hex,
     BRIDGE_PROTOCOL_MIN,
     clientOs,
-    bridgeLaunch
+    bridgeLaunch,
+    readSession,
+    eventReader,
+    mergeStates
   };
 });

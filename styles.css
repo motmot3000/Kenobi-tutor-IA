@@ -935,6 +935,9 @@ textarea { caret-color: var(--blue); }
 
 /* Plan du cours */
 .course-heading-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+/* Supprimer le cours : au bout du plan, loin des gestes de tous les jours. */
+.course-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+.course-foot .text-button { color: var(--danger); }
 .course-heading-actions .button { min-height: 36px; }
 .setup-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 22px; padding: 14px 16px; border: 1px solid #f0c890; border-radius: var(--radius); background: var(--accent-light); text-align: left; }
 .setup-banner strong { display: block; font-size: var(--text-base); font-weight: 650; }
