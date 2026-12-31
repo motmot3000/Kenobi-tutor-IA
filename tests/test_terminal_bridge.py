@@ -360,6 +360,51 @@ class WindowsPtyTests(unittest.TestCase):
         self.play(scenario)
 
 
+class WindowsInstallTests(unittest.TestCase):
+    """pywinpty is installed in a pinned version, checked against its hashes."""
+
+    def test_each_python_gets_a_version_made_for_it(self):
+        found = {minor: bridge_module.winpty_requirement((3, minor, 0))[0] for minor in range(8, 16)}
+        self.assertEqual((found[8], found[9]), ("pywinpty==2.0.13", "pywinpty==3.0.3"))
+        self.assertEqual({found[minor] for minor in range(10, 16)}, {"pywinpty==3.1.2"})
+        for _, version, hashes in bridge_module.WINPTY:
+            with self.subTest(version=version):
+                self.assertEqual(len(set(hashes)), len(hashes))
+                self.assertTrue(all(re.fullmatch(r"[0-9a-f]{64}", item) for item in hashes))
+
+    def install(self, answer="", interactive=True, code=0):
+        """What `_ensure_windows_pty` prints and runs without pywinpty: (result, text, pip arguments, requirements)."""
+        runs, written = [], io.StringIO()
+
+        def run(argv, **_):
+            runs.append((argv, Path(argv[-1]).read_text(encoding="ascii")))
+            return subprocess.CompletedProcess(argv, code)
+
+        with mock.patch.dict(sys.modules, winpty=None), mock.patch("builtins.input", return_value=answer), \
+                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: interactive)), \
+                mock.patch.object(bridge_module.subprocess, "run", run), contextlib.redirect_stdout(written):
+            result = bridge_module._ensure_windows_pty()
+        return result, written.getvalue(), runs
+
+    def test_pip_only_takes_the_files_it_was_told(self):
+        requirement, hashes = bridge_module.winpty_requirement()
+        for code in (0, 1):
+            result, text, runs = self.install(code=code)
+            self.assertFalse(result)  # the module is still missing here
+            (argv, listed), = runs
+            self.assertEqual(argv[:5], [sys.executable, "-m", "pip", "install", "--user"])
+            self.assertIn("--require-hashes", argv)
+            self.assertIn("--only-binary=:all:", argv)
+            self.assertEqual(listed, f"{requirement}{hashes}\n")
+            self.assertEqual("a échoué" in text, code == 1)
+
+    def test_nothing_is_installed_without_a_yes(self):
+        self.assertEqual(self.install(answer="n")[2], [])
+        result, text, runs = self.install(interactive=False)
+        self.assertEqual((result, runs), (False, []))
+        self.assertIn(f"pip install --user {bridge_module.winpty_requirement()[0]}\n", text)
+
+
 class SmallFixTests(unittest.TestCase):
     def test_a_relative_or_empty_path_entry_never_finds_a_program(self):
         with tempfile.TemporaryDirectory() as folder:

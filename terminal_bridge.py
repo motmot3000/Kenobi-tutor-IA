@@ -118,6 +118,30 @@ SHELL_LABELS = {
     "pwsh": "PowerShell 7", "powershell": "Windows PowerShell", "cmd": "Invite de commandes",
 }
 OS_LABELS = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}
+# pywinpty, for a real Windows console: the last version with a ready-made file for each Python, from the newest, and the
+# SHA-256 PyPI gives for these files (Intel and ARM). pip refuses any other file, and compiles nothing.
+WINPTY = (
+    ((3, 10), "3.1.2", (
+        "197cb43a5a1c6ed5836907fdcb3f008883386bcdaa05ae0cfdf4848b3624e237",
+        "6b351d5853e0899179f1e82a53c5ebd0d6ea8dca023f1b7f7082f2837002018a",
+        "a58997fa8519694725dca4a297aa7bebada3675263742cfb12fbc5eb09d466e7",
+        "0cd10bc1a08dbb92c8d951f042c93510394862e08a7d1e5d5a3514f798cfdb0e",
+        "220e30a8cccd7f0be3356d4e3e56fdcda2ae45edc1de526b440c4031fe9308da",
+        "50e6504a1d616542036221e3ae38363600b6839f958142c1950a661c938b3a1e",
+        "d968dc4300b497f048318387781ed9931dc0038815f25b4f642a1749448769cb",
+        "804e90d912ba17a246972209c6ae0358ef7c9fe958c2e5388183521113e9131e",
+        "fe0abcffd095642c78ba7c6abf4cc8129dce9568e97a1c9194eea23383d0de29",
+        "30235f396856fbc03c9bb181b4e27bf50f7b355e432e5731729063d920a09867",
+        "980af688956fe78c87882682732e6eea45aa0b8d10a9628812e95878264d5204",
+        "81d83678211cc6f8cd2954e98a8a18d8e5de1e0666900a1df8da70f33572d34d",
+        "ed5c5ca288001590fbf1d5a52c6389f0f6ae7e4751bdc8b2f8f9c7249f266f9b",
+        "0a40537712279ed74d5884b1af9037add1ed4b2e2339e9152268b582abad3a57",
+        "b8c47556fbf19595898dd75f45763072ff1160b080eefabeae8cc43c5acbd720",
+        "7af19f25e769f0c70f5920ce0964c508abdfe01e676cf05d5ed935848d8c782e",
+    )),
+    ((3, 9), "3.0.3", ("0f10e81d52d7f2c4d927f645f247028e64eaf205a3ed9e64dbd998122108a218",)),
+    ((3, 8), "2.0.13", ("61d420c2116c0212808d31625611b51caf621fe67f8a6377e2e8b617ea1c1f7d",)),
+)
 
 _ANSI_RE = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"          # CSI : couleurs, curseur
@@ -2106,6 +2130,12 @@ def _log(message):
 # ── Lancement ───────────────────────────────────────────────────────────────
 
 
+def winpty_requirement(python=sys.version_info):
+    """(pinned version of pywinpty for this Python, the hashes pip has to find)."""
+    version, hashes = next(item[1:] for item in WINPTY if tuple(python[:2]) >= item[0])
+    return f"pywinpty=={version}", "".join(f" --hash=sha256:{item}" for item in hashes)
+
+
 def _ensure_windows_pty():
     """Sous Windows, le vrai terminal passe par pywinpty : on propose de l'installer s'il manque."""
     try:
@@ -2114,17 +2144,24 @@ def _ensure_windows_pty():
         return True
     except ImportError:
         pass
+    requirement, hashes = winpty_requirement()
     print("Pour brancher un vrai terminal sous Windows, le pont a besoin du module pywinpty")
-    print("(PyPI, licence MIT, environ 1 Mo).")
+    print("(PyPI, licence MIT, environ 2 Mo).")
     if not sys.stdin or not sys.stdin.isatty():
-        print(f"Installe-le avec : {sys.executable} -m pip install --user pywinpty")
+        print(f"Installe-le avec : {sys.executable} -m pip install --user {requirement}")
         return False
     answer = input("L'installer maintenant pour ton compte ? [O/n] ").strip().lower()
     if answer not in ("", "o", "oui", "y", "yes"):
         return False
-    result = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "pywinpty"])
+    with tempfile.TemporaryDirectory() as folder:
+        # pip reads hashes in a file only.
+        requirements = Path(folder) / "requirements.txt"
+        requirements.write_text(f"{requirement}{hashes}\n", encoding="ascii")
+        result = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--only-binary=:all:",
+                                 "--require-hashes", "-r", str(requirements)])
     if result.returncode != 0:
         print("L'installation a échoué. Vérifie ta connexion, puis relance le pont.")
+        print("Il faut un Python 64 bits, de la version 3.8 à la version 3.15.")
         return False
     import importlib  # noqa: PLC0415
     import site  # noqa: PLC0415

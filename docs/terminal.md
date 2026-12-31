@@ -16,7 +16,8 @@ A web page cannot open a terminal on its own: a small program, the **terminal br
    - Linux: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/kenobi-terminal*.py | head -n 1)"`
    - macOS: `python3 "$(ls -t ~/Downloads/kenobi-terminal*.py | head -n 1)"`
    - Windows (PowerShell): `py "$((ls $HOME\Downloads\kenobi-terminal*.py | sort LastWriteTime | select -Last 1).FullName)"`,
-     or a double-click. On first launch it offers to install `pywinpty` (needed for a real Windows console).
+     or a double-click. On first launch it offers to install `pywinpty` (needed for a real Windows console): a pinned
+     version, made for a 64-bit Python 3.8 to 3.15, that pip checks against the SHA-256 written in the bridge.
 4. On its first launch it **opens Kenobi already paired**: the link carries an *opening code* that is good for one
    connection and for two minutes (the bridge then hands the page its real code). Otherwise, paste in the panel the
    code printed under « Code à coller dans Kenobi » (`8194-…`).
