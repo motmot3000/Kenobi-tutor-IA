@@ -579,3 +579,15 @@ test("a name no file can have is refused before it is sent, and the field gets t
   await bench.settle();
   assert.equal(bench.bridge.code("boucles-1/Ma_solution-2.py"), "");
 });
+
+test("a folder with more files than the bridge lists says so, and how to open another", async () => {
+  const bench = await boot();
+  const list = async (count) => {
+    bench.bridge.listing = Array.from({ length: count }, (_, index) => ({ name: `f${index}.py` }));
+    bench.$("file-popover").dispatchEvent({ type: "beforetoggle", newState: "open" });
+    await bench.settle();
+    return bench.$("file-list").innerHTML;
+  };
+  assert.doesNotMatch(await list(99), /premiers fichiers/);
+  assert.match(await list(100), /Les 100 premiers fichiers seulement\s: pour un autre, tape son nom/);
+});

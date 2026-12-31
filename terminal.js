@@ -19,6 +19,7 @@
   const BRIDGE_PORTS = [8194, 8195, 8196, 8197, 8198, 8199];
   const DEFAULT_FILE = "exercice.py";
   const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/; // the names the bridge takes
+  const FILES_LISTED = 100; // the bridge lists no more
   const DEFAULTS = { open: false, height: 360, split: 0.52, fontSize: 13, theme: "kenobi", maximized: false };
   const FONT_SIZES = [11, 12, 13, 14, 15, 16, 18];
   const SCROLLBAR = {
@@ -1803,6 +1804,7 @@
       const names = result.files.map((item) => item.name);
       if (!names.includes(file)) names.unshift(file);
       list.innerHTML = names.map((name) => `<li><button type="button" class="file-choice" data-file="${e(name)}" aria-current="${name === file}">${icon("file")}<span>${e(name)}</span>${name === file ? icon("check") : ""}</button></li>`).join("");
+      if (result.files.length >= FILES_LISTED) list.innerHTML += `<li class="file-empty">Les ${FILES_LISTED} premiers fichiers seulement : pour un autre, tape son nom ci-dessous.</li>`;
     } catch (error) {
       list.innerHTML = `<li class="file-empty">${e(C.userMessage(error))}</li>`;
     }
@@ -1830,7 +1832,7 @@
       await switchFile(name);
       editor?.focus();
     } catch (failure) {
-      refuse(failure.message);
+      refuse(C.userMessage(failure));
     }
   }
 
