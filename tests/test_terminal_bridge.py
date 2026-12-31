@@ -229,8 +229,13 @@ class ShellProcessTests(unittest.TestCase):
 
     def test_the_exit_code_is_never_lost(self):
         # The terminal closes a little before the process can be waited for: on a busy computer, one code in five was lost.
-        self.assertEqual({end_in_pty(["/bin/sh", "-c", "exit 3"])[1] for _ in range(20)}, {3})
-        self.assertEqual(end_in_pty(["/bin/sh", "-c", "kill -9 $$"])[1], -9)
+        waitpid = os.waitpid
+        for command, expected in (("exit 3", 3), ("kill -9 $$", -9)):
+            early = [(0, 0)]  # what the first look gets then
+            with self.subTest(command=command), mock.patch.object(
+                    bridge_module.os, "waitpid", lambda *arguments: early.pop() if early else waitpid(*arguments)):
+                self.assertEqual(end_in_pty(["/bin/sh", "-c", command])[1], expected)
+                self.assertEqual(early, [])
 
     def test_a_shell_that_closed_its_terminal_is_not_dead_yet(self):
         self.assertEqual(end_in_pty(["/bin/sh", "-c", "trap '' HUP; exec <&- >&- 2>&-; sleep 0.5; exit 4"])[1], 4)
