@@ -974,15 +974,20 @@ class Client:
             size = struct.unpack("!Q", self._read(8))[0]
         return header[0] & 0x0F, self._read(size)
 
-    def handshake(self, secret, *, port=None, wrong=False):
-        """Preuve mutuelle du protocole 3, comme la page : (message `challenge` du pont, nonce de la page)."""
+    def hello(self):
+        """Premier temps du protocole 3 : (message `challenge` du pont, nonce de la page)."""
         nonce = os.urandom(16).hex()
         self.send({"t": "hello", "nonce": nonce})
-        challenge = self.wait_for(lambda event: event["t"] in ("challenge", "denied"))
-        if challenge["t"] == "challenge":
-            proof = "0" * 64 if wrong else bridge_module.auth_proof("page", secret, port or self.port, nonce,
-                                                                     challenge["nonce"])
-            self.send({"t": "auth", "proof": proof})
+        return self.wait_for(lambda event: event["t"] == "challenge"), nonce
+
+    def prove(self, secret, challenge, nonce, *, port=None, wrong=False):
+        proof = bridge_module.auth_proof("page", secret, port or self.port, nonce, challenge["nonce"])
+        self.send({"t": "auth", "proof": "0" * 64 if wrong else proof})
+
+    def handshake(self, secret, **options):
+        """Preuve mutuelle du protocole 3, comme la page : (message `challenge` du pont, nonce de la page)."""
+        challenge, nonce = self.hello()
+        self.prove(secret, challenge, nonce, **options)
         return challenge, nonce
 
     def denial(self):
@@ -1049,6 +1054,7 @@ def serve(browse, **limits):
         finally:
             await bridge.close()
 
+    limits.setdefault("AUTH_TIMEOUT", 5)
     with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(bridge_module, **limits), \
             mock.patch.dict(os.environ, bridge_environment(Path(folder)), clear=True):
         return asyncio.run(scenario(Path(folder)))
@@ -1596,6 +1602,28 @@ class HandshakeTests(unittest.TestCase):
         client.send({"t": "ping", "id": "p1"})
         self.assertEqual(client.denial()[1], 4401)
         client.close()
+
+    def test_the_open_code_lets_one_page_in_even_when_two_present_it_together(self):
+        def browse(bridge):
+            code = bridge.issue_open_code()
+            pages = [Client(bridge.port) for _ in range(3)]
+            started = [page.hello() for page in pages]  # each one is told that the bridge knows the code
+            answers = []
+            for page, (challenge, nonce) in zip(pages, started):
+                page.prove(code, challenge, nonce)
+            for page in pages:
+                answers.append(page.wait_for(lambda event: event["t"] in ("paired", "denied"))["t"])
+            late = Client(bridge.port)
+            code = bridge.issue_open_code()
+            challenge, nonce = late.hello()
+            bridge._open_code = (code, time.monotonic() - 1)  # its two minutes end before the proof comes
+            late.prove(code, challenge, nonce)
+            answers.append(late.wait_for(lambda event: event["t"] in ("paired", "denied"))["t"])
+            for page in (*pages, late):
+                page.close()
+            return sorted(answers[:3]), answers[3]
+
+        self.assertEqual(serve(browse), (["denied", "denied", "paired"], "denied"))
 
     def test_the_open_code_expires(self):
         with tempfile.TemporaryDirectory() as folder:

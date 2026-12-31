@@ -1856,8 +1856,6 @@ class TerminalBridge:
                 self._refusal("token", "Refusé : ce navigateur a un ancien code. Colle dans Kenobi le code ci-dessous :",
                               f"  {self.pairing_code}")
                 return
-            if granted == "code":
-                self._open_code = None  # à usage unique
             await self._serve(socket_, origin, paired=granted == "code")
         finally:
             if not writer.is_closing():
@@ -1906,6 +1904,10 @@ class TerminalBridge:
         for kind, secret in known:
             if secret and hmac.compare_digest(proof.encode("utf-8"), auth_proof("page", secret, self.port, page_nonce,
                                                                                 bridge_nonce).encode("utf-8")):
+                if kind == "code":
+                    if self._live_open_code() != secret:  # another page used it, or its time ran out, since the challenge
+                        return None
+                    self._open_code = None  # à usage unique
                 return kind
         return None
 
