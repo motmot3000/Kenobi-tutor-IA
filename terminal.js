@@ -182,6 +182,8 @@
   let pasted = false;
   let typedCode = "";
   let overlayView = null;
+  // The control of the overlay that had the focus when it was drawn again, until the focus finds a place.
+  let overlayFocus = "";
   let detected = null;
   let detecting = false;
   let detectTimer = 0;
@@ -937,7 +939,7 @@
       steps.push(`
         <li>
           <div class="plug-step-copy"><strong>Télécharge le pont</strong><span>Un seul fichier Python, réglé pour ce Kenobi.</span></div>
-          <a class="button secondary plug-download" href="${e(download)}" download="kenobi-terminal.py">${icon("download")}kenobi-terminal.py</a>
+          <a class="button secondary plug-download" data-plug="download" href="${e(download)}" download="kenobi-terminal.py">${icon("download")}kenobi-terminal.py</a>
         </li>`);
     }
     if (fresh || status === "absent") {
@@ -957,7 +959,7 @@
           <div class="plug-step-copy"><strong>${e(lead[0])}</strong><span>${e(lead[1])}</span></div>
           <form class="plug-code" data-plug-form>
             <input type="text" name="code" inputmode="text" autocomplete="off" spellcheck="false" placeholder="8194-3f9a…" aria-label="Code affiché par le pont">
-            <button class="button primary" type="submit"${plugBusy ? " disabled" : ""}>${icon("plug")}${plugBusy ? "Branchement…" : "Brancher"}</button>
+            <button class="button primary" type="submit" data-plug="submit"${plugBusy ? " disabled" : ""}>${icon("plug")}${plugBusy ? "Branchement…" : "Brancher"}</button>
           </form>
           ${plugError ? `<p class="plug-error" role="alert">${e(plugError)}</p>` : ""}
         </li>`);
@@ -992,17 +994,32 @@
     else if (status === "failed") view = simpleOverlay("Le pont n’a pas pu lancer le terminal", plugDetail.message || "Le détail est dans la fenêtre du pont.", "retry", "Réessayer");
     else if (status === "exited") view = simpleOverlay("Le terminal s’est fermé", exitCode === 0 ? "Le shell a quitté (commande exit)." : exitCode ? `Le shell s’est arrêté avec le code ${exitCode}.` : "Le shell s’est arrêté.", "restart", "Relancer le terminal");
     else if (status === "replaced") view = simpleOverlay("Terminal ouvert dans un autre onglet", "Un seul onglet à la fois pilote le terminal.", "retry", "Le reprendre ici");
-    if (view === overlayView) return;
-    overlayView = view;
-    const active = overlay.contains(document.activeElement) ? document.activeElement : null;
-    const focused = active ? active.name || active.dataset.plugOs || active.dataset.plug || "" : null;
-    overlay.classList.toggle("is-plug", NEEDS_PLUG.has(status));
-    overlay.hidden = !view;
-    overlay.innerHTML = view;
-    const input = overlay.querySelector("input[name=code]");
-    if (input) input.value = typedCode;
-    if (focused === "code") input?.focus();
-    else if (focused) overlay.querySelector(`[data-plug-os="${focused}"], [data-plug="${focused}"]`)?.focus();
+    const active = document.activeElement;
+    if (overlay.contains(active)) overlayFocus = active.name || active.dataset.plugOs || active.dataset.plug || "";
+    else if (active !== document.body) overlayFocus = ""; // the learner went elsewhere
+    if (view !== overlayView) {
+      overlayView = view;
+      overlay.classList.toggle("is-plug", NEEDS_PLUG.has(status));
+      overlay.hidden = !view;
+      overlay.innerHTML = view;
+      const field = overlay.querySelector("input[name=code]");
+      if (field) field.value = typedCode;
+    }
+    if (overlayFocus && !overlay.contains(document.activeElement)) giveFocusBack(overlay);
+  }
+
+  // The control that had the focus is gone with the panel: the same one gets it back, and once the terminal is plugged in
+  // the editor (or the terminal, in a command-line course) takes it.
+  function giveFocusBack(overlay) {
+    if (status === "ready") {
+      overlayFocus = "";
+      if (shellOnly()) focusTerminal();
+      else editor?.focus();
+      return;
+    }
+    const control = overlay.querySelector(`[data-plug-os="${overlayFocus}"], [data-plug="${overlayFocus}"]`);
+    // « Brancher » is off while the code is checked: the field takes the focus.
+    (control && !control.disabled ? control : overlay.querySelector("input[name=code]"))?.focus();
   }
 
   function updateTitle() {

@@ -682,3 +682,64 @@ test("a service stopped on the server's computer is tried again when the page co
 });
 
 // ── The focus, when the panel is drawn again ───────────────────────────────
+
+test("every control of the plug panel can get its focus back", async () => {
+  for (const routes of [{ health: {} }, { health: { 8194: health(2) } }]) {
+    const h = boot({ routes: { terminal: { available: false, reason: "remote" }, ...routes }, session: routes.health[8194] ? { [SESSION_KEY]: `8194-${TOKEN}` } : {} });
+    await h.settle();
+    const controls = h.overlay().match(/<(?:a|button|input)\b[^>]*>/g);
+    assert.ok(controls.length >= 6);
+    for (const control of controls) assert.match(control, /\s(?:name|data-plug|data-plug-os)="/);
+  }
+});
+
+// The focus on a control of the overlay, lost like in a browser when the overlay is drawn again.
+function focusOn(h, plug) {
+  const overlay = h.el("term-overlay");
+  const control = { dataset: { plug } };
+  const { body } = h.document;
+  let html = overlay.innerHTML;
+  Object.defineProperty(overlay, "innerHTML", { configurable: true, get: () => html, set: (value) => {
+    html = value;
+    if (h.document.activeElement === control) h.document.activeElement = body;
+  } });
+  overlay.contains = (node) => node === control;
+  h.document.activeElement = control;
+  return overlay;
+}
+
+test("« Brancher » pressed from the keyboard does not lose the focus: the field while the code is checked, then the editor", async () => {
+  const h = boot({ routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await h.settle();
+  const overlay = focusOn(h, "submit");
+  const focused = [];
+  overlay.querySelector("input[name=code]").focus = () => focused.push("code");
+  Object.assign(overlay.querySelector('[data-plug-os="submit"], [data-plug="submit"]'), { disabled: true, focus: () => focused.push("submit") });
+  overlay.dispatchEvent({ type: "submit", target: { matches: () => true, elements: { code: { value: `8194-${TOKEN}` } } }, preventDefault() {} });
+  assert.deepEqual(focused, ["code"], "its button is off");
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  assert.equal(h.editorFocused(), 1);
+});
+
+test("« Réessayer » keeps the focus through a try that fails, and gives it to the editor when one works", async () => {
+  const h = boot({ routes: { terminal: "hold", health: { 8194: health() } } });
+  await h.settle();
+  await h.answer({ available: false, reason: "bridge" });
+  assert.equal(h.status(), "bridge");
+  const overlay = focusOn(h, "retry");
+  let focused = 0;
+  overlay.querySelector('[data-plug-os="retry"], [data-plug="retry"]').focus = () => { focused += 1; };
+  retry(h);
+  await h.settle();
+  await h.answer(null);
+  assert.equal(h.status(), "offline");
+  assert.equal(focused, 1);
+  retry(h);
+  await h.settle();
+  await h.answer({ available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN });
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  assert.equal(h.editorFocused(), 1);
+});
