@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { mount, webInfo, tick, events, file, streamOf, q, qa, dialogHtml, MARKUP, poisoned } = require("./helpers/settings_app.js");
+const { mount, webInfo, tick, events, file, streamOf, q, qa, dialogHtml, type, MARKUP, poisoned } = require("./helpers/settings_app.js");
 
 async function openWriting(options) {
   const app = mount(options);
@@ -110,21 +110,32 @@ test("an answer whose line ends are « \\r\\n », cut anywhere, is read like any
   assert.ok(q(doc, '[data-import="accept"]'), "the course is shown");
 });
 
-test("stopping the writing marks the draft as incomplete, without an error", async () => {
+// An answer that sends its events when the test says so, and stops when the page gives up (the stop button).
+function heldStream() {
   const encoder = new TextEncoder();
-  const { doc } = await openWriting({ routes: {
-    // One piece of the document, then nothing until the page gives up (the stop button aborts the request).
-    "api/courses/write": (method, body, init) => ({ ok: true, status: 200, json: async () => ({}), body: { getReader: () => {
-      let sent = false;
-      return { read: () => new Promise((resolve, reject) => {
-        if (!sent) {
-          sent = true;
-          resolve({ done: false, value: encoder.encode(events(["delta", { text: "# Début\n" }])[0]) });
-        } else init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
-      }) };
-    } } })
-  } });
+  const pieces = [];
+  let wake = () => {};
+  const send = (...pairs) => { pieces.push(...events(...pairs)); wake(); };
+  const route = (method, body, init) => ({ ok: true, status: 200, json: async () => ({}), body: { getReader: () => ({
+    read: async () => {
+      while (!pieces.length) {
+        await new Promise((resolve, reject) => {
+          wake = resolve;
+          init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+        });
+      }
+      return { done: false, value: encoder.encode(pieces.shift()) };
+    }
+  }) } });
+  return { route, send };
+}
+const drop = (doc, ...files) => doc.getElementById("import-dialog").emit("drop", { dataTransfer: { files } });
+
+test("stopping the writing marks the draft as incomplete, without an error", async () => {
+  const stream = heldStream();
+  const { doc } = await openWriting({ routes: { "api/courses/write": stream.route } });
   q(doc, '[data-import="write"]').click();
+  stream.send(["delta", { text: "# Début\n" }]);
   await tick(20);
   q(doc, '[data-import="stop-write"]').click();
   await tick(20);
@@ -132,6 +143,40 @@ test("stopping the writing marks the draft as incomplete, without an error", asy
   assert.match(dialogHtml(doc, "import-dialog"), /incomplet/);
   assert.equal(doc.getElementById("course-draft").value, "# Début\n");
 });
+
+test("a file dropped or chosen while the model works changes nothing on screen", async () => {
+  const [writing, analysis] = [heldStream(), heldStream()];
+  const { doc } = await openWriting({ routes: { "api/courses/write": writing.route, "api/courses/import": analysis.route } });
+  q(doc, '[data-import="write"]').click();
+  writing.send(["delta", { text: "# Début\n" }]);
+  await tick(20);
+  drop(doc, file("autre.md", "# Autre\n"));
+  await tick(20);
+  assert.ok(q(doc, '[data-import="stop-write"]'), "the writing can still be stopped");
+  writing.send(["done", { markdown: "# Cours A\n", model: "m", truncated: false }]);
+  await tick(20);
+  assert.equal(doc.getElementById("course-draft")?.value, "# Cours A\n");
+
+  q(doc, '[data-import="use-draft"]').click();
+  await tick(20);
+  assert.ok("readonly" in doc.getElementById("course-draft").attrs, "the document being analysed cannot be edited");
+  drop(doc, file("autre.md", "# Autre\n"));
+  await tick(20);
+  assert.equal(doc.getElementById("course-draft")?.value, "# Cours A\n");
+  analysis.send(["error", { message: "arrêt du test" }]);
+  await tick(20);
+
+  q(doc, '[data-import-mode="file"]').click();
+  q(doc, '[data-import="run"]').click();
+  await tick(20);
+  assert.equal(doc.getElementById("import-drop").disabled, true, "no other file is asked for meanwhile");
+  const input = doc.getElementById("import-file"); // its picker may have been open already
+  input.files = [file("autre.md", "# Autre\n")];
+  input.emit("change");
+  await tick(20);
+  assert.doesNotMatch(dialogHtml(doc, "import-dialog"), /autre\.md/);
+});
+
 
 test("an emptied draft is refused, not replaced by the old one", async () => {
   const { doc, posted } = await openWriting({ routes: {

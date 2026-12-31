@@ -869,7 +869,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     } else {
       body = `
         <p class="sheet-intro">Donne à Kenobi le document Markdown d’un cours d’informatique ou de code : ses objectifs, ses modules, ses leçons. Il en tire le plan, ce que chaque leçon doit t’apprendre, et ouvre une mémoire propre à ce cours.</p>
-        <button class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop" type="button" data-import="pick-file">
+        <button class="drop-zone ${state.text ? "has-file" : ""}" id="import-drop" type="button" data-import="pick-file" ${state.running ? "disabled" : ""}>
           ${icon(state.text ? "file" : "upload")}
           ${state.text ? `<strong>${e(state.name)}</strong><span>${C.plural(state.lines, "ligne", state.lines.toLocaleString("fr-FR"))} · clique pour changer de fichier</span>` : `<strong>Dépose le fichier .md du cours</strong><span>ou clique pour le choisir</span>`}
         </button>
@@ -918,7 +918,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const actions = writing
       ? `<button class="button secondary" type="button" data-import="stop-write">${icon("stop")}Arrêter</button>`
       : state.draft
-        ? `<button class="button ghost" type="button" data-import="restart-write">${icon("repeat")}Recommencer</button><button class="button secondary" type="button" data-import="download-draft">${icon("download")}Télécharger le .md</button><button class="button primary" type="button" data-import="use-draft" ${state.running ? "disabled" : ""}>${icon("check")}${state.running ? "Analyse en cours…" : "Créer ce cours"}</button>`
+        ? `<button class="button ghost" type="button" data-import="restart-write" ${state.running ? "disabled" : ""}>${icon("repeat")}Recommencer</button><button class="button secondary" type="button" data-import="download-draft">${icon("download")}Télécharger le .md</button><button class="button primary" type="button" data-import="use-draft" ${state.running ? "disabled" : ""}>${icon("check")}${state.running ? "Analyse en cours…" : "Créer ce cours"}</button>`
         : `<button class="button primary" type="button" data-import="write" ${analysed ? "" : "disabled"}>${icon("spark")}Écrire le cours</button>`;
     return `
       <p class="sheet-intro">Dis à ton IA ce que tu veux apprendre : le sujet, ton niveau, ton but, le temps que tu as. Elle écrit le document du cours au format de Kenobi ; tu le relis ou le modifies, puis Kenobi en tire le plan et ouvre le cours.</p>
@@ -926,7 +926,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       <div class="field"><label class="field-label" for="course-wish">Ce que tu veux apprendre</label>
         <textarea id="course-wish" rows="4" maxlength="4000" ${writing ? "readonly" : ""} placeholder="Exemple : je débute, je veux apprendre à automatiser mes fichiers Excel avec Python, 20 minutes par jour pendant un mois. Je connais un peu les formules.">${e(state.wish)}</textarea></div>
       ${state.draft || writing ? `<div class="field"><label class="field-label" for="course-draft">Le cours écrit par ${e(state.draftModel || ai?.model || "ton IA")}</label>
-        <textarea id="course-draft" class="course-draft" rows="14" spellcheck="false" ${writing ? "readonly" : ""}>${e(state.draft)}</textarea>
+        <textarea id="course-draft" class="course-draft" rows="14" spellcheck="false" ${writing || state.running ? "readonly" : ""}>${e(state.draft)}</textarea>
         <span class="field-hint">${writing ? "Il s’écrit sous tes yeux." : state.incomplete ? "Ce document est incomplet : termine-le ici avant de créer le cours, ou clique sur « Recommencer »." : "Relis-le : tu peux le modifier ici avant de créer le cours, ou le télécharger pour le garder."}</span></div>` : ""}
       ${state.error ? `<p class="sheet-warning is-error">${icon("info")}<span>${e(state.error)}</span></p>` : ""}
       ${writing ? progressBar(writingLabel(state)) : ""}
@@ -950,7 +950,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
           if (area) {
             area.value = state.draft;
             area.scrollTop = area.scrollHeight;
-          } else if (importState === state) renderImport();
+          }
           setProgress(writingLabel(state));
         } else if (type === "done") {
           Object.assign(state, { draft: data.markdown || state.draft, draftModel: data.model || "" });
@@ -1056,8 +1056,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     if (!dialog.open) dialog.showModal();
   }
 
+  // Not while the model works: the dialog shows what it is writing or analysing, and the way to stop it.
+  const takesFile = () => !importState.running && !importState.writing && !importState.course;
+
   async function takeFile(file) {
-    if (!file) return;
+    if (!file || !takesFile()) return;
     const last = turn("file");
     const found = await readCourseFile(file);
     if (!last()) return; // another file was chosen since, or the learner went elsewhere
@@ -1171,12 +1174,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     });
     importDialog.addEventListener("click", handleImportClick);
     importDialog.addEventListener("change", (event) => { if (event.target.id === "import-file") takeFile(event.target.files[0]); });
-    importDialog.addEventListener("dragover", (event) => { event.preventDefault(); $("import-drop")?.classList.add("is-drop"); });
+    importDialog.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (takesFile()) $("import-drop")?.classList.add("is-drop");
+      else event.dataTransfer.dropEffect = "none";
+    });
     importDialog.addEventListener("dragleave", () => $("import-drop")?.classList.remove("is-drop"));
     importDialog.addEventListener("drop", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (!importState?.running && !importState?.course) takeFile(event.dataTransfer?.files?.[0]);
+      $("import-drop")?.classList.remove("is-drop");
+      takeFile(event.dataTransfer?.files?.[0]);
     });
     importDialog.addEventListener("close", () => { importState?.controller?.abort(); importState?.writeController?.abort(); });
     confirmDialog.addEventListener("click", (event) => {
