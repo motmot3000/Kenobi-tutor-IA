@@ -41,7 +41,7 @@ class FakeBridge {
       return file ? { t: "file", exists: true, code: file.code, path, mtime: file.mtime } : { t: "file", exists: false, code: "", path };
     }
     if (message.t === "save") {
-      if (typeof message.mtime === "number" && file && (message.mtime === 0 || message.mtime !== file.mtime)) {
+      if (file && (!message.mtime || message.mtime !== file.mtime)) {
         return { t: "conflict", file: message.file, mtime: file.mtime, message: "Le fichier a changé sur le disque." };
       }
       this.clock += 10;
