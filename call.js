@@ -895,7 +895,7 @@
     let problem = "";
     let label = "";
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      problem = "Le micro demande une page sûre : ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.";
+      problem = "Le micro demande une page sûre : ouvre Kenobi sur l’ordinateur qui l’héberge (http://127.0.0.1) ou en HTTPS.";
     } else if (!window.AudioWorkletNode || !(window.AudioContext || window.webkitAudioContext) || !VoiceActivity) {
       problem = "Ce navigateur est trop ancien pour l’appel : mets-le à jour ou essaie-en un autre.";
     } else {
