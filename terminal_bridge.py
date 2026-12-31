@@ -1392,6 +1392,8 @@ class TerminalBridge:
                      "KENOBI_MARK_KEY"):
             env.pop(name, None)
         env.update(COLORTERM="truecolor", TERM_PROGRAM="kenobi", KENOBI_TERMINAL="1")
+        if not WINDOWS:
+            env["TERM"] = "xterm-256color"
         kind = self.shell_kind
         if kind in POWERSHELL_KINDS:
             if mark_key:
@@ -1400,7 +1402,6 @@ class TerminalBridge:
             return [self.shell, "-NoLogo", "-NoExit", "-EncodedCommand", encoded], env
         if WINDOWS:
             return [self.shell], env
-        env["TERM"] = "xterm-256color"
         if kind == "zsh":
             folder = self.integration_dir()
             env["KENOBI_USER_ZDOTDIR"] = env.get("ZDOTDIR") or env.get("HOME") or self.home

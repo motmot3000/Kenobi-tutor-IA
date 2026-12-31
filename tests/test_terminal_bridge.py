@@ -724,7 +724,10 @@ class FileTests(unittest.TestCase):
 
     def test_powershell_receives_its_integration_without_a_script_file(self):
         self.bridge.shell, self.bridge.shell_kind = "/usr/bin/pwsh", "pwsh"
-        argv, _ = self.bridge.shell_command()
+        with mock.patch.dict(os.environ):
+            os.environ.pop("TERM", None)  # a service has none: without it, PowerShell knows neither colours nor arrows
+            argv, env = self.bridge.shell_command()
+        self.assertEqual(env.get("TERM"), None if os.name == "nt" else "xterm-256color")
         self.assertEqual(argv[:4], ["/usr/bin/pwsh", "-NoLogo", "-NoExit", "-EncodedCommand"])
         script = base64.b64decode(argv[4]).decode("utf-16-le")
         self.assertIn("633;E;", script)
