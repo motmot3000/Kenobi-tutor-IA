@@ -154,10 +154,23 @@ class El {
     this.dispatch("close", {});
   }
   focus() { this.doc.activeElement = this; }
-  select() {}
+  // Selecting a field gives it the focus, unless it is behind an open dialog: the page there is inert.
+  select() {
+    const open = this.doc.body.children.filter((node) => node.tag === "dialog" && node.open).pop();
+    if (!open || this.closest("dialog") === open) this.focus();
+  }
   blur() { if (this.doc.activeElement === this) this.doc.activeElement = null; }
-  remove() {}
-  append() {}
+  remove() {
+    this.doc._drop([this]);
+    if (this.parent) this.parent.children = this.parent.children.filter((node) => node !== this);
+    this.parent = null;
+  }
+  append(node) {
+    node.parent = this;
+    this.children.push(node);
+  }
+  get className() { return [...this.classes].join(" "); }
+  set className(names) { this.setAttribute("class", names); }
   click() {
     if (this.disabled) return;
     this.doc.clicks.push(this);
