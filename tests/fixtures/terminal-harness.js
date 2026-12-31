@@ -180,7 +180,7 @@ const fakeEditor = () => {
 };
 
 // routes: { terminal: <body of api/terminal or a function>, health: { [port]: <body> | null | "hang" } }
-function boot({ backend = "server", routes = {}, hash = "", stored = {}, session = {}, vault = null } = {}) {
+function boot({ backend = "server", routes = {}, hash = "", stored = {}, session = {}, vault = null, narrow = false } = {}) {
   FakeSocket.all = [];
   FakeTerminal.all = [];
   const registry = new Map();
@@ -202,6 +202,7 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
   documentNode.head = { insertBefore: (node) => asked.push(node) };
   const nameOf = (node) => String(node.src || node.href).split("/").pop();
   const observers = [];
+  const width = { matches: narrow, listeners: [], addEventListener: (_, fn) => width.listeners.push(fn) };
   const local = new Map(Object.entries({ "kenobi.terminal.v1": JSON.stringify({ open: true, editor: false }), ...stored }));
   const tab = new Map(Object.entries(session));
   const storage = (map) => ({
@@ -243,6 +244,7 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     KENOBI_BACKEND: backend,
     KenobiEditor: { create: () => fakeEditor() },
     KenobiVault: vault || undefined,
+    matchMedia: () => width,
     ResizeObserver: class { constructor(fn) { observers.push(fn); } observe() {} },
     requestAnimationFrame: (fn) => clock.setTimeout(fn, 0),
     cancelAnimationFrame: (id) => clock.clearTimeout(id),
@@ -265,6 +267,11 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     show(width = 640, height = 300) {
       Object.assign(documentNode.getElementById("xterm-host"), { clientWidth: width, clientHeight: height });
       for (const fn of observers) fn();
+    },
+    // The window gets wider, or narrower than what the drawer needs.
+    resize(small) {
+      width.matches = small;
+      for (const fn of width.listeners) fn();
     },
     asked: () => asked.map(nameOf),
     async deliver(...names) {

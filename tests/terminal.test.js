@@ -424,3 +424,32 @@ test("the focus asked for while xterm.js loads goes to the terminal, unless the 
     assert.equal(h.term().focused, moved ? 0 : 1);
   }
 });
+
+// ── A phone, where styles.css hides the drawer ─────────────────────────────
+
+test("on a phone the page looks for no bridge, even if the terminal was left open in this browser", async () => {
+  const h = boot({ narrow: true, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } }, session: { [SESSION_KEY]: `8194-${TOKEN}` } });
+  await h.settle();
+  await h.clock.advance(30000);
+  assert.deepEqual(h.fetches, ["api/terminal"]);
+  assert.equal(h.sockets().length, 0);
+  assert.equal(h.status(), "off");
+  h.resize(false); // turned to landscape, or a window made wider
+  await h.settle();
+  assert.equal(h.sockets().length, 1, "it opens as it was left");
+});
+
+test("what asks for the terminal on a phone says that it needs a wider screen, and opens nothing", async () => {
+  const h = boot({ narrow: true, stored: { "kenobi.terminal.v1": "{}" }, routes: { terminal: { available: false, reason: "remote" } } });
+  await h.settle();
+  h.terminal.loadCode("print(1)");
+  h.terminal.openFile("solution.py");
+  h.terminal.goToLine("exercice.py", 3, "boucles-1");
+  h.terminal.open();
+  await h.settle();
+  assert.equal(h.toasts.length, 4);
+  for (const text of h.toasts) assert.match(text, /écran plus large/);
+  assert.equal(h.status(), "off");
+  assert.equal(JSON.parse(h.local.get("kenobi.terminal.v1")).open, undefined);
+  assert.deepEqual(h.fetches, ["api/terminal"]);
+});

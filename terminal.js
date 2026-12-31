@@ -83,6 +83,9 @@
   // Firefox lets it through: checked with Firefox 153 ESR on 2026-11-10.
   const BLOCKS_LOCAL_ACCESS = /Chrome\//.test(navigator.userAgent) && !/Firefox\//.test(navigator.userAgent) && !window.isSecureContext;
 
+  // Under this width styles.css hides the drawer (a phone): no terminal opens, no bridge is looked for.
+  const noTerminalScreen = window.matchMedia?.("(max-width: 760px)");
+
   const $ = (id) => document.getElementById(id);
   const e = (value) => C.escapeHtml(value);
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1019,7 +1022,12 @@
 
   // ── Drawer layout ─────────────────────────────────────────────────────────
 
+  // False when the terminal cannot open.
   function setOpen(open, { focus = false } = {}) {
+    if (open && !settings.open && noTerminalScreen?.matches) {
+      hooks.toast("L’éditeur et le terminal demandent un écran plus large : élargis la fenêtre, ou ouvre Kenobi sur un ordinateur.");
+      return false;
+    }
     settings.open = open;
     storeSettings();
     drawer.dataset.state = open ? "open" : "closed";
@@ -1031,7 +1039,7 @@
     $("terminal-toggle").title = open ? "Fermer et désactiver le terminal (Ctrl+J)" : "Ouvrir et activer le terminal (Ctrl+J)";
     if (!open) {
       deactivate();
-      return;
+      return true;
     }
     if (!shellOnly()) ensureEditor();
     updateEditable();
@@ -1042,6 +1050,7 @@
       else if (!shellOnly()) editor?.focus();
       else focusTerminal();
     });
+    return true;
   }
 
   // Open: plug into the bridge (or show how to plug this computer).
@@ -1905,9 +1914,7 @@
   }
 
   function loadCode(code) {
-    if (shellOnly()) return;
-    setOpen(true);
-    if (!editor) return;
+    if (shellOnly() || !setOpen(true) || !editor) return;
     const text = String(code || "").replace(/\n?$/, "\n");
     if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis d’abord « Garder ma version » ou « Recharger le fichier », puis clique de nouveau sur « Éditeur ».");
     if (status !== "ready" || !loaded()) {
@@ -1922,8 +1929,7 @@
   }
 
   async function openFile(name) {
-    if (shellOnly()) return;
-    setOpen(true, { focus: true });
+    if (shellOnly() || !setOpen(true, { focus: true })) return;
     if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
     if (status === "ready") editor?.focus();
   }
@@ -1931,7 +1937,7 @@
   async function goToLine(name, line, lessonId) {
     if (shellOnly()) return;
     if (lessonId && lessonId !== lesson.id) return hooks.toast("Ce code appartient à une autre leçon que celle ouverte.");
-    setOpen(true);
+    if (!setOpen(true)) return;
     if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
     if (status === "ready") editor?.goToLine(line);
   }
@@ -2039,6 +2045,10 @@
     hooks = { ...hooks, ...options };
     drawer = $("terminal-drawer");
     if (!drawer) return;
+    if (noTerminalScreen?.matches) settings.open = false;
+    noTerminalScreen?.addEventListener?.("change", () => {
+      if (!noTerminalScreen.matches && available && readJson(STORAGE_KEY).open) setOpen(true);
+    });
     takePairingFromUrl();
     updateMenu();
     applyLayout();
@@ -2160,6 +2170,6 @@
       if (shellCommands.includes(commands.at(-1))) sharedCommand = commands.at(-1);
     },
     // Command-line courses open directly on the shell.
-    open: () => { setOpen(true); requestAnimationFrame(focusTerminal); },
+    open: () => { if (setOpen(true)) requestAnimationFrame(focusTerminal); },
   };
 })();
