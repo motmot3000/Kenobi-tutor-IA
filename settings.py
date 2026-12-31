@@ -249,8 +249,8 @@ class Settings:
         return data, ""
 
     def lost_keys(self):
-        """The saved keys that cannot be read because the settings file is ignored (`load`): all of them, even if it may
-        hold none. It is the only sign, on the page, that the settings are ignored; saving then says what to do."""
+        """The saved keys that cannot be read because the settings file is ignored (`load`): all of them, whatever it holds.
+        It is the only sign, on the page, that the settings are ignored; saving then says what to do."""
         if not getattr(self, "path", None) or not self._read()[1]:
             return []
         return list(KEY_SLOTS)
