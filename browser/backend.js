@@ -478,7 +478,7 @@
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
-        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8194-3f9a…");
+        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre.");
         keep(SECRET.local, String(local.code).trim(), pairing.url);
         Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES, unconfirmed: false });
       } else if ("url" in local) {

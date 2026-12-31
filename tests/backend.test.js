@@ -321,6 +321,7 @@ test("the visit-only mode survives a reload of the page", async () => {
 test("voice bridge pairing codes are checked", async () => {
   const bad = await post("settings", { voice: { local: { code: "pas-un-code" } } });
   assert.equal(bad.status, 400);
+  assert.doesNotMatch((await bad.json()).error, /819\d/, "the bridge shows its own code: an example of another port would mislead");
   const info = await (await post("settings", { voice: { engine: "local", local: { code: `8196-${"a".repeat(43)}` } } })).json();
   assert.equal(info.voice.local.paired, true);
   assert.equal(info.voice.local.url, "http://127.0.0.1:8196");
