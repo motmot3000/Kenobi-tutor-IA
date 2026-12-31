@@ -38,8 +38,10 @@ Réglages › Modèle d’IA › « Où garder tes clés »:
 « Oublier toutes les clés » erases them and keeps the chosen mode. A passphrase vault that is locked cannot keep its
 passphrase (nothing proves it) and goes back to the default mode. Key names (never values) stay readable so a locked
 vault can say which keys exist. Several tabs share one vault: every write reads what is stored first, so a tab never
-erases the keys another one saved, and a passphrase chosen in one tab locks the others. A key that was saved and
-cannot be decrypted any more (the browser lost its key) is reported, never silently replaced by an empty vault.
+erases the keys another one saved; a passphrase chosen in one tab locks the others, and « Oublier toutes les clés »
+empties them all, and unplugs the terminal and the voice bridge in every tab. A key is kept with the address it opens and
+goes nowhere else, whatever provider another tab chooses. A key that was saved and cannot be decrypted any more (the
+browser lost its key) is reported, never silently replaced by an empty vault.
 
 ### The page
 
@@ -50,6 +52,8 @@ cannot be decrypted any more (the browser lost its key) is reported, never silen
   loopback only for HTTP (local models, the bridges).
 - A provider that answers with a redirection is an error: Kenobi never follows it, so a key cannot leave the host you
   configured.
+- A backup file brings no key, and the address it brings for the model or the speech server receives nothing until you
+  save it in the settings, unless it was already yours or is on your computer.
 
 **Advice**: use a dedicated API key with a spending limit, and revoke it if you think it leaked. On a shared
 computer, choose the passphrase or the visit-only mode, and erase the site's data when you leave.
