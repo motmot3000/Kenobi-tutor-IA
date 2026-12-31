@@ -784,42 +784,71 @@
     return json(200, await lazy.tutor().testConnection(ai), { "Cache-Control": "no-store" });
   }
 
+  // The ids a new course cannot take: those of the state, of the trash, and of the other documents kept by an import (a
+  // course joins the state when the page saves it). The same document finds its place back. As server.py `_taken_course_ids`.
+  function* takenIds(kv, document) {
+    const taken = new Set(coursesOf((yield kv.get("state"))?.state).map((course) => course.id));
+    for (const item of (yield kv.get("trash")) || []) if (item?.course?.id) taken.add(item.course.id);
+    for (const key of yield kv.getAllKeys()) {
+      if (String(key).startsWith("doc:") && (yield kv.get(key)) !== document) taken.add(key.slice(4));
+    }
+    return taken;
+  }
+
+  // The id of a new course, or the first free one after it (courses._unique, 24 characters at most).
+  function freeId(id, taken) {
+    let free = id;
+    for (let number = 2; taken.has(free); number += 1) {
+      const suffix = `-${number}`;
+      free = id.slice(0, 24 - suffix.length).replace(/^-+|-+$/g, "") + suffix;
+    }
+    return free;
+  }
+
   async function importCourse(request) {
     const payload = await readJson(request);
     const Courses = lazy.courses();
     const filename = String(payload.filename || "cours.md").slice(0, 120);
     const textValue = Courses.checkDocument(payload.markdown);
     const { state } = await loadStateRecord();
-    const existing = new Set((state.courses || []).map((course) => course.id));
-    for (const item of (await Store.get("trash")) || []) if (item?.course?.id) existing.add(item.course.id);
+    const existing = (await Store.atomic((kv) => takenIds(kv, textValue), "readonly")) || coursesOf(state).map((course) => course.id);
     const ai = payload.useAi === false ? null : await requireAi();
     const usable = ai && ai.configured ? ai : null;
     return sse(async function* (signal) {
-      const progress = [];
-      let last = 0;
       yield ["progress", { stage: usable ? "analysis" : "outline", chars: [...textValue].length, model: usable ? usable.model : "" }];
-      let result = null;
-      let failure = null;
-      Courses.importCourse(textValue, filename, {
+      const reports = [];
+      let last = 0;
+      let over = false;
+      let wake = () => {};
+      const analysis = Courses.importCourse(textValue, filename, {
         ai: usable, existingIds: [...existing], signal,
         onProgress: (received) => {
           const now = Date.now();
-          if (now - last > 400) {
-            last = now;
-            progress.push(received);
-          }
+          if (now - last <= 400) return;
+          last = now;
+          reports.push(received);
+          wake();
         }
-      }).then((value) => { result = value; }, (error) => { failure = error; });
-      while (!result && !failure) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        while (progress.length) yield ["progress", { stage: "analysis", received: progress.shift() }];
+      });
+      analysis.catch(() => {}).then(() => { over = true; wake(); });
+      while (!over || reports.length) {
+        if (reports.length) yield ["progress", { stage: "analysis", received: reports.shift() }];
+        else await new Promise((resolve) => { wake = resolve; });
       }
-      if (failure) {
-        if (failure.name === "CourseError" || failure.name === "ProviderError") throw new ApiError(400, failure.message);
-        throw failure;
+      let course;
+      let notice;
+      try {
+        [course, notice] = await analysis;
+      } catch (error) {
+        if (error.name === "CourseError" || error.name === "ProviderError") throw new ApiError(400, error.message);
+        throw error;
       }
-      const [course, notice] = result;
-      await Store.set(`doc:${course.id}`, textValue);
+      course.id = await withStateLock(() => Store.atomic(function* (kv) {
+        // Again: an analysis lasts, and another import may have taken the id meanwhile.
+        const id = freeId(course.id, yield* takenIds(kv, textValue));
+        yield kv.put(textValue, `doc:${id}`);
+        return id;
+      }));
       yield ["done", { course, notice }];
     }, request.signal);
   }
@@ -1285,7 +1314,7 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, cleanText, withStateLock, repairSurrogates, checkSize,
+      loadStateRecord, cleanText, withStateLock, repairSurrogates, checkSize, freeId,
       routes: () => ({ GET: Object.keys(GET_ROUTES), POST: Object.keys(POST_ROUTES) }),
       setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }

@@ -145,6 +145,13 @@ class RouteParityTests(unittest.TestCase):
         answers = js_many([("backend", "_internals.repairSurrogates", [text]) for text in texts])
         self.assertEqual([server._repair_surrogates(text) for text in texts], answers)
 
+    def test_a_course_gets_the_same_free_id(self):
+        taken = [[], ["rust"], ["rust", "rust-2"], ["a" * 24], ["a" * 24, "a" * 22 + "-2"], ["cours-de-python-avance-x"]]
+        taken.append(["b"] + [f"b-{number}" for number in range(2, 120)])
+        cases = [(ids[0] if ids else "rust", ids) for ids in taken] + [("abcdefghijklmnopqrstu-wx", ["abcdefghijklmnopqrstu-wx"])]
+        # A Set does not travel in JSON: the harness builds it.
+        self.assertEqual([courses._unique(wanted, set(ids), 24) for wanted, ids in cases], js(HARNESS, "freeIds", cases))
+
 
 if __name__ == "__main__":
     unittest.main()

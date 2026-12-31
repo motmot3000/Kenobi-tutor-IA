@@ -510,3 +510,49 @@ test("only the voice failing is told in the greeting; a bug is an internal error
     console.error = consoleError;
   }
 });
+
+// ── Importing a course ──────────────────────────────────────────────────────
+
+const RUST = "# Rust\n\nUn cours pour apprendre Rust pas à pas, avec de petits programmes.\n\n## Module 1 — Les bases\n\n### Leçon 1 — Installer\n\n### Leçon 2 — Écrire\n";
+const importCourse = async (markdown, extra = {}) => {
+  const list = await events(await post("courses/import", { filename: "rust.md", markdown, useAi: false, ...extra }));
+  assert.equal(list.at(-1)[0], "done", JSON.stringify(list.at(-1)));
+  return list.at(-1)[1].course;
+};
+
+test("an import never takes the place of a document that no course has yet, even at the same time", async () => {
+  const Store = require("../browser/store.js");
+  const other = RUST.replace("Un cours pour", "Un autre cours pour");
+  const [first, second] = await Promise.all([importCourse(RUST), importCourse(other)]);
+  assert.notEqual(first.id, second.id);
+  const kept = async (course) => (await api(`courses/source?courseId=${course.id}`)).text();
+  assert.deepEqual([await kept(first), await kept(second)], [RUST, other]);
+  assert.equal((await importCourse(RUST)).id, first.id, "given up, then imported again: the same document finds its place back");
+  assert.equal((await importCourse(other)).id, second.id);
+  assert.equal((await Store.keys("doc:")).length, 2);
+
+  const { state, tag } = await openState();
+  state.courses.push(first);
+  assert.equal((await post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  assert.notEqual((await importCourse(RUST)).id, first.id, "a course of the state keeps its document");
+});
+
+test("the analysis of a course reports as it goes, its last word included", async (context) => {
+  const Providers = require("../browser/providers.js");
+  await plugModel();
+  let step;
+  context.mock.method(Providers, "streamChat", async function* () {
+    await new Promise((resolve) => { step = resolve; });
+    yield ["delta", "x".repeat(120)]; // not a plan: the course then comes from the titles of the document
+  });
+  const reader = (await post("courses/import", { markdown: RUST })).body.getReader();
+  const read = async () => new TextDecoder().decode((await reader.read()).value);
+  assert.match(await read(), /^event: progress\ndata: \{"stage":"analysis","chars":/);
+  const next = read();
+  while (!step) await new Promise((resolve) => setTimeout(resolve, 1));
+  const timers = context.mock.method(globalThis, "setTimeout");
+  step(); // the analysis reports, then ends at once
+  assert.equal(await next, 'event: progress\ndata: {"stage":"analysis","received":120}\n\n');
+  assert.match(await read(), /^event: done/);
+  assert.equal(timers.mock.calls.filter((call) => call.arguments[1] === 200).length, 0, "told by the analysis, not found by looking again and again");
+});

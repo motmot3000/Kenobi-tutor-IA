@@ -32,4 +32,9 @@ function weigh(sizes) {
   });
 }
 
-module.exports = { tables, ask, weigh };
+function freeIds(cases) {
+  const { freeId } = freshProfile().tab.Backend._internals;
+  return cases.map(([id, taken]) => freeId(id, new Set(taken)));
+}
+
+module.exports = { tables, ask, weigh, freeIds };
