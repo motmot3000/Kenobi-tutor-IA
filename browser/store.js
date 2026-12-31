@@ -125,21 +125,40 @@
     await run("readwrite", (store) => store.delete(key));
   }
 
-  // Writes `value` only if `expected(stored value)` is true, in one transaction: the way two tabs avoid overwriting
-  // each other. Answers whether it wrote.
-  async function replace(key, expected, value) {
-    let done = false;
-    await run("readwrite", (store) => {
-      const read = store.get(key);
-      read.onsuccess = () => {
-        if (!expected(read.result)) return;
-        done = true;
-        store.put(value, key);
-      };
-      return null;
-    });
-    return done;
+  // Several reads and writes as one step that no other tab can cut in two: the way tabs avoid overwriting each other.
+  // `steps` is a generator that yields the requests it makes on the store it is given, and gets their results back.
+  // What it throws undoes all it wrote. Its answer is the one of `atomic`.
+  async function atomic(steps, mode = "readwrite") {
+    let answer;
+    let refusal = null;
+    try {
+      await run(mode, (store) => {
+        const iterator = steps(store);
+        const next = (result) => {
+          try {
+            const step = iterator.next(result);
+            if (step.done) answer = step.value;
+            else step.value.onsuccess = () => next(step.value.result);
+          } catch (error) {
+            refusal = error;
+            store.transaction.abort();
+          }
+        };
+        next();
+        return null;
+      });
+    } catch (error) {
+      throw refusal || error;
+    }
+    return answer;
   }
+
+  // Writes `value` only if `expected(stored value)` is true. Answers whether it wrote.
+  const replace = (key, expected, value) => atomic(function* (store) {
+    if (!expected(yield store.get(key))) return false;
+    yield store.put(value, key);
+    return true;
+  });
 
   async function keys(prefix = "") {
     const all = await run("readonly", (store) => store.getAllKeys());
@@ -160,5 +179,5 @@
   }
 
   // Exact once an operation (or `ready()`) has tried to open the database.
-  return { get, set, remove, replace, keys, ready, persistent, available: () => !failure, StorageError };
+  return { get, set, remove, replace, atomic, keys, ready, persistent, available: () => !failure, StorageError };
 });
