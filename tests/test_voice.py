@@ -650,6 +650,44 @@ class LocalWorkerTests(unittest.TestCase):
         loading.unlink()
         self.assertEqual(local.speak("deux")[0], b"RIFFdeux")
 
+    @unittest.skipUnless(os.name == "posix", "signals")
+    def test_closing_the_server_ends_what_waits_and_starts_no_worker(self):
+        self.worker(SLOW_WORKER)
+        local, busy, errors, started = self.manager.local, self.root / "busy", [], []
+        self.assertEqual(local.speak("un")[0], b"RIFFun")
+        busy.touch()
+
+        def ask(text):
+            try:
+                local.speak(text)
+            except voice.VoiceError as error:
+                errors.append(error.status)
+
+        threads = [threading.Thread(target=ask, args=(text,)) for text in ("lent", "deux")]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + 5
+        while len(local.folders) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(local.folders), 2)
+        with mock.patch.object(voice.subprocess, "Popen", lambda *args, **options: started.append(args)):
+            local.close()
+            self.assertEqual(local.folders & set(map(str, Path(tempfile.gettempdir()).glob("kenobi-voix-*"))), set())
+            for thread in threads:
+                thread.join(5)
+            ask("trois")
+        self.assertEqual((errors, started, local.folders), ([503] * 3, [], set()))
+
+    def test_only_sounds_left_behind_are_removed(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tempfile, "tempdir", folder):
+            for name, age in (("kenobi-voix-old", 7200), ("kenobi-voix-new", 5), ("something-else", 7200)):
+                path = Path(folder) / name
+                path.mkdir()
+                (path / "phrase.wav").write_bytes(b"RIFF")
+                os.utime(path, (time.time() - age,) * 2)
+            voice.remove_old_sounds()
+            self.assertEqual(sorted(os.listdir(folder)), ["kenobi-voix-new", "something-else"])
+
     def test_the_worker_gets_a_header_that_every_python_reads(self):
         # Its Python may be older than 3.12, which refuses the extensible header that check_wav() accepts.
         self.worker("""

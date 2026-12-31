@@ -11,6 +11,7 @@ dite pendant que la suite s'écrit, dans l'ordre, et tout s'arrête dès que la 
 """
 import base64
 import collections
+import contextlib
 import http.client
 import io
 import json
@@ -18,6 +19,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -61,6 +63,7 @@ NOISE_TRANSCRIPTS = re.compile(
 NOTHING_TO_SAY = "Rien à dire dans ce texte."
 INSTALL_STOPPED = "L’installation de la voix locale s’est arrêtée avant la fin."
 RETRY_SECONDS = 0.5
+SOUND_PREFIX = "kenobi-voix-"  # temporary folders, the same name as in voice_bridge.py
 _BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 _PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
 _SPEECH = re.compile(r"[^\W_]")
@@ -194,6 +197,14 @@ def _send(request, timeout, limit, service):
 # ── Moteur local ────────────────────────────────────────────────────────────
 
 
+def remove_old_sounds():
+    """What a server that was killed in the middle of a request could not remove (Windows closes a window that way)."""
+    for folder in Path(tempfile.gettempdir()).glob(SOUND_PREFIX + "*"):
+        with contextlib.suppress(OSError):
+            if time.time() - folder.stat().st_mtime > 3600:  # not those of another Kenobi, which last a few seconds
+                shutil.rmtree(folder, ignore_errors=True)
+
+
 class LocalVoice:
     """Piper et faster-whisper dans un processus résident, lancé à la demande et arrêté après un quart d'heure."""
 
@@ -206,6 +217,8 @@ class LocalVoice:
         self.worker = PROJECT_ROOT / "voice_worker.py"
         self.lock = threading.Lock()
         self.process = None
+        self.folders = set()  # one per request in progress: its sound
+        self.closed = False
         self.replies = None
         self.late = False  # the worker still owes the reply to a request that was given up
         self.last_used = 0.0
@@ -359,6 +372,8 @@ class LocalVoice:
         if self.process and self.process.poll() is None:
             return self.process
         self._stop()
+        if self.closed:
+            raise VoiceError("Kenobi s’arrête.", 503)
         problem, manifest = self.problem(), self.manifest()
         if problem or not manifest:
             raise VoiceError(problem or "Voix locale indisponible.", 503)
@@ -445,9 +460,26 @@ class LocalVoice:
                 self.lock.release()
 
     def close(self):
-        """Nothing outlives the server: neither the worker, nor an installation in progress."""
+        """Nothing outlives the server: neither the worker, nor an installation in progress, nor a recording. The sounds
+        are removed here: the thread of a request ends with the program, perhaps before it has done so."""
+        self.closed = True  # first: no worker starts from now on
         self._stop_installer()
         self._halt()
+        for folder in list(self.folders):
+            shutil.rmtree(folder, ignore_errors=True)
+
+    @contextlib.contextmanager
+    def _sound(self):
+        """File of the sound of one request, removed with it."""
+        folder = tempfile.mkdtemp(prefix=SOUND_PREFIX)
+        self.folders.add(folder)
+        try:
+            if self.closed:  # close() may have removed the others already: nothing more is written
+                raise VoiceError("Kenobi s’arrête.", 503)
+            yield Path(folder) / "phrase.wav"
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+            self.folders.discard(folder)
 
     def _drop_late_reply(self):
         """The worker answers in order: what it owes to the request given up comes before the reply to the next one."""
@@ -480,8 +512,7 @@ class LocalVoice:
         return reply
 
     def transcribe(self, audio, terms=()):
-        with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
-            path = Path(folder) / "phrase.wav"
+        with self._sound() as path:
             path.write_bytes(_plain_pcm(audio))
             # Whisper suit mieux un bout de phrase qu'une liste sèche : les mots du cours y sont donnés en contexte.
             prompt = ("Séance de tutorat en informatique. Vocabulaire : " + ", ".join(terms) + ".")[:380] if terms else ""
@@ -493,8 +524,7 @@ class LocalVoice:
     def speak(self, text, voice=None):
         # An unknown name gives the default voice, as in the settings; the worker would take the first one of its model.
         speaker = voice if voice in settings_module.LOCAL_VOICES else settings_module.LOCAL_VOICES[0]
-        with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
-            path = Path(folder) / "phrase.wav"
+        with self._sound() as path:
             reply = self._request({"op": "tts", "text": text[:MAX_SPOKEN], "path": str(path), "speaker": speaker})
             if not reply.get("ok"):
                 if reply.get("error") in ("invalid_text", "empty_synthesis"):

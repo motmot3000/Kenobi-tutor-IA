@@ -14,7 +14,7 @@ import signal
 import socket
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -1010,16 +1010,26 @@ def create_server(port=None, data_dir=None, static_dir=None, config_dir=None, vo
     return KenobiServer((HOST, port), data_dir, static_dir, config_dir, voice_dir)
 
 
-def _stop_on_sigterm(signum, frame):
-    # The same clean way out as Ctrl+C: the `finally` of main() closes the server and the local voice engine.
+def _interrupt(signum, frame):
     raise KeyboardInterrupt
+
+
+def _catch_stops():
+    """Whatever stops the server closes it like Ctrl+C: the `finally` of main() ends the local voice engine and removes its
+    sounds. SIGHUP is a window that is closed (nohup has it ignored: it stays so), SIGBREAK is Ctrl+Break."""
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None and signal.getsignal(signum) != signal.SIG_IGN:
+            with suppress(ValueError, OSError):
+                signal.signal(signum, _interrupt)
 
 
 def main():
     server = create_server()
     host, port = server.server_address
     try:
-        signal.signal(signal.SIGTERM, _stop_on_sigterm)
+        _catch_stops()
+        voice_module.remove_old_sounds()
         print(f"Kenobi disponible sur http://{host}:{port}/", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1342,6 +1342,49 @@ class ShutdownTests(unittest.TestCase):
         self.assertIn("server_close appelé", out)
         self.assertNotIn("Traceback", err)
 
+    def test_a_stop_in_the_middle_of_a_sentence_leaves_no_sound_behind(self):
+        root = Path(server.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            data, voices, temporary = folder / "data", folder / "voix", folder / "tmp"
+            for path in (data, voices / "whisper", temporary):
+                path.mkdir(parents=True)
+            (data / "default-state.json").write_text(json.dumps(sample_state()), encoding="utf-8")
+            (voices / "voix.onnx").write_bytes(b"x")
+            (voices / "manifest.json").write_text(json.dumps({
+                "python": sys.executable, "piper": {"file": "voix.onnx", "voice": "fr"},
+                "whisper": {"root": "whisper", "model": "small"}}), encoding="utf-8")
+            (folder / "worker.py").write_text(  # writes the sound, then never answers
+                "import json, sys, time\nprint(json.dumps({'ready': True}), flush=True)\n"
+                "open(json.loads(sys.stdin.readline())['path'], 'wb').write(b'RIFF')\ntime.sleep(60)\n", encoding="utf-8")
+            code = (f"import server, voice\nfrom pathlib import Path\nstart = voice.LocalVoice.__init__\n"
+                    "def patched(self, *arguments, **options):\n    start(self, *arguments, **options)\n"
+                    f"    self.worker = Path({str(folder / 'worker.py')!r})\n"
+                    "voice.LocalVoice.__init__ = patched\nserver.main()\n")
+            env = {**os.environ, "KENOBI_HOST": "127.0.0.1", "KENOBI_PORT": "0", "KENOBI_DATA_DIR": str(data), "TMPDIR": str(temporary),
+                   "KENOBI_CONFIG_DIR": str(folder), "KENOBI_VOICE_DIR": str(voices), "PYTHONDONTWRITEBYTECODE": "1"}
+            for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # SIGHUP: its window is closed
+                with self.subTest(signal=signum):
+                    process = subprocess.Popen([sys.executable, "-c", code], cwd=root, env=env, stdout=subprocess.PIPE,
+                                               stderr=subprocess.PIPE, text=True)
+                    try:
+                        port = int(process.stdout.readline().rstrip("/\n").rpartition(":")[2])
+                        with socket.create_connection((HOST, port), timeout=10) as connection:
+                            connection.sendall((f"POST /api/voice/test HTTP/1.1\r\nHost: {HOST}:{port}\r\nContent-Type: "
+                                                "application/json\r\nContent-Length: 2\r\n\r\n{}").encode())
+                            deadline = time.monotonic() + 10
+                            while not list(temporary.glob("*/phrase.wav")) and time.monotonic() < deadline:
+                                time.sleep(0.01)
+                            self.assertEqual(len(list(temporary.glob("*/phrase.wav"))), 1)
+                            process.send_signal(signum)
+                            _out, err = process.communicate(timeout=20)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.communicate()
+                    self.assertEqual(process.returncode, 0, err)
+                    self.assertEqual(list(temporary.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()
