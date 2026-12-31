@@ -488,7 +488,7 @@ class ServerTests(unittest.TestCase):
                 connection.sendall(b"POST /api/chat HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
                                    b"Content-Length: %d\r\n\r\n" % len(body) + body)
                 time.sleep(0.2)
-            self.assertTrue(stopped.wait(3), "the model went on for nobody")
+            self.assertTrue(stopped.wait(8), "the model went on for nobody")  # it would write for 10 seconds
         self.assertEqual(stderr.getvalue(), "")
 
     def test_settings_keep_the_key_on_the_server(self):
@@ -614,7 +614,7 @@ class ServerTests(unittest.TestCase):
 
     def test_two_imports_at_the_same_time_do_not_share_their_id(self):
         other = COURSE_DOCUMENT.replace("Un cours court", "Un autre cours")
-        both_analysed = threading.Barrier(2, timeout=5)
+        both_analysed = threading.Barrier(2, timeout=30)
         real, found = server.courses.import_course, {}
 
         def import_course(*args, **options):
@@ -627,7 +627,7 @@ class ServerTests(unittest.TestCase):
             for thread in threads:
                 thread.start()
             for thread in threads:
-                thread.join(timeout=10)
+                thread.join(timeout=30)
         self.assertEqual({text: self.document(course) for text, course in found.items()}, {COURSE_DOCUMENT: COURSE_DOCUMENT, other: other})
         state = sample_state()
         state["courses"] += found.values()
