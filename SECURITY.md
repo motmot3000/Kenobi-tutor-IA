@@ -64,16 +64,16 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   renewed with `--nouveau-jeton`. The terminal bridge never receives it: page and bridge prove to each other that they
   know it (the bridge first), and the link that opens Kenobi carries a one-time code, valid two minutes, instead of
   the token, so it is in no address or command line.
-- The voice bridge never shows its token. Its window and the link that opens Kenobi carry a one-time code (the link's
-  is valid two minutes), which an allowed page exchanges for the token on `127.0.0.1`; five wrong codes drop those in
-  force. The page then sends the token with each request, to this bridge only. The links and codes of bridges before
-  version 1.1, which carry the token, are still accepted by the page.
 - The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only reads
   typed scripts under the `~/Kenobi` folders.
 - They only answer pages whose origin is allowed: the address of the Kenobi page you downloaded them from, the local
   ones, and `--kenobi <address>`. CORS answers include `Access-Control-Allow-Private-Network` for that origin only.
 - The terminal bridge never types anything by itself: Kenobi reads runs, the learner types. Obvious secrets are
   masked before a run is sent to Kenobi.
+- The voice bridge never shows its token. Its window and the link that opens Kenobi carry a one-time code (the link's
+  is valid two minutes), which an allowed page exchanges for the token on `127.0.0.1`; five wrong codes drop those in
+  force. The page then sends the token with each request, to this bridge only. The links and codes of bridges before
+  version 1.1, which carry the token, are still accepted by the page.
 - The voice installer (the bridge's first run, or `scripts/installer_voix.py`) uses nothing it has not checked. The
   Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused, before anything opens
   them, unless each file has its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git
