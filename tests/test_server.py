@@ -1096,14 +1096,14 @@ class ServerTests(unittest.TestCase):
         status, headers, raw = self.request("FOO", "/api/state")
         self.assertEqual((status, json.loads(raw)["error"]), (501, "Méthode HTTP non prise en charge."))
         with socket.create_connection((HOST, self.port), timeout=5) as connection:
-            connection.sendall(b"GARBAGE\r\n\r\n")  # http.server answers such a line without a status line (HTTP/0.9)
+            connection.sendall(b"GARBAGE\r\n\r\n")  # answered without a status line (HTTP/0.9), with one on Python 3.14
             raw = b""
             while True:
                 chunk = connection.recv(4096)
                 if not chunk:
                     break
                 raw += chunk
-        self.assertEqual(json.loads(raw)["error"], "Requête illisible.")
+        self.assertEqual(json.loads(raw.rpartition(b"\r\n\r\n")[2])["error"], "Requête illisible.")
 
     def test_head_answers_like_get_without_the_body(self):
         self.request("GET", "/api/state")
