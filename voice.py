@@ -11,12 +11,14 @@ dite pendant que la suite s'écrit, dans l'ordre, et tout s'arrête dès que la 
 """
 import base64
 import collections
+import http.client
 import io
 import json
 import os
 import queue
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import providers
+import settings as settings_module
 import speech_text
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -38,6 +41,11 @@ MAX_SECONDS = 60
 MIN_SECONDS = 0.25
 MAX_SPOKEN = 4000
 IDLE_SECONDS = 15 * 60
+# The local worker, as in voice_bridge.py: the longest wait for it to load its models, then to answer one request.
+START_SECONDS = 120
+REQUEST_SECONDS = 90
+LATE_SECONDS = 15  # a reply given up is waited for this long by the next request: about what a new start would take
+INSTALL_SILENCE = 70 * 60  # scripts/installer_voix.py gives up a step after an hour: silent for longer, it is stuck
 FILLER_DELAY_MS = 1100
 MISTRAL_API = "https://api.mistral.ai/v1"
 MISTRAL_STT_MODEL = "voxtral-mini-transcribe-3-0"
@@ -51,24 +59,31 @@ NOISE_TRANSCRIPTS = re.compile(
     r"|merci d'avoir regardé(\W+cette\W+vidéo)?|abonnez-vous(\W+à\W+(la|ma|notre)\W+chaîne)?|amara\.org"
     r"|\.{2,}|…|\[.*\]|\(.*\))[^\w?]*$", re.I)
 NOTHING_TO_SAY = "Rien à dire dans ce texte."
+INSTALL_STOPPED = "L’installation de la voix locale s’est arrêtée avant la fin."
 RETRY_SECONDS = 0.5
 _BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 _PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
 _SPEECH = re.compile(r"[^\W_]")
+# What ElevenLabs says of a 401 that is not about the key itself (`detail.code`, or the older `detail.status`).
+_NO_CREDIT = {"quota_exceeded", "insufficient_credits"}
+_NO_RIGHT = {"missing_permissions", "insufficient_permissions"}
 # Dites dans la voix de Kenobi si la réponse tarde ; courtes, sans promesse.
 FILLERS = ("Mmh, une seconde.", "Voyons voir.", "Attends, je regarde.", "Un instant.", "Ok, je réfléchis.",
            "Alors, attends voir.")
 GREETINGS_NAMED = ("Oui, {name} ?", "Salut {name}, je t'écoute.", "Je t'écoute, {name}.")
 GREETINGS = ("Oui ?", "Salut, je t'écoute.", "Je t'écoute.")
 TEST_SENTENCE = "Salut, c'est Kenobi. Si tu m'entends bien, on peut commencer."
-_OPENER = urllib.request.build_opener()
+_OPENER = urllib.request.build_opener(providers._NoRedirect)  # a redirection would take the key to another host
 
 
 class VoiceError(Exception):
-    def __init__(self, message, status=502):
+    """`message` says what went wrong to the learner, `code` ("auth", "credit"…) to the program."""
+
+    def __init__(self, message, status=502, code=""):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.code = code
 
 
 class NothingToSay(VoiceError):
@@ -90,8 +105,8 @@ def voice_dir():
 
 
 def _plain_pcm(audio):
-    """Python 3.8 and 3.9 refuse WAVE_FORMAT_EXTENSIBLE: a PCM one is given to `wave` as a plain PCM header, which is
-    how later versions (and browser/voice.js) read it. Anything else is left as it is."""
+    """Python before 3.12 refuses WAVE_FORMAT_EXTENSIBLE: a PCM one is given to `wave`, here and in the local worker, as
+    a plain PCM header, which is how later versions (and browser/voice.js) read it. Anything else is left as it is."""
     position = 12
     while audio[:4] == b"RIFF" and audio[8:12] == b"WAVE" and position + 8 <= len(audio):
         size = int.from_bytes(audio[position + 4:position + 8], "little")
@@ -112,11 +127,11 @@ def check_wav(audio):
         with wave.open(io.BytesIO(_plain_pcm(audio)), "rb") as source:
             if source.getsampwidth() != 2 or source.getnchannels() not in (1, 2):
                 raise VoiceError("Format audio inattendu.", 400)
-            seconds = source.getnframes() / max(1, source.getframerate())
-    except (wave.Error, EOFError):
+            seconds = source.getnframes() / source.getframerate()
+    except (wave.Error, EOFError, RuntimeError, ZeroDivisionError):  # a damaged file raises any of them
         raise VoiceError("Enregistrement audio illisible.", 400) from None
     if seconds > MAX_SECONDS:
-        raise VoiceError("Phrase trop longue (60 secondes au plus).", 413)
+        raise VoiceError(f"Phrase trop longue ({MAX_SECONDS} secondes au plus).", 413)
     return seconds
 
 
@@ -130,20 +145,47 @@ def _multipart(fields, file_field, filename, content, mime):
     return body, f"multipart/form-data; boundary={boundary}"
 
 
+def _key(key, service):
+    if re.search(r"[^\x21-\x7e]", key):  # no header can carry it: the request would fail as if the network was down
+        raise VoiceError(f"Clé illisible pour {service} : elle contient un caractère non permis. Retape-la dans les "
+                         "réglages de la voix.", 502, "auth")
+    return key
+
+
+def _refusal(error, service):
+    """Why the service refused, by its status and codes; never by its sentences, which may repeat the request."""
+    status, codes = error.code, set()
+    if status == 401:
+        try:
+            detail = json.loads(error.read(4096))["detail"]
+            codes = {detail.get("code"), detail.get("status")}
+        except Exception:
+            pass  # another service, or a body that says nothing usable: the key it is
+    if status == 402 or codes & _NO_CREDIT:
+        return VoiceError(f"Crédit épuisé chez {service} : vérifie ton compte, ou change de voix dans les réglages.", 502,
+                          "credit")
+    if status == 403 or codes & _NO_RIGHT:
+        return VoiceError(f"Accès refusé par {service} : vérifie les droits de ta clé et ton abonnement.", 502, "forbidden")
+    if status == 401:
+        return VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.", 502, "auth")
+    if status == 429:
+        return VoiceError(f"Limite ou crédit atteint chez {service}.", 503, "rate")
+    if 300 <= status < 400:
+        return VoiceError(f"{service} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé.", 502,
+                          "redirect")
+    return VoiceError(f"{service} a répondu par une erreur {status}.", 502, "upstream")
+
+
 def _send(request, timeout, limit, service):
     try:
         with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read(limit + 1)
     except urllib.error.HTTPError as error:
+        refusal = _refusal(error, service)
         error.close()
-        # Le code seulement : le corps et les en-têtes peuvent reprendre la demande.
-        if error.code in (401, 403):
-            raise VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.") from None
-        if error.code == 429:
-            raise VoiceError(f"Limite ou crédit atteint chez {service}.", 503) from None
-        raise VoiceError(f"{service} a répondu par une erreur {error.code}.") from None
-    except Exception:
-        raise VoiceError(f"{service} est injoignable.", 503) from None
+        raise refusal from None
+    except (OSError, http.client.HTTPException) as error:
+        raise VoiceError(f"{service} est injoignable ({providers._reason(error)}).", 503, "unreachable") from None
     if len(raw) > limit:
         raise VoiceError(f"Réponse de {service} trop volumineuse.")
     return raw
@@ -165,8 +207,10 @@ class LocalVoice:
         self.lock = threading.Lock()
         self.process = None
         self.replies = None
+        self.late = False  # the worker still owes the reply to a request that was given up
         self.last_used = 0.0
         self.install_lock = threading.Lock()
+        self.installation = None  # the installer's process
         self.install_state = {"running": False, "step": "", "label": "", "percent": None, "error": ""}
         self.start_error = ""  # why the worker did not start, until it starts or the voice is installed again
 
@@ -218,49 +262,78 @@ class LocalVoice:
             if self.install_state["running"]:
                 return
             self.install_state.update(running=True, step="start", label="Préparation…", percent=1, error="")
-        self.start_error = ""
-        self.close()
+        threading.Thread(target=self._install, daemon=True).start()
 
-        def run():
-            error = ""
-            try:
-                process = subprocess.Popen(
-                    [sys.executable, str(self.installer), "--json", "--dir", str(self.root)],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
-                for line in process.stdout:
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(event, dict):
-                        continue
-                    if event.get("step") == "error":
-                        error = str(event.get("label") or "Installation interrompue.")[:300]
-                        continue
-                    with self.install_lock:
-                        self.install_state.update(step=str(event.get("step") or ""), label=str(event.get("label") or "")[:200],
-                                                  percent=event.get("percent"))
-                code = process.wait()
-                if code != 0 and not error:
-                    error = "L’installation de la voix locale s’est arrêtée avant la fin."
-            except OSError:
-                error = "Impossible de lancer l’installateur de la voix."
+    def _install(self):
+        error = INSTALL_STOPPED
+        try:
+            self._halt()
+            error = self._run_installer()
+        finally:
+            # Also after a failure nobody expected: still "running", the voice could be neither used nor installed again.
+            self.installation, self.start_error = None, ""
             with self.install_lock:
                 self.install_state.update(running=False, error=error)
                 if not error:
                     self.install_state.update(step="done", label="Voix locale prête", percent=100)
 
-        threading.Thread(target=run, daemon=True).start()
+    def _run_installer(self):
+        """Runs the installer to its end: what went wrong, or ""."""
+        try:
+            process = subprocess.Popen(
+                [sys.executable, str(self.installer), "--json", "--dir", str(self.root)], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", start_new_session=True)
+        except OSError:
+            return "Impossible de lancer l’installateur de la voix."
+        self.installation, events, error = process, queue.Queue(), ""
+        with process:
+            threading.Thread(target=self._read, args=(process, events), daemon=True).start()
+            while True:
+                try:
+                    event = events.get(timeout=INSTALL_SILENCE)
+                except queue.Empty:
+                    self._stop_installer()
+                    return "L’installation de la voix locale n’avance plus : elle est arrêtée, relance-la."
+                if event is None:
+                    break
+                if event.get("step") == "error":
+                    error = str(event.get("label") or "Installation interrompue.")[:300]
+                    continue
+                with self.install_lock:
+                    self.install_state.update(step=str(event.get("step") or ""), label=str(event.get("label") or "")[:200],
+                                              percent=event.get("percent"))
+        return error or (INSTALL_STOPPED if process.returncode else "")
+
+    def _stop_installer(self):
+        """Ends the installation in progress, with what it started (pip, a download)."""
+        process = self.installation
+        if process is None or process.poll() is not None:
+            return
+        ends = [process.kill]
+        if os.name != "nt":  # as Ctrl+C first: the installer removes the files it was writing
+            ends = [lambda: os.killpg(process.pid, signal.SIGINT), lambda: os.killpg(process.pid, signal.SIGKILL)]
+        for end in ends:
+            try:
+                end()
+                process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
     # Processus résident
 
     @staticmethod
     def _read(process, replies):
+        """Queues the JSON objects a process writes, one per line, then None when it ends."""
         try:
             for line in process.stdout:
                 if len(line) > 65536:
                     break
-                replies.put(json.loads(line))
+                try:
+                    reply = json.loads(line)
+                except ValueError:
+                    continue  # a library that writes on the standard output
+                if isinstance(reply, dict):
+                    replies.put(reply)
         except (ValueError, OSError):
             pass
         finally:
@@ -282,12 +355,13 @@ class LocalVoice:
         return VoiceError(self.start_error, 503)
 
     def _start(self):
+        """The running worker, started if need be."""
         if self.process and self.process.poll() is None:
-            return
+            return self.process
         self._stop()
-        manifest = self.manifest()
-        if not manifest:
-            raise VoiceError(self.problem() or "Voix locale indisponible.", 503)
+        problem, manifest = self.problem(), self.manifest()
+        if problem or not manifest:
+            raise VoiceError(problem or "Voix locale indisponible.", 503)
         arguments = [str(manifest["_python"]), str(self.worker), "--voice", str(manifest["_voice"]),
                      "--whisper", str(manifest["whisper"].get("model") or "small"),
                      "--whisper-root", str(manifest["_whisper_root"])]
@@ -303,10 +377,12 @@ class LocalVoice:
         reader = threading.Thread(target=self._read_errors, args=(process, errors, loading), daemon=True)
         reader.start()
         try:
-            ready = self._receive(120)
+            ready = self._receive(START_SECONDS)
         except VoiceError as error:
             if error.status == 504:
-                raise  # still loading after two minutes: not told as a broken installation
+                self._stop()  # still loading: not told as a broken installation
+                raise VoiceError("La voix locale met trop de temps à démarrer (plus de "
+                                 f"{START_SECONDS // 60} minutes).", 504) from None
             # The worker ended before saying "ready" (a missing library, a broken model): say why.
             try:
                 process.wait(timeout=5)
@@ -322,13 +398,14 @@ class LocalVoice:
             raise self._failed_start("réponse inattendue")
         self.start_error = ""
         threading.Thread(target=self._watch_idle, args=(process,), daemon=True).start()
+        return process
 
     def _receive(self, timeout):
         try:
             reply = self.replies.get(timeout=timeout)
         except queue.Empty:
             raise VoiceError("La voix locale ne répond pas.", 504) from None
-        if not isinstance(reply, dict):
+        if reply is None:
             raise VoiceError("La voix locale s’est arrêtée.", 503)
         return reply
 
@@ -341,15 +418,16 @@ class LocalVoice:
                     return
 
     def _stop(self):
-        process, self.process = self.process, None
+        process, self.process, self.late = self.process, None, False
         if not process:
             return
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
+        for end in (process.terminate, process.kill):
+            if process.poll() is None:
+                end()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
         for stream in (process.stdin, process.stdout, process.stderr):
             try:
                 if stream:
@@ -357,20 +435,43 @@ class LocalVoice:
             except OSError:
                 pass
 
-    def close(self):
-        with self.lock:
+    def _halt(self):
+        """Stops the worker, even if a request is still waiting for its reply: that request fails."""
+        held = self.lock.acquire(timeout=1)
+        try:
             self._stop()
+        finally:
+            if held:
+                self.lock.release()
 
-    def _request(self, payload, timeout=90):
-        with self.lock:
+    def close(self):
+        """Nothing outlives the server: neither the worker, nor an installation in progress."""
+        self._stop_installer()
+        self._halt()
+
+    def _drop_late_reply(self):
+        """The worker answers in order: what it owes to the request given up comes before the reply to the next one."""
+        if self.late:
+            self.late = False
             try:
-                self._start()
-                self.last_used = time.monotonic()
-                self.process.stdin.write(json.dumps(payload) + "\n")
-                self.process.stdin.flush()
-                reply = self._receive(timeout)
+                self._receive(LATE_SECONDS)
             except VoiceError:
-                self._stop()
+                self._stop()  # still nothing, or it ended: the next request starts another one
+
+    def _request(self, payload):
+        with self.lock:
+            self._drop_late_reply()
+            process = self._start()
+            try:
+                self.last_used = time.monotonic()
+                process.stdin.write(json.dumps(payload) + "\n")
+                process.stdin.flush()
+                reply = self._receive(REQUEST_SECONDS)
+            except VoiceError as error:
+                if error.status == 504:
+                    self.late = True  # slow is not broken: the worker and its models are kept
+                else:
+                    self._stop()
                 raise
             except (OSError, ValueError):
                 self._stop()
@@ -381,7 +482,7 @@ class LocalVoice:
     def transcribe(self, audio, terms=()):
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
-            path.write_bytes(audio)
+            path.write_bytes(_plain_pcm(audio))
             # Whisper suit mieux un bout de phrase qu'une liste sèche : les mots du cours y sont donnés en contexte.
             prompt = ("Séance de tutorat en informatique. Vocabulaire : " + ", ".join(terms) + ".")[:380] if terms else ""
             reply = self._request({"op": "stt", "path": str(path), "language": "fr", "prompt": prompt})
@@ -390,9 +491,11 @@ class LocalVoice:
         return str(reply.get("text") or "").strip()
 
     def speak(self, text, voice=None):
+        # An unknown name gives the default voice, as in the settings; the worker would take the first one of its model.
+        speaker = voice if voice in settings_module.LOCAL_VOICES else settings_module.LOCAL_VOICES[0]
         with tempfile.TemporaryDirectory(prefix="kenobi-voix-") as folder:
             path = Path(folder) / "phrase.wav"
-            reply = self._request({"op": "tts", "text": text[:MAX_SPOKEN], "path": str(path), "speaker": voice or "pierre"})
+            reply = self._request({"op": "tts", "text": text[:MAX_SPOKEN], "path": str(path), "speaker": speaker})
             if not reply.get("ok"):
                 if reply.get("error") in ("invalid_text", "empty_synthesis"):
                     raise NothingToSay()
@@ -421,12 +524,15 @@ class MistralVoice:
     def problem(self):
         return None if self.key else "Voix Voxtral : il manque la clé d’API Mistral dans les réglages de la voix."
 
+    def _headers(self, headers):
+        return {**headers, "Authorization": "Bearer " + _key(self.key, "Mistral")}
+
     def transcribe(self, audio, terms=()):
         fields = [("model", MISTRAL_STT_MODEL), ("language", "fr")]
         fields += [("context_bias", term) for term in list(terms)[:24] if re.fullmatch(r"[\w'’.-]{2,40}", term)]
         body, content_type = _multipart(fields, "file", "voix.wav", audio, "audio/wav")
         request = urllib.request.Request(MISTRAL_API + "/audio/transcriptions", body,
-                                         {"Content-Type": content_type, "Authorization": "Bearer " + self.key})
+                                         self._headers({"Content-Type": content_type}))
         raw = _send(request, 60, 65536, "Mistral")
         try:
             text = json.loads(raw).get("text")
@@ -438,7 +544,7 @@ class MistralVoice:
         payload = {"model": MISTRAL_TTS_MODEL, "input": text[:MAX_SPOKEN], "voice_id": voice or self.voice,
                    "response_format": "wav"}
         request = urllib.request.Request(MISTRAL_API + "/audio/speech", json.dumps(payload).encode("utf-8"),
-                                         {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+                                         self._headers({"Content-Type": "application/json"}))
         raw = _send(request, 60, 64 * 1024 * 1024, "Mistral")
         try:
             audio = _decode_base64(json.loads(raw).get("audio_data", ""))
@@ -468,12 +574,15 @@ class ElevenLabsVoice:
             return "Voix ElevenLabs : choisis une voix dans les réglages."
         return None
 
+    def _headers(self, headers):
+        return {**headers, "xi-api-key": _key(self.key, "ElevenLabs")}
+
     def transcribe(self, audio, terms=()):
         fields = [("model_id", ELEVEN_STT_MODEL), ("language_code", "fr"), ("tag_audio_events", "false"),
                   ("diarize", "false")]
         body, content_type = _multipart(fields, "file", "voix.wav", audio, "audio/wav")
         request = urllib.request.Request(ELEVEN_API + "/v1/speech-to-text", body,
-                                         {"Content-Type": content_type, "xi-api-key": self.key})
+                                         self._headers({"Content-Type": content_type}))
         raw = _send(request, 60, 1024 * 1024, "ElevenLabs")
         try:
             text = json.loads(raw).get("text")
@@ -487,8 +596,7 @@ class ElevenLabsVoice:
             payload["language_code"] = "fr"
         url = f"{ELEVEN_API}/v1/text-to-speech/{quote(voice or self.voice, safe='')}?output_format=mp3_44100_128"
         request = urllib.request.Request(url, json.dumps(payload).encode("utf-8"),
-                                         {"Content-Type": "application/json", "xi-api-key": self.key,
-                                          "Accept": "audio/mpeg"})
+                                         self._headers({"Content-Type": "application/json", "Accept": "audio/mpeg"}))
         audio = _send(request, 60, 32 * 1024 * 1024, "ElevenLabs")
         if len(audio) < 200:
             raise VoiceError("Audio ElevenLabs invalide.")
@@ -498,12 +606,12 @@ class ElevenLabsVoice:
         """Voix du compte : [{id, name, language, gender, category}], les françaises d'abord."""
         raw = None
         for path in ("/v2/voices?page_size=100", "/v1/voices"):
-            request = urllib.request.Request(ELEVEN_API + path, headers={"xi-api-key": self.key})
+            request = urllib.request.Request(ELEVEN_API + path, headers=self._headers({}))
             try:
                 raw = _send(request, 30, 8 * 1024 * 1024, "ElevenLabs")
                 break
             except VoiceError as error:
-                if "Clé refusée" in error.message or path == "/v1/voices":
+                if error.code in ("auth", "credit", "forbidden") or path == "/v1/voices":
                     raise
         try:
             items = json.loads(raw).get("voices") or []
@@ -541,8 +649,9 @@ class _Speaker:
         self.count, self.failed, self.error = 0, False, ""
         self.first_ready = None
         self.started = time.monotonic()
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
+        self.over = threading.Event()
+        cancel.on_set(self.over.set)
+        threading.Thread(target=self._run, daemon=True).start()
 
     def put(self, text):
         self.queue.put(text)
@@ -559,32 +668,39 @@ class _Speaker:
         return self.synth(text)
 
     def _run(self):
-        while True:
-            text = self.queue.get()
-            if text is None:
-                return
-            if self.failed or self.cancel.is_set() or not _SPEECH.search(text):
-                continue
-            try:
-                audio, mime = self._synthesize(text)
-            except NothingToSay:
-                continue
-            except Exception as error:
-                self.failed = True
-                self.error = getattr(error, "message", "") or "Voix indisponible."
-                continue
-            if self.cancel.is_set():
-                continue
-            if self.count == 0:
-                self.first_ready = round(time.monotonic() - self.started, 2)
-            self.publish("segment", index=self.count, text=text, mime=mime,
-                         audio=base64.b64encode(audio).decode("ascii"))
-            self.count += 1
+        try:
+            for text in iter(self.queue.get, None):
+                self._say(text)
+        finally:
+            self.over.set()
+
+    def _say(self, text):
+        if self.failed or self.cancel.is_set() or not _SPEECH.search(text):
+            return
+        try:
+            audio, mime = self._synthesize(text)
+            sound = base64.b64encode(audio).decode("ascii")
+        except NothingToSay:
+            return
+        except Exception as error:
+            self.failed = True
+            self.error = getattr(error, "message", "") or "Voix indisponible."
+            return
+        if self.cancel.is_set():
+            return
+        if self.count == 0:
+            self.first_ready = round(time.monotonic() - self.started, 2)
+        self.publish("segment", index=self.count, text=text, mime=mime, audio=sound)
+        self.count += 1
 
     def close(self):
-        """Attend que tout ce qui est en file soit dit (ou abandonné)."""
+        """Attend que tout ce qui est en file soit dit (ou abandonné).
+
+        A turn that is stopped waits for nothing: the synthesis in progress may last a minute and a half, and what it
+        gives is dropped.
+        """
         self.queue.put(None)
-        self.thread.join()
+        self.over.wait()
 
 
 class VoiceManager:
@@ -642,7 +758,7 @@ class VoiceManager:
         if engine.problem():
             return {"greetings": [], "fillers": []}
         name = re.sub(r"[^\w' -]", "", name or "").strip()[:30]
-        key = (config["engine"], voice, name, config["swissNumbers"], config["fillers"])
+        key = (config["engine"], voice, getattr(engine, "model", ""), name, config["swissNumbers"], config["fillers"])
         with self._phrases_lock:
             cached = self._phrases.get(key)
         if cached and (cached["greetings"] or time.monotonic() - cached["at"] < 60):
@@ -692,7 +808,7 @@ class VoiceManager:
         out = queue.Queue()
         cancel = providers.Cancel()
 
-        def publish(kind, **data):
+        def publish(kind, /, **data):
             out.put((kind, data))
 
         def work():
@@ -745,17 +861,18 @@ class VoiceManager:
                     speaker.close()
                 if cancel.is_set():
                     return
-                publish("done", reply="".join(reply), segments=speaker.count if speaker else 0,
-                        voiceError=(speaker.error if speaker and speaker.failed else problem or ""),
-                        firstAudio=speaker.first_ready if speaker else None, sttMs=stt_ms,
-                        total=round(time.monotonic() - started, 2), **result)
+                # The turn's own fields go over whatever the model's reply says under the same name.
+                publish("done", **{**result, "reply": "".join(reply), "segments": speaker.count if speaker else 0,
+                                   "voiceError": speaker.error if speaker and speaker.failed else problem or "",
+                                   "firstAudio": speaker.first_ready if speaker else None, "sttMs": stt_ms,
+                                   "total": round(time.monotonic() - started, 2)})
             except Exception as error:
                 if not cancel.is_set():
                     publish("error", message=getattr(error, "message", None) or "Erreur pendant l’appel.",
                             status=getattr(error, "status", 500))
             finally:
                 cancel.set()
-                if speaker and speaker.thread.is_alive():
+                if speaker:
                     speaker.close()
                 out.put((None, None))
 

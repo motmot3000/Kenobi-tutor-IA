@@ -17,6 +17,7 @@
   const V = Shared.voice;
   const { MAX_AUDIO, MAX_SECONDS, MIN_SECONDS, MAX_SPOKEN, FILLER_DELAY_MS, MISTRAL_API, MISTRAL_STT_MODEL, MISTRAL_TTS_MODEL,
     ELEVEN_API, ELEVEN_STT_MODEL, FILLERS, GREETINGS_NAMED, GREETINGS, TEST_SENTENCE } = V;
+  const { LOCAL_VOICES } = Shared.settings;
   const MiB = 1024 * 1024;
   const LOCAL_TIMEOUT = 150000;
   const PCM_SUBFORMAT = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
@@ -35,12 +36,14 @@
   const CONTEXT_TERM = new RegExp(`^[${W}'’.-]{2,40}$`, "u");
   const NAME_UNSAFE = new RegExp(`[^${W}' -]`, "gu");
 
+  // `message` says what went wrong to the learner, `code` ("auth", "credit"…) to the program.
   class VoiceError extends Error {
-    constructor(message, status = 502) {
+    constructor(message, status = 502, code = "") {
       super(message);
       this.name = "VoiceError";
       this.status = status;
       this.message = message;
+      this.code = code;
     }
   }
 
@@ -153,7 +156,7 @@
     seek(position, whence = 0) {
       if (whence === 1) position += this.done;
       else if (whence === 2) position += this.size;
-      if (position < 0 || position > this.size) throw new Error("RuntimeError");  // not caught by check_wav either
+      if (position < 0 || position > this.size) throw new WavFormat("seek out of the chunk");
       this.file.seek(this.offset + position, 0);
       this.done = position;
     }
@@ -225,8 +228,9 @@
       throw error;
     }
     if (wav.width !== 2 || (wav.channels !== 1 && wav.channels !== 2)) throw new VoiceError("Format audio inattendu.", 400);
-    const seconds = wav.frames / Math.max(1, wav.rate);
-    if (seconds > MAX_SECONDS) throw new VoiceError("Phrase trop longue (60 secondes au plus).", 413);
+    if (!wav.rate) throw new VoiceError("Enregistrement audio illisible.", 400);
+    const seconds = wav.frames / wav.rate;
+    if (seconds > MAX_SECONDS) throw new VoiceError(`Phrase trop longue (${MAX_SECONDS} secondes au plus).`, 413);
     return seconds;
   }
 
@@ -247,7 +251,44 @@
     }
   }
 
-  // Python's _send: the status code only (the body and headers may repeat the request), size limit, short timeouts.
+  function keyOf(key, service) {
+    if (/[^\x21-\x7e]/u.test(key)) {  // no header can carry it: the request would fail as if the network was down
+      throw new VoiceError(`Clé illisible pour ${service} : elle contient un caractère non permis. Retape-la dans les réglages de la voix.`,
+        502, "auth");
+    }
+    return key;
+  }
+
+  // What ElevenLabs says of a 401 that is not about the key itself (`detail.code`, or the older `detail.status`).
+  const NO_CREDIT = ["quota_exceeded", "insufficient_credits"];
+  const NO_RIGHT = ["missing_permissions", "insufficient_permissions"];
+
+  // Why the service refused, by its status and codes; never by its sentences, which may repeat the request.
+  async function refusal(response, service, timeout, signal) {
+    const status = response.status;
+    let said = () => false;
+    if (status === 401) {
+      try {
+        const detail = Py.get(loadsBytes(await Net.readAtMost(response, 4096, Math.min(timeout, 5000), signal)), "detail");
+        said = (codes) => codes.includes(Py.get(detail, "code")) || codes.includes(Py.get(detail, "status"));
+      } catch (_error) {
+        // a body that never comes: the key it is
+      }
+    } else if (response.body) {
+      response.body.cancel().catch(() => {});
+    }
+    if (status === 402 || said(NO_CREDIT)) {
+      return new VoiceError(`Crédit épuisé chez ${service} : vérifie ton compte, ou change de voix dans les réglages.`, 502, "credit");
+    }
+    if (status === 403 || said(NO_RIGHT)) {
+      return new VoiceError(`Accès refusé par ${service} : vérifie les droits de ta clé et ton abonnement.`, 502, "forbidden");
+    }
+    if (status === 401) return new VoiceError(`Clé refusée par ${service} : vérifie-la dans les réglages de la voix.`, 502, "auth");
+    if (status === 429) return new VoiceError(`Limite ou crédit atteint chez ${service}.`, 503, "rate");
+    return new VoiceError(`${service} a répondu par une erreur ${status}.`, 502, "upstream");
+  }
+
+  // Python's _send: size limit, short timeouts. `messages`: how a speech server of this computer says its errors.
   // Only `bridge` (Kenobi's own voice bridge) has its error message read from the body and shown as it is; a bridge
   // that is busy or restarting (503, 504) keeps that status, so that the call can ask again.
   async function send(url, init, { timeout, limit, service, messages = {}, bridge = false, signal = null, fetchImpl = null }) {
@@ -261,37 +302,48 @@
       if (signal.aborted) onAbort();
       else signal.addEventListener("abort", onAbort, { once: true });
     }
+    let late = false;
     const interrupted = () => new VoiceError("Réponse interrompue.", 499);
-    const unreachable = () => new VoiceError(messages.unreachable || `${service} est injoignable.`, 503);
-    const timer = setTimeout(() => controller.abort(), timeout);
+    const unreachable = (error) => new VoiceError(late || error?.name === "TimeoutError" ? `${service} est injoignable (délai dépassé).`
+      : messages.unreachable || `${service} est injoignable (erreur réseau).`, 503, "unreachable");
+    const timer = setTimeout(() => {
+      late = true;
+      controller.abort();
+    }, timeout);
     try {
       if (cancelled) throw interrupted();
       let response;
       try {
-        response = await Net.abortable(Net.fetcher(fetchImpl)(url, { ...init, signal: controller.signal }), controller.signal);
-      } catch (_error) {
-        throw cancelled ? interrupted() : unreachable();
+        // redirect "manual": a redirection would take the key to another host, it is never followed.
+        const request = Net.fetcher(fetchImpl)(url, { ...init, redirect: "manual", signal: controller.signal });
+        response = await Net.abortable(request, controller.signal);
+      } catch (error) {
+        throw cancelled ? interrupted() : unreachable(error);
       }
       clearTimeout(timer);
       if (!response.ok) {
         const code = response.status;
         const told = bridge && code !== 401 ? await bridgeText(response, timeout, controller.signal) : "";
         if (cancelled) throw interrupted();
-        if (!told && response.body) response.body.cancel().catch(() => {});
         if (code === 400 && told === NOTHING_TO_SAY) throw new NothingToSay();
         if (told) throw new VoiceError(told, code === 503 || code === 504 ? code : 502);
-        if (code === 401 || code === 403) {
-          throw new VoiceError(messages.auth || `Clé refusée par ${service} : vérifie-la dans les réglages de la voix.`);
+        if (code === 0 || (code >= 300 && code < 400)) {  // 0: a browser hides the status of a redirection
+          throw new VoiceError(`${service} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé.`, 502, "redirect");
         }
-        if (code === 429) throw new VoiceError(messages.rate || `Limite ou crédit atteint chez ${service}.`, 503);
-        const status = bridge && (code === 503 || code === 504) ? code : 502;
-        throw new VoiceError(messages.status ? messages.status(code) : `${service} a répondu par une erreur ${code}.`, status);
+        if (!messages.status) {
+          const refused = await refusal(response, service, timeout, controller.signal);
+          throw cancelled ? interrupted() : refused;
+        }
+        if (response.body) response.body.cancel().catch(() => {});
+        if (code === 401 || code === 403) throw new VoiceError(messages.auth, 502, "auth");
+        if (code === 429) throw new VoiceError(messages.rate, 503, "rate");
+        throw new VoiceError(messages.status(code), bridge && (code === 503 || code === 504) ? code : 502, "upstream");
       }
       let raw;
       try {
         raw = await Net.readAtMost(response, limit + 1, timeout, controller.signal);
-      } catch (_error) {
-        throw cancelled ? interrupted() : unreachable();
+      } catch (error) {
+        throw cancelled ? interrupted() : unreachable(error);
       }
       if (raw.length > limit) throw new VoiceError(messages.tooLarge || `Réponse de ${service} trop volumineuse.`);
       return raw;
@@ -409,8 +461,10 @@
     }
 
     async speak(text, voice = null, { signal = null } = {}) {
-      const payload = { model: this.ttsModel, input: Py.slice(String(text), MAX_SPOKEN), voice: voice || this.voice || "pierre",
-        response_format: "wav" };
+      let speaker = voice || this.voice || LOCAL_VOICES[0];
+      // An unknown name gives the default voice, as in voice.py: the bridge would refuse it. Another server has its own names.
+      if (this.bridge && !LOCAL_VOICES.includes(speaker)) speaker = LOCAL_VOICES[0];
+      const payload = { model: this.ttsModel, input: Py.slice(String(text), MAX_SPOKEN), voice: speaker, response_format: "wav" };
       const audio = await send(this.url + "/v1/audio/speech",
         { method: "POST", headers: this.headers(true), body: JSON.stringify(payload) }, this.request(64 * MiB, signal));
       if (audio.length < 44 || !isRiff(audio)) {
@@ -436,13 +490,17 @@
       return this.key ? null : "Voix Voxtral : il manque la clé d’API Mistral dans les réglages de la voix.";
     }
 
+    headers(headers) {
+      return { ...headers, Authorization: "Bearer " + keyOf(this.key, "Mistral") };
+    }
+
     async transcribe(audio, terms = [], { signal = null } = {}) {
       const fields = [["model", MISTRAL_STT_MODEL], ["language", "fr"]];
       for (const term of Array.from(terms || []).slice(0, 24)) {
         if (typeof term === "string" && CONTEXT_TERM.test(term)) fields.push(["context_bias", term]);
       }
       const raw = await send(MISTRAL_API + "/audio/transcriptions",
-        { method: "POST", headers: { Authorization: "Bearer " + this.key }, body: form(fields, audio) },
+        { method: "POST", headers: this.headers({}), body: form(fields, audio) },
         { timeout: 60000, limit: 65536, service: "Mistral", signal, fetchImpl: this.fetchImpl });
       return transcriptOf(raw, "Réponse de transcription Voxtral illisible.");
     }
@@ -451,7 +509,7 @@
       const payload = { model: MISTRAL_TTS_MODEL, input: Py.slice(String(text), MAX_SPOKEN), voice_id: voice || this.voice,
         response_format: "wav" };
       const raw = await send(MISTRAL_API + "/audio/speech",
-        { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + this.key },
+        { method: "POST", headers: this.headers({ "Content-Type": "application/json" }),
           body: JSON.stringify(payload) },
         { timeout: 60000, limit: 64 * MiB, service: "Mistral", signal, fetchImpl: this.fetchImpl });
       const data = loadsBytes(raw);
@@ -480,10 +538,14 @@
       return null;
     }
 
+    headers(headers) {
+      return { ...headers, "xi-api-key": keyOf(this.key, "ElevenLabs") };
+    }
+
     async transcribe(audio, terms = [], { signal = null } = {}) {
       const fields = [["model_id", ELEVEN_STT_MODEL], ["language_code", "fr"], ["tag_audio_events", "false"], ["diarize", "false"]];
       const raw = await send(ELEVEN_API + "/v1/speech-to-text",
-        { method: "POST", headers: { "xi-api-key": this.key }, body: form(fields, audio) },
+        { method: "POST", headers: this.headers({}), body: form(fields, audio) },
         { timeout: 60000, limit: MiB, service: "ElevenLabs", signal, fetchImpl: this.fetchImpl });
       return transcriptOf(raw, "Réponse de transcription ElevenLabs illisible.");
     }
@@ -493,7 +555,7 @@
       if (/flash|turbo/u.test(String(this.model))) payload.language_code = "fr";
       const url = `${ELEVEN_API}/v1/text-to-speech/${quote(voice || this.voice || "")}?output_format=mp3_44100_128`;
       const audio = await send(url,
-        { method: "POST", headers: { "Content-Type": "application/json", "xi-api-key": this.key, Accept: "audio/mpeg" },
+        { method: "POST", headers: this.headers({ "Content-Type": "application/json", Accept: "audio/mpeg" }),
           body: JSON.stringify(payload) },
         { timeout: 60000, limit: 32 * MiB, service: "ElevenLabs", signal, fetchImpl: this.fetchImpl });
       if (audio.length < 200) throw new VoiceError("Audio ElevenLabs invalide.");
@@ -505,11 +567,11 @@
       let raw = null;
       for (const path of ["/v2/voices?page_size=100", "/v1/voices"]) {
         try {
-          raw = await send(ELEVEN_API + path, { method: "GET", headers: { "xi-api-key": this.key } },
+          raw = await send(ELEVEN_API + path, { method: "GET", headers: this.headers({}) },
             { timeout: 30000, limit: 8 * MiB, service: "ElevenLabs", signal, fetchImpl: this.fetchImpl });
           break;
         } catch (error) {
-          if (!(error instanceof VoiceError) || error.status === 499 || error.message.includes("Clé refusée")
+          if (!(error instanceof VoiceError) || error.status === 499 || ["auth", "credit", "forbidden"].includes(error.code)
               || path === "/v1/voices") throw error;
         }
       }
@@ -644,8 +706,8 @@
     const [voiceEngine, voice] = chooseEngine(config, engine, fetchImpl);
     if (voiceEngine.problem()) return { greetings: [], fillers: [] };
     const clean = Py.slice(Py.strip(String(name || "").replace(NAME_UNSAFE, "")), 30);
-    const server = voiceEngine instanceof LocalVoice ? [voiceEngine.url, voiceEngine.sttModel, voiceEngine.ttsModel] : [];
-    const key = JSON.stringify([config.engine, voice, clean, config.swissNumbers, config.fillers, ...server]);
+    const model = voiceEngine instanceof LocalVoice ? [voiceEngine.url, voiceEngine.sttModel, voiceEngine.ttsModel] : [voiceEngine.model];
+    const key = JSON.stringify([config.engine, voice, clean, config.swissNumbers, config.fillers, ...model]);
     const cached = phraseCache.get(key);
     if (cached && (cached.greetings.length || clock() - cached.at < 60)) {
       return { greetings: cached.greetings, fillers: cached.fillers };
@@ -713,11 +775,13 @@
       return this.synth(text);
     }
 
+    // Nothing here may reject: `tail` would, and every piece after this one would be lost without a word.
     async say(text) {
       if (this.failed || this.signal.aborted || !SPEECH.test(text)) return;
-      let result;
+      let segment;
       try {
-        result = await this.attempt(text);
+        const { audio, mime } = await this.attempt(text);
+        segment = { index: this.count, text, mime, audio: base64(audio) };
       } catch (error) {
         if (error instanceof NothingToSay) return;
         this.failed = true;
@@ -726,7 +790,7 @@
       }
       if (this.signal.aborted) return;
       if (this.count === 0) this.firstReady = round2(clock() - this.started);
-      this.publish("segment", { index: this.count, text, mime: result.mime, audio: base64(result.audio) });
+      this.publish("segment", segment);
       this.count += 1;
     }
 
@@ -840,10 +904,11 @@
           await speaker.close();
         }
         if (cancel.signal.aborted) return;
+        // The turn's own fields go over whatever the model's reply says under the same name.
         publish("done", {
-          reply: reply.join(""), segments: speaker ? speaker.count : 0,
+          ...result, reply: reply.join(""), segments: speaker ? speaker.count : 0,
           voiceError: speaker && speaker.failed ? speaker.error : problem || "",
-          firstAudio: speaker ? speaker.firstReady : null, sttMs, total: round2(clock() - started), ...result,
+          firstAudio: speaker ? speaker.firstReady : null, sttMs, total: round2(clock() - started),
         });
       } catch (error) {
         if (!cancel.signal.aborted) {

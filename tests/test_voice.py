@@ -2,11 +2,13 @@ import base64
 import contextlib
 import errno
 import hashlib
+import http.server
 import importlib.util
 import io
 import json
 import os
 import shutil
+import socket
 import struct
 import sys
 import tempfile
@@ -14,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+import urllib.error
 import wave
 from pathlib import Path
 from unittest import mock
@@ -112,6 +115,18 @@ class WavTests(unittest.TestCase):
                 with self.assertRaises(voice.VoiceError):
                     voice.check_wav(bad)
 
+    def test_a_damaged_recording_is_unreadable_not_too_long(self):
+        sound = wav_bytes(1)
+        for damaged in (sound[:24] + bytes(4) + sound[28:],  # a rate of zero: « too long », it used to say
+                        sound[:4] + struct.pack("<I", 4) + sound[8:],  # a RIFF chunk shorter than what it holds
+                        sound[:30]):
+            with self.assertRaises(voice.VoiceError) as caught:
+                voice.check_wav(damaged)
+            self.assertEqual((caught.exception.status, caught.exception.message), (400, "Enregistrement audio illisible."))
+        with mock.patch.object(voice, "MAX_SECONDS", 2), self.assertRaises(voice.VoiceError) as caught:
+            voice.check_wav(wav_bytes(3))
+        self.assertEqual((caught.exception.status, caught.exception.message), (413, "Phrase trop longue (2 secondes au plus)."))
+
     def test_noise_transcripts_are_recognised(self):
         for text in ("Sous-titres réalisés par la communauté d'Amara.org", "...", "Merci d'avoir regardé cette vidéo !", "[Musique]",
                      "  SOUS-TITRAGE ST' 501  ", "Sous-titrage Société Radio-Canada", "Abonnez-vous à la chaîne !", "Amara.org", "…"):
@@ -197,6 +212,16 @@ class TurnTests(unittest.TestCase):
         done = events[-1][1]
         self.assertEqual(done["reply"], "Une boucle répète. Par exemple avec for. Tu vois ?")
         self.assertEqual(done["segments"], len(segments))
+
+    def test_the_end_of_a_turn_keeps_its_own_fields(self):
+        def start_reply(text, cancel):
+            yield "delta", {"text": "Oui."}
+            yield "done", {"reply": "autre", "total": "x", "kind": "y", "elapsed": 0.1}
+
+        self.manager.engine = lambda config=None: (FakeEngine(), "voix")
+        kind, done = list(self.manager.turn(start_reply, text="Salut"))[-1]
+        self.assertEqual((kind, done["reply"], done["elapsed"], done["kind"]), ("done", "Oui.", 0.1, "y"))
+        self.assertIsInstance(done["total"], float)
 
     def test_noise_or_silence_asks_nothing_of_the_tutor(self):
         events, seen = self.run_turn(FakeEngine(heard="Sous-titres réalisés par la communauté d'Amara.org"), ["x"], audio=wav_bytes())
@@ -289,6 +314,25 @@ class TurnTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertLessEqual(len(engine.spoken), spoken + 1)
 
+    def test_a_turn_that_fails_does_not_wait_for_the_sentence_being_said(self):
+        asked, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def stuck(text, attempt):
+            asked.set()
+            release.wait(20)
+
+        def start_reply(text, cancel):
+            yield "delta", {"text": "Une première phrase. "}
+            asked.wait(20)
+            raise voice.VoiceError("Le modèle ne répond plus.", 504)
+
+        self.manager.engine = lambda config=None: (FakeEngine(behave=stuck), "voix")
+        begin = time.monotonic()
+        events = list(self.manager.turn(start_reply, text="Salut"))
+        self.assertLess(time.monotonic() - begin, 10)
+        self.assertEqual(events[-1], ("error", {"message": "Le modèle ne répond plus.", "status": 504}))
+
     def test_phrases_are_said_once_in_the_chosen_voice_and_kept(self):
         engine = FakeEngine()
         self.manager.engine = lambda config=None: (engine, "voix")
@@ -299,6 +343,11 @@ class TurnTests(unittest.TestCase):
         self.manager.phrases("Camille")
         self.assertEqual(len(engine.spoken), count)
         self.assertEqual(self.manager.phrases("")["greetings"][0]["text"], "Oui ?")
+        # Another ElevenLabs model of the same voice does not say them the same way.
+        count = len(engine.spoken)
+        engine.model = "eleven_multilingual_v2"
+        self.manager.phrases("")
+        self.assertEqual(len(engine.spoken), count + len(voice.GREETINGS) + len(voice.FILLERS))
 
     def test_a_failed_greeting_stops_the_other_syntheses(self):
         lock, started = threading.Lock(), []
@@ -349,7 +398,7 @@ class MistralAnswerTests(unittest.TestCase):
 
         opener = mock.Mock(open=lambda request, timeout=None: Body(json.dumps(answer).encode("utf-8")))
         with mock.patch.object(voice, "_OPENER", opener):
-            return voice.MistralVoice("clé-pas-réelle", "voice_589").speak("Salut")
+            return voice.MistralVoice("clef-pas-reelle", "voice_589").speak("Salut")
 
     def test_a_base64_with_too_much_padding_is_refused_the_same_on_every_python(self):
         # Python 3.8 and 3.9 decode "QUJD=" to three bytes; 3.13 and browser/voice.js refuse it.
@@ -365,6 +414,102 @@ class MistralAnswerTests(unittest.TestCase):
         self.assertEqual(caught.exception.message, "Audio Voxtral invalide.")
 
 
+class ServiceTests(unittest.TestCase):
+    """The API services: where the key goes, and what is said of their errors."""
+
+    def serve(self, answer):
+        """A service of this computer; returns its address and the headers of the requests it gets."""
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append({name.lower(): value for name, value in self.headers.items()})
+                answer(self)
+
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}", seen
+
+    def error(self, work):
+        with self.assertRaises(voice.VoiceError) as caught:
+            work()
+        return caught.exception
+
+    def test_a_key_never_follows_a_redirection(self):
+        def welcome(request):
+            request.send_response(200)
+            request.end_headers()
+            request.wfile.write(b'{"voices": [], "text": "x"}')
+
+        elsewhere, received = self.serve(welcome)
+        for status in (301, 302, 303, 307, 308):
+            def leave(request, status=status):
+                request.send_response(status)
+                request.send_header("Location", elsewhere + "/collecte")
+                request.end_headers()
+
+            service, seen = self.serve(leave)
+            with mock.patch.multiple(voice, MISTRAL_API=service, ELEVEN_API=service), self.subTest(status=status):
+                for work in (lambda: voice.ElevenLabsVoice("clef-fictive", "v", "m").voices(),
+                             lambda: voice.MistralVoice("clef-fictive", "v").transcribe(wav_bytes(0.1))):
+                    error = self.error(work)
+                    self.assertEqual(error.code, "redirect")
+                    self.assertIn("ne suit pas pour protéger ta clé", error.message)
+                self.assertIn("clef-fictive", (seen[0].get("xi-api-key"), seen[-1]["authorization"].split()[-1]))
+        self.assertEqual(received, [])  # nobody else was asked anything
+
+    def refused(self, status, body=b""):
+        opener = mock.Mock(open=mock.Mock(side_effect=lambda request, timeout: (_ for _ in ()).throw(
+            urllib.error.HTTPError(request.full_url, status, "x", None, io.BytesIO(body)))))
+        with mock.patch.object(voice, "_OPENER", opener):
+            error = self.error(voice.ElevenLabsVoice("clef-fictive", "v", "m").voices)
+        self.assertNotIn("SECRET", error.message)
+        return error, opener.open.call_count
+
+    def test_a_refusal_says_its_real_cause(self):
+        def body(**detail):
+            return json.dumps({"detail": {"message": "SECRET", **detail}}).encode()
+
+        for status, content, code, words, tries in (
+                (401, b'{"detail": "Invalid API Key"}', "auth", "Clé refusée par ElevenLabs", 1),
+                (401, body(status="invalid_api_key"), "auth", "Clé refusée par ElevenLabs", 1),
+                (401, body(status="quota_exceeded"), "credit", "Crédit épuisé chez ElevenLabs", 1),
+                (401, body(code="unauthorized", status="missing_permissions"), "forbidden", "Accès refusé par ElevenLabs", 1),
+                (401, b"[1]", "auth", "Clé refusée par ElevenLabs", 1),
+                (402, body(code="insufficient_credits"), "credit", "Crédit épuisé chez ElevenLabs", 1),
+                (403, body(code="subscription_required"), "forbidden", "Accès refusé par ElevenLabs", 1),
+                (429, b"", "rate", "Limite ou crédit atteint chez ElevenLabs", 2),
+                (500, b"", "upstream", "ElevenLabs a répondu par une erreur 500", 2)):  # the older address is tried too
+            with self.subTest(status=status, content=content):
+                error, asked = self.refused(status, content)
+                self.assertEqual((error.code, asked), (code, tries))
+                self.assertIn(words, error.message)
+
+    def test_a_service_out_of_reach_says_why(self):
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            address = f"http://127.0.0.1:{closed.getsockname()[1]}"
+            with mock.patch.object(voice, "MISTRAL_API", address):
+                error = self.error(lambda: voice.MistralVoice("clef-fictive", "v").speak("Salut"))
+        self.assertEqual((error.status, error.code, error.message), (503, "unreachable", "Mistral est injoignable (connexion refusée)."))
+        release = threading.Event()
+        self.addCleanup(release.set)
+        address, _seen = self.serve(lambda request: release.wait(20))
+        with self.assertRaises(voice.VoiceError) as caught:
+            voice._send(voice.urllib.request.Request(address), 0.2, 100, "Mistral")
+        self.assertEqual(caught.exception.message, "Mistral est injoignable (délai dépassé).")
+        error = self.error(lambda: voice.MistralVoice("clef “fictive”", "v").speak("Salut"))
+        self.assertEqual((error.code, error.message.split(" ")[0]), ("auth", "Clé illisible pour Mistral"))
+
+
 QUIET_WORKER = """
 import json, sys
 print(json.dumps({"ready": True}), flush=True)
@@ -378,6 +523,33 @@ for line in sys.stdin:
     else:
         print(json.dumps({"ok": True}), flush=True)
 """
+
+
+# Says which request it answers; « lent » waits for the file `go`, `start` keeps it from being ready.
+SLOW_WORKER = """
+import json, os, sys, time
+folder = os.path.dirname(os.path.abspath(__file__))
+def wait(name):
+    while os.path.exists(os.path.join(folder, name)): time.sleep(0.01)
+wait("start")
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["text"] == "lent": wait("busy")
+    try:
+        open(request["path"], "wb").write(b"RIFF" + request["text"].encode("utf-8"))
+        print(json.dumps({"ok": True}), flush=True)
+    except OSError:
+        print(json.dumps({"ok": False, "error": "failed"}), flush=True)
+"""
+
+
+def is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 class LocalWorkerTests(unittest.TestCase):
@@ -429,12 +601,167 @@ class LocalWorkerTests(unittest.TestCase):
             self.manager.local.speak("Bonjour.")
         self.assertIn("n’a pas démarré", caught.exception.message)
 
+    def test_what_a_library_prints_is_not_a_reply(self):
+        noisy = QUIET_WORKER.replace("import json, sys", "import json, sys\nprint('chargement…\\n12', flush=True)")
+        self.worker(noisy.replace("    request =", "    print('[warning]', flush=True)\n    request ="))
+        self.assertEqual(self.manager.local.speak("Bonjour.")[1], "audio/wav")
+        with self.assertRaises(voice.NothingToSay):
+            self.manager.local.speak("...")
+
+    def give_up(self, text, **seconds):
+        """The error of speak(text) when the worker is given only so many seconds."""
+        with mock.patch.multiple(voice, **seconds), self.assertRaises(voice.VoiceError) as caught:
+            self.manager.local.speak(text)
+        self.assertEqual(caught.exception.status, 504)
+        return caught.exception.message
+
+    @unittest.skipUnless(os.name == "posix", "signals")
+    def test_a_slow_reply_leaves_the_worker_there_and_is_not_taken_for_the_next_one(self):
+        self.worker(SLOW_WORKER)
+        local, busy = self.manager.local, self.root / "busy"
+        self.assertEqual(local.speak("un")[0], b"RIFFun")
+        pid = local.process.pid
+        busy.touch()
+        self.assertEqual(self.give_up("lent", REQUEST_SECONDS=0.2), "La voix locale ne répond pas.")
+        self.assertTrue(is_running(pid))  # its models stay loaded
+        busy.unlink()
+        self.assertEqual(local.speak("deux")[0], b"RIFFdeux")  # not the reply to « lent », which comes first
+        self.assertEqual(local.process.pid, pid)
+        # One that says nothing more is replaced, by the request that finds out.
+        busy.touch()
+        self.give_up("lent", REQUEST_SECONDS=0.2)
+        with mock.patch.object(voice, "LATE_SECONDS", 0.2):
+            self.assertEqual(local.speak("trois")[0], b"RIFFtrois")
+        self.assertNotEqual(local.process.pid, pid)
+        self.assertFalse(is_running(pid))
+
+    @unittest.skipUnless(os.name == "posix", "signals")
+    def test_a_worker_too_slow_to_start_is_stopped_and_the_next_request_starts_another(self):
+        self.worker(SLOW_WORKER)
+        local, loading, started = self.manager.local, self.root / "start", []
+        loading.touch()
+        popen = voice.subprocess.Popen
+        with mock.patch.object(voice.subprocess, "Popen",
+                               lambda *args, **options: started.append(popen(*args, **options)) or started[-1]):
+            self.assertIn("trop de temps à démarrer", self.give_up("un", START_SECONDS=0.2))
+        self.assertIsNone(local.process)
+        self.assertFalse(is_running(started[0].pid))
+        self.assertTrue(self.manager.status()["ready"])  # slow, not broken: nothing asks to install it again
+        loading.unlink()
+        self.assertEqual(local.speak("deux")[0], b"RIFFdeux")
+
+    def test_the_worker_gets_a_header_that_every_python_reads(self):
+        # Its Python may be older than 3.12, which refuses the extensible header that check_wav() accepts.
+        self.worker("""
+import json, sys
+print(json.dumps({"ready": True}), flush=True)
+for line in sys.stdin:
+    header = open(json.loads(line)["path"], "rb").read()[:22]
+    print(json.dumps({"ok": True, "text": header[20:].hex()}), flush=True)
+""")
+        pcm = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
+        for recording in (extensible_wav(pcm), wav_bytes(0.1)):
+            voice.check_wav(recording)
+            self.assertEqual(self.manager.local.transcribe(recording), "0100")  # WAVE_FORMAT_PCM
+
     def test_a_text_without_sound_is_nothing_to_say_not_a_failure(self):
         self.worker(QUIET_WORKER)
         with self.assertRaises(voice.NothingToSay) as caught:
             self.manager.local.speak("...")
         self.assertEqual((caught.exception.status, caught.exception.message), (400, "Rien à dire dans ce texte."))
         self.assertEqual(self.manager.local.speak("Bonjour.")[1], "audio/wav")  # the worker is still there
+
+
+# Stands for scripts/installer_voix.py: says a step, then what `end` asks for. « stuck » leaves a child behind it (pip).
+FAKE_INSTALLER = """
+import json, os, subprocess, sys, time
+folder = os.path.dirname(os.path.abspath(__file__))
+def say(step, label, percent): print(json.dumps({"step": step, "label": label, "percent": percent}), flush=True)
+end = open(os.path.join(folder, "end")).read()
+print("pas du JSON", flush=True)
+say("pip", "Installation de Piper et de Whisper", 10)
+if end == "error":
+    say("error", "Le disque est plein.", None)
+if end == "stuck":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with open(os.path.join(folder, "pids.part"), "w") as out: out.write(f"{os.getpid()} {child.pid}")
+    os.replace(os.path.join(folder, "pids.part"), os.path.join(folder, "pids"))
+    count = 0
+    while not os.path.exists(os.path.join(folder, "quiet")):
+        count += 1
+        say("pip", f"Installation de Piper et de Whisper ({count})", 10)
+        time.sleep(0.02)
+    time.sleep(60)
+sys.exit(0 if end == "done" else 1)
+"""
+
+
+class InstallTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        (self.root / "installer.py").write_text(FAKE_INSTALLER, encoding="utf-8")
+        self.local = voice.LocalVoice(self.root / "voix", self.root / "installer.py")
+        self.addCleanup(self.local.close)
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 20
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, self.local.status())
+            time.sleep(0.01)
+
+    def install(self, end):
+        """The status once the installation is over."""
+        (self.root / "end").write_text(end)
+        self.local.install()
+        self.wait_for(lambda: not self.local.status()["installing"])
+        return self.local.status()
+
+    def start_stuck_installation(self):
+        """The process of an installer that will not end, and the one it started."""
+        (self.root / "end").write_text("stuck")
+        self.local.install()
+        self.wait_for((self.root / "pids").exists)
+        return [int(pid) for pid in (self.root / "pids").read_text().split()]
+
+    def test_an_installation_says_its_steps_and_how_it_ended(self):
+        status = self.install("done")
+        self.assertEqual((status["error"], status["step"], status["percent"]), ("", "done", 100))
+        self.assertEqual(self.install("error")["error"], "Le disque est plein.")
+        status = self.install("nothing")
+        self.assertEqual((status["error"], status["stepLabel"]),
+                         ("L’installation de la voix locale s’est arrêtée avant la fin.", "Installation de Piper et de Whisper"))
+
+    def test_an_unexpected_failure_does_not_leave_the_installation_running(self):
+        failures = []
+        with mock.patch.object(voice.subprocess, "Popen", side_effect=RuntimeError("bug")), \
+                mock.patch.object(threading, "excepthook", failures.append):
+            status = self.install("done")
+        self.assertEqual([failure.exc_type for failure in failures], [RuntimeError])  # told, not hidden
+        self.assertIn("arrêtée avant la fin", status["error"])
+        self.assertEqual(self.install("done")["error"], "")  # and it can be tried again
+
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_a_stuck_installation_is_given_up_with_what_it_started(self):
+        pids = self.start_stuck_installation()
+        with mock.patch.object(voice, "INSTALL_SILENCE", 0.2):
+            label = self.local.status()["stepLabel"]
+            self.wait_for(lambda: self.local.status()["stepLabel"] != label)  # the next wait has the short limit
+            (self.root / "quiet").touch()
+            self.wait_for(lambda: not self.local.status()["installing"])
+        self.assertIn("n’avance plus", self.local.status()["error"])
+        self.wait_for(lambda: not any(map(is_running, pids)))
+
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_closing_the_server_ends_the_installation(self):
+        pids = self.start_stuck_installation()
+        with self.assertRaises(voice.VoiceError) as caught:
+            self.local.speak("Bonjour.")  # no worker starts in the middle of it
+        self.assertEqual(caught.exception.message, "La voix locale s’installe : encore un instant.")
+        self.local.close()
+        self.wait_for(lambda: not any(map(is_running, pids)))
+        self.wait_for(lambda: not self.local.status()["installing"])
 
 
 # ── scripts/installer_voix.py ───────────────────────────────────────────────

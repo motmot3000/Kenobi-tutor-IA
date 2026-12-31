@@ -131,9 +131,22 @@ The call application then uses:
 - `GET http://127.0.0.1:8192/health` → `{"status": "ok", "app": "kenobi", "gateway": true}`;
 - `POST http://127.0.0.1:8192/v1/chat/completions` with `Authorization: Bearer <token>`, `"model": "kenobi"`,
   `"stream": true` and the caller's sentence as the last user message (body ≤ 512 KiB, else 413). Only loopback
-  requests are served. Leading
-  bracketed instruction lines that a call application may add (`[Mode appel vocal …]`) are dropped: Kenobi has its
-  own phone rules.
+  requests are served. Leading bracketed instruction lines that a call application may add (`[Mode appel vocal …]`)
+  are dropped: Kenobi has its own phone rules. With nothing left in that message, the one before it is used if it has
+  had no reply yet; otherwise the request gets a 400, a sentence is never asked twice.
+
+One reply at a time: a sentence that arrives during a reply (the caller cut Kenobi off, for example) waits for its
+end, 30 seconds at most; after that it is refused (a 409, or an error in the stream) and leaves no trace. The
+discussion keeps the order in which things were said. Closing the connection stops Kenobi: the reply stays in the
+discussion, marked as stopped, once a first sentence of it was sent; otherwise the question goes too, and the call
+application sends these words again with the next ones.
+
+A session takes 300 messages of calls, about an hour. The call then goes on in a new session of the same lesson, which
+starts with the same contract (`continues` holds the id of the full one); nothing is removed, and Kenobi keeps the
+thread.
+
+A failure once the stream has started comes as `data: {"error": {"message", "type"}}`; `data: [DONE]` ends the stream
+either way.
 
 Delete the token file to close the gateway.
 

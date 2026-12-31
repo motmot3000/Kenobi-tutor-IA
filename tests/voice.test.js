@@ -1,4 +1,5 @@
 // browser/voice.js: WAV checks, engines against a mocked fetch, and the call turn with a fake engine.
+const http = require("node:http");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const V = require("../browser/voice.js");
@@ -121,9 +122,22 @@ test("recordings are checked like Python's check_wav", () => {
     [wav(Shared.voice.MAX_SECONDS + 1, { rate: 8000 }), 413, "Phrase trop longue (60 secondes au plus)."],
     [new Uint8Array(Shared.voice.MAX_AUDIO + 1), 413, "Enregistrement vide ou trop volumineux."],
     [wav(1).subarray(0, 30), 400, "Enregistrement audio illisible."],
+    [wav(1, { rate: 16000 }).fill(0, 24, 28), 400, "Enregistrement audio illisible."],  // a rate of zero, not « too long »
   ];
   for (const [audio, code, message] of cases) {
     assert.throws(() => V.checkWav(audio), (error) => error instanceof V.VoiceError && error.status === code && error.message === message);
+  }
+});
+
+test("a sentence too long says the limit the server has", () => {
+  const paths = ["shared.js", "voice.js"].map((name) => require.resolve(`../browser/${name}`));
+  const loaded = paths.map((path) => require.cache[path]);
+  try {
+    require.cache[paths[0]] = { ...loaded[0], exports: { ...Shared, voice: { ...Shared.voice, MAX_SECONDS: 2 } } };
+    delete require.cache[paths[1]];
+    assert.throws(() => require("../browser/voice.js").checkWav(wav(3)), { message: "Phrase trop longue (2 secondes au plus)." });
+  } finally {
+    paths.forEach((path, index) => { require.cache[path] = loaded[index]; });
   }
 });
 
@@ -201,10 +215,11 @@ test("HTTP failures of a voice service are told like Python's _send", async () =
   const engine = (reply) => new V.MistralVoice(KEY, "v", { fetchImpl: server(reply).fetchImpl });
   const cases = [
     [status(401), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
-    [status(403), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
+    [status(402), 502, "Crédit épuisé chez Mistral : vérifie ton compte, ou change de voix dans les réglages."],
+    [status(403), 502, "Accès refusé par Mistral : vérifie les droits de ta clé et ton abonnement."],
     [status(429), 503, "Limite ou crédit atteint chez Mistral."],
     [status(500), 502, "Mistral a répondu par une erreur 500."],
-    [() => { throw new TypeError("Failed to fetch"); }, 503, "Mistral est injoignable."],
+    [() => { throw new TypeError("Failed to fetch"); }, 503, "Mistral est injoignable (erreur réseau)."],
     [bytes(new Uint8Array(65537)), 502, "Réponse de Mistral trop volumineuse."],
   ];
   for (const [reply, code, message] of cases) {
@@ -218,6 +233,32 @@ test("HTTP failures of a voice service are told like Python's _send", async () =
   setTimeout(() => controller.abort(), 10);
   const error = await failure(hanging.speak("Salut", null, { signal: controller.signal }));
   assert.deepEqual([error.status, error.message], [499, "Réponse interrompue."]);
+});
+
+test("a key never follows a redirection", async () => {
+  const listen = (answer) => new Promise((resolve) => {
+    const service = http.createServer((request, response) => { request.resume(); answer(request, response); });
+    service.listen(0, "127.0.0.1", () => resolve([service, `http://127.0.0.1:${service.address().port}`]));
+  });
+  const received = [];
+  const [elsewhere, address] = await listen((request, response) => { received.push(request.headers); response.end('{"voices": []}'); });
+  const [service, start] = await listen((_request, response) => { response.writeHead(302, { Location: `${address}/collecte` }).end(); });
+  try {
+    // The real fetch, sent to a service of this computer instead of the provider.
+    const fetchImpl = (url, init) => fetch(start + new URL(url).pathname, init);
+    for (const work of [() => V.elevenLabsVoices(KEY, { fetchImpl }), () => new V.MistralVoice(KEY, "v", { fetchImpl }).transcribe(wav(0.1))]) {
+      const error = await failure(work());
+      assert.equal(error.code, "redirect");
+      assert.match(error.message, /ne suit pas pour protéger ta clé\.$/);
+    }
+    assert.deepEqual(received, []);  // nobody else was asked anything
+  } finally {
+    for (const item of [elsewhere, service]) { item.closeAllConnections(); item.close(); }
+  }
+  // A browser hides the status of the redirection it did not follow.
+  const hidden = server(() => ({ ok: false, status: 0, type: "opaqueredirect", body: null }));
+  assert.equal((await failure(new V.MistralVoice(KEY, "v", { fetchImpl: hidden.fetchImpl }).speak("Salut"))).code, "redirect");
+  assert.equal(hidden.calls[0].init.redirect, "manual");
 });
 
 test("ElevenLabs: transcription fields, synthesis URL and language, voices French first", async () => {
@@ -260,8 +301,8 @@ test("ElevenLabs: transcription fields, synthesis URL and language, voices Frenc
   assert.equal(refused.calls.length, 1);
   assert.equal((await failure(V.voices({ config: voiceConfig() }))).message, "Clé ElevenLabs manquante.");
   const byKey = server(json({ voices: [{ voice_id: "z", name: "Zoé", labels: { language: "fr" } }] }));
-  assert.deepEqual((await V.elevenLabsVoices("autre-clé", { fetchImpl: byKey.fetchImpl })).map((voice) => voice.id), ["z"]);
-  assert.deepEqual(byKey.calls[0].headers, { "xi-api-key": "autre-clé" });
+  assert.deepEqual((await V.elevenLabsVoices("autre-clef", { fetchImpl: byKey.fetchImpl })).map((voice) => voice.id), ["z"]);
+  assert.deepEqual(byKey.calls[0].headers, { "xi-api-key": "autre-clef" });
   assert.equal((await failure(V.elevenLabsVoices(""))).status, 400);
 });
 
@@ -341,6 +382,9 @@ test("another speech server gets its own models and voice, and its errors name t
   assert.equal(calls[0].body.get("model"), "Systran/faster-whisper-small");
   await engine.speak("Salut", voice);
   assert.deepEqual(JSON.parse(calls[1].body), { model: "speaches-ai/piper-fr_FR-siwis-medium", input: "Salut", voice: "siwis", response_format: "wav" });
+  // Its voices are its own: an unknown name is sent as it is, where the bridge gets its default voice instead.
+  await engine.speak("Salut", "autre-voix");
+  assert.equal(JSON.parse(calls[2].body).voice, "autre-voix");
   // Nothing named: the bridge's names. A paired bridge keeps its own names whatever the other fields say.
   const plain = server(json({ text: "oui" }));
   await new V.LocalVoice({ url: "http://127.0.0.1:8000", bridge: false, fetchImpl: plain.fetchImpl }).transcribe(wav(0.2));
@@ -409,6 +453,11 @@ test("greetings and fillers are said once in the chosen voice and kept", async (
   assert.equal(engine.spoken.length, count);
   const plain = await V.phrases({ config: voiceConfig({ fillers: false }), engine: [engine, "voix"], name: "" });
   assert.deepEqual([plain.greetings[0].text, plain.fillers.length], ["Oui ?", 0]);
+  // Another ElevenLabs model of the same voice does not say them the same way.
+  const before = engine.spoken.length;
+  engine.model = "eleven_multilingual_v2";
+  await V.phrases({ config: voiceConfig({ fillers: false }), engine: [engine, "voix"], name: "" });
+  assert.equal(engine.spoken.length, before + Shared.voice.GREETINGS.length);
 
   V._resetPhrases();
   const broken = new FakeEngine({ failOn: "Voyons" });
@@ -442,7 +491,7 @@ test("a spoken turn is transcribed, answered and said in order", async () => {
   assert.equal(segments.map((segment) => segment.text).join(" "), "Une boucle répète. Par exemple avec for. Tu vois?");
   assert.deepEqual(Buffer.from(segments[0].audio, "base64"), Buffer.from("RIFF" + segments[0].text));
   const done = events[events.length - 1][1];
-  assert.deepEqual(Object.keys(done), ["reply", "segments", "voiceError", "firstAudio", "sttMs", "total", "elapsed", "firstToken"]);
+  assert.deepEqual(Object.keys(done), ["elapsed", "firstToken", "reply", "segments", "voiceError", "firstAudio", "sttMs", "total"]);
   assert.deepEqual([done.reply, done.segments, done.voiceError], ["Une boucle répète. Par exemple avec for. Tu vois ?", 3, ""]);
   assert.equal(typeof done.firstAudio, "number");
   assert.equal(seen.signal.aborted, true);  // the turn is over: everything it started is released
@@ -478,6 +527,15 @@ test("when the voice breaks, the text still arrives and nothing more is said", a
   assert.equal(done.voiceError, "Voix en panne.");
   assert.equal(done.segments, 1);
   assert.deepEqual(engine.spoken, ["Presque."]);
+});
+
+test("an engine that gives no sound for a piece stops the voice, not the turn", async () => {
+  const engine = new FakeEngine();
+  const speak = engine.speak.bind(engine);
+  engine.speak = (text, ...rest) => (text.includes("ligne") ? Promise.resolve(undefined) : speak(text, ...rest));
+  const { events } = await runTurn(engine, ["Presque. ", "Regarde la ligne 2. ", "Courage."], { audio: wav() });
+  const [kind, done] = events[events.length - 1];
+  assert.deepEqual([kind, done.reply, done.voiceError, done.segments], ["done", "Presque. Regarde la ligne 2. Courage.", "Voix indisponible.", 1]);
 });
 
 test("a service that is busy or restarting is asked once more, then the voice is given up", async () => {
@@ -561,6 +619,21 @@ test("errors become an error event with the message and status of the applicatio
   events = [];
   for await (const event of V.turn({ config: voiceConfig(), engine: [new FakeEngine(), "v"], startReply: bug, text: "Salut" })) events.push(event);
   assert.deepEqual(events[events.length - 1], ["error", { message: "Erreur pendant l’appel.", status: 500 }]);
+});
+
+test("a turn that fails does not wait for the sentence being said", async () => {
+  let release;
+  const stuck = new Promise((resolve) => { release = resolve; });
+  const engine = new FakeEngine();
+  engine.speak = () => stuck;
+  async function* startReply() {
+    yield ["delta", { text: "Une première phrase. " }];
+    throw new V.VoiceError("Le modèle ne répond plus.", 504);
+  }
+  const events = [];
+  for await (const event of V.turn({ config: voiceConfig(), engine: [engine, "v"], startReply, text: "Salut" })) events.push(event);
+  assert.deepEqual(events[events.length - 1], ["error", { message: "Le modèle ne répond plus.", status: 504 }]);
+  release({ audio: riff(), mime: "audio/wav" });
 });
 
 test("closing the turn stops the model and the voice", async () => {

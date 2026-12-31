@@ -783,6 +783,29 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)["text"], "Salut Camille ! Comment ça se passe avec Python ? Où est-ce que tu en es ? "
                                                   "Tu as des questions ?")
 
+    def test_a_recording_that_cannot_be_used_is_refused_before_the_stream(self):
+        self.plug_model()
+        self.server.voice.engine = lambda config=None: (FakeEngine(), "voix")
+
+        def recording(seconds, rate=100):
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as output:
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(rate)
+                output.writeframes(b"\x01\x00" * int(seconds * rate))
+            return buffer.getvalue()
+
+        for sound, expected, message in (
+                (recording(voice.MAX_SECONDS + 1), 413, f"Phrase trop longue ({voice.MAX_SECONDS} secondes au plus)."),
+                (recording(1)[:30], 400, "Enregistrement audio illisible."), (b"pas un son", 400, "Enregistrement audio illisible.")):
+            with self.subTest(message=message):
+                status, headers, raw = self.post("/api/call/turn", {"audio": base64.b64encode(sound).decode("ascii")})
+                self.assertEqual((status, json.loads(raw)), (expected, {"error": message}))
+        self.stub.say("Oui.")
+        status, headers, raw = self.post("/api/call/turn", {"audio": base64.b64encode(recording(1)).decode("ascii")})
+        self.assertEqual((status, sse_events(raw)[-1][0]), (200, "done"))
+
     def test_terminal_token_is_only_given_to_a_page_on_this_computer(self):
         status, headers, body = self.request("GET", "/api/terminal", headers={"Host": f"127.0.0.1:{self.port}"})
         self.assertEqual(status, 200)
