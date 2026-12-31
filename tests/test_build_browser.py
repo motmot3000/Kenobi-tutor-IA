@@ -22,7 +22,7 @@ def load_script():
 class BuildBrowserTests(unittest.TestCase):
     def test_every_listed_constant_reaches_the_browser(self):
         shared = load_script().shared()
-        for name in ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_LINE", "MAX_EVENT", "MAX_STREAM", "MAX_REPLY", "ANTHROPIC_VERSION"):
+        for name in ("CONNECT_TIMEOUT", "READ_TIMEOUT", "MAX_EVENT", "MAX_STREAM", "MAX_REPLY", "ANTHROPIC_VERSION"):
             self.assertEqual(shared["providers"][name], getattr(providers, name))
 
     def test_a_listed_constant_that_no_longer_exists_stops_the_build(self):

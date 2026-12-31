@@ -10,7 +10,6 @@
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
   const CONNECT_TIMEOUT = Shared.providers.CONNECT_TIMEOUT * 1000;
   const READ_TIMEOUT = Shared.providers.READ_TIMEOUT * 1000;
-  const MAX_LINE = Shared.providers.MAX_LINE;
   const MAX_EVENT = Shared.providers.MAX_EVENT;
   const MAX_STREAM = Shared.providers.MAX_STREAM;
   const MAX_REPLY = Shared.providers.MAX_REPLY;
@@ -649,7 +648,8 @@
   async function* sse(response, call, deadline, readTimeout) {
     const reader = response.body ? response.body.getReader() : null;
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-    let buffer = EMPTY, start = 0, ended = !reader;
+    // The line being received is kept in pieces, joined at its end only: a long one costs its size, not its square.
+    let chunk = EMPTY, start = 0, pieces = [], held = 0, ended = !reader;
     let event = null, data = [];
     let seen = false, stray = [], strayLength = 0, eventSize = 0, total = 0;
     try {
@@ -658,16 +658,15 @@
         if (call.why === "deadline" || clock() > deadline) throw late();
         let line = null;
         while (line === null) {
-          const newline = buffer.subarray(start, Math.min(buffer.length, start + MAX_LINE + 1)).indexOf(0x0a);
-          if (newline !== -1) {
-            line = buffer.subarray(start, start + newline + 1);
-            start += newline + 1;
-          } else if (buffer.length - start >= MAX_LINE + 1) {
-            line = buffer.subarray(start, start + MAX_LINE + 1);
-            start += MAX_LINE + 1;
-          } else if (ended) {
-            line = buffer.subarray(start);
-            start = buffer.length;
+          const newline = chunk.indexOf(0x0a, start);
+          const piece = chunk.subarray(start, newline === -1 ? chunk.length : newline + 1);
+          if (piece.length) pieces.push(piece);
+          held += piece.length;
+          start += piece.length;
+          if (newline !== -1 || ended || held > MAX_EVENT) {
+            line = concat(pieces);
+            pieces = [];
+            held = 0;
           } else {
             let result;
             try {
@@ -677,12 +676,9 @@
               if (call.why === "deadline") throw late();
               throw silent();
             }
-            if (result.done) {
-              ended = true;
-            } else {
-              buffer = concat([buffer.subarray(start), toBytes(result.value)]);
-              start = 0;
-            }
+            ended = Boolean(result.done);
+            chunk = ended ? EMPTY : toBytes(result.value);
+            start = 0;
           }
         }
         if (!line.length) {
@@ -691,7 +687,8 @@
           return;
         }
         total += line.length;
-        if (total > MAX_STREAM) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
+        // A line cut at the limit would lose its end in silence.
+        if (total > MAX_STREAM || line.length > MAX_EVENT) throw new ProviderError(502, "Réponse du modèle trop longue.", "too_long");
         const text = chomp(decoder.decode(line));
         if (!text) {
           if (data.length) yield [event, data.join("\n")];

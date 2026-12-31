@@ -619,6 +619,37 @@ test("an event and a stream have a size limit", async () => {
   assert.equal(error.code, "too_long");
 });
 
+test("a line is read whole up to the size of an event, and refused with a message past it", async () => {
+  reset();
+  const long = (size) => delta("dans la longue ligne", { note: "x".repeat(size) });
+  const events = await collect(P.streamChat(config(), "", user("a"), { fetchImpl: server(finish(long(1100000), delta(" et après"), "data: [DONE]\n\n")).fetchImpl }));
+  assert.deepEqual(deltas(events), ["dans la longue ligne", " et après"]);
+  assert.equal(events[events.length - 1][1].truncated, false);
+  for (const line of [long(4200000), `: ${"k".repeat(4200000)}\n`, "z".repeat(4200000)]) {
+    const error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(finish(delta("a"), line, delta("b"))).fetchImpl }));
+    assert.deepEqual([error.status, error.code, error.message], [502, "too_long", "Réponse du modèle trop longue."]);
+  }
+});
+
+test("a long line costs its size, however small the pieces it comes in", async () => {
+  reset();
+  const bytes = encoder.encode(delta("ok", { note: "x".repeat(1000000) }) + "data: [DONE]\n\n");
+  const pieces = [];
+  for (let at = 0; at < bytes.length; at += 1000) pieces.push(bytes.slice(at, at + 1000));
+  // The bytes searched and copied are counted, not timed: a busy computer must not fail this test.
+  const { indexOf, set } = Uint8Array.prototype;
+  let work = 0;
+  Uint8Array.prototype.indexOf = function (value, from = 0) { work += this.length - from; return indexOf.call(this, value, from); };
+  Uint8Array.prototype.set = function (source, offset) { work += source.length; return set.call(this, source, offset); };
+  try {
+    assert.equal((await P.complete(config(), "", user("a"), { fetchImpl: server(finish(...pieces)).fetchImpl }))[0], "ok");
+  } finally {
+    delete Uint8Array.prototype.indexOf;  // both are inherited: the copies above hid them
+    delete Uint8Array.prototype.set;
+  }
+  assert.ok(work < 4 * bytes.length, `${work} bytes for a line of ${bytes.length}`);
+});
+
 test("trimming is linear: a long run of spaces does not freeze the page", async () => {
   const started = Date.now();
   const run = " ".repeat(400000);

@@ -196,6 +196,19 @@ class EndOfStreamTests(NetworkCase):
         with mock.patch.object(providers, "MAX_STREAM", 5000):
             self.assertEqual(self.failure(keepalive.config()).code, "too_long")
 
+    def test_a_line_is_read_whole_up_to_the_size_of_an_event_and_refused_past_it(self):
+        def line(size):
+            event = {"choices": [{"delta": {"content": "Dans la longue ligne,", "reasoning_content": "x" * size}}]}
+            return b"data: " + json.dumps(event).encode() + b"\n\n"
+        server = self.raw(lambda conn, request: (stream_headers(conn), conn.sendall(line(1100000) + OPENAI_END)))
+        events = list(providers.stream_chat(server.config(), "", USER))
+        self.assertEqual([value for name, value in events if name == "delta"], ["Dans la longue ligne,", " fin"])
+        self.assertFalse(events[-1][1]["truncated"])
+        for long in (line(providers.MAX_EVENT), b": " + b"k" * providers.MAX_EVENT + b"\n"):
+            server = self.raw(lambda conn, request, long=long: (stream_headers(conn), conn.sendall(OPENAI_PART + long + OPENAI_END)))
+            error = self.failure(server.config())
+            self.assertEqual((error.status, error.code, error.message), (502, "too_long", "Réponse du modèle trop longue."))
+
 
 class TransportErrorTests(NetworkCase):
     def test_an_answer_that_is_not_http_is_a_provider_error(self):

@@ -139,7 +139,7 @@ def scenarios():
     claude = config("anthropic")
     data = lambda event: f"data: {json.dumps(event, ensure_ascii=False)}\n\n"  # noqa: E731
     choice = lambda **fields: data({"choices": [fields]})  # noqa: E731
-    long_line = "data: " + json.dumps({"choices": [{"delta": {"content": "x" * (providers.MAX_LINE + 500)}}]}) + "\n\n"
+    padded = lambda size: choice(delta={"content": "ligne"}, note="x" * (size - len(choice(delta={"content": "ligne"}, note="")) + 1))  # noqa: E731
     out = {
         "openai basic": [call([reply(openai_sse("Bon", "jour", " !"))])],
         "no system, auto reasoning, no max, no temperature": [
@@ -192,7 +192,9 @@ def scenarios():
         "last event without blank line": [call([reply(choice(delta={"content": "a"}) + 'data: {"choices":[{"delta":{"content":"b"}}]}')])],
         "invalid utf-8": [call([reply(b'data: {"choices":[{"delta":{"content":"caf\xc3\xa9 \xff\xfe ok"}}]}\n\n')])],
         "nan elsewhere": [call([reply('data: {"choices":[{"delta":{"content":"N"}}],"x":NaN,"y":-Infinity}\n\n')])],
-        "long line": [call([reply(long_line + choice(delta={"content": "après la longue ligne"}))])],
+        "long lines": [call([reply(line + choice(delta={"content": "après la longue ligne"}))]) for line in (
+            padded(1500000), padded(providers.MAX_EVENT), padded(providers.MAX_EVENT + 1),
+            ": " + "k" * providers.MAX_EVENT + "\n", "z" * (providers.MAX_EVENT + 1))],
         "choices variants": [call([reply(
             data({"choices": None}) + data({"choices": {}}) + data({"choices": "abc"}) + data({"choices": {"a": 1}})
             + data({"choices": [1, "x", None]}) + choice(delta="pas un objet") + choice(delta={"content": 5})
