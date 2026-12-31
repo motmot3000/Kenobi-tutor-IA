@@ -1,6 +1,8 @@
 // browser/speech.js: what is said, in which pieces. The same cases as SpeechTextTests in tests/test_voice.py.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const S = require("../browser/speech.js");
 
 function released(chunks) {
@@ -16,6 +18,19 @@ function cpuSeconds(work) {
   const { user, system } = process.cpuUsage(begin);
   return (user + system) / 1e6;
 }
+
+test("no script of the page has a lookbehind, which Safari before 16.4 refuses with the whole file", () => {
+  const root = path.join(__dirname, "..");
+  for (const folder of ["", "browser", "account"]) {
+    for (const name of fs.readdirSync(path.join(root, folder)).filter((item) => item.endsWith(".js"))) {
+      assert.doesNotMatch(fs.readFileSync(path.join(root, folder, name), "utf-8"), /\(\?<[=!]/, path.join(folder, name));
+    }
+  }
+  // Two matches side by side: what one needs before it is the end of the other.
+  assert.equal(S.normalize("a, b, etc.etc. et xetc."), "a, b, et cetera.et cetera. et xetc.");
+  assert.equal(S.normalize("*a* *b* _c_,_d_ 𝒜*e*"), "a b c,d 𝒜*e*");
+  assert.equal(S.spokenFr("1h 2h30,3h x4h 1,2 3 é5 𝒜6"), "une heure deux heures trente,trois heures x4h un virgule deux trois é5 𝒜6");
+});
 
 test("a sentence end inside a code block is not a cut", () => {
   const chunks = ["Voici :\n", "```python\n", 'print("Bonjour, je suis Kenobi.")\n', "```", "\nFin de l'exemple."];

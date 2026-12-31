@@ -14,16 +14,19 @@
   const WORD = "\\p{L}\\p{N}_";
   const re = (source, flags = "gu") => new RegExp(source, flags);
 
-  const SENTENCE_END = re(`(?<=[.!?…])["»)\\]]*[${WS}]+`);
+  // No lookbehind in the patterns: a browser that does not know it (Safari before 16.4) refuses the whole file. What must
+  // come before is matched too, then put back.
+  const SENTENCE_END = re(`[.!?…]["»)\\]]*[${WS}]+`);
   const URL = re(`https?://[^${WS}]+|www\\.[^${WS}]+`);
   // Python's `$` without MULTILINE also matches just before a final "\n".
   const KENOBI_BLOCK = re("```[ \\t]*kenobi[-_][^\\n]*\\n[^]*?(?:```|(?=\\n?$))");
   const CODE_BLOCK = re("```[^]*?(?:```|(?=\\n?$))");
+  const WORD_END = re(`[${WORD}]$`, "u");
   const SYMBOLS = [
     [re(`[${WS}]*%`), " pour cent"], [re(`[${WS}]*€`), " euros"],
     [re(`[${WS}]+&[${WS}]+`), " et "], [re(`[${WS}]*(?:->|→|=>)[${WS}]*`), ", "],
     [re(`≈[${WS}]*`), "environ "], [re(`[${WS}]*°C(?![${WORD}])`), " degrés"],
-    [re(`(?<![${WORD}])[eE][tT][cC]\\.`), "et cetera."],
+    [re("[eE][tT][cC]\\."), (etc, index, text) => (WORD_END.test(text.slice(Math.max(0, index - 2), index)) ? etc : "et cetera.")],
   ];
   const INLINE_CODE = re("`([^`]*)`");
   const IMAGE = re("!\\[([^\\]]*)\\]\\([^)]*\\)");
@@ -33,7 +36,7 @@
   const BULLET = re(`^[${WS}]*(?:[-*+•]|\\p{Nd}+[.)])[${WS}]+`);
   const QUOTE = re(`^[${WS}]*>[${WS}]?`);
   const STRONG = re("(\\*\\*|__|~~)([^\\n]+?)\\1");
-  const EMPHASIS = re(`(?<![${WORD}*])[*_](?![${WS}])([^\\n]+?)(?<![${WS}])[*_](?![${WORD}*])`);
+  const EMPHASIS = re(`(^|[^${WORD}*])[*_](?![${WS}])([^\\n]*?[^${WS}])[*_](?![${WORD}*])`);
   const TABLE_ROW = re(`^[${WS}]*\\|[^\\n]*\\|[${WS}]*$`);
   const RULE = re(`^[-=_*|:${WS}]{3,}$`);
   const SYMBOL_CHARS = /[\p{So}\p{Sk}\p{Cs}\p{Co}\u200d\ufe0f]/gu;
@@ -42,19 +45,19 @@
   const SPACE = re(`[${WS}]`, "u");
   const WS_RUN = re(`[${WS}]+`);
   const EMPHASIS_CLOSE = re(`[^${WS}][*_](?![${WORD}*])`);
-  const EMPHASIS_OPEN = re(`\\*\\*|__|~~|(?<![${WORD}*])[*_](?![${WS}])`, "u");
+  const EMPHASIS_OPEN = re(`\\*\\*|__|~~|(?:^|[^${WORD}*])[*_](?![${WS}])`, "u");
   const DOUBLE_MARKER = /\*\*|__|~~/u;
   const ANY_MARKER = /[*_~]/u;
   const CLOSING_MARKER = re(`\\*\\*|__|~~|[^${WS}][*_](?![${WORD}*])`, "u");
   // What StreamSegmenter stops at: a ``` (a block opens or closes) and a sentence end; then the start of one of them at
   // the very end of the text, which the next delta may complete.
-  const STOP = re(`\`\`\`|[.!?…]["»)\\]]*[${WS}]+`);
+  const STOP = re("```|" + SENTENCE_END.source);
   const STOP_BEGUN = re(`(?:\`{1,2}|[.!?…]["»)\\]]*[${WS}]*)$`);
-  const HOUR = re(`(?<![${WORD}])(\\p{Nd}{1,2})[${WS}]*h(?:[${WS}]*(\\p{Nd}{2}))?(?![${WORD}])`);
+  const HOUR = re(`(^|[^${WORD}])(\\p{Nd}{1,2})[${WS}]*h(?:[${WS}]*(\\p{Nd}{2}))?(?![${WORD}])`);
   // A number of up to 6 digits, read as one: "2 500" and "1'000" (groups of three after a space or an apostrophe),
   // "0,5" (a decimal), "12.05.2026" and "192.168.1.1" (two separators or more: said part by part).
   // A dot is no thousands separator: it also writes versions and addresses.
-  const NUMBER = re(`(?<![${WORD}])(?:(\\p{Nd}{1,6}(?:[.,]\\p{Nd}{1,6}){2,})`
+  const NUMBER = re(`(^|[^${WORD}])(?:(\\p{Nd}{1,6}(?:[.,]\\p{Nd}{1,6}){2,})`
     + `|(\\p{Nd}{1,3}(?:[ \\u00a0\\u202f\\u2009'’]\\p{Nd}{3})+)(?:[.,](\\p{Nd}+))?`
     + `|(\\p{Nd}{1,6})(?:[.,](\\p{Nd}+))?)(?![${WORD}])`);
   const NON_DIGITS = /\P{Nd}/gu;
@@ -95,7 +98,7 @@
     let end = 0;
     for (const close of line.matchAll(EMPHASIS_CLOSE)) end = close.index + close[0].length;
     // Past the last marker that can close an italic, each one would look for its end up to the end of the line, in vain.
-    return line.slice(0, end).replace(EMPHASIS, "$1") + line.slice(end);
+    return line.slice(0, end).replace(EMPHASIS, "$1$2") + line.slice(end);
   }
 
   function normalize(text) {
@@ -180,9 +183,10 @@
     return words.join(" ");
   }
 
-  function spokenNumber(text, chain, group, groupFraction, whole, fraction) {
+  function spokenNumber(text, before, chain, group, groupFraction, whole, fraction) {
     if (chain) {
-      return chain.split(/([.,])/).map((part) => (part === "." ? "point" : part === "," ? "virgule" : numberFr(decimal(part)))).join(" ");
+      const parts = chain.split(/([.,])/).map((part) => (part === "." ? "point" : part === "," ? "virgule" : numberFr(decimal(part))));
+      return before + parts.join(" ");
     }
     let value = 0, decimals = fraction;
     if (group) {
@@ -192,23 +196,31 @@
     } else {
       value = decimal(whole);
     }
-    return numberFr(value) + (decimals ? " virgule " + fractionFr(decimals) : "");
+    return before + numberFr(value) + (decimals ? " virgule " + fractionFr(decimals) : "");
   }
 
   function spokenFr(text) {
     return requireString(text)
-      .replace(HOUR, (_match, hours, minutes) => hour(decimal(hours), minutes))
+      .replace(HOUR, (_match, before, hours, minutes) => before + hour(decimal(hours), minutes))
       .replace(NUMBER, spokenNumber);
   }
 
   function sentences(text) {
-    return requireString(text).split(SENTENCE_END).map(strip).filter(Boolean);
+    const parts = [];
+    let start = 0;
+    for (const end of requireString(text).matchAll(SENTENCE_END)) {
+      parts.push(text.slice(start, end.index + 1));  // up to the full stop: the quotes and brackets after it are not said
+      start = end.index + end[0].length;
+    }
+    return [...parts, text.slice(start)].map(strip).filter(Boolean);
   }
 
   // The words of a sentence; an hour ("10 h 30") stays in one piece: cut, it would no longer read as an hour.
   function pieces(sentence) {
     const inside = new Set();
-    for (const hour of sentence.matchAll(HOUR)) for (const space of hour[0].matchAll(WS_RUN)) inside.add(hour.index + space.index);
+    for (const { 0: hour, 1: before, index } of sentence.matchAll(HOUR)) {
+      for (const space of hour.slice(before.length).matchAll(WS_RUN)) inside.add(index + before.length + space.index);
+    }
     const out = [];
     let start = 0;
     for (const space of sentence.matchAll(WS_RUN)) {
