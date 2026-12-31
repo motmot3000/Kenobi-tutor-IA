@@ -66,6 +66,26 @@ function makeStream(signal) {
   };
 }
 
+// What the tabs of one browser share: the locks (none in an older browser) and the storage.
+function createBrowser({ locks = true } = {}) {
+  const held = new Set();
+  const stored = new Map();
+  return {
+    locks: locks ? {
+      async request(name, _options, work) { // `ifAvailable`, the only way the page asks
+        if (held.has(name)) return work(null);
+        held.add(name);
+        try { return await work({ name }); } finally { held.delete(name); }
+      }
+    } : undefined,
+    localStorage: {
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => { stored.set(key, String(value)); },
+      removeItem: (key) => { stored.delete(key); }
+    }
+  };
+}
+
 function makeWorld() {
   const world = {
     now: 0,
@@ -81,7 +101,7 @@ function makeWorld() {
     turns: [],
     streams: [],
     toasts: [],
-    mic: { error: null },
+    mic: { error: null, prompt: null },
     worklet: { error: null },
     greeting: { text: "", audio: null },
     phrases: { fillers: [], delayMs: 1100 },
@@ -196,11 +216,13 @@ function makeDocument(world) {
   };
 }
 
-function makeNavigator(world) {
+function makeNavigator(world, browser) {
   return {
+    locks: browser.locks,
     mediaDevices: {
       getUserMedia: async () => {
         world.requests.push({ url: "getUserMedia" });
+        await world.mic.prompt;
         if (world.mic.error) throw world.mic.error;
         const track = {
           kind: "audio",
@@ -286,7 +308,7 @@ function makeWorkletNodeClass(world) {
   };
 }
 
-function makeSandbox(world, windowListeners) {
+function makeSandbox(world, windowListeners, browser = createBrowser()) {
   const sandbox = {
     console,
     setTimeout: (fn, delay, ...args) => setTimer(world, () => fn(...args), delay),
@@ -296,6 +318,7 @@ function makeSandbox(world, windowListeners) {
     requestAnimationFrame: (fn) => setTimer(world, () => fn(world.now), 16),
     cancelAnimationFrame: (id) => clearTimer(world, id),
     performance: { now: () => world.now },
+    Date: class extends Date { static now() { return world.now; } },
     atob,
     btoa,
     TextDecoder,
@@ -316,12 +339,12 @@ function makeSandbox(world, windowListeners) {
       return route(options);
     },
     document: makeDocument(world),
-    navigator: makeNavigator(world),
+    navigator: makeNavigator(world, browser),
     isSecureContext: true,
     AudioContext: makeAudioContextClass(world),
     AudioWorkletNode: makeWorkletNodeClass(world),
     KenobiCore: { ...Core, localDate: () => "2026-12-04" },
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage: browser.localStorage,
     matchMedia: (query) => ({ media: query, matches: world.reducedMotion, addEventListener() {}, removeEventListener() {} }),
     addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); }
   };
@@ -333,10 +356,10 @@ function load(sandbox, file) {
   vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), sandbox, { filename: file });
 }
 
-function createEnv() {
+function createEnv({ browser } = {}) {
   const world = makeWorld();
   const windowListeners = {};
-  const sandbox = makeSandbox(world, windowListeners);
+  const sandbox = makeSandbox(world, windowListeners, browser);
   vm.createContext(sandbox);
   load(sandbox, "vad.js");
   load(sandbox, "call.js");
@@ -452,6 +475,6 @@ function plain(html) {
 }
 
 module.exports = {
-  flush, flushAll, sse, createEnv, createSoundsEnv, createMeter, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
+  flush, flushAll, sse, createBrowser, createEnv, createSoundsEnv, createMeter, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
   hanging, recording, notice, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
 };

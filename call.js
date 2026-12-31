@@ -26,6 +26,8 @@
   const TURN_IDLE_MS = 60000;      // a turn silent this long is given up (the server's own limit is 90 s)
   const SEGMENT_WAIT_MS = 1500;    // a segment still missing this long after a later one came is skipped
   const READY_TIMEOUT_MS = 8000;   // availability check
+  const LINE = "kenobi.call";      // the one line that the tabs of a browser share
+  const LINE_STALE_MS = 5000;      // without Web Locks: a mark this old was left by a tab that is gone
   const FOLLOW_PX = 40;            // the thread follows the reply while it is this close to the bottom
   const QUIET_NOTICE = "Je ne t’entends pas. Vérifie le micro.";
   const OFFLINE_NOTICE = "Réseau perdu. L’appel attend…";
@@ -49,6 +51,7 @@
   let turn = null;               // le tour que la ligne attend ou dit
   let carry = "";                // mots d'un tour remplacé avant toute réponse
   let wakeLock = null;
+  let freeLine = null;           // gives back the line held by this tab
   let readiness = { ready: false, problem: "", label: "" };
   let checks = 0;                // availability checks running
   // Les échanges de l'appel en cours ({role: user | assistant, content}), et leur fil à l'écran.
@@ -820,6 +823,35 @@
 
   // ── Appel ─────────────────────────────────────────────────────────────────
 
+  // One call at a time: two tabs on the line would hear each other, and each sentence would be paid twice. The browser
+  // frees its lock with the tab, however it ends. Resolves to what frees the line, or to null when another tab holds it.
+  function takeLine() {
+    if (!navigator.locks) return markLine();
+    return new Promise((resolve) => {
+      navigator.locks.request(LINE, { ifAvailable: true }, (lock) => (lock ? new Promise((free) => resolve(free)) : resolve(null)))
+        .catch(() => resolve(() => {})); // the browser refuses the lock itself: no reason to refuse the call
+    });
+  }
+
+  // Older browsers: a mark in the storage of the tabs, renewed every second for as long as the call lasts.
+  function markLine() {
+    try {
+      const mark = localStorage.getItem(LINE);
+      if (mark && Math.abs(Date.now() - mark) < LINE_STALE_MS) return null;
+      const renew = () => localStorage.setItem(LINE, Date.now());
+      renew();
+      const timer = setInterval(renew, 1000);
+      return () => { clearInterval(timer); localStorage.removeItem(LINE); };
+    } catch {
+      return () => {};
+    }
+  }
+
+  function leaveLine() {
+    freeLine?.();
+    freeLine = null;
+  }
+
   async function keepAwake(on) {
     try {
       if (on && !wakeLock && navigator.wakeLock) {
@@ -893,6 +925,7 @@
 
   // What went wrong while starting the call, in words for the learner (the browser's own text is English and technical).
   function startProblem(step, error) {
+    if (step === "line") return "Un appel est déjà en cours dans un autre onglet. Raccroche là-bas, puis rappelle.";
     if (step === "mic") return `${micProblem(error)}, puis rappelle.`;
     if (step === "worklet") return "Le module audio de l’appel n’a pas pu se charger. Recharge la page, puis rappelle.";
     if (step === "suspended") return "Le navigateur garde l’audio suspendu. Clique de nouveau sur « Appeler ».";
@@ -922,6 +955,11 @@
         display();
         return;
       }
+      step = "line";
+      const free = await takeLine();
+      if (mine !== serial) { free?.(); throw new Error("annulé"); }
+      if (!free) throw new Error("occupé");
+      freeLine = free;
       step = "mic";
       captured = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
       step = "worklet";
@@ -966,6 +1004,7 @@
       captured?.getTracks().forEach((track) => track.stop());
       ctx?.close().catch(() => {});
       if (mine === serial) {
+        leaveLine();
         call = null;
         starting = false;
         notice(startProblem(step, error));
@@ -985,6 +1024,7 @@
     utt = null; carry = "";
     forgetSound();
     player.stop();
+    leaveLine();
     if (ended) {
       if (ended.meter) { ended.meter.port.onmessage = null; ended.meter.disconnect(); }
       ended.source?.disconnect?.();
