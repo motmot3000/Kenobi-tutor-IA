@@ -99,6 +99,10 @@ about an old bridge before it connects. A page that still sends the code as a `t
 The bridge answers an `input`, `resize`, `interrupt` or `restart` it cannot do with `{t: "error", message, for}` (and
 the `id` of the request, if any).
 
+`open` and `saved` give the date of the file (`mtime`), and `save` sends back the date of the version the page holds, 0
+when it saw no file. A `save` that gives another date, or none, does not replace a file that exists: `{t: "conflict",
+mtime}`. `run` launches the file as it is on disk; if it brings a `code`, that text is saved first, under the same rule.
+
 ## Browsers
 
 Firefox and Chrome both work from the web version (HTTPS). Chrome asks once for permission to reach apps on your

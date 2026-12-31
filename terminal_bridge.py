@@ -1585,7 +1585,7 @@ class TerminalBridge:
     def save_file(self, lesson, name, code, course=None, mtime=None):
         """Write the file, whole or not at all; `mtime` is the date of the version the page holds (0: it saw no file).
 
-        Without `mtime` (a page from before the check, Run) the file is replaced as it always was.
+        A version the page does not say it holds is never replaced: FileConflict tells the page, which asks the learner.
         """
         if not isinstance(code, str):
             raise BridgeError("Contenu de fichier invalide.")
@@ -1614,8 +1614,7 @@ class TerminalBridge:
             except FileNotFoundError:
                 existing = None  # deleted since: written again, nothing of anyone's is lost
             if existing is not None:
-                dated = isinstance(mtime, (int, float)) and not isinstance(mtime, bool)
-                if dated and (mtime == 0 or mtime != existing.st_mtime):
+                if not mtime or mtime != existing.st_mtime:
                     raise FileConflict(existing.st_mtime)
                 if not WINDOWS:
                     os.chmod(temporary, stat.S_IMODE(existing.st_mode))
@@ -1671,10 +1670,10 @@ class TerminalBridge:
             return f'cd /d "{target}" && {command}'
         return f"cd {shell_path(target, self.home)} && {command}"
 
-    def start_run(self, lesson, name, code, course=None):
-        command = self.run_command(lesson, name, course)
+    def start_run(self, lesson, name, code, course=None, mtime=None):
+        self.run_command(lesson, name, course)  # what Run cannot launch is refused before anything is written
         if code is not None:
-            self.save_file(lesson, name, code, course)
+            self.save_file(lesson, name, code, course, mtime)
         elif not self.file_path(lesson, name, course).is_file():
             raise BridgeError("Ce fichier n'existe pas encore : écris ton code, puis Run.")
         session = self.ensure_session()
@@ -1982,8 +1981,8 @@ class TerminalBridge:
                 reply({"t": "files", **self.list_files(message.get("lesson"), message.get("course"))})
             elif kind == "run":
                 code = message.get("code")
-                reply(self.start_run(message.get("lesson"), message.get("file"),
-                                     code if isinstance(code, str) else None, message.get("course")))
+                reply(self.start_run(message.get("lesson"), message.get("file"), code if isinstance(code, str) else None,
+                                     message.get("course"), message.get("mtime")))
             elif kind == "ping":
                 reply({"t": "pong"})
         except FileConflict as conflict:

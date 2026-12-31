@@ -341,9 +341,6 @@ class FileTests(unittest.TestCase):
         kept = self.bridge.save_file("mimo", "exercice.py", "print('la mienne')\n", mtime=caught.exception.mtime)
         self.assertEqual(path.read_text(encoding="utf-8"), "print('la mienne')\n")
         self.assertEqual(kept["mtime"], path.stat().st_mtime)
-        # Without a date (a page from before the check) the file is replaced as it always was.
-        self.bridge.save_file("mimo", "exercice.py", "print('sans date')\n")
-        self.assertEqual(path.read_text(encoding="utf-8"), "print('sans date')\n")
 
     def test_a_file_created_or_deleted_meanwhile_is_told_apart(self):
         path = Path(self.folder.name) / "mimo" / "neuf.py"
@@ -358,10 +355,11 @@ class FileTests(unittest.TestCase):
         self.bridge.save_file("mimo", "neuf.py", "print('mien')\n", mtime=12345.5)
         self.assertEqual(path.read_text(encoding="utf-8"), "print('mien')\n")
         self.bridge.save_file("mimo", "autre.py", "print(1)\n", mtime=0)  # nothing there: first save
-        # Anything that is not a date asks for no check.
-        for value in (None, "12", True, [1]):
-            with self.subTest(mtime=value):
+        # Who does not say which version it holds replaces none.
+        for value in (None, "12", True, [1], float("nan")):
+            with self.subTest(mtime=value), self.assertRaises(bridge_module.FileConflict):
                 self.bridge.save_file("mimo", "autre.py", "print(2)\n", mtime=value)
+        self.assertEqual((path.parent / "autre.py").read_text(encoding="utf-8"), "print(1)\n")
 
     def test_the_date_of_a_save_is_the_one_of_its_own_text(self):
         path = Path(self.folder.name) / "mimo" / "exercice.py"
@@ -440,6 +438,14 @@ class FileTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding="utf-8"), "print(1)\n")
         self.bridge._dispatch({**message, "id": "s3", "code": "print(3)\n", "mtime": conflict["mtime"]}, client)
         self.assertEqual(client.sent[-1]["t"], "saved")
+        self.assertEqual(path.read_text(encoding="utf-8"), "print(3)\n")
+        # A Run that brings its text saves it under the same rule, before anything starts.
+        for known in ({}, {"mtime": 0}, {"mtime": saved["mtime"]}):
+            with self.subTest(**known), mock.patch.object(self.bridge, "ensure_session") as started:
+                run = {"t": "run", "id": "r1", "lesson": "mimo", "file": "exercice.py", "code": "print(4)\n", **known}
+                self.bridge._dispatch(run, client)
+                self.assertEqual((client.sent[-1]["t"], client.sent[-1]["mtime"]), ("conflict", path.stat().st_mtime))
+                started.assert_not_called()
         self.assertEqual(path.read_text(encoding="utf-8"), "print(3)\n")
 
     def test_each_course_has_its_own_folder_next_to_the_python_one(self):
@@ -896,7 +902,10 @@ class LiveBridgeMixin:
         self.assertEqual((self.bridge.workspace / "mimo-types" / "exercice.py").read_text(), code)
 
         # Second Run from the lesson folder: no cd any more.
-        client.send({"t": "run", "id": "r2", "lesson": "mimo-types", "file": "exercice.py", "code": "print('ok')\n"})
+        client.send({"t": "open", "id": "o0", "lesson": "mimo-types", "file": "exercice.py"})
+        opened = client.wait_for(lambda event: event.get("id") == "o0")
+        client.send({"t": "run", "id": "r2", "lesson": "mimo-types", "file": "exercice.py", "code": "print('ok')\n",
+                     "mtime": opened["mtime"]})
         started = client.wait_for(lambda event: event.get("id") == "r2")
         self.assertFalse(started["command"].startswith("cd "))
         done = client.wait_for(lambda event: event["t"] == "command-done")
