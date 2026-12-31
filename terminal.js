@@ -109,8 +109,8 @@
   // What the shell prints before xterm.js is there, its end only.
   let early = [];
   let earlySize = 0;
-  // Where the focus was when it was asked for in a terminal still loading.
-  let focusFrom = null;
+  // The focus was asked for in a terminal still loading.
+  let focusWaits = false;
   let socket = null;
   let serverInfo = null;
   let config = null;
@@ -1261,7 +1261,8 @@
       await Promise.all(Object.keys(XTERM).map(fetchPart));
       createTerminal();
     } catch {
-      term = focusFrom = null;
+      term = null;
+      focusWaits = false;
       showWait("Le terminal n’a pas pu se charger : vérifie ta connexion, puis réessaie.", true);
     }
     termLoading = false;
@@ -1306,9 +1307,12 @@
     term?.reset();
   }
 
+  // Still loading, the terminal takes the focus once it is there, unless the learner does something else meanwhile.
   function focusTerminal() {
-    if (term) term.focus();
-    else focusFrom = document.activeElement;
+    if (term) return term.focus();
+    focusWaits = true;
+    const giveUp = () => { focusWaits = false; };
+    for (const type of ["keydown", "pointerdown"]) document.addEventListener(type, giveUp, { capture: true, once: true });
   }
 
   function createTerminal() {
@@ -1348,9 +1352,8 @@
     for (const bytes of early) term.write(bytes);
     early = [];
     earlySize = 0;
-    // Given only if the learner has not gone elsewhere meanwhile.
-    if (focusFrom && [focusFrom, document.body].includes(document.activeElement)) term.focus();
-    focusFrom = null;
+    if (focusWaits) term.focus();
+    focusWaits = false;
   }
 
   function screenText() {

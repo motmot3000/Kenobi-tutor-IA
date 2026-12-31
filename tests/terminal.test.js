@@ -411,18 +411,18 @@ test("a script that arrives without what it should define counts as a failure, a
   assert.ok(h.term());
 });
 
-test("the focus asked for while xterm.js loads goes to the terminal, unless the learner moved it meanwhile", async () => {
+test("the focus asked for while xterm.js loads goes to the terminal, unless the learner does something else meanwhile", async () => {
   const shell = { id: "navigation", course: "linux", title: "Navigation", language: "shell", file: "exercice.sh", terminal: true };
-  for (const moved of [false, true]) {
+  for (const other of [null, "keydown", "pointerdown"]) {
     const h = local();
     await h.settle();
     h.terminal.setLesson(shell);
     h.terminal.open();
     await h.clock.advance(1);
     h.show();
-    if (moved) h.document.activeElement = h.el("message-input");
+    if (other) h.document.dispatchEvent({ type: other });
     await h.deliver("xterm.css", "xterm.js", "addon-fit.js");
-    assert.equal(h.term().focused, moved ? 0 : 1);
+    assert.equal(h.term().focused, other ? 0 : 1);
   }
 });
 
