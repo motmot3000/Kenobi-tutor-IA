@@ -13,6 +13,7 @@
   const MAX_EVENT = Shared.providers.MAX_EVENT;
   const MAX_STREAM = Shared.providers.MAX_STREAM;
   const MAX_REPLY = Shared.providers.MAX_REPLY;
+  const QUIRKS_KEPT = Shared.providers.QUIRKS_KEPT;
   const ANTHROPIC_VERSION = Shared.providers.ANTHROPIC_VERSION;
   const MODELS_TIMEOUT = 20000;
   const ERROR_BODY = 4096;
@@ -545,7 +546,10 @@
   // Keeps what a call learnt once the model accepted it, along with what other calls learnt meanwhile. A call that ends
   // up refused teaches nothing: the setting it dropped was not the cause.
   function learn(config, facts) {
-    quirks.set(quirkKey(config), { ...getQuirks(config), ...facts });
+    const key = quirkKey(config), known = getQuirks(config);
+    quirks.delete(key);
+    quirks.set(key, { ...known, ...facts });
+    if (quirks.size > QUIRKS_KEPT) quirks.delete(quirks.keys().next().value);
   }
 
   function openaiPayload(config, system, messages, maxTokens, temperature, known) {

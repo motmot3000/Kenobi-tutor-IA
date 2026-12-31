@@ -391,6 +391,22 @@ class StopAndDeadlineTests(NetworkCase):
 
 
 class SeveralCallsTests(NetworkCase):
+    def test_what_is_learnt_of_the_models_is_bounded_and_the_oldest_goes_first(self):
+        stub = StubLLM()
+        self.addCleanup(stub.close)
+        stub.rejected_params.add("temperature")
+
+        def refusals(model):
+            before = len(stub.chat_requests())
+            providers.complete(stub.config(model=model), "", USER)
+            return len(stub.chat_requests()) - before - 1
+        for index in range(providers.QUIRKS_KEPT):
+            self.assertEqual(refusals(f"m{index}"), 1)
+        self.assertEqual([refusals("m0"), refusals("m99")], [0, 0], "learnt")
+        self.assertEqual(refusals("another"), 1)
+        self.assertEqual(len(providers._quirks), providers.QUIRKS_KEPT)
+        self.assertEqual([refusals("m1"), refusals("another"), refusals("m0")], [0, 0, 1])
+
     def test_a_call_that_fails_neither_misleads_nor_erases_what_another_one_learns(self):
         waiting, learnt = threading.Event(), threading.Event()
 

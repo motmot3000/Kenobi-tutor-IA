@@ -128,6 +128,7 @@
   "MAX_EVENT": 4194304,
   "MAX_REPLY": 200000,
   "MAX_STREAM": 33554432,
+  "QUIRKS_KEPT": 100,
   "READ_TIMEOUT": 90
  },
  "settings": {

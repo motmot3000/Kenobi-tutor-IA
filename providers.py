@@ -31,6 +31,7 @@ _NUMBER = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+")
 # Ce qu'un couple (adresse, modèle) a déjà refusé : on ne le lui renvoie pas à chaque message.
 _quirks = {}
 _quirks_lock = threading.Lock()
+QUIRKS_KEPT = 100  # models; one that is forgotten costs a refused request, then is learnt again
 
 
 class ProviderError(Exception):
@@ -360,8 +361,11 @@ def _get_quirks(config):
 def _learn(config, facts):
     """Keeps what a call learnt once the model accepted it, along with what other calls learnt meanwhile. A call that ends
     up refused teaches nothing: the setting it dropped was not the cause."""
+    key = _quirk_key(config)
     with _quirks_lock:
-        _quirks.setdefault(_quirk_key(config), {}).update(facts)
+        _quirks[key] = {**_quirks.pop(key, {}), **facts}
+        if len(_quirks) > QUIRKS_KEPT:
+            del _quirks[next(iter(_quirks))]
 
 
 def _openai_payload(config, system, messages, max_tokens, temperature, quirks):

@@ -193,6 +193,10 @@ def scenarios():
         "learnt once the model accepts": [
             call([fail(400, "temperature unsupported"), reply({"error": {"message": "Overloaded"}})]),
             call([fail(400, "reasoning unsupported"), reply(b"", 307)]), call([reply(openai_sse("ok"))])],
+        "more models than are kept": [
+            call([fail(400, "temperature unsupported"), reply(openai_sse("ok"))], config(model=f"m{index}"))
+            for index in [*range(providers.QUIRKS_KEPT), 0, "autre"]]
+            + [call([reply(openai_sse("ok"))], config(model=f"m{index}")) for index in (0, 1, 2, "autre")],
         "anthropic temperature": [call([fail(400, "temperature is deprecated for this model"), reply(anthropic_sse("ok"))], claude)],
         "anthropic small max": [call([fail(400, "max_tokens is too large")], claude)],
         "anthropic caps": [call([fail(400, "max_tokens: 20000 > 8192"), reply(anthropic_sse("ok"))], claude, maxTokens=20000),

@@ -295,6 +295,25 @@ test("a call that fails neither misleads nor erases what another one learns", as
   assert.deepEqual([...P._quirks.values()], [{ max_key: "max_completion_tokens" }]);
 });
 
+test("what is learnt of the models is bounded, and the oldest goes first", async () => {
+  reset();
+  let requests = 0;
+  const fetchImpl = async (_url, init) => {
+    requests += 1;
+    return "temperature" in JSON.parse(init.body) ? fail(400, "temperature is not supported")() : openai(["ok"])({ init, log: {} });
+  };
+  const refusals = async (model) => {
+    const before = requests;
+    await P.complete(config("openai", { model }), "", user("a"), { fetchImpl });
+    return requests - before - 1;
+  };
+  for (let index = 0; index < 100; index += 1) assert.equal(await refusals(`m${index}`), 1);
+  assert.deepEqual([await refusals("m0"), await refusals("m99")], [0, 0], "learnt");
+  assert.equal(await refusals("another"), 1);
+  assert.equal(P._quirks.size, 100);
+  assert.deepEqual([await refusals("m1"), await refusals("another"), await refusals("m0")], [0, 0, 1]);
+});
+
 test("Anthropic learns a lower max_tokens cap", async () => {
   reset();
   const { fetchImpl, calls } = server(fail(400, "max_tokens: 20000 > 8192, which is the maximum allowed"), anthropic(["ok"]));
