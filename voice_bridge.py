@@ -1894,9 +1894,10 @@ def build_manifest(python, model, result, now=None):
     }
 
 
-def python_problem():
-    """Why this Python cannot install the voice (French), or None."""
-    if FIRST_PYTHON <= sys.version_info[:2] <= LAST_PYTHON:
+def python_problem(root):
+    """Why this Python cannot install the voice in `root` (French), or None: an environment that is already there works
+    with its own Python, whichever starts this program."""
+    if FIRST_PYTHON <= sys.version_info[:2] <= LAST_PYTHON or venv_python(root).is_file():
         return None
     first, last = ("%d.%d" % version for version in (FIRST_PYTHON, LAST_PYTHON))
     return (f"il faut Python {first} à {last} (ici Python {platform.python_version()}) : installe Python {last} depuis "
@@ -1905,7 +1906,7 @@ def python_problem():
 
 def install_voice(root, model, report=report):
     """Install or complete the voice in `root`, as scripts/installer_voix.py does; Failure says why it stopped."""
-    problem = python_problem()
+    problem = python_problem(root)
     if problem:
         raise Failure(problem)
     with installation_lock(root):
@@ -1929,7 +1930,7 @@ def install_voice(root, model, report=report):
 def offer_install(root, model, reason, assume_yes):
     """Say what will be downloaded and where, ask, then install. True when the voice is ready."""
     _print(reason)
-    problem = python_problem()
+    problem = python_problem(root)
     if problem:
         _print(f"Pour installer la voix, {problem}")
         return False

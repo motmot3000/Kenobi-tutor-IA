@@ -33,9 +33,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 # What is installed, with its fingerprints, is written once: in the bridge, which has to hold in a single file.
 from voice_bridge import (  # noqa: E402, F401
-    DOWNLOAD_SECONDS, LAST_PYTHON, PACKAGE_HASHES, PACKAGES, SMOKE_SENTENCE, VOICE, VOICE_FILES, VOICE_URL,
-    WHISPER_FILES, WHISPER_MODELS, WHISPER_REVISIONS, Failure, _requirements, check_folder, installation_lock, offline,
-    python_problem, write_whole)
+    DOWNLOAD_SECONDS, PACKAGE_HASHES, PACKAGES, SMOKE_SENTENCE, VOICE, VOICE_FILES, VOICE_URL, WHISPER_FILES,
+    WHISPER_MODELS, WHISPER_REVISIONS, Failure, _requirements, check_folder, installation_lock, offline, python_problem,
+    write_whole)
 
 SMOKE_SECONDS = 120  # as voice_bridge.py: the longest wait for the voice to start or to answer
 
@@ -330,8 +330,9 @@ def main(argv=None):
             result = smoke_test(python, root, model)
             report.step("done", f"Voix locale en état : « {result['heard']} »", 100)
             return 0
-        if not (3, 10) <= sys.version_info[:2] <= LAST_PYTHON:
-            raise Failure(f"Pour installer la voix, {python_problem()}")
+        problem = python_problem(root)  # outside (3, 10) to (3, 14), unless the environment is already there
+        if problem:
+            raise Failure(f"Pour installer la voix, {problem}")
         with installation_lock(root):
             check_folder(root)
             (root / "models" / "piper").mkdir(parents=True, exist_ok=True)

@@ -1537,10 +1537,15 @@ class InstallationFolderTests(unittest.TestCase):
     def test_a_python_the_packages_are_not_published_for_is_said(self):
         for version, fits in (((3, 9, 25), False), ((3, 10, 0), True), ((3, 14, 7), True), ((3, 15, 1), False)):
             with self.subTest(version=version), mock.patch.object(sys, "version_info", version):
-                problem = vb.python_problem()
+                problem = vb.python_problem(self.root)
                 self.assertEqual(problem is None, fits)
                 if not fits:
                     self.assertIn("Python 3.10 à 3.14", problem)
+        python = vb.venv_python(self.root)
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+        with mock.patch.object(sys, "version_info", (3, 15, 1)):
+            self.assertIsNone(vb.python_problem(self.root))  # to repair it, or to change the model
 
 
 READY_THEN = r'''
