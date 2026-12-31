@@ -168,6 +168,70 @@ test("the course file is chosen with a button, and the focus comes back to it", 
   assert.match(dialogHtml(doc, "import-dialog"), /cours-a\.md/);
 });
 
+// A file whose reading ends when the test says so.
+function slowFile(name, content) {
+  const ready = file(name, content);
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  return { ...ready, arrayBuffer: () => held.then(() => ready.arrayBuffer()), release };
+}
+
+async function openFiles(options) {
+  const app = mount(options);
+  await app.settings.openImport();
+  await tick();
+  const choose = async (chosen) => {
+    const input = app.doc.getElementById("import-file");
+    input.files = [chosen];
+    input.emit("change");
+    await tick();
+  };
+  return { ...app, choose };
+}
+
+test("the last file chosen is the one kept, whatever the order in which they are read", async () => {
+  const { doc, choose, posted } = await openFiles({ routes: { "api/courses/import": () => streamOf(events(["error", { message: "arrêt du test" }])) } });
+  const [slow, broken] = [slowFile("a.md", "# Cours A\n"), slowFile("illisible.md", "# Cours\n")];
+  broken.arrayBuffer = () => new Promise((resolve, reject) => { broken.fail = () => reject(new Error("illisible")); });
+  await choose(slow);
+  await choose(broken);
+  await choose(file("b.md", "# Cours B\n"));
+  assert.match(dialogHtml(doc, "import-dialog"), /b\.md/);
+  slow.release();
+  broken.fail();
+  await tick();
+  const html = dialogHtml(doc, "import-dialog");
+  assert.match(html, /b\.md/);
+  assert.doesNotMatch(html, /a\.md|impossible/);
+  q(doc, '[data-import="run"]').click();
+  await tick(30);
+  assert.deepEqual(posted("api/courses/import").map((call) => call.body), [{ filename: "b.md", markdown: "# Cours B\n" }]);
+});
+
+test("a file still being read when the learner goes elsewhere does not come back later", async () => {
+  const app = await openFiles();
+  const { settings, doc, choose } = app;
+  let slow = slowFile("a.md", "# Cours A\n");
+  await choose(slow);
+  q(doc, '[data-import-mode="write"]').click();
+  const wish = doc.getElementById("course-wish");
+  wish.value = "Je veux apprendre";
+  slow.release();
+  await tick();
+  assert.equal(doc.getElementById("course-wish"), wish, "the page being filled in is not drawn again");
+  assert.equal(wish.value, "Je veux apprendre");
+
+  q(doc, '[data-import-mode="file"]').click();
+  slow = slowFile("a.md", "# Cours A\n");
+  await choose(slow);
+  doc.getElementById("import-dialog").close();
+  await settings.openImport();
+  await tick();
+  slow.release();
+  await tick();
+  assert.doesNotMatch(dialogHtml(doc, "import-dialog"), /a\.md/, "a new opening starts without it");
+});
+
 test("the file and the preview count one line, one lesson and one more module in the singular", async () => {
   const modules = Array.from({ length: 13 }, (_, index) => ({ title: `Module ${index + 1}`, lessons: [{ title: "Leçon" }] }));
   const { settings, doc } = mount({ routes: { "api/courses/import": () => streamOf(events(["done", { course: { ...COURSE, modules }, notice: "" }])) } });

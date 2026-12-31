@@ -68,6 +68,15 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return (info?.providers || []).find((item) => item.id === id) || null;
   }
 
+  // A late answer never takes the place of something newer. Each subject (the file being read, the list of models…) counts
+  // what is asked and what the learner does since: an answer is used only while nothing came after its own request.
+  const turns = new Map();
+  function turn(subject) {
+    const number = (turns.get(subject) || 0) + 1;
+    turns.set(subject, number);
+    return () => turns.get(subject) === number;
+  }
+
   // A request in flight disables its button, so that a second click cannot send it twice (a model test is billed).
   async function once(key, selector, task) {
     if (pending.has(key)) return undefined;
@@ -989,6 +998,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   async function openImport() {
+    turn("file");
     importState = { mode: "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
       wish: "", draft: "", draftModel: "", incomplete: false, writing: false, writeController: null };
     const dialog = $("import-dialog");
@@ -1001,23 +1011,26 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function takeFile(file) {
     if (!file) return;
-    importState.error = "";
-    importState.mode = "file";
-    if (file.size > 600 * 1024) importState.error = "Fichier trop gros : 300 000 caractères au plus.";
-    else {
-      try {
-        // Strict decoding: a Windows-1252 file would otherwise give « � » for every accented letter.
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
-        if (text.includes("\u0000")) importState.error = "Ce fichier n’est pas un document texte.";
-        else Object.assign(importState, { name: file.name, text, lines: text.split("\n").length });
-      } catch (error) {
-        importState.error = error instanceof TypeError
-          ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
-          : "Lecture du fichier impossible.";
-      }
-    }
+    const last = turn("file");
+    const found = await readCourseFile(file);
+    if (!last()) return; // another file was chosen since, or the learner went elsewhere
+    Object.assign(importState, { mode: "file", error: "", ...found });
     renderImport();
     $("import-drop")?.focus(); // the page was drawn again: the focus goes back to the button that opened the picker
+  }
+
+  // What a chosen file changes in the import: its text, or why it cannot be read.
+  async function readCourseFile(file) {
+    if (file.size > 600 * 1024) return { error: "Fichier trop gros : 300 000 caractères au plus." };
+    try {
+      // Strict decoding: a Windows-1252 file would otherwise give « � » for every accented letter.
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
+      return text.includes("\u0000") ? { error: "Ce fichier n’est pas un document texte." } : { name: file.name, text, lines: text.split("\n").length };
+    } catch (error) {
+      return { error: error instanceof TypeError
+        ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."
+        : "Lecture du fichier impossible." };
+    }
   }
 
   function parseSse(raw) {
@@ -1037,6 +1050,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   async function runImport() {
     const state = importState;
     if (!state.text || state.running) return;
+    turn("file");
     Object.assign(state, { running: true, error: "", stage: "analysis", received: 0, controller: new AbortController() });
     renderImport();
     try {
@@ -1083,6 +1097,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   function handleImportClick(event) {
     const mode = event.target.closest("[data-import-mode]")?.dataset.importMode;
     if (mode && !importState.running && !importState.writing) {
+      turn("file");
       if (importState.mode === "write") importState.wish = $("course-wish")?.value || importState.wish;
       Object.assign(importState, { mode, error: "" });
       renderImport();
