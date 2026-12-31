@@ -11,11 +11,13 @@
   const DB_NAME = "kenobi";
   const DB_VERSION = 1; // a new schema is a new step in onupgradeneeded, never an edit of a published one
   const STORE = "kv";
+  const OPEN_WAIT_MS = 10000; // under the time the page gives to a request (app.js), so that the reason reaches it
 
   const MESSAGES = {
     quota: "Le navigateur n’a plus de place pour Kenobi : exporte une sauvegarde, puis libère de l’espace (données d’autres sites, anciens cours).",
     unavailable: "Ce navigateur ne laisse pas Kenobi enregistrer ses données (navigation privée ou stockage bloqué) : rien n’est gardé d’une visite à l’autre.",
     version: "Kenobi a été mis à jour dans un autre onglet : recharge la page.",
+    held: "Le navigateur n’arrive pas à ouvrir les données de Kenobi : ferme les autres onglets de Kenobi, puis recharge la page.",
     failed: "Le navigateur n’a pas pu écrire dans son stockage : réessaie, ou recharge la page."
   };
 
@@ -33,12 +35,22 @@
   let failure = null;  // why the database could not be opened, until an open works again
 
   function connect() {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let late = false;
       const settle = (connection, error = null) => {
+        clearTimeout(wait);
+        if (late) opening = null;
         db = connection;
         failure = connection ? null : (error || new Error("IndexedDB"));
         resolve(connection);
       };
+      // `blocked` is not a failure: the open goes on when the other connections let go. But a tab that never does would
+      // leave everything waiting: past this delay every operation is told why, until the browser answers at last.
+      const wait = setTimeout(() => {
+        late = true;
+        failure = new StorageError(MESSAGES.held, 503);
+        reject(failure);
+      }, OPEN_WAIT_MS);
       let request;
       try {
         request = root.indexedDB.open(DB_NAME, DB_VERSION);
@@ -58,13 +70,15 @@
         settle(connection);
       };
       request.onerror = () => settle(null, request.error);
-      // `blocked` is not a failure: the open goes on when the other connections let go.
     });
   }
 
   function open() {
     if (db) return Promise.resolve(db);
-    if (!opening) opening = connect().finally(() => { opening = null; });
+    if (!opening) {
+      opening = connect();
+      opening.then(() => { opening = null; }, () => {}); // given up: kept, no second open is asked for meanwhile
+    }
     return opening;
   }
 
@@ -94,11 +108,12 @@
   }
 
   // Without a database, reads find nothing and writes fail: nothing is ever "saved" in a place that is lost on reload.
+  // A database that only a newer Kenobi can open is not empty: reading it fails too.
   async function run(mode, action) {
     for (let attempt = 0; ; attempt += 1) {
       const connection = await open();
       if (!connection) {
-        if (mode === "readwrite") throw unavailable();
+        if (mode === "readwrite" || failure?.name === "VersionError") throw unavailable();
         return undefined;
       }
       try {
@@ -125,34 +140,51 @@
     await run("readwrite", (store) => store.delete(key));
   }
 
-  // Writes `value` only if `expected(stored value)` is true, in one transaction: the way two tabs avoid overwriting
-  // each other. Answers whether it wrote.
-  async function replace(key, expected, value) {
-    let done = false;
-    await run("readwrite", (store) => {
-      const read = store.get(key);
-      read.onsuccess = () => {
-        if (!expected(read.result)) return;
-        done = true;
-        store.put(value, key);
-      };
-      return null;
-    });
-    return done;
+  // Several reads and writes as one step that no other tab can cut in two: the way tabs avoid overwriting each other.
+  // `steps` is a generator that yields the requests it makes on the store it is given, and gets their results back.
+  // What it throws undoes all it wrote. Its answer is the one of `atomic`.
+  async function atomic(steps, mode = "readwrite") {
+    let answer;
+    let refusal = null;
+    try {
+      await run(mode, (store) => {
+        const iterator = steps(store);
+        const next = (result) => {
+          try {
+            const step = iterator.next(result);
+            if (step.done) answer = step.value;
+            else step.value.onsuccess = () => next(step.value.result);
+          } catch (error) {
+            refusal = error;
+            store.transaction.abort();
+          }
+        };
+        next();
+        return null;
+      });
+    } catch (error) {
+      throw refusal || error;
+    }
+    return answer;
   }
+
+  // Writes `value` only if `expected(stored value)` is true. Answers whether it wrote.
+  const replace = (key, expected, value) => atomic(function* (store) {
+    if (!expected(yield store.get(key))) return false;
+    yield store.put(value, key);
+    return true;
+  });
 
   async function keys(prefix = "") {
     const all = await run("readonly", (store) => store.getAllKeys());
     return (all || []).map(String).filter((key) => key.startsWith(prefix));
   }
 
-  async function ready() {
-    return Boolean(await open());
-  }
+  const ready = () => open().then(Boolean, () => false);
 
   async function persistent() {
     // Ask the browser to keep this site's data under storage pressure (granted silently or not at all).
-    if (!(await open())) return false;
+    if (!(await ready())) return false;
     try {
       if (root.navigator?.storage?.persist && !(await root.navigator.storage.persisted())) await root.navigator.storage.persist();
     } catch { /* optional */ }
@@ -160,5 +192,5 @@
   }
 
   // Exact once an operation (or `ready()`) has tried to open the database.
-  return { get, set, remove, replace, keys, ready, persistent, available: () => !failure, StorageError };
+  return { get, set, remove, replace, atomic, keys, ready, persistent, available: () => !failure, StorageError };
 });

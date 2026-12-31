@@ -216,3 +216,167 @@ test("locking and unlocking a passphrase vault", async () => {
   assert.equal(await a.Vault.unlock(PASSPHRASE), true);
   assert.equal(await a.Vault.get("ai"), "key-ai");
 });
+
+test("a tab kept « for this visit » follows the choice made in another one, and can still change it", async () => {
+  for (const chosen of ["device", "passphrase"]) {
+    const { idb, tab } = profile();
+    const [a, b] = [tab(), tab()];
+    await a.Vault.setMode("session");
+    await a.Vault.set("ai", "key-of-the-visit");
+    await b.Vault.setMode(chosen, PASSPHRASE);
+    await b.Vault.set("voice:mistral", "key-saved");
+    const status = await a.Vault.status();
+    assert.deepEqual([status.mode, status.locked], [chosen, chosen === "passphrase"], "the page shows what is chosen now");
+    assert.equal(await a.Vault.get("ai"), "key-of-the-visit", "the key of the visit still serves in its tab");
+    if (chosen === "passphrase") assert.equal(await a.Vault.unlock(PASSPHRASE), true);
+    assert.equal(await a.Vault.get("voice:mistral"), "key-saved");
+    await a.Vault.set("voice:elevenlabs", "typed-now");
+    await a.Vault.set("voice:elevenlabs", "");
+    assert.deepEqual(idb.read("kenobi", "vault").names, ["voice:mistral"], "a key kept for the visit is not written by a choice made elsewhere");
+    assert.equal((await a.Vault.setMode("device")).mode, "device", "no endless « try again »");
+    assert.equal((await a.Vault.setMode("session")).mode, "session");
+    assert.equal((await b.Vault.status()).mode, "session");
+  }
+});
+
+test("the keys of the visit follow the choice made in their own tab, even after one made elsewhere", async () => {
+  const { tab } = profile();
+  const [a, b, c] = [tab(), tab(), tab()];
+  await a.Vault.setMode("session");
+  await a.Vault.set("ai", "key-of-the-visit");
+  await a.Vault.set("voice:mistral", "older");
+  await b.Vault.setMode("device");
+  await b.Vault.set("voice:mistral", "newer");
+  await a.Vault.setMode("device");
+  assert.deepEqual([await c.Vault.get("ai"), await c.Vault.get("voice:mistral")], ["key-of-the-visit", "newer"], "what is stored wins");
+});
+
+test("« for this visit only » chosen in one tab: nothing stays stored, and each open tab goes on with the keys it had read", async () => {
+  const { idb, tab } = profile();
+  const [a, b] = [tab(), tab()];
+  await a.Vault.set("ai", "key-ai");
+  assert.equal(await b.Vault.get("ai"), "key-ai");
+  await a.Vault.setMode("session");
+  assert.equal(idb.has("kenobi", "vault"), false);
+  assert.equal((await b.Vault.status()).mode, "session");
+  assert.equal(await b.Vault.get("ai"), "key-ai", "the conversation of this tab goes on");
+  const c = tab();
+  assert.equal((await c.Vault.status()).mode, "session");
+  assert.equal(await c.Vault.get("ai"), "", "a new tab has none");
+});
+
+test("forgetting the keys in one tab empties the others, whatever the mode", async () => {
+  for (const mode of ["session", "device", "passphrase"]) {
+    const { tab } = profile();
+    const [a, b, c] = [tab(), tab(), tab()];
+    await a.Vault.set("ai", "key-ai");
+    for (const other of [b, c]) await other.Vault.get("ai");
+    await a.Vault.setMode(mode, PASSPHRASE);
+    // In « this visit only », the second tab has followed the change and has a key of its own; the third one has not yet.
+    if (mode === "session") await b.Vault.set("voice:mistral", "typed-in-b");
+    await a.Vault.clearAll();
+    assert.equal(await b.Vault.has("voice:mistral"), false, mode);
+    for (const [name, one] of Object.entries({ a, b, c })) {
+      if (mode === "passphrase" && one !== a) assert.equal(await one.Vault.unlock(PASSPHRASE), true);
+      assert.equal(await one.Vault.get("ai"), "", `${mode}, tab ${name}`);
+      assert.deepEqual(await one.Vault.lost(), [], `${mode}, tab ${name}`);
+      assert.equal((await one.Vault.status()).mode, mode, `${mode}, tab ${name}: the chosen mode stays`);
+    }
+    await b.Vault.set("ai", "key-again");
+    assert.equal(await b.Vault.get("ai"), "key-again", "the next key is kept");
+  }
+});
+
+test("« for this visit only » that cannot be stored changes nothing, now and after a reload", async () => {
+  const { idb, tab } = profile();
+  const a = tab();
+  await a.Vault.set("ai", "key-ai");
+  idb.fail((operation) => operation.type === "delete" && operation.key === "vault", new DOMException("Transient failure.", "UnknownError"));
+  await assert.rejects(a.Vault.setMode("session"), (error) => error.name === "StorageError");
+  assert.equal((await a.Vault.status()).mode, "device");
+  assert.equal(idb.has("kenobi", "vault-mode"), false, "the choice went back with the rest");
+  await a.Vault.clearAll();
+  assert.equal((await tab().Vault.status()).mode, "device");
+});
+
+test("a choice left behind by an earlier failure goes with the keys", async () => {
+  const { idb, tab } = profile();
+  const a = tab();
+  await a.Vault.set("ai", "key-ai");
+  await a.Store.set("vault-mode", "session"); // an earlier version could leave it beside a vault it had not removed
+  assert.equal((await a.Vault.status()).mode, "device", "the saved keys win");
+  await a.Vault.clearAll();
+  assert.equal(idb.has("kenobi", "vault-mode"), false);
+  assert.equal((await a.Vault.status()).mode, "device");
+  assert.equal((await tab().Vault.status()).mode, "device");
+});
+
+// A tab whose machine is busy: each of its calls to the store starts late, and other tabs write in between.
+function slowDown(tab, ms) {
+  for (const name of ["get", "set", "remove", "replace", "atomic"]) {
+    const original = tab.Store[name];
+    if (original) tab.Store[name] = async (...args) => { await sleep(ms); return original(...args); };
+  }
+}
+
+test("a tab that reads the vault while another one forgets it never says that keys are lost", async () => {
+  for (const delay of [5, 20, 35]) {
+    const { tab } = profile({ latency: 0 });
+    const [a, b] = [tab(), tab()];
+    await a.Vault.set("ai", "key-ai");
+    slowDown(b, 15);
+    const reading = b.Vault.lost();
+    await sleep(delay);
+    await a.Vault.clearAll();
+    assert.deepEqual(await reading, [], `forgotten after ${delay} ms`);
+  }
+});
+
+test("a vault written while another tab forgets everything comes with the key that opens it", async () => {
+  for (const delay of [5, 20, 35, 50]) {
+    const { tab } = profile({ latency: 0 });
+    const [a, b, c] = [tab(), tab(), tab()];
+    await a.Vault.set("ai", "key-ai");
+    await a.Vault.setMode("session");
+    await b.Vault.set("voice:mistral", "key-voice");
+    slowDown(b, 15);
+    const saving = b.Vault.setMode("device");
+    await sleep(delay);
+    await a.Vault.clearAll();
+    await saving;
+    assert.deepEqual(await c.Vault.lost(), [], `forgotten after ${delay} ms`);
+  }
+});
+
+test("a write that other tabs keep overtaking is refused with what to do", async () => {
+  const { tab } = profile();
+  const [a, b] = [tab(), tab()];
+  await a.Vault.set("ai", "key-ai");
+  const { atomic } = a.Store;
+  let turns = 0;
+  a.Store.atomic = async (steps, mode) => {
+    if (mode !== "readonly") await b.Vault.set("noise", String(turns += 1));
+    return atomic(steps, mode);
+  };
+  await assert.rejects(a.Vault.set("ai", "key-late"), (error) => error.name === "VaultError" && error.status === 409 && /réessaie/.test(error.message));
+  assert.equal(turns, 3);
+  a.Store.atomic = atomic;
+  await a.Vault.set("ai", "key-late");
+  assert.deepEqual([await b.Vault.get("ai"), await b.Vault.get("noise")], ["key-late", "3"]);
+});
+
+test("without Web Crypto a key is refused with what to do, and there is nothing to encrypt when there is no key", async (context) => {
+  const { idb, tab } = profile();
+  const { crypto } = globalThis;
+  context.after(() => Object.defineProperty(globalThis, "crypto", { value: crypto, configurable: true, writable: true }));
+  Object.defineProperty(globalThis, "crypto", { value: { getRandomValues: (array) => crypto.getRandomValues(array) }, configurable: true, writable: true });
+  const a = tab();
+  await assert.rejects(a.Vault.set("ai", "key-ai"), (error) => error.name === "VaultError" && error.status === 400 && /pour cette visite seulement/.test(error.message));
+  await a.Vault.set("ai", "");
+  assert.equal(idb.has("kenobi", "vault"), false);
+  await assert.rejects(a.Vault.setMode("passphrase", PASSPHRASE), /pour cette visite seulement/);
+  await a.Vault.setMode("session");
+  await a.Vault.set("ai", "key-ai");
+  await a.Vault.clearAll();
+  assert.equal(await a.Vault.get("ai"), "");
+});

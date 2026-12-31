@@ -92,6 +92,11 @@ async function saveState(change) {
   return state;
 }
 
+async function openState() {
+  const response = await api("state");
+  return { state: await response.json(), tag: response.headers.get("ETag").replace(/"/g, "") };
+}
+
 // The session "session-web-1" on the first lesson of the first course, created once.
 async function openSession() {
   const state = await saveState((current) => {
@@ -316,6 +321,7 @@ test("the visit-only mode survives a reload of the page", async () => {
 test("voice bridge pairing codes are checked", async () => {
   const bad = await post("settings", { voice: { local: { code: "pas-un-code" } } });
   assert.equal(bad.status, 400);
+  assert.doesNotMatch((await bad.json()).error, /819\d/, "the bridge shows its own code: an example of another port would mislead");
   const info = await (await post("settings", { voice: { engine: "local", local: { code: `8196-${"a".repeat(43)}` } } })).json();
   assert.equal(info.voice.local.paired, true);
   assert.equal(info.voice.local.url, "http://127.0.0.1:8196");
@@ -339,16 +345,88 @@ test("another speech server keeps the names of its models and voice, the paired 
   assert.deepEqual([unpaired.voice.local.paired, unpaired.voice.local.sttModel, unpaired.voice.local.ttsVoice], [false, "", ""]);
 });
 
-test("unknown routes and methods", async () => {
-  assert.equal((await api("nope")).status, 404);
-  assert.equal((await api("state", { method: "DELETE" })).status, 405);
+test("an unknown path is a 404, a known one asked another way a 405 that says how to ask", async () => {
+  for (const [method, route, status, allow] of [["GET", "nope", 404, null], ["PUT", "nope", 404, null], ["DELETE", "state", 405, "GET, HEAD, POST"],
+    ["GET", "chat", 405, "POST"], ["HEAD", "chat", 405, "POST"], ["POST", "health", 405, "GET, HEAD"], ["PATCH", "settings/vault", 405, "POST"]]) {
+    const response = await api(route, { method });
+    assert.deepEqual([response.status, response.headers.get("Allow")], [status, allow], `${method} ${route}`);
+    if (method !== "HEAD") assert.equal((await response.json()).error, status === 404 ? "Route API inconnue." : "Méthode HTTP non autorisée.");
+  }
+  const head = await api("courses/template", { method: "HEAD" });
+  assert.deepEqual([head.status, head.headers.get("Content-Disposition"), await head.text()], [200, 'attachment; filename="modele-de-cours.md"', ""]);
+});
+
+test("a course document shows in a tab and downloads as Markdown", async () => {
+  const shown = await api("courses/source?courseId=python");
+  assert.deepEqual([shown.headers.get("Content-Type"), shown.headers.get("Content-Disposition")], ["text/plain; charset=utf-8", null]);
+  const saved = await api("courses/source?courseId=python&download=1");
+  assert.deepEqual([saved.headers.get("Content-Type"), saved.headers.get("Content-Disposition")],
+    ["text/markdown; charset=utf-8", 'attachment; filename="python.md"']);
+  assert.equal((await api(`courses/source?courseId=${"a".repeat(101)}`)).status, 400);
+});
+
+test("a version tag loses the quotes around it, not those inside", async () => {
+  const { state, tag } = await openState();
+  for (const header of [`"${tag}"`, ` "${tag}" `, tag]) assert.equal((await post("state", state, { "If-Match": header })).status, 200, header);
+  assert.equal((await post("state", state, { "If-Match": `"${tag.slice(0, 5)}"${tag.slice(5)}"` })).status, 409);
+});
+
+test("half of an emoji, cut by a program, does not stay in the progress", async () => {
+  const { state, tag } = await openState();
+  state.courses[0].memory.notes = "coupé \ud83d, entier \ud83d\ude00, texte \\ud83d";
+  assert.equal((await post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  const { state: saved, tag: next } = await openState();
+  assert.equal(saved.courses[0].memory.notes, "coupé \ufffd, entier \ud83d\ude00, texte \\ud83d");
+  saved.courses[0].memory.notes = "";
+  assert.equal((await post("state", saved, { "If-Match": `"${next}"` })).status, 200);
+});
+
+test("a stream that stops by itself says so", async (context) => {
+  const Providers = require("../browser/providers.js");
+  await plugModel();
+  await openSession();
+  context.mock.method(Providers, "streamChat", async function* () {
+    yield ["delta", "Bon"];
+    throw new Providers.ProviderError(499, "Réponse interrompue.", "cancelled");
+  });
+  const list = await events(await post("chat/stream", { sessionId: "session-web-1", message: "Bonjour" }));
+  assert.deepEqual(list, [["delta", { text: "Bon" }], ["error", { message: "Réponse interrompue.", status: 499 }]]);
+});
+
+test("a request that the page gives up is over at once, and stops the model", async (context) => {
+  await plugModel();
+  await openSession();
+  let asked = null;
+  Backend._internals.setNativeFetch((input, init) => {
+    if (!String(input).includes("llm.test")) return fakeFetch(input, init);
+    asked = init.signal;
+    return new Promise(() => {}); // a model that never answers
+  });
+  context.after(() => Backend._internals.setNativeFetch(fakeFetch));
+  const controller = new AbortController();
+  const answer = api("chat", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: "session-web-1", message: "Bonjour" }) });
+  while (!asked) await new Promise((resolve) => setTimeout(resolve, 1));
+  controller.abort();
+  await assert.rejects(answer, { name: "AbortError" });
+  assert.equal(asked.aborted, true, "the provider is told to stop");
+  await assert.rejects(api("health", { signal: AbortSignal.abort() }), { name: "AbortError" });
+});
+
+test("a failure of the tutor is not taken for a model that works", async (context) => {
+  await plugModel();
+  const Tutor = require("../browser/tutor.js");
+  const logged = context.mock.method(console, "error", () => {});
+  context.mock.method(Tutor, "status", () => { throw new TypeError("bug"); });
+  assert.equal((await api("health")).status, 500);
+  assert.equal(logged.mock.callCount(), 1, "and it leaves a trace");
 });
 
 // The same refusals as server.py `_read_json_body` (tests/test_server.py): same status, same words.
 test("a body must be a JSON object, in valid UTF-8, and is limited in bytes", async () => {
   const send = (route, body) => api(route, { method: "POST", headers: { "Content-Type": "application/json" }, body });
-  for (const route of ["state", "chat", "chat/stream", "settings", "settings/models", "courses/import", "courses/write",
-    "voice/voices", "call/greeting", "call/turn"]) {
+  for (const route of ["state", "chat", "chat/stream", "settings", "settings/models", "settings/test", "settings/vault", "courses/import",
+    "courses/write", "voice/install", "voice/test", "voice/voices", "call/phrases", "call/greeting", "call/turn"]) {
     for (const body of ["[]", "null", '"texte"', "3"]) {
       const response = await send(route, body);
       assert.equal(response.status, 400, `${route} ${body}`);
@@ -363,9 +441,45 @@ test("a body must be a JSON object, in valid UTF-8, and is limited in bytes", as
   assert.equal((await post("backup", [])).status, 400, "a wrong backup file keeps its own message");
   assert.match((await (await post("backup", [])).json()).error, /pas une sauvegarde/);
   // 9 million accents are 9 million UTF-16 units but 18 MB in UTF-8: past 16 MiB, as for the server.
-  const big = await send("state", JSON.stringify({ text: "é".repeat(9000000) }));
+  const big = await send("settings", JSON.stringify({ text: "é".repeat(9000000) }));
   assert.equal(big.status, 413);
   assert.equal((await big.json()).error, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+});
+
+test("the whole progress may weigh as much as on the server, and is refused before it is copied", async (context) => {
+  const { Request } = globalThis;
+  let copies = 0;
+  context.after(() => { globalThis.Request = Request; });
+  globalThis.Request = class extends Request {
+    constructor(...args) {
+      super(...args);
+      copies += 1;
+    }
+  };
+  const send = (route, body) => api(route, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+  const state = await (await api("state")).json();
+  state.courses[0].memory.notes = "é".repeat(12 * 1024 * 1024); // 24 MiB
+  assert.equal((await send("state", JSON.stringify(state))).status, 200);
+  state.courses[0].memory.notes = "";
+  assert.equal((await send("state", JSON.stringify(state))).status, 200);
+
+  const tooBig = "Ton parcours dépasse 64 Mio et ne s’enregistre plus. Supprime un cours dont tu n’as plus besoin : une copie part à la corbeille, et le reste s’enregistre.";
+  copies = 0;
+  for (const [route, body, message] of [
+    ["state", "x".repeat(64 * 1024 * 1024 + 1), tooBig],
+    ["state", new Blob([new Uint8Array(64 * 1024 * 1024 + 1)]), tooBig],
+    ["settings", new Uint8Array(16 * 1024 * 1024 + 1), "Le corps de la requête ne doit pas dépasser 16 Mio."],
+    ["backup", "x".repeat(128 * 1024 * 1024 + 1), "Cette sauvegarde est trop lourde pour ce navigateur : 128 Mio au plus."]
+  ]) {
+    const refused = await send(route, body);
+    assert.equal(refused.status, 413, route);
+    assert.equal((await refused.json()).error, message);
+  }
+  assert.equal(copies, 0, "a size that is known is looked at first");
+  // 34 million accents: under the limit in characters, over it in bytes.
+  const accents = await send("state", JSON.stringify({ text: "é".repeat(34 * 1024 * 1024) }));
+  assert.equal(accents.status, 413);
+  assert.equal((await accents.json()).error, tooBig);
 });
 
 test("a call text is stripped as Python's strip() does", async () => {
@@ -396,4 +510,133 @@ test("only the voice failing is told in the greeting; a bug is an internal error
     Object.assign(Voice, original);
     console.error = consoleError;
   }
+});
+
+// ── Importing a course ──────────────────────────────────────────────────────
+
+const RUST = "# Rust\n\nUn cours pour apprendre Rust pas à pas, avec de petits programmes.\n\n## Module 1 — Les bases\n\n### Leçon 1 — Installer\n\n### Leçon 2 — Écrire\n";
+const importCourse = async (markdown, extra = {}) => {
+  const list = await events(await post("courses/import", { filename: "rust.md", markdown, useAi: false, ...extra }));
+  assert.equal(list.at(-1)[0], "done", JSON.stringify(list.at(-1)));
+  return list.at(-1)[1].course;
+};
+
+test("an import never takes the place of a document that no course has yet, even at the same time", async () => {
+  const Store = require("../browser/store.js");
+  const other = RUST.replace("Un cours pour", "Un autre cours pour");
+  const [first, second] = await Promise.all([importCourse(RUST), importCourse(other)]);
+  assert.notEqual(first.id, second.id);
+  const kept = async (course) => (await api(`courses/source?courseId=${course.id}`)).text();
+  assert.deepEqual([await kept(first), await kept(second)], [RUST, other]);
+  assert.equal((await importCourse(RUST)).id, first.id, "given up, then imported again: the same document finds its place back");
+  assert.equal((await importCourse(other)).id, second.id);
+  assert.equal((await Store.keys("doc:")).length, 2);
+
+  const { state, tag } = await openState();
+  state.courses.push(first);
+  assert.equal((await post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  assert.notEqual((await importCourse(RUST)).id, first.id, "a course of the state keeps its document");
+});
+
+test("the analysis of a course reports as it goes, its last word included", async (context) => {
+  const Providers = require("../browser/providers.js");
+  await plugModel();
+  let step;
+  context.mock.method(Providers, "streamChat", async function* () {
+    await new Promise((resolve) => { step = resolve; });
+    yield ["delta", "x".repeat(120)]; // not a plan: the course then comes from the titles of the document
+  });
+  const timers = context.mock.method(globalThis, "setTimeout");
+  const reader = (await post("courses/import", { markdown: RUST })).body.getReader();
+  const read = async () => new TextDecoder().decode((await reader.read()).value);
+  assert.match(await read(), /^event: progress\ndata: \{"stage":"analysis","chars":/);
+  const next = read();
+  while (!step) await new Promise((resolve) => setTimeout(resolve, 1));
+  step(); // the analysis reports, then ends at once
+  assert.equal(await next, 'event: progress\ndata: {"stage":"analysis","received":120}\n\n');
+  assert.match(await read(), /^event: done/);
+  assert.equal(timers.mock.calls.filter((call) => call.arguments[1] === 200).length, 0, "told by the analysis, not found by looking again and again");
+});
+
+test("a key typed for the list of models is checked like a saved one", async () => {
+  const calls = providerCalls.length;
+  const ask = (apiKey) => post("settings/models", { ai: { provider: "custom", baseUrl: "https://llm.test/v1", apiKey } });
+  for (const key of ["k".repeat(513), "clé", "deux mots"]) {
+    const refused = await ask(key);
+    assert.equal(refused.status, 400, key.slice(0, 9));
+    assert.match((await refused.json()).error, /Clé d’API illisible/);
+  }
+  assert.equal(providerCalls.length, calls, "nothing leaves with it");
+  assert.equal((await ask("\ufeff sk-colle \u00a0")).status, 200);
+  assert.equal(providerCalls.at(-1).headers.authorization, "Bearer sk-colle", "what a copy leaves around it goes");
+});
+
+test("texts are cut between characters, never inside one", async (context) => {
+  const Voice = require("../browser/voice.js");
+  await plugModel();
+  assert.equal((await importCourse(RUST, { filename: `${"a".repeat(119)}😀😀` })).source.file, `${"a".repeat(119)}😀`);
+  let carry;
+  context.mock.method(Voice, "turn", async function* (options) { carry = options.carry; yield ["done", {}]; });
+  // One sample of silence, 16-bit mono at 16 kHz.
+  const audio = Buffer.from("RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\0\0", "latin1").toString("base64");
+  await (await post("call/turn", { audio, carry: `${"b".repeat(1999)}😀😀`, place: { view: "home" } })).text();
+  assert.equal(carry, `${"b".repeat(1999)}😀`);
+});
+
+test("a call knows the learner's first name and the date of their day", async (context) => {
+  const Voice = require("../browser/voice.js");
+  const Tutor = require("../browser/tutor.js");
+  const Store = require("../browser/store.js");
+  await plugModel();
+  let terms;
+  let day;
+  context.mock.method(Voice, "turn", async function* (options) {
+    terms = options.terms;
+    for await (const event of options.startReply("Bonjour", options.signal)) yield event;
+  });
+  context.mock.method(Tutor, "streamCallReply", async function* (state, payload) { day = payload.today; yield ["done", {}]; });
+  await Store.set("settings", { learner: { name: " \u0085Léa Martin" }, ai: { provider: "custom", baseUrl: "https://llm.test/v1", model: "stub-fast" } });
+  await (await post("call/turn", { text: "Bonjour", place: { view: "course", courseId: "python" }, today: "2026-12-24" })).text();
+  assert.deepEqual([terms.slice(0, 3), day], [["Kenobi", "Léa", "Python"], "2026-12-24"]);
+});
+
+// ── Links to the routes ─────────────────────────────────────────────────────
+
+test("a link to a route is answered in the page, opened with the wheel too, and its copies do not pile up", async (context) => {
+  const { document, fetch, open } = globalThis;
+  context.after(() => Object.assign(globalThis, { document, fetch, open }));
+  const listeners = {};
+  const saved = [];
+  globalThis.document = {
+    baseURI: PAGE, body: { append() {} }, addEventListener: (type, listener) => { listeners[type] = listener; },
+    createElement: () => ({ click() { saved.push([this.download, this.href]); }, remove() {} })
+  };
+  const tabs = [];
+  globalThis.open = () => tabs.at(tabs.push({ location: { href: "" }, close() {} }) - 1);
+  const released = context.mock.method(URL, "revokeObjectURL");
+  globalThis.fetch = fakeFetch;
+  delete require.cache[require.resolve("../browser/backend.js")];
+  require("../browser/backend.js").install();
+  const press = async (type, button, attributes) => {
+    const link = { target: attributes.target || "", getAttribute: (name) => attributes[name] ?? null, hasAttribute: (name) => name in attributes };
+    const event = { target: { closest: () => link }, button, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    listeners[type]?.(event);
+    const count = tabs.length + saved.length;
+    for (let turn = 0; turn < 50 && event.defaultPrevented && (tabs.at(-1)?.location.href === "" || !count); turn += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    return event.defaultPrevented;
+  };
+  const course = (id) => ({ href: `api/courses/source?courseId=${id}`, target: "_blank" });
+  assert.equal(await press("click", 0, course("python")), true);
+  assert.equal(await press("auxclick", 1, course("linux")), true, "the wheel would ask the static host, which has no such page");
+  assert.equal(tabs.length, 2);
+  assert.match(await (await fetch(tabs[1].location.href)).text(), /^# Parcours de formation Linux/);
+  assert.equal(await press("auxclick", 2, course("linux")), false, "the right button opens the menu");
+  assert.equal(await press("click", 0, { href: "https://ailleurs.test/", target: "_blank" }), false);
+
+  assert.equal(released.mock.callCount(), 0, "a tab that shows a document can be reloaded");
+  await press("click", 0, course("linux"));
+  assert.deepEqual(released.mock.calls.map((call) => call.arguments[0]), [tabs[1].location.href], "opened again: one copy of each document at most");
+  assert.equal(await press("auxclick", 1, { href: "api/courses/template", download: "" }), true);
+  for (let turn = 0; turn < 50 && !saved.length; turn += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+  assert.equal(saved[0][0], "modele-de-cours.md");
 });

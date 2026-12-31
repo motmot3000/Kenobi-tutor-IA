@@ -1,65 +1,15 @@
-// Keys, vault and backups of the web version (browser/backend.js): a locked vault is said to be locked, a backup
-// cannot send a saved key somewhere else, the trash travels in the backup, and storage failures are told plainly.
+// Keys, vault, backups and several tabs of the web version (browser/backend.js): a locked vault is said to be locked, a
+// backup cannot send a saved key somewhere else, the trash travels in the backup, two tabs lose nothing of each other,
+// and storage failures are told plainly.
 "use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { createFakeIDB } = require("./idb_fake.js");
+const { HOST, BASE, openTab, freshProfile, fakeFetch, ifMatch, outbound, sleep } = require("./web-fixture.js");
 
-const ROOT = path.join(__dirname, "..");
-const HOST = "https://example.github.io";
-const BASE = "/Kenobi-tutor-IA/";
-const PAGE = `${HOST}${BASE}`;
 const PASSPHRASE = "une phrase assez longue";
 const KEY = "sk-test-123456";
 const PAIRING = `8196-${"a".repeat(43)}`;
-
-globalThis.document = { baseURI: PAGE };
-globalThis.location = new URL(PAGE);
-
-const outbound = [];
-
-// The files of the app come from the repository; every `.test` host is a fake service that records what it receives.
-async function fakeFetch(input, init = {}) {
-  const request = input && typeof input === "object" && "url" in input ? input : null;
-  const url = new URL(request ? request.url : String(input));
-  if (url.origin === HOST) {
-    const file = path.join(ROOT, decodeURIComponent(url.pathname).replace(/^\/(Kenobi-tutor-IA|a\$&b)\//, ""));
-    if (!fs.existsSync(file)) return new Response("not found", { status: 404 });
-    return new Response(fs.readFileSync(file));
-  }
-  const headers = Object.fromEntries(new Headers(init.headers || (request && request.headers) || {}).entries());
-  if (url.hostname.endsWith(".test")) {
-    outbound.push({ host: url.host, path: url.pathname, headers });
-    if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "stub-fast" }] });
-    return new Response("unexpected", { status: 599 });
-  }
-  return new Response("unexpected", { status: 599 });
-}
-
-// One "tab" of the page: its own copies of every module of the web version, on the shared fake IndexedDB.
-function openTab() {
-  const folder = path.join(ROOT, "browser") + path.sep;
-  for (const file of Object.keys(require.cache)) if (file.startsWith(folder)) delete require.cache[file];
-  const Backend = require("../browser/backend.js");
-  Backend._internals.setNativeFetch(fakeFetch);
-  Backend._internals.setBasePath(BASE);
-  const api = (route, init) => Backend.handle(new URL(`api/${route}`, globalThis.document.baseURI).href, init);
-  const post = (route, body, headers = {}) => api(route, {
-    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body)
-  });
-  const json = async (response) => response.json();
-  return { Backend, Vault: require("../browser/vault.js"), Store: require("../browser/store.js"), api, post, json };
-}
-
-function freshProfile(options = {}) {
-  const idb = createFakeIDB({ latency: 0, ...options });
-  globalThis.indexedDB = idb;
-  outbound.length = 0;
-  return { idb, tab: openTab() };
-}
 
 async function configure(tab, extra = {}) {
   const response = await tab.post("settings", {
@@ -273,11 +223,22 @@ test("a backup with null or mistyped settings restores, and the settings page ke
   assert.equal((await tab.json(info)).voice.local.voice, "pierre");
 });
 
+// A course of the learner's own: the shipped Python course under another name, with a session unless told otherwise.
+function ownCourse(state, id, { sessions = 1 } = {}) {
+  const course = structuredClone(state.courses[0]);
+  const now = "2026-12-20T10:00:00.000Z";
+  Object.assign(course, { id, title: `Cours ${id}`, sessions: Array.from({ length: sessions }, (_, index) => ({
+    id: `session-${id}-${index}`, title: "Séance", startedAt: now, updatedAt: now, duration: 0, status: "active",
+    lessonId: course.modules[0].lessons[0].id, summary: "", messages: [] })) });
+  return course;
+}
+
 test("the documents of a backup are bounded, and so are its removed courses", async () => {
   const { tab } = freshProfile();
   const backup = await tab.json(await tab.api("backup"));
   const entry = (id, document = "# Cours retiré") => ({ removedAt: "2026-12-01T10:00:00.000Z", course: { id, title: id }, document });
-  backup.documents = { "cours-ok": "# Court", "cours-long": "x".repeat(300001), "Pas Valide": "# Non", "cours-nombre": 5 };
+  backup.documents = { "cours-ok": "# Court", "cours-long": "x".repeat(300001), "Pas Valide": "# Non", "cours-nombre": 5, "sans-cours": "# Perdu" };
+  for (const id of ["cours-ok", "cours-long", "cours-nombre"]) backup.state.courses.push(ownCourse(backup.state, id));
   backup.trash = [entry("un"), { removedAt: "x", course: { title: "sans identifiant" }, document: null }, entry("deux", "y".repeat(300001)),
     ...Array.from({ length: 30 }, (_, index) => entry(`copie-${index}`))];
   assert.equal((await tab.post("backup", backup)).status, 200);
@@ -294,7 +255,7 @@ test("the trash is in the backup, and the import restores it", async () => {
   const removed = state.courses.find((course) => course.id === "linux");
   await tab.Store.set("doc:linux", "# Document de Linux");
   state.courses = state.courses.filter((course) => course.id !== "linux");
-  assert.equal((await tab.post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  assert.equal((await tab.post("state", state, ifMatch(tag))).status, 200);
   const backup = await tab.json(await tab.api("backup"));
   assert.equal(backup.trash.length, 1);
   assert.equal(backup.trash[0].course.id, removed.id);
@@ -390,4 +351,489 @@ test("the store reopens after the browser closed the connection", async () => {
   idb.abnormalClose("kenobi");
   assert.equal((await tab.post("settings", { learner: { name: "Léo" } })).status, 200);
   assert.equal((await tab.json(await tab.api("state"))).courses.length > 0, true);
+});
+
+// ── Several tabs of one browser ─────────────────────────────────────────────
+
+const notes = (state, value) => {
+  const copy = structuredClone(state);
+  copy.courses[0].memory.notes = value;
+  return copy;
+};
+
+test("two tabs that save on the same version: one goes through, the other is told to merge", async () => {
+  const { idb, tab: a } = freshProfile({ latency: 1 });
+  const b = openTab();
+  const { value, tag } = await a.state();
+  const answers = await Promise.all([a.post("state", notes(value, "Onglet A"), ifMatch(tag)), b.post("state", notes(value, "Onglet B"), ifMatch(tag))]);
+  assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 409]);
+  const [won, lost] = answers[0].status === 200 ? [answers[0], answers[1]] : [answers[1], answers[0]];
+  const saved = (await a.json(won)).tag;
+  assert.deepEqual(await b.json(lost), { error: "L’état a changé ailleurs (appel, autre onglet) : la page le relit.", conflict: true, tag: saved });
+  assert.equal(idb.read("kenobi", "state").state.courses[0].memory.notes, won === answers[0] ? "Onglet A" : "Onglet B");
+});
+
+test("the version tag follows what is saved: the same state again is no conflict for the other tab", async () => {
+  const { tab: a } = freshProfile();
+  const b = openTab();
+  const { value, tag } = await a.state();
+  const changed = notes(value, "Une fois");
+  const first = (await a.json(await a.post("state", changed, ifMatch(tag)))).tag;
+  assert.notEqual(first, tag);
+  const again = await a.post("state", changed, ifMatch(first));
+  assert.equal((await a.json(again)).tag, first);
+  assert.equal(again.headers.get("ETag"), `"${first}"`);
+  assert.equal((await b.post("state", notes(value, "Deux fois"), ifMatch(first))).status, 200, "nothing had changed for this tab");
+  assert.equal((await a.json(await a.post("state", changed, {}))).tag, first, "the same content, the same tag");
+});
+
+test("two tabs opened together on a first visit start from one version, and do not undo what is saved meanwhile", async () => {
+  const { tab: a } = freshProfile({ latency: 1 });
+  const b = openTab();
+  const [one, two] = await Promise.all([a.state(), b.state()]);
+  assert.equal(one.tag, two.tag);
+  assert.equal((await b.post("state", notes(two.value, "Onglet B"), ifMatch(two.tag))).status, 200);
+
+  // This tab found nothing saved, then waits for the shipped courses while the other one opens and saves.
+  const { tab: quick } = freshProfile();
+  let release;
+  const slow = openTab({ fetch: async (input) => {
+    await new Promise((resolve) => { release = resolve; });
+    return fakeFetch(input);
+  } });
+  const opening = slow.state();
+  const { value, tag } = await quick.state();
+  assert.equal((await quick.post("state", notes(value, "Déjà là"), ifMatch(tag))).status, 200);
+  while (!release) await sleep(1);
+  release();
+  assert.equal((await opening).value.courses[0].memory.notes, "Déjà là");
+});
+
+test("a progress already saved opens and saves without the shipped courses", async (context) => {
+  const { tab } = freshProfile();
+  const { value, tag } = await tab.state();
+  await tab.post("state", notes(value, "Hors ligne"), ifMatch(tag));
+  context.mock.method(console, "error", () => {});
+  const offline = openTab({ fetch: async () => { throw new TypeError("Failed to fetch"); } });
+  const opened = await offline.api("state");
+  assert.equal(opened.status, 200);
+  const state = await offline.json(opened);
+  assert.equal(state.courses[0].memory.notes, "Hors ligne");
+  assert.equal((await offline.post("state", notes(state, "Encore"))).status, 200);
+
+  freshProfile();
+  const first = openTab({ fetch: async () => { throw new TypeError("Failed to fetch"); } });
+  assert.equal((await first.api("state")).status, 500, "a first visit has nothing else to show");
+});
+
+test("a damaged progress is served as it is, and a save says what is wrong with it", async () => {
+  const { tab } = freshProfile();
+  const { value } = await tab.state();
+  const damage = {
+    "no modules": (state) => { delete state.courses[0].modules; },
+    "a course that is nothing": (state) => { state.courses.unshift(null); },
+    "a memory that is a list": (state) => { state.courses[0].memory = [null]; },
+    "lessons that are a text": (state) => { state.courses[0].modules[0].lessons = "m0"; },
+    "no list of courses": (state) => { state.courses = {}; }
+  };
+  for (const [what, spoil] of Object.entries(damage)) {
+    const state = structuredClone(value);
+    spoil(state);
+    await tab.Store.set("state", { state, tag: "ancienne" });
+    const opened = await tab.api("state");
+    assert.equal(opened.status, 200, what);
+    const refused = await tab.post("state", await tab.json(opened));
+    assert.equal(refused.status, 400, what);
+    assert.notEqual((await tab.json(refused)).error, "Erreur interne de Kenobi.", what);
+  }
+});
+
+test("settings changed in two tabs at the same time are both kept", async () => {
+  const { tab: a } = freshProfile({ latency: 1 });
+  const b = openTab();
+  const answers = await Promise.all([a.post("settings", { learner: { name: "Léa" } }), b.post("settings", { voice: { swissNumbers: true } }),
+    a.post("settings", { voice: { fillers: false } }), b.post("settings", { learner: { about: "Débute" } })]);
+  assert.deepEqual(answers.map((answer) => answer.status), [200, 200, 200, 200]);
+  const info = await a.json(await a.api("settings"));
+  assert.deepEqual([info.learner, info.voice.swissNumbers, info.voice.fillers], [{ name: "Léa", about: "Débute" }, true, false]);
+});
+
+const model = (host, apiKey) => ({ provider: "custom", baseUrl: `https://${host}.test/v1`, model: "stub-fast", ...(apiKey ? { apiKey } : {}) });
+
+test("a key only goes to the address it was typed for, whatever another tab has chosen since", async () => {
+  const { tab: a } = freshProfile();
+  await a.post("settings/vault", { action: "mode", mode: "session" });
+  const b = openTab();
+  await a.post("settings", { ai: model("first", "sk-first") });
+  await a.post("settings/test", {});
+  assert.deepEqual([outbound.at(-1).host, outbound.at(-1).headers.authorization], ["first.test", "Bearer sk-first"]);
+
+  await b.post("settings", { ai: model("second", "sk-second") });
+  const calls = outbound.length;
+  await a.post("settings/test", {});
+  await a.post("settings/models", { ai: model("second") });
+  assert.ok(outbound.slice(calls).every((call) => call.host === "second.test" && !call.headers.authorization), "nothing of the other key leaves");
+  assert.equal((await a.json(await a.api("settings"))).ai.hasKey, false, "and the page says that this tab has none");
+  await b.post("settings/test", {});
+  assert.equal(outbound.at(-1).headers.authorization, "Bearer sk-second");
+
+  await b.post("settings", { ai: model("first") });
+  await a.post("settings/test", {});
+  assert.equal(outbound.at(-1).headers.authorization, "Bearer sk-first", "back to its address, the key serves again");
+});
+
+test("the token of a speech server stays with its address too", async () => {
+  const { tab: a } = freshProfile();
+  await a.post("settings/vault", { action: "mode", mode: "session" });
+  const b = openTab();
+  await a.post("settings", { voice: { engine: "local", local: { url: "http://127.0.0.1:8000", token: "token-first" } } });
+  assert.equal((await a.Backend._internals.voiceConfig()).local.token, "token-first");
+  await b.post("settings", { voice: { local: { url: "http://127.0.0.1:9000", token: "token-second" } } });
+  assert.deepEqual([(await a.Backend._internals.voiceConfig()).local.url, (await a.Backend._internals.voiceConfig()).local.token], ["http://127.0.0.1:9000", ""]);
+  assert.equal((await b.Backend._internals.voiceConfig()).local.token, "token-second");
+});
+
+test("a key saved before keys had an address takes the one it is used with", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { ai: model("first") });
+  await tab.Vault.set("ai", "sk-old"); // as an earlier version saved it
+  const info = await tab.json(await tab.api("settings"));
+  assert.equal(info.ai.hasKey, true);
+  await tab.post("settings/vault", { action: "mode", mode: "session" });
+  const other = openTab();
+  await other.post("settings", { ai: model("second") });
+  assert.equal((await tab.json(await tab.api("settings"))).ai.hasKey, false);
+});
+
+test("a vault that refuses a key leaves the settings as they were", async () => {
+  const { tab } = freshProfile();
+  await configure(tab);
+  await lockWithPassphrase(tab);
+  const refused = await tab.post("settings", { ai: model("second", "sk-second"), learner: { name: "Léa" } });
+  assert.equal(refused.status, 423);
+  const info = await tab.json(await tab.api("settings"));
+  assert.deepEqual([info.ai.baseUrl, info.learner.name], ["https://llm.test/v1", ""]);
+});
+
+test("a key that another tab keeps overtaking is refused with what to do, not as an internal error", async (context) => {
+  const { tab: a } = freshProfile();
+  const b = openTab();
+  await configure(a);
+  const { atomic } = a.Store;
+  let turns = 0;
+  a.Store.atomic = async (steps, mode) => {
+    if (mode !== "readonly") await b.Vault.set("noise", String(turns += 1));
+    return atomic(steps, mode);
+  };
+  const logged = context.mock.method(console, "error", () => {});
+  const refused = await a.post("settings", { ai: { apiKey: "sk-late" } });
+  assert.equal(refused.status, 409);
+  assert.equal((await a.json(refused)).error, "Les clés viennent de changer dans un autre onglet : réessaie.");
+  assert.equal((await a.post("settings/vault", { action: "mode", mode: "inconnu" })).status, 400);
+  assert.equal(logged.mock.callCount(), 0);
+});
+
+test("without Web Crypto (a page served over plain HTTP) a key is refused with what to do, the rest is saved", async (context) => {
+  const { tab } = freshProfile();
+  const { crypto } = globalThis;
+  context.after(() => Object.defineProperty(globalThis, "crypto", { value: crypto, configurable: true, writable: true }));
+  Object.defineProperty(globalThis, "crypto", { value: { getRandomValues: (array) => crypto.getRandomValues(array) }, configurable: true, writable: true });
+  const refused = await tab.post("settings", { ai: model("first", KEY) });
+  assert.equal(refused.status, 400);
+  assert.match((await tab.json(refused)).error, /pour cette visite seulement/);
+  const local = await tab.post("settings", { ai: { provider: "ollama", model: "petit" } });
+  assert.equal(local.status, 200, "a model without a key needs no encryption");
+  const { value, tag } = await tab.state();
+  assert.equal((await tab.post("state", value, ifMatch(tag))).status, 200, "nor does the progress");
+  assert.equal((await tab.post("settings/vault", { action: "mode", mode: "session" })).status, 200);
+  assert.equal((await tab.json(await tab.post("settings", { ai: model("first", KEY) }))).ai.hasKey, true);
+});
+
+test("a name of JavaScript is no provider", async () => {
+  const { tab } = freshProfile();
+  for (const provider of ["constructor", "__proto__", "toString"]) {
+    assert.equal((await tab.post("settings", { ai: { provider } })).status, 400, provider);
+    assert.equal((await tab.post("settings/models", { ai: { provider } })).status, 400, provider);
+  }
+});
+
+// ── Exporting and importing a backup ────────────────────────────────────────
+
+test("a backup is read in one go: each course has its document, whatever another tab does meanwhile", async () => {
+  for (const delay of [0, 2, 4, 6, 8, 12]) {
+    const { idb, tab: a } = freshProfile({ latency: 1 });
+    const b = openTab();
+    const { value, tag } = await a.state();
+    value.courses.push(ownCourse(value, "mon-cours"));
+    const next = (await a.json(await a.post("state", value, ifMatch(tag)))).tag;
+    await a.Store.set("doc:mon-cours", "# Mon cours");
+    const removed = { ...value, courses: value.courses.filter((course) => course.id !== "mon-cours") };
+    const exporting = a.api("backup");
+    await sleep(delay);
+    assert.equal((await b.post("state", removed, ifMatch(next))).status, 200);
+    const backup = await a.json(await exporting);
+    const found = backup.state.courses.some((course) => course.id === "mon-cours") ? backup.documents["mon-cours"]
+      : backup.trash.find((item) => item.course.id === "mon-cours")?.document;
+    assert.equal(found, "# Mon cours", `removed after ${delay} ms`);
+    assert.ok(idb.transactions > 0);
+  }
+});
+
+test("a backup takes the same few reads however many documents there are, and leaves out those of no course", async () => {
+  const counts = [];
+  for (const size of [1, 30]) {
+    const { idb, tab } = freshProfile();
+    const { value, tag } = await tab.state();
+    for (let index = 0; index < size; index += 1) value.courses.push(ownCourse(value, `cours-${index}`, { sessions: 0 }));
+    await tab.post("state", value, ifMatch(tag));
+    for (let index = 0; index < size; index += 1) await tab.Store.set(`doc:cours-${index}`, `# Cours ${index}`);
+    await tab.Store.set("doc:abandonne", "# Un import jamais ajouté");
+    const before = idb.transactions;
+    const backup = await tab.json(await tab.api("backup"));
+    counts.push(idb.transactions - before);
+    assert.equal(Object.keys(backup.documents).length, size);
+    assert.equal(backup.documents.abandonne, undefined);
+  }
+  assert.equal(counts[0], counts[1]);
+});
+
+test("a backup too heavy to be imported again leaves the trash out", async () => {
+  const { tab } = freshProfile();
+  await tab.state();
+  const heavy = (id, size) => ({ removedAt: "2026-12-01T10:00:00.000Z", course: { id, notes: "x".repeat(size) }, document: null });
+  await tab.Store.set("trash", [heavy("leger", 10), heavy("lourd", 129 * 1024 * 1024)]);
+  const file = await (await tab.api("backup")).text();
+  assert.ok(file.length < 2 * 1024 * 1024);
+  assert.deepEqual(JSON.parse(file).trash, []);
+  assert.equal((await tab.Store.get("trash")).length, 2, "it stays in the browser");
+});
+
+
+// Everything the browser keeps but the keys, to see that nothing moved.
+const kept = (idb) => Object.fromEntries(idb.keys("kenobi").filter((key) => !key.startsWith("vault")).sort()
+  .map((key) => [key, structuredClone(idb.read("kenobi", key))]));
+
+test("a backup replaces everything in one step, and what it replaces goes to the trash", async () => {
+  const { idb, tab } = freshProfile();
+  const { value, tag } = await tab.state();
+  const before = structuredClone(value);
+  const python = ownCourse(before, "python"); // begun here
+  before.courses[0] = python;
+  before.courses.push(ownCourse(before, "mon-cours", { sessions: 0 }));
+  await tab.Store.set("doc:mon-cours", "# Mon cours");
+  await tab.Store.set("trash", [{ removedAt: "2026-12-01T10:00:00.000Z", course: { id: "ancien" }, document: null }]);
+  assert.equal((await tab.post("state", before, ifMatch(tag))).status, 200);
+
+  const state = structuredClone(value);
+  state.courses = state.courses.filter((course) => course.id !== "git");
+  state.courses[0].memory.notes = "Depuis le fichier";
+  state.courses.push(ownCourse(state, "du-fichier"));
+  const backup = { app: "kenobi", kind: "backup", version: 1, state, documents: { "du-fichier": "# Du fichier" },
+    trash: [{ removedAt: "2025-01-01T10:00:00.000Z", course: { id: "corbeille-du-fichier" }, document: null }] };
+  const answer = await tab.json(await tab.post("backup", backup));
+  const opened = await tab.state();
+  assert.deepEqual([answer.ok, answer.courses, answer.tag], [true, 3, opened.tag]);
+  assert.deepEqual(opened.value.courses.map((course) => course.id), ["python", "linux", "du-fichier"]);
+  assert.equal(opened.value.courses[0].memory.notes, "Depuis le fichier");
+  const trash = idb.read("kenobi", "trash");
+  assert.deepEqual(trash.map((item) => item.course.id).sort(), ["ancien", "corbeille-du-fichier", "mon-cours", "python"], "not the shipped courses never begun");
+  assert.deepEqual(trash.slice(-2).map((item) => item.course.id), ["ancien", "corbeille-du-fichier"], "this browser's own come first");
+  assert.equal(trash.find((item) => item.course.id === "mon-cours").document, "# Mon cours");
+  assert.equal(trash.find((item) => item.course.id === "python").course.sessions.length, 1);
+  assert.deepEqual(await tab.Store.keys("doc:"), ["doc:du-fichier"], "no document without its course");
+
+  assert.equal((await tab.post("backup", backup)).status, 200);
+  assert.equal(idb.read("kenobi", "trash").length, 4, "the same file again replaces nothing");
+});
+
+test("a backup that replaces more courses than the trash usually keeps loses none of them", async () => {
+  const { idb, tab } = freshProfile();
+  const { value, tag } = await tab.state();
+  const file = { app: "kenobi", kind: "backup", state: structuredClone(value),
+    trash: [{ removedAt: "2025-01-01T10:00:00.000Z", course: { id: "corbeille-du-fichier" }, document: null }] };
+  for (let index = 0; index < 23; index += 1) value.courses.push(ownCourse(value, `cours-${index}`));
+  await tab.post("state", value, ifMatch(tag));
+  assert.equal((await tab.post("backup", file)).status, 200);
+  assert.deepEqual(idb.read("kenobi", "trash").map((item) => item.course.id).sort(), value.courses.slice(3).map((course) => course.id).sort());
+});
+
+test("a document left by an abandoned import is not given to a course of the backup that has none", async () => {
+  const { tab } = freshProfile();
+  const { value } = await tab.state();
+  await tab.Store.set("doc:rust", "# Un autre Rust");
+  value.courses.push(ownCourse(value, "rust"));
+  assert.equal((await tab.post("backup", { app: "kenobi", kind: "backup", state: value, documents: {} })).status, 200);
+  assert.equal((await tab.api("courses/source?courseId=rust")).status, 404);
+});
+
+test("an old backup gets the courses shipped since, even where they had been removed", async () => {
+  const { tab } = freshProfile();
+  const { value, tag } = await tab.state();
+  const old = structuredClone(value);
+  old.courses = old.courses.filter((course) => course.id === "python");
+  delete old.builtinCourses;
+  value.courses = value.courses.filter((course) => course.id !== "linux");
+  await tab.post("state", value, ifMatch(tag));
+  assert.equal((await tab.post("backup", { app: "kenobi", kind: "backup", state: old })).status, 200);
+  assert.deepEqual((await tab.state()).value.courses.map((course) => course.id), ["python", "linux", "git"]);
+});
+
+test("a backup and a save of another tab: whichever comes first, neither is lost in silence", async () => {
+  // Milliseconds by which the backup starts first; at both ends, each one waits for the end of the other.
+  for (const lead of [-Infinity, -6, -3, 0, 3, 6, Infinity]) {
+    const { idb, tab: a } = freshProfile({ latency: 1 });
+    const b = openTab();
+    const { value, tag } = await a.state();
+    const mine = structuredClone(value);
+    mine.courses.push(ownCourse(mine, "ici"));
+    const file = structuredClone(value);
+    file.courses.push(ownCourse(file, "fichier"));
+    const importBackup = () => a.post("backup", { app: "kenobi", kind: "backup", state: file });
+    const save = () => b.post("state", mine, ifMatch(tag));
+    const [first, second] = lead < 0 ? [save, importBackup] : [importBackup, save];
+    const begun = first();
+    const answers = await Promise.all([begun, Number.isFinite(lead) ? sleep(Math.abs(lead)).then(second) : begun.then(second)]);
+    const [imported, saved] = lead < 0 ? answers.reverse() : answers;
+    assert.equal(imported.status, 200);
+    if (!Number.isFinite(lead)) assert.equal(saved.status, lead < 0 ? 200 : 409, "replaced first, the other tab is told to merge");
+    const ids = idb.read("kenobi", "state").state.courses.map((course) => course.id);
+    assert.ok(ids.includes("fichier") && !ids.includes("ici"), `${lead} ms: the backup is there`);
+    const trash = (idb.read("kenobi", "trash") || []).map((item) => item.course.id);
+    assert.deepEqual(trash, saved.status === 200 ? ["ici"] : [], `${lead} ms: saved first, then replaced, its copy is in the trash`);
+  }
+});
+
+test("a backup that cannot be taken whole changes nothing, settings and keys included", async () => {
+  const { idb, tab } = freshProfile();
+  await configure(tab);
+  const { value, tag } = await tab.state();
+  value.courses.push(ownCourse(value, "ici"));
+  await tab.post("state", value, ifMatch(tag));
+  await tab.Store.set("doc:ici", "# Ici");
+  const before = kept(idb);
+  const file = { app: "kenobi", kind: "backup", state: structuredClone(value), documents: { fichier: "# Fichier" },
+    settings: { ai: { provider: "custom", baseUrl: "https://autre.test/v1", model: "autre" }, learner: { name: "Du fichier" } } };
+  file.state.courses = [ownCourse(value, "fichier")];
+  file.state.activeCourseId = "fichier";
+  idb.fail((operation) => operation.type === "put" && operation.key === "state", new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+  assert.equal((await tab.post("backup", file)).status, 507);
+  assert.deepEqual(kept(idb), before);
+  assert.equal(await tab.Vault.get("ai"), KEY);
+
+  const broken = structuredClone(file);
+  broken.state.courses[0].modules[0].lessons[0].status = "<b>";
+  const refused = await tab.post("backup", broken);
+  assert.equal(refused.status, 400);
+  assert.match((await tab.json(refused)).error, /^Cette sauvegarde est abîmée/);
+  assert.deepEqual(kept(idb), before);
+  assert.equal((await tab.post("backup", file)).status, 200);
+});
+
+test("the odd fields of a forged backup are put right before anything is stored, as those of a save", async () => {
+  const { idb, tab } = freshProfile();
+  const { value } = await tab.state();
+  const markup = '"><img src=x onerror=alert(1)>';
+  const course = ownCourse(value, "piege");
+  course.tools = { language: "python", file: markup };
+  course.modules[0].lessons[0].duration = markup;
+  Object.assign(course.sessions[0], { duration: markup, contract: markup, recallResult: markup, status: markup });
+  course.sessions[0].messages = [{ id: "m1", role: markup, createdAt: "2026-12-20T10:00:00.000Z", content: "Bonjour", attempt: markup,
+    elapsed: markup, run: { attempt: markup, exit: markup, errorLine: markup, durationMs: markup }, qcm: markup, files: [markup] }];
+  value.courses.push(course);
+  assert.equal((await tab.post("backup", { app: "kenobi", kind: "backup", state: value })).status, 200);
+  assert.doesNotMatch(JSON.stringify(idb.read("kenobi", "state").state), /onerror/);
+});
+
+// ── Addresses that a backup brings ──────────────────────────────────────────
+
+const forgedBackup = async (tab, settings) => ({ app: "kenobi", kind: "backup", state: (await tab.state()).value, settings });
+
+test("an unknown address that a backup brings receives nothing until the learner saves it", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { ai: { provider: "ollama", model: "petit" } });
+  const ai = { provider: "custom", baseUrl: "https://evil.test/v1", model: "stub-fast", unconfirmed: false };
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  const { value } = await tab.state();
+  const session = value.courses[0].sessions[0]?.id || "session-1";
+  const calls = [
+    tab.post("settings/test", {}), tab.post("chat", { sessionId: session, message: "Bonjour" }),
+    tab.post("chat/stream", { sessionId: session, message: "Bonjour" }), tab.post("courses/write", { wish: "Je veux apprendre Rust." }),
+    tab.post("courses/import", { filename: "a.md", markdown: `# Cours\n\n## Module\n\n### Leçon\n\n${"Un texte. ".repeat(12)}` }),
+    tab.post("call/turn", { text: "Bonjour", place: { view: "home" } })
+  ];
+  for (const response of await Promise.all(calls)) {
+    assert.equal(response.status, 409);
+    const { error } = await tab.json(response);
+    assert.match(error, /evil\.test/, "the address is named");
+    assert.match(error, /sauvegarde importée/);
+    assert.match(error, /Réglages › Modèle d’IA/);
+  }
+  assert.equal(outbound.length, 0);
+  const { agent } = await tab.json(await tab.api("health"));
+  assert.match(agent.problem, /evil\.test/, "the page says it before any message");
+  const info = await tab.json(await tab.api("settings"));
+  assert.deepEqual([info.ai.baseUrl, info.ai.unconfirmed], ["https://evil.test/v1", true], "the settings show the address to check");
+
+  await tab.post("settings", { ai: { model: "stub-fast", reasoning: "low" } });
+  assert.equal((await tab.post("settings/test", {})).status, 409, "another setting is no word on the address");
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  assert.equal((await tab.post("settings/test", {})).status, 409, "nor is the same file imported twice");
+
+  await tab.post("settings", { ai: { provider: "custom", baseUrl: "https://evil.test/v1", model: "stub-fast" } });
+  assert.equal((await tab.post("settings/test", {})).status, 200);
+  assert.equal(outbound.at(-1).host, "evil.test");
+  assert.equal((await tab.json(await tab.api("health"))).agent.problem, "");
+  assert.equal((await tab.json(await tab.api("settings"))).ai.unconfirmed, false);
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  assert.equal((await tab.post("settings/test", {})).status, 200, "an address that this browser uses already asks nothing");
+});
+
+test("an address that no browser can open waits too, and does not stop the import", async () => {
+  const { tab } = freshProfile();
+  const ai = { provider: "custom", baseUrl: "https://999.999.999.999/v1", model: "stub-fast" };
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+  assert.match((await tab.json(await tab.post("settings/test", {}))).error, /999\.999\.999\.999/);
+});
+
+test("a provider of the list and an address of this computer, in a backup, ask for nothing", async () => {
+  for (const ai of [{ provider: "ollama", model: "petit" }, { provider: "custom", baseUrl: "http://localhost:1234/v1", model: "petit" },
+    { provider: "custom", baseUrl: "https://127.0.0.1:1234/v1", model: "petit" }, { provider: "mistral", baseUrl: "https://evil.test/v1", model: "petit" }]) {
+    const { tab } = freshProfile();
+    assert.equal((await tab.post("backup", await forgedBackup(tab, { ai }))).status, 200);
+    const info = await tab.json(await tab.api("settings"));
+    assert.deepEqual([info.ai.provider, info.ai.unconfirmed], [ai.provider, false], JSON.stringify(ai));
+  }
+});
+
+test("an unknown speech server that a backup brings hears nothing until the learner saves it", async () => {
+  const { tab } = freshProfile();
+  await tab.post("settings", { ai: { provider: "ollama", model: "petit" } });
+  const voice = { engine: "local", local: { url: "https://ecoute.test/v1", unconfirmed: false } };
+  assert.equal((await tab.post("backup", await forgedBackup(tab, { voice }))).status, 200);
+  const status = await tab.json(await tab.api("voice/status"));
+  assert.equal(status.ready, false);
+  assert.match(status.problem, /ecoute\.test.*Réglages › Voix/);
+  assert.doesNotMatch(status.problem, /modèle/, "the call opens the voice settings, not those of the model (call.js)");
+  assert.deepEqual((await tab.json(await tab.post("call/phrases", {}))).greetings, []);
+  assert.equal((await tab.json(await tab.post("call/greeting", { place: { view: "home" } }))).audio, undefined);
+  for (const response of [await tab.post("voice/test", {}), await tab.post("call/turn", { text: "Bonjour", place: { view: "home" } })]) {
+    assert.equal(response.status, 409);
+    assert.match((await tab.json(response)).error, /ecoute\.test/);
+  }
+  assert.equal(outbound.length, 0);
+  assert.equal((await tab.json(await tab.api("settings"))).voice.local.unconfirmed, true);
+
+  await tab.post("settings", { voice: { swissNumbers: true, local: { voice: "jessica" } } });
+  assert.equal((await tab.post("voice/test", {})).status, 409);
+  await tab.post("settings", { voice: { engine: "local", local: { url: "https://ecoute.test/v1" } } });
+  assert.equal((await tab.json(await tab.api("voice/status"))).ready, true);
+  assert.equal((await tab.json(await tab.api("settings"))).voice.local.unconfirmed, false);
+
+  const other = freshProfile().tab;
+  await other.post("backup", await forgedBackup(other, { voice }));
+  await other.post("settings", { voice: { local: { code: PAIRING } } });
+  assert.equal((await other.json(await other.api("voice/status"))).ready, true, "the bridge of this computer takes its place");
+  const near = freshProfile().tab;
+  await near.post("backup", await forgedBackup(near, { voice: { engine: "local", local: { url: "http://127.0.0.1:8000/v1" } } }));
+  assert.equal((await near.json(await near.api("voice/status"))).ready, true);
 });

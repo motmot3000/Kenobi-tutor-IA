@@ -84,6 +84,12 @@
    "review",
    "todo"
   ],
+  "MESSAGE_ROLES": [
+   "user",
+   "tutor",
+   "assistant",
+   "kenobi"
+  ],
   "PLAN_COURSE_FIELDS": [
    "title",
    "shortTitle",
@@ -108,6 +114,11 @@
   "RECALL_STATUSES": [
    "todo",
    "done"
+  ],
+  "RECENT_SESSIONS": 20,
+  "SESSION_STATUSES": [
+   "active",
+   "completed"
   ],
   "SKILL_LEVELS": [
    "difficulte",

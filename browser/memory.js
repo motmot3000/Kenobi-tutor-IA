@@ -9,7 +9,8 @@
 
   const Shared = typeof module === "object" && module.exports ? require("./shared.js") : root.KenobiShared;
   const { FORMER_LESSON_IDS, PLAN_COURSE_FIELDS, PLAN_MODULE_FIELDS, PLAN_LESSON_FIELDS, FIRST_BUILTIN_COURSES,
-    SKILL_LEVELS, SKILL_TITLES, LEGACY_MEMORY_KEYS, RECALL_STATUSES } = Shared.memory;
+    SKILL_LEVELS, SKILL_TITLES, LEGACY_MEMORY_KEYS, RECALL_STATUSES, SESSION_STATUSES, MESSAGE_ROLES,
+    RECENT_SESSIONS } = Shared.memory;
   const LESSON_STATUSES = Shared.memory.LESSON_STATUSES;
   // memory.COURSE_ID_RE and memory.ITEM_ID_RE are used with fullmatch: anchored here.
   const COURSE_ID_RE = /^[a-z0-9-]{1,100}$/;
@@ -673,8 +674,6 @@
   }
 
   // The same fields and the same rules as memory._clean_state.
-  const SESSION_STATUSES = ["active", "completed"];
-  const MESSAGE_ROLES = ["user", "tutor", "assistant", "kenobi"];
   const FILE_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
   const DURATION_TEXT = /^[^\x00-\x1f\x7f<>"&]{0,40}$/u;
   const isText = (value) => typeof value === "string";
@@ -753,8 +752,6 @@
   }
 
   // ── MEMORY.md ───────────────────────────────────────────────────────────────
-
-  const RECENT_SESSIONS = 20; // memory.RECENT_SESSIONS
 
   // A value on one line: a line break in a title or a note must not add a heading or an item to the document.
   function line(value) {

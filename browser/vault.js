@@ -9,9 +9,10 @@
 //                  choice itself is remembered, so that a reload does not start saving them.
 // A secret leaves the browser only towards the service it opens (see backend.js); it is never shown again.
 //
-// Several tabs share one stored record. Every call goes through one queue, reads the stored record again before it
-// answers or writes (the record carries a fresh random `iv` at each write: that is its version), and writes only if
-// nobody wrote since (Store.replace). So a tab never erases what another one saved.
+// Several tabs share what is stored: the record, the key of the browser that opens it, the choice « for this visit
+// only », and the mark of the last time everything was forgotten. Every call goes through one queue, reads them again in
+// one go before it answers or writes, and writes them in one go only if nobody wrote since. So a tab never erases what
+// another one saved, follows the mode chosen elsewhere, and never finds a record without its key.
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -23,6 +24,7 @@
   const RECORD = "vault";
   const DEVICE_KEY = "vault-device-key";
   const PREFERENCE = "vault-mode"; // "session" is remembered (never the keys), so a reload does not start saving them
+  const FORGOTTEN = "vault-forgotten"; // changes each time all the keys are forgotten: the tabs drop those they hold
   const ITERATIONS = 600000;
   const MODES = ["device", "passphrase", "session"];
   const WRITE_ATTEMPTS = 3;
@@ -35,12 +37,25 @@
     }
   }
 
+  // A refusal said to the learner as it is.
+  class VaultError extends Error {
+    constructor(message, status = 400) {
+      super(message);
+      this.name = "VaultError";
+      this.status = status;
+    }
+  }
+  const NO_ENCRYPTION = "Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».";
+
   let record = null;        // what is stored: {v, mode, salt, names, iv, data}
-  let cache = null;         // decrypted secrets {name: value}, in memory only; null while a passphrase vault is locked
-  let sessionOnly = null;   // secrets of the "session" mode
+  let deviceKey = null;     // the stored key of this browser profile, which cannot be exported
+  let cache = {};           // the stored secrets, decrypted {name: value}, in memory only; null while the vault is locked
   let passphraseKey = null;
+  let visitOnly = false;    // the "session" mode: nothing is stored
+  let visit = {};           // the secrets that this tab alone holds, from the "session" mode: never written by themselves
   let lostNames = [];       // names stored but unreadable now: the browser lost its device key
-  let synced = false;       // `record` and `cache` come from a successful read of the store
+  let forgotten;            // the FORGOTTEN mark this tab knows of
+  let seen = null;          // the version of the store that all this comes from, null when it has to be read again
   let queue = Promise.resolve();
 
   const subtle = () => root.crypto && root.crypto.subtle;
@@ -51,6 +66,7 @@
     return root.btoa(binary);
   };
   const fromBase64 = (text) => Uint8Array.from(root.atob(text), (character) => character.charCodeAt(0));
+  const random = (length) => root.crypto.getRandomValues(new Uint8Array(length));
 
   // One call at a time: a read never sees a half-finished load or write of this tab.
   function exclusive(task) {
@@ -65,153 +81,157 @@
       { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   }
 
-  async function encrypt(key, secrets) {
-    const iv = root.crypto.getRandomValues(new Uint8Array(12));
+  // The record that holds the secrets, with a salt for the "passphrase" mode. The names (never the values) stay readable,
+  // so a locked vault can still say which keys exist.
+  async function seal(secrets, key, salt = "") {
+    const iv = random(12);
     const data = await subtle().encrypt({ name: "AES-GCM", iv }, key, bytes(JSON.stringify(secrets)));
-    return { iv: toBase64(iv), data: toBase64(data) };
+    return { v: 1, mode: salt ? "passphrase" : "device", ...(salt ? { salt } : {}), names: Object.keys(secrets),
+      iv: toBase64(iv), data: toBase64(data) };
   }
 
-  async function decrypt(key, stored) {
-    const plain = await subtle().decrypt({ name: "AES-GCM", iv: fromBase64(stored.iv) }, key, fromBase64(stored.data));
+  async function decrypt(key, sealed) {
+    const plain = await subtle().decrypt({ name: "AES-GCM", iv: fromBase64(sealed.iv) }, key, fromBase64(sealed.data));
     const value = JSON.parse(new TextDecoder().decode(plain));
     return value && typeof value === "object" ? value : {};
   }
 
-  // The key of this browser profile, made once: if another tab made one in the meantime, theirs stays (a second
-  // one would make the data of the first unreadable).
-  async function deviceKeyToWrite() {
-    const existing = await Store.get(DEVICE_KEY);
-    if (existing) return existing;
-    const fresh = await subtle().generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-    if (await Store.replace(DEVICE_KEY, (stored) => !stored, fresh)) return fresh;
-    return Store.get(DEVICE_KEY);
-  }
-
-  const sameRecord = (known) => (stored) => (stored?.iv || null) === (known?.iv || null);
-
-  // Takes what the store holds now. A failing read throws and changes nothing: an unreadable store is not an
-  // empty vault (the next write would erase the keys).
-  async function adopt(stored) {
-    let nextCache = {};
-    let nextKey = null;
-    let nextLost = [];
-    if (stored?.mode === "passphrase") {
-      nextCache = null;
-      if (passphraseKey) {
-        try {
-          nextCache = await decrypt(passphraseKey, stored);
-          nextKey = passphraseKey;
-        } catch { /* the phrase was changed elsewhere: the vault is locked again */ }
-      }
-    } else if (stored) {
-      const key = await Store.get(DEVICE_KEY);
-      try {
-        if (!key) throw new Error("no device key");
-        nextCache = await decrypt(key, stored);
-      } catch {
-        // The browser lost its key (or the data are damaged): these secrets cannot be read again.
-        nextLost = Array.isArray(stored.names) ? stored.names.filter((name) => typeof name === "string") : [];
-      }
+  // The secrets of what is stored (null: locked), and the names of those that cannot be read any more.
+  async function unseal({ record: sealed, key }) {
+    if (!sealed) return { secrets: {}, lost: [] };
+    if (sealed.mode === "passphrase") {
+      // A phrase changed in another tab does not open it any more: locked again.
+      return { secrets: passphraseKey ? await decrypt(passphraseKey, sealed).catch(() => null) : null, lost: [] };
     }
-    record = stored;
-    cache = nextCache;
-    passphraseKey = nextKey;
-    lostNames = nextLost;
-    synced = true;
+    try {
+      if (!key) throw new Error("no device key");
+      return { secrets: await decrypt(key, sealed), lost: [] };
+    } catch {
+      // The browser lost its key (or the data are damaged): these secrets cannot be read again.
+      return { secrets: {}, lost: Array.isArray(sealed.names) ? sealed.names.filter((name) => typeof name === "string") : [] };
+    }
   }
 
-  // Brings this tab in line with the store before it answers or writes.
+  function* readStored(kv) {
+    return {
+      record: (yield kv.get(RECORD)) || null,
+      key: (yield kv.get(DEVICE_KEY)) || null,
+      visitOnly: (yield kv.get(PREFERENCE)) === "session",
+      forgotten: yield kv.get(FORGOTTEN)
+    };
+  }
+
+  // A record carries a fresh random `iv` at each write.
+  const versionOf = (stored) => [stored.record?.iv, stored.visitOnly, stored.forgotten].join();
+
+  // Brings this tab in line with the store before it answers or writes. A failing read throws and changes nothing: an
+  // unreadable store is not an empty vault (the next write would erase the keys).
   async function sync() {
-    if (sessionOnly) return;
-    const stored = (await Store.get(RECORD)) || null;
-    if (!stored && (await Store.get(PREFERENCE)) === "session") {
-      sessionOnly = {};
-      record = null;
-      cache = null;
-      passphraseKey = null;
-      lostNames = [];
-      synced = true;
-      return;
-    }
-    if (synced && (stored?.iv || null) === (record?.iv || null)) return;
-    await adopt(stored);
+    const stored = await Store.atomic(readStored, "readonly");
+    if (!stored) return; // no storage at all: this tab only has its memory
+    const version = versionOf(stored);
+    if (version === seen) return;
+    const { secrets, lost } = await unseal(stored);
+    const erased = stored.forgotten !== forgotten;
+    visitOnly = !stored.record && stored.visitOnly;
+    // « For this visit only », chosen here or in another tab: this one goes on with the keys it had read.
+    if (erased) visit = {};
+    else if (visitOnly) visit = { ...visit, ...cache };
+    lostNames = erased || !stored.record ? lost : [...new Set([...lost, ...lostNames])].filter((name) => !secrets?.[name]);
+    record = stored.record;
+    deviceKey = stored.key;
+    cache = secrets;
+    if (!secrets || record?.mode !== "passphrase") passphraseKey = null;
+    forgotten = stored.forgotten;
+    seen = version;
   }
 
-  function mode() {
-    if (sessionOnly) return "session";
-    return record?.mode || "device";
-  }
-
-  // What can be read now; null while a passphrase vault is locked.
-  function openSecrets() {
-    if (sessionOnly) return sessionOnly;
-    if (record?.mode === "passphrase") return cache;
-    return cache || {};
-  }
-
-  const sameSecrets = (a, b) => {
-    const names = Object.keys(a);
-    return names.length === Object.keys(b).length && names.every((name) => a[name] === b[name]);
-  };
-
-  // Applies `change` to the secrets stored now and writes the result, unless another tab wrote in between: then
-  // it reads again and applies the change on top of what the other tab wrote.
-  async function update(change) {
+  // Runs `write`, which answers false when another tab wrote since the last read: read again, start over.
+  async function retried(write) {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
       await sync();
-      if (sessionOnly) {
-        sessionOnly = change({ ...sessionOnly });
+      if (await write()) {
+        if (seen === null) await sync().catch(() => {}); // written: what it could not read now, the next call will
         return;
       }
-      const current = record?.mode === "passphrase" ? "passphrase" : "device";
-      if (current === "passphrase" && !passphraseKey) throw new VaultLocked();
-      const next = change({ ...(cache || {}) });
-      if (record && sameSecrets(cache || {}, next)) return;
-      if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».");
-      const key = current === "passphrase" ? passphraseKey : await deviceKeyToWrite();
-      // The names (never the values) stay readable, so a locked vault can still say which keys exist.
-      const written = { v: 1, mode: current, ...(current === "passphrase" ? { salt: record.salt } : {}), names: Object.keys(next), ...(await encrypt(key, next)) };
-      if (await Store.replace(RECORD, sameRecord(record), written)) {
-        record = written;
-        cache = next;
-        lostNames = lostNames.filter((name) => !(name in next));
-        return;
-      }
-      synced = false; // another tab wrote first: read what it wrote, then try again
+      seen = null;
     }
-    throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
+    throw new VaultError("Les clés viennent de changer dans un autre onglet : réessaie.", 409);
   }
+
+  // Writes `changes` ({key: value}, undefined to remove it) in one go, if the store is still as this tab read it.
+  async function commit(changes) {
+    const done = await Store.atomic(function* (kv) {
+      if (versionOf(yield* readStored(kv)) !== seen) return false;
+      for (const [key, value] of Object.entries(changes)) yield value === undefined ? kv.delete(key) : kv.put(value, key);
+      return true;
+    });
+    if (done) seen = null;
+    return done;
+  }
+
+  const newDeviceKey = () => subtle().generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+
+  // A record is always written with the key of the browser that opens it: another tab may have removed that key meanwhile.
+  const storeForDevice = async (secrets) => {
+    const key = deviceKey || (await newDeviceKey());
+    return commit({ [RECORD]: await seal(secrets, key), [DEVICE_KEY]: key, [PREFERENCE]: undefined });
+  };
+  const storeForPhrase = async (secrets, key, salt) => commit({ [RECORD]: await seal(secrets, key, salt), [PREFERENCE]: undefined });
 
   const status = () => exclusive(async () => {
     await sync();
-    const current = mode();
     return {
-      mode: current,
-      locked: current === "passphrase" && !cache,
+      mode: visitOnly ? "session" : record?.mode || "device",
+      locked: !cache,
       available: Boolean(subtle()),
       persistent: Boolean(Store.available && Store.available())
     };
   });
 
-  const get = (name) => exclusive(async () => {
+  // The values of several secrets at one moment ("" for one that does not exist).
+  const read = (names) => exclusive(async () => {
     await sync();
-    const all = openSecrets();
-    if (!all) throw new VaultLocked();
-    return typeof all[name] === "string" ? all[name] : "";
+    if (!cache && !names.every((name) => name in visit)) throw new VaultLocked();
+    const all = { ...visit, ...cache };
+    return names.map((name) => (typeof all[name] === "string" ? all[name] : ""));
   });
 
+  const get = (name) => read([name]).then(([value]) => value);
+
+  // Whether a key can serve, now or once the vault is unlocked (its name is readable, its value is not). One that the
+  // browser cannot read any more is not one of them: `lost` names it.
   const has = (name) => exclusive(async () => {
     await sync();
-    const all = openSecrets();
-    if (all) return Boolean(all[name]);
-    return Boolean(record?.names?.includes?.(name)); // locked: the names are readable, the values are not
+    return Boolean(visit[name] || (cache ? cache[name] : record?.names?.includes?.(name)));
   });
 
-  const set = (name, value) => exclusive(() => update((all) => {
-    if (value) all[name] = String(value);
-    else delete all[name];
-    return all;
+  // Changes several secrets in one write. `edit` gets the secrets as they are and answers what changes: {name: value}, an
+  // empty value to forget one.
+  const change = (edit) => exclusive(() => retried(async () => {
+    const held = visitOnly ? visit : cache;
+    if (!held) throw new VaultLocked();
+    const changes = Object.entries(edit({ ...visit, ...cache }));
+    const next = { ...held };
+    for (const [name, value] of changes) {
+      if (value) next[name] = String(value);
+      else delete next[name];
+    }
+    if (visitOnly) {
+      visit = next;
+      return true;
+    }
+    const names = Object.keys(next);
+    if (names.length !== Object.keys(held).length || names.some((name) => next[name] !== held[name])) {
+      if (!subtle()) throw new VaultError(NO_ENCRYPTION);
+      const done = record?.mode === "passphrase" ? await storeForPhrase(next, passphraseKey, record.salt) : await storeForDevice(next);
+      if (!done) return false;
+    }
+    for (const [name] of changes) delete visit[name];
+    return true;
   }));
+
+  const set = (name, value) => change(() => ({ [name]: value }));
 
   const unlock = (passphrase) => exclusive(async () => {
     await sync();
@@ -239,49 +259,34 @@
     return [...lostNames];
   });
 
-  // Changes how the secrets are kept; they follow (re-encrypted, or kept in memory only). Everything that can fail
-  // is done before anything changes: a refused change leaves the mode and the keys as they were.
+  // Changes how the secrets are kept; they follow (re-encrypted, or kept in memory only), those that this tab alone holds
+  // included. Everything that can fail is done before anything changes: a refused change leaves the mode and the keys as
+  // they were.
   const changeMode = (next, passphrase) => exclusive(async () => {
-    if (!MODES.includes(next)) throw new Error("Mode inconnu.");
-    if (next === "passphrase" && String(passphrase || "").length < 8) throw new Error("Phrase secrète trop courte : 8 caractères au moins.");
-    await sync();
-    const open = openSecrets();
-    if (!open) throw new VaultLocked();
-    const current = { ...open };
-    if (next === "session") {
-      // The choice first, then the removal: a failure in between leaves the keys stored and the mode unchanged.
-      try {
-        await Store.set(PREFERENCE, "session");
-      } catch (error) {
-        if (Store.available()) throw error; // without any storage nothing persists anyway: the visit mode still works
+    if (!MODES.includes(next)) throw new VaultError("Mode inconnu.");
+    if (next === "passphrase" && String(passphrase || "").length < 8) throw new VaultError("Phrase secrète trop courte : 8 caractères au moins.");
+    if (next !== "session" && !subtle()) throw new VaultError(NO_ENCRYPTION);
+    await retried(async () => {
+      if (!cache) throw new VaultLocked();
+      const secrets = { ...visit, ...cache };
+      if (next === "session") {
+        if (!(await commitOrRemember({ [RECORD]: undefined, [PREFERENCE]: "session" }))) return false;
+        [visitOnly, visit, cache] = [true, secrets, {}];
+        return true;
       }
-      await Store.remove(RECORD);
-      sessionOnly = current;
-      record = null;
-      cache = null;
-      passphraseKey = null;
-      lostNames = [];
-      return;
-    }
-    if (!subtle()) throw new Error("Ce navigateur ne sait pas chiffrer les clés : choisis « pour cette visite seulement ».");
-    let key;
-    let salt = null;
-    if (next === "passphrase") {
-      salt = root.crypto.getRandomValues(new Uint8Array(16));
-      key = await deriveKey(String(passphrase), salt);
-    } else {
-      key = await deviceKeyToWrite();
-    }
-    const written = { v: 1, mode: next, ...(salt ? { salt: toBase64(salt) } : {}), names: Object.keys(current), ...(await encrypt(key, current)) };
-    if (!(await Store.replace(RECORD, sameRecord(record), written))) throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
-    sessionOnly = null;
-    record = written;
-    cache = current;
-    passphraseKey = next === "passphrase" ? key : null;
-    lostNames = lostNames.filter((name) => !(name in current));
-    try {
-      await Store.remove(PREFERENCE);
-    } catch { /* the saved record wins over a leftover « session » preference */ }
+      const salt = random(16);
+      const key = next === "passphrase" ? await deriveKey(String(passphrase), salt) : null;
+      if (!(await (key ? storeForPhrase(secrets, key, toBase64(salt)) : storeForDevice(secrets)))) return false;
+      passphraseKey = key;
+      visit = {};
+      return true;
+    });
+  });
+
+  // For what this tab can do in its memory alone: a browser without any storage forgets everything on reload anyway.
+  const commitOrRemember = (changes) => commit(changes).catch((error) => {
+    if (Store.available()) throw error;
+    return true;
   });
 
   async function setMode(next, passphrase) {
@@ -289,26 +294,15 @@
     return status();
   }
 
-  // Forgets every secret and keeps the chosen mode. A passphrase vault that is open keeps its phrase and its salt;
-  // one that is locked cannot be emptied that way (its phrase is unknown) and goes back to the default mode.
-  const clearAll = () => exclusive(async () => {
-    await sync();
-    if (sessionOnly) {
-      sessionOnly = {};
-    } else if (record?.mode === "passphrase" && passphraseKey) {
-      const written = { v: 1, mode: "passphrase", salt: record.salt, names: [], ...(await encrypt(passphraseKey, {})) };
-      if (!(await Store.replace(RECORD, sameRecord(record), written))) throw new Error("Les clés viennent de changer dans un autre onglet : réessaie.");
-      record = written;
-      cache = {};
-    } else {
-      await Store.remove(RECORD);
-      record = null;
-      cache = {};
-      passphraseKey = null;
-    }
-    lostNames = [];
-    await Store.remove(DEVICE_KEY);
-  });
+  // Forgets every secret, in every tab, and keeps the chosen mode. A passphrase vault that is open keeps its phrase and its
+  // salt; one that is locked cannot be emptied that way (its phrase is unknown) and goes back to the default mode.
+  const clearAll = () => exclusive(() => retried(async () => {
+    const emptied = passphraseKey ? await seal({}, passphraseKey, record.salt) : undefined;
+    const done = await commitOrRemember({ [RECORD]: emptied, [DEVICE_KEY]: undefined, [PREFERENCE]: visitOnly ? "session" : undefined,
+      [FORGOTTEN]: toBase64(random(12)) });
+    if (done) [visit, cache, lostNames] = [{}, {}, []];
+    return done;
+  }));
 
-  return { VaultLocked, status, get, has, set, unlock, lock, lost, setMode, clearAll, MODES };
+  return { VaultLocked, VaultError, status, read, get, has, change, set, unlock, lock, lost, setMode, clearAll, MODES };
 });
