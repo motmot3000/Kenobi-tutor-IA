@@ -1253,9 +1253,9 @@ class LiveBridgeMixin:
     def assert_run_replaces_what_is_being_typed(self, client, move="\x1b[D"):
         client.listen(0.3)
         client.send({"t": "input", "d": "echo pas-fini"})
-        client.listen(0.3)
+        client.listen(0.2)
         client.send({"t": "input", "d": move})  # one character to the left: the cursor is not at the end
-        client.listen(0.3)
+        client.wait_output("pas-fini")
         client.send({"t": "run", "id": "r1", "lesson": "saisie", "file": "exercice.py", "code": "print('ok')\n"})
         self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "run-started")
         done = client.wait_for(lambda event: event["t"] == "command-done")
