@@ -1174,6 +1174,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     });
     importDialog.addEventListener("click", handleImportClick);
     importDialog.addEventListener("change", (event) => { if (event.target.id === "import-file") takeFile(event.target.files[0]); });
+    // What is typed is kept as it comes: the dialog is drawn again by a change of tab, a file dropped, a failed analysis.
+    importDialog.addEventListener("input", (event) => {
+      if (event.target.id === "course-wish") importState.wish = event.target.value;
+      else if (event.target.id === "course-draft") importState.draft = event.target.value;
+    });
     importDialog.addEventListener("dragover", (event) => {
       event.preventDefault();
       if (takesFile()) $("import-drop")?.classList.add("is-drop");

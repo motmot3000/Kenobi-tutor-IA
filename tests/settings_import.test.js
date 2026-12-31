@@ -177,6 +177,23 @@ test("a file dropped or chosen while the model works changes nothing on screen",
   assert.doesNotMatch(dialogHtml(doc, "import-dialog"), /autre\.md/);
 });
 
+test("what is asked for and the draft edited by hand survive another tab, and a file dropped", async () => {
+  const { doc } = await openWriting({ routes: writeRoute(["done", { markdown: "# Cours A\n", model: "m", truncated: false }]) });
+  type(doc.getElementById("course-wish"), "Python pour mes fichiers");
+  q(doc, '[data-import="write"]').click();
+  await tick(60);
+  type(doc.getElementById("course-wish"), "Python pour mes images");
+  type(doc.getElementById("course-draft"), "# Cours A, relu\n");
+  const kept = () => ["course-wish", "course-draft"].map((id) => doc.getElementById(id)?.value);
+  q(doc, '[data-import-mode="file"]').click();
+  q(doc, '[data-import-mode="write"]').click();
+  assert.deepEqual(kept(), ["Python pour mes images", "# Cours A, relu\n"]);
+  drop(doc, file("autre.md", "# Autre\n"));
+  await tick(20);
+  assert.match(dialogHtml(doc, "import-dialog"), /autre\.md/);
+  q(doc, '[data-import-mode="write"]').click();
+  assert.deepEqual(kept(), ["Python pour mes images", "# Cours A, relu\n"]);
+});
 
 test("an emptied draft is refused, not replaced by the old one", async () => {
   const { doc, posted } = await openWriting({ routes: {
