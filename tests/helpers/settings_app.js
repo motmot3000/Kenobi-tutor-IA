@@ -105,12 +105,20 @@ const dialogHtml = (doc, id) => doc.getElementById(id).innerHTML;
 const panelHtml = (doc) => dialogHtml(doc, "settings-body") + (doc.getElementById("ai-provider-fields")?.innerHTML || "");
 const tabButton = (doc, name) => q(doc, `#settings-dialog [role=tab][data-tab="${name}"]`);
 const choose = (control, value) => { control.value = value; control.emit("change"); };
+const type = (control, value) => { control.value = value; control.emit("input"); };
+// An answer that the test gives when it wants: `route` waits for it, `release(value)` sends it.
+function later() {
+  const gate = {};
+  gate.promise = new Promise((resolve) => { gate.release = resolve; });
+  gate.route = () => gate.promise;
+  return gate;
+}
 function pick(doc, name, value) {
   qa(doc, `input[name="${name}"]`).forEach((radio) => { radio.checked = radio.attrs.value === value; });
   q(doc, `input[name="${name}"][value="${value}"]`).emit("change");
 }
 
 module.exports = {
-  publicInfo, webInfo, mount, tick, json, events, file, streamOf, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS,
-  MARKUP, poisoned
+  publicInfo, webInfo, mount, tick, json, events, file, streamOf, later, q, qa, dialogHtml, panelHtml, tabButton, choose, type, pick,
+  VOICE_STATUS, MARKUP, poisoned
 };

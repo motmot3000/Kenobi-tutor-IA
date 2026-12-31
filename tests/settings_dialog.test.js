@@ -5,7 +5,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  mount, publicInfo, webInfo, tick, json, file, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS, MARKUP, poisoned
+  mount, publicInfo, webInfo, tick, json, file, later, q, qa, dialogHtml, panelHtml, tabButton, choose, type, pick, VOICE_STATUS, MARKUP, poisoned
 } = require("./helpers/settings_app.js");
 
 test("nothing of the settings, of a provider or of a backup reaches the dialog as markup", async () => {
@@ -181,7 +181,7 @@ test("a list that arrives for another provider or address is ignored", async () 
     q(doc, '[data-settings="load-models"]').click();
     await tick(5);
     if (change === "provider") choose(doc.getElementById("ai-provider"), "mistral");
-    else doc.getElementById("ai-base").value = "https://autre.test/v1";
+    else type(doc.getElementById("ai-base"), "https://autre.test/v1");
     release();
     await tick();
     assert.equal(qa(doc, "#ai-model-list [data-model]").length, 0, `${change}: the old list is not shown`);
@@ -197,6 +197,34 @@ test("a list that arrives for another provider or address is ignored", async () 
   release();
   await tick();
   assert.deepEqual(qa(doc, "#ai-model-list [data-model]").map((button) => button.dataset.model), ["gpt-4o"], "unchanged: the list is shown");
+});
+
+test("the models of one key are not shown for another, whether they are awaited or already there", async () => {
+  const old = later();
+  const { settings, doc, posted } = mount({ routes: { "api/settings/models": (method, body) => (body.ai.apiKey === "cle-ancienne"
+    ? old.promise : json(200, { models: [{ id: `modele-${body.ai.apiKey}`, label: "" }] })) } });
+  await settings.open("ai");
+  await tick();
+  const shown = () => qa(doc, "#ai-model-list [data-model]").map((item) => item.dataset.model);
+  const button = q(doc, '[data-settings="load-models"]');
+  type(doc.getElementById("ai-model"), "");
+  type(doc.getElementById("ai-key"), "cle-ancienne");
+  button.click();
+  await tick(3);
+  assert.equal(button.disabled, true);
+  type(doc.getElementById("ai-key"), "cle-nouvelle");
+  assert.equal(button.disabled, false, "the list of the new key can be asked at once");
+  assert.doesNotMatch(doc.getElementById("ai-models-note").textContent, /Lecture/, "nothing is awaited any more");
+  old.release(json(200, { models: [{ id: "ancien-modele", label: "Ancien compte" }] }));
+  await tick();
+  assert.deepEqual(shown(), []);
+  button.click();
+  await tick();
+  assert.deepEqual(shown(), ["modele-cle-nouvelle"]);
+  type(doc.getElementById("ai-key"), "cle-autre");
+  assert.deepEqual(shown(), [], "the list on screen goes away with its key");
+  assert.equal(doc.getElementById("ai-model-list").hidden, true);
+  assert.equal(posted("api/settings/models").length, 2);
 });
 
 test("after a change of provider, the list of the new one can be asked while the old request runs", async () => {

@@ -31,6 +31,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     ["xhigh", "Très poussé (xhigh) — le plus lent"]
   ];
 
+  const MODELS_NOTE = "La liste vient du fournisseur, une fois la clé donnée.";
   const CUT_WRITING = "L’écriture a été coupée avant la fin. Relis la fin du document, ou recommence avec une demande plus courte.";
 
   let hooks = { onSaved: () => {}, onCourse: () => {}, toast: () => {} };
@@ -169,7 +170,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         ${field(`<label for="ai-provider">Fournisseur</label>`, `<select id="ai-provider">${options}</select>`)}
         <div id="ai-provider-fields"></div>
         ${field(`<label for="ai-model">Modèle</label>`, `<div class="field-row"><input id="ai-model" type="text" autocomplete="off" spellcheck="false" value="${e(current ? ai.model : "")}" placeholder="nom du modèle, ou choisis-le dans la liste"><button class="button secondary" type="button" data-settings="load-models">${icon("repeat")}Charger la liste</button></div><div class="model-list" id="ai-model-list" role="listbox" aria-label="Modèles proposés" hidden></div>`,
-          `<span id="ai-models-note">La liste vient du fournisseur, une fois la clé donnée.</span>`)}
+          `<span id="ai-models-note">${MODELS_NOTE}</span>`)}
         ${field(`<label for="ai-reasoning">Raisonnement étendu</label>`, `<select id="ai-reasoning">${reasoning}</select>`, "Un tuteur doit répondre vite : laisse-le désactivé, sauf modèle qui l’impose.")}
         <div class="sheet-actions"><span class="sheet-status" id="ai-status" role="status"></span><button class="button primary" type="button" data-settings="save-ai">${icon("check")}Enregistrer et tester</button></div>
       </fieldset>
@@ -279,20 +280,29 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     box.dataset.tone = tone;
   }
 
+  // A list belongs to a provider, an address and a key: once one of them changes it goes away, shown or only awaited, and
+  // the new one can be asked at once.
+  function forgetModels() {
+    turn("models");
+    release("models");
+    models = [];
+    renderModels();
+    setStatus("ai-models-note", MODELS_NOTE);
+  }
+
   async function loadModels() {
     const { provider: id, baseUrl, apiKey } = aiPatch();
     if (!id) return setStatus("ai-models-note", "Choisis d’abord un fournisseur.", "error");
-    // The answer only counts while the provider and the address on screen are the ones it was asked for.
-    const current = () => $("ai-provider")?.value === id && ($("ai-base")?.value.trim() || "") === (baseUrl || "");
+    const last = turn("models");
     setStatus("ai-models-note", "Lecture de la liste…");
     try {
       const data = await requestJson("api/settings/models", { ai: { provider: id, baseUrl, apiKey } });
-      if (!current()) return;
+      if (!last()) return;
       models = data.models || [];
       setStatus("ai-models-note", models.length ? `${C.plural(models.length, "modèle")} : clique pour choisir, ou tape pour filtrer.` : "Le fournisseur n’a renvoyé aucun modèle : saisis son nom.");
       renderModels();
     } catch (error) {
-      if (!current()) return;
+      if (!last()) return;
       models = [];
       renderModels();
       setStatus("ai-models-note", C.userMessage(error), "error");
@@ -690,6 +700,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     tab = ["ai", "voice", "profile", "data"].includes(wanted) ? wanted : "ai";
     drafts = {};
     shownTab = "";
+    forgetModels(); // the key they were asked for may only have been typed
     dialog.innerHTML = `
       <div class="sheet-head"><h2 id="settings-title">Réglages</h2><button class="icon-button" type="button" data-settings="close" aria-label="Fermer les réglages">${icon("close")}</button></div>
       <div class="sheet-tabs" role="tablist" aria-label="Réglages">
@@ -756,10 +767,9 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   function handleSettingsChange(event) {
     if (event.target.id === "ai-provider") {
-      release("models"); // a list asked for the old provider is of no use: the new one can be asked at once
+      forgetModels();
       $("ai-model").value = info.ai.provider === event.target.value ? info.ai.model : "";
       setStatus("ai-status", "");
-      setStatus("ai-models-note", "La liste vient du fournisseur, une fois la clé donnée.");
       renderProviderFields();
     } else if (event.target.name === "vault-mode") {
       document.querySelectorAll(".vault-box .engine-card").forEach((card) => card.classList.toggle("is-selected", card.querySelector("input").checked));
@@ -773,6 +783,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       window.KenobiSounds?.setEnabled(event.target.checked);
       if (event.target.checked) window.KenobiSounds?.play("success");
     }
+  }
+
+  function handleSettingsInput(event) {
+    if (event.target.id === "ai-model") renderModels();
+    else if (event.target.id === "ai-key" || event.target.id === "ai-base") forgetModels();
   }
 
   // ── Import d'un cours ─────────────────────────────────────────────────────
@@ -1152,7 +1167,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     settingsDialog.addEventListener("click", handleSettingsClick);
     settingsDialog.addEventListener("change", handleSettingsChange);
     settingsDialog.addEventListener("keydown", handleTabKeys);
-    settingsDialog.addEventListener("input", (event) => { if (event.target.id === "ai-model") renderModels(); });
+    settingsDialog.addEventListener("input", handleSettingsInput);
     settingsDialog.addEventListener("close", () => {
       clearTimeout(pollTimer);
       drafts = {};
