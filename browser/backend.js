@@ -1255,6 +1255,9 @@
 
   // ── Installation in the page ──────────────────────────────────────────────
 
+  // The document last opened in a tab, by address of its link.
+  const opened = new Map();
+
   async function download(url, link) {
     const response = await handle(url.href, { method: "GET" });
     if (!response.ok) {
@@ -1274,14 +1277,19 @@
       setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
       return null;
     }
-    // Shown in a new tab, as plain text (a Markdown type would be saved instead of shown).
-    return URL.createObjectURL(new Blob([await blob.text()], { type: "text/plain;charset=utf-8" }));
+    // Shown in a new tab, which the learner may reload: this copy stays until the same document is opened again.
+    const address = URL.createObjectURL(blob);
+    if (opened.has(url.href)) URL.revokeObjectURL(opened.get(url.href));
+    opened.set(url.href, address);
+    return address;
   }
 
+  // The left button, and the wheel that opens in a tab. « Open in a new tab » of the menu and an address typed by hand
+  // cannot be answered here: they go to the static host, which has no such page.
   function interceptLinks() {
-    root.document.addEventListener("click", (event) => {
+    const follow = (event) => {
       const link = event.target?.closest?.("a[href]");
-      if (!link || event.defaultPrevented || event.button !== 0) return;
+      if (!link || event.defaultPrevented || event.button > 1) return;
       let url;
       try {
         url = new URL(link.getAttribute("href"), root.document.baseURI);
@@ -1299,7 +1307,9 @@
         // Only the sentences written above reach the learner; a browser error stays out of sight.
         root.dispatchEvent(new CustomEvent("kenobi:toast", { detail: error?.constructor === Error ? error.message : DOWNLOAD_FAILED }));
       });
-    }, true);
+    };
+    root.document.addEventListener("click", follow, true);
+    root.document.addEventListener("auxclick", follow, true);
   }
 
   function install() {

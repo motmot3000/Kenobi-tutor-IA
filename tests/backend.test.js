@@ -596,3 +596,44 @@ test("a call knows the learner's first name and the date of their day", async (c
   await (await post("call/turn", { text: "Bonjour", place: { view: "course", courseId: "python" }, today: "2026-12-24" })).text();
   assert.deepEqual([terms.slice(0, 3), day], [["Kenobi", "Léa", "Python"], "2026-12-24"]);
 });
+
+// ── Links to the routes ─────────────────────────────────────────────────────
+
+test("a link to a route is answered in the page, opened with the wheel too, and its copies do not pile up", async (context) => {
+  const { document, fetch, open } = globalThis;
+  context.after(() => Object.assign(globalThis, { document, fetch, open }));
+  const listeners = {};
+  const saved = [];
+  globalThis.document = {
+    baseURI: PAGE, body: { append() {} }, addEventListener: (type, listener) => { listeners[type] = listener; },
+    createElement: () => ({ click() { saved.push([this.download, this.href]); }, remove() {} })
+  };
+  const tabs = [];
+  globalThis.open = () => tabs.at(tabs.push({ location: { href: "" }, close() {} }) - 1);
+  const released = context.mock.method(URL, "revokeObjectURL");
+  globalThis.fetch = fakeFetch;
+  delete require.cache[require.resolve("../browser/backend.js")];
+  require("../browser/backend.js").install();
+  const press = async (type, button, attributes) => {
+    const link = { target: attributes.target || "", getAttribute: (name) => attributes[name] ?? null, hasAttribute: (name) => name in attributes };
+    const event = { target: { closest: () => link }, button, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    listeners[type]?.(event);
+    const count = tabs.length + saved.length;
+    for (let turn = 0; turn < 50 && event.defaultPrevented && (tabs.at(-1)?.location.href === "" || !count); turn += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    return event.defaultPrevented;
+  };
+  const course = (id) => ({ href: `api/courses/source?courseId=${id}`, target: "_blank" });
+  assert.equal(await press("click", 0, course("python")), true);
+  assert.equal(await press("auxclick", 1, course("linux")), true, "the wheel would ask the static host, which has no such page");
+  assert.equal(tabs.length, 2);
+  assert.match(await (await fetch(tabs[1].location.href)).text(), /^# Parcours de formation Linux/);
+  assert.equal(await press("auxclick", 2, course("linux")), false, "the right button opens the menu");
+  assert.equal(await press("click", 0, { href: "https://ailleurs.test/", target: "_blank" }), false);
+
+  assert.equal(released.mock.callCount(), 0, "a tab that shows a document can be reloaded");
+  await press("click", 0, course("linux"));
+  assert.deepEqual(released.mock.calls.map((call) => call.arguments[0]), [tabs[1].location.href], "opened again: one copy of each document at most");
+  assert.equal(await press("auxclick", 1, { href: "api/courses/template", download: "" }), true);
+  for (let turn = 0; turn < 50 && !saved.length; turn += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+  assert.equal(saved[0][0], "modele-de-cours.md");
+});
