@@ -99,5 +99,5 @@ typefaces Sora and Inter, JetBrains Mono for code.
 
 ## Accessibility and inclusion
 
-Keyboard navigation, readable contrasts, explicit labels, comfortable touch targets, no text under 12 px, and
-reduced motion respected.
+Keyboard navigation, readable contrasts, explicit labels, comfortable touch targets (44 px under a finger), no text
+under 12 px, and reduced motion respected.

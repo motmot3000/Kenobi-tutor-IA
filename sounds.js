@@ -5,9 +5,12 @@
   "use strict";
 
   const KEY = "kenobi.sounds";
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  // The choice, read once. A browser that keeps nothing (private mode) forgets it with the page, not before.
+  let on = stored();
   let ctx = null;
 
-  function enabled() {
+  function stored() {
     try {
       return localStorage.getItem(KEY) !== "off";
     } catch {
@@ -15,16 +18,19 @@
     }
   }
 
-  function setEnabled(on) {
+  const enabled = () => on;
+
+  function setEnabled(value) {
+    on = Boolean(value);
     try {
       localStorage.setItem(KEY, on ? "on" : "off");
     } catch {
-      /* Navigation privée : le choix vaut pour cette page. */
+      /* Kept in this page only. */
     }
+    listen();
   }
 
   function context() {
-    const Audio = window.AudioContext || window.webkitAudioContext;
     if (!Audio) return null;
     if (!ctx) {
       try {
@@ -32,8 +38,10 @@
       } catch {
         return null;
       }
+      ctx.onstatechange = listen;
     }
-    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (ctx.state !== "running") ctx.resume().catch(() => {});
+    listen();
     return ctx;
   }
 
@@ -75,7 +83,7 @@
   };
 
   function play(kind) {
-    if (!enabled() || !SOUNDS[kind]) return;
+    if (!on || !SOUNDS[kind]) return;
     const audio = context();
     if (!audio) return;
     try {
@@ -85,12 +93,30 @@
     }
   }
 
-  // Le navigateur n'autorise le son qu'après un geste : le premier clic ou la première touche ouvre l'audio, et un
-  // verdict qui arrive plus tard (après un Run) peut alors se faire entendre.
-  // Sounds off: no context is created (play() creates it if they are turned on later, from the settings click).
-  const unlock = () => { if (enabled()) context(); };
-  window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
-  window.addEventListener("keydown", unlock, { capture: true });
+  // A page may only make sound after a gesture (a finger counts when it lifts, a mouse when it presses): the first one opens
+  // the audio, and a verdict that comes later, after a Run, can be heard. Nothing listens once it runs, unless the system
+  // suspends it (a phone call), nor while the sounds are off.
+  const GESTURES = ["pointerdown", "pointerup", "keydown"];
+  const unlock = () => { context(); };
+  let listening = false;
+
+  function listen() {
+    const needed = Boolean(on && Audio && ctx?.state !== "running");
+    if (needed === listening) return;
+    listening = needed;
+    for (const type of GESTURES) {
+      if (needed) window.addEventListener(type, unlock, true);
+      else window.removeEventListener(type, unlock, true);
+    }
+  }
+  listen();
+
+  // Turned off or on in another tab.
+  window.addEventListener("storage", ({ key }) => {
+    if (key !== KEY && key !== null) return;
+    on = stored();
+    listen();
+  });
 
   window.KenobiSounds = { play, enabled, setEnabled };
 })();

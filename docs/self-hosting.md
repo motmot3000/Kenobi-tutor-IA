@@ -21,6 +21,30 @@ Two ways to run your own Kenobi:
   erases the repository or the data folder. Serve the result over **HTTPS**: browsers only open the microphone on
   secure pages (`localhost` excepted).
 
+  **Forbid the frames of other sites.** Shown in the frame of another site, a page can be laid under a decoy and clicked
+  without knowing it. `config.js` refuses to open Kenobi there, but only a header forbids the frame itself (browsers
+  ignore `frame-ancestors` in the `<meta>` policy of the page), and it is your server that sends it:
+
+  ```text
+  # Caddy, in the block of the site
+  header {
+      Content-Security-Policy "frame-ancestors 'self'"
+      X-Frame-Options SAMEORIGIN
+  }
+
+  # nginx
+  add_header Content-Security-Policy "frame-ancestors 'self'" always;
+  add_header X-Frame-Options SAMEORIGIN always;
+
+  # Cloudflare Pages, Netlify: a file named _headers at the root of the site, added after each build
+  /*
+    Content-Security-Policy: frame-ancestors 'self'
+    X-Frame-Options: SAMEORIGIN
+  ```
+
+  The policy of the page still applies: a browser obeys both. GitHub Pages sends no header of yours: there, only
+  `config.js` watches. `server.py` refuses every frame by itself.
+
   > **Do not publish a copy of the working folder.** Where `server.py` has run, `data/runtime/` holds your progress
   > (sessions, messages, the memory of each course). `.gitignore` keeps it out of Git, not out of a copied folder, and
   > `python3 -m http.server` started in that folder would serve it. Use the output of `build_site.py`.

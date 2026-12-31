@@ -8,7 +8,7 @@
   <!-- No third-party script, no inline script: a key typed here can only leave towards an API this page calls. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self' https: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Kenobi, un tuteur IA de code et d’informatique : ton cours, tes séances, un terminal et un appel vocal, sur ton ordinateur.">
+  <meta name="description" content="Kenobi, un tuteur IA de code et d’informatique : ton cours, tes séances, un terminal et un appel vocal, sur ton ordinateur.">
   <title>Kenobi · Tuteur de code</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/vendor/tourguide/tour.min.css">
@@ -106,6 +106,8 @@
     <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m20.5 11.5-8.3 8.3a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 4.9 4.9l-8.6 8.6a1.7 1.7 0 0 1-2.5-2.5l7.9-7.9"/></symbol>
   </svg>
 
+  <a class="skip-link" href="#main-content">Aller au contenu</a>
+
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Navigation principale">
       <div class="brand-row">
@@ -128,11 +130,11 @@
         <button class="nav-item" type="button" data-view="memory" title="Mémoire du cours"><svg class="icon"><use href="#i-memory"/></svg><span>Mémoire</span></button>
       </nav>
 
-      <section class="learning-section" aria-labelledby="learning-title">
-        <div class="sidebar-section-head"><h2 id="learning-title">Mes cours</h2><span id="course-count">0</span></div>
+      <div class="learning-section" role="group" aria-labelledby="learning-title">
+        <div class="sidebar-section-head"><p id="learning-title">Mes cours</p><span id="course-count">0</span></div>
         <div class="course-list" id="course-list"></div>
         <button class="add-course" type="button" data-action="import-course" title="Ajouter un cours depuis un fichier Markdown"><svg class="icon"><use href="#i-plus"/></svg><span>Ajouter un cours</span></button>
-      </section>
+      </div>
 
       <div class="sidebar-bottom">
         <button class="agent-status" id="agent-status" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><svg class="icon"><use href="#i-bot"/></svg><span class="agent-status-copy"><strong>Modèle d’IA</strong><span id="agent-status-text">—</span></span><span class="status-badge" id="agent-status-badge">—</span></button>
@@ -152,7 +154,7 @@
         </div>
         <div class="topbar-actions">
           <span class="save-status" id="save-status" role="status"></span>
-          <button class="model-button" id="model-button" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><span class="model-dot"></span><span id="model-button-label">Modèle d’IA</span></button>
+          <button class="model-button" id="model-button" type="button" data-action="open-settings" data-tab="ai" title="Modèle d’IA du tuteur"><span class="model-dot"></span><span class="sr-only">Modèle d’IA : </span><span id="model-button-label">Modèle d’IA</span></button>
           <button class="theory-button" id="theory-button" type="button" data-action="open-theory" title="Revoir la théorie du début de la leçon" hidden><svg class="icon"><use href="#i-book"/></svg><span>Théorie</span></button>
           <button class="call-button" id="call-button" type="button" data-action="open-call"><svg class="icon"><use href="#i-phone"/></svg><span id="call-button-label">Appeler le tuteur</span></button>
           <button class="icon-button context-button" type="button" data-action="toggle-context" aria-label="Afficher ou masquer le panneau de la leçon" title="Afficher ou masquer le panneau de la leçon"><svg class="icon"><use href="#i-panel"/></svg></button>
