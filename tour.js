@@ -7,7 +7,8 @@
   const DONE_KEY = "kenobi.tour.v1";
   const REPOSITORY = "https://github.com/motmot3000/Kenobi-tutor-IA";
   let hooks = { mode: () => "browser", connected: () => false, openSettings: () => {}, beforeStart: () => {} };
-  let client = null;
+  // The tour on screen: { client, opener, asleep, finished }.
+  let tour = null;
 
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const mascot = '<img class="tour-mascot" src="assets/kenobi-mascotte.svg" alt="" width="96" height="96">';
@@ -84,44 +85,135 @@
     }
   }
 
+  // TourGuide draws a plain <div> and leaves the keyboard on the page behind it. This makes it the modal dialog it looks
+  // like: a name, a real close button, the focus inside, and the rest of the page out of reach until it closes.
+  function openAsDialog({ client: { dialog, backdrop }, asleep }) {
+    const [title, body, cross, landmarks] = ["title", "body", "close-btn", "footer-sup"].map((part) => dialog.querySelector(`.tg-dialog-${part}`));
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = cross.className;
+    close.innerHTML = cross.innerHTML;
+    close.setAttribute("aria-label", "Fermer la visite");
+    close.addEventListener("click", leave);
+    cross.replaceWith(close);
+    const describe = (node, attributes) => { for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value); };
+    describe(dialog, { role: "dialog", "aria-modal": "true", "aria-labelledby": title.id, "aria-describedby": body.id, tabindex: "-1" });
+    // The focus stays on « Suivant » from one step to the next: what changes above it is said.
+    describe(title, { role: "heading", "aria-level": "2", "aria-live": "polite" });
+    describe(body, { "aria-live": "polite" });
+    describe(landmarks, { "aria-hidden": "true" }); // the dots and « 2/6 »: the title says it in words
+    // The toast only speaks: it keeps its voice.
+    asleep.push(...[...document.body.children].filter((node) => node !== dialog && node !== backdrop && node.id !== "toast" && !node.inert));
+    for (const node of asleep) node.inert = true;
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", measureAgain);
+  }
+
+  const leave = () => tour.client.exit();
+
+  // Escape closes, Tab goes round the buttons of the card. The arrows are TourGuide's.
+  function onKey(event) {
+    if (event.key !== "Tab" && event.key !== "Escape") return;
+    event.preventDefault();
+    if (event.key === "Escape") return leave();
+    const buttons = [...tour.client.dialog.querySelectorAll("button")].filter((button) => !button.disabled);
+    const at = buttons.indexOf(document.activeElement);
+    buttons[event.shiftKey ? (at > 0 ? at : buttons.length) - 1 : (at + 1) % buttons.length].focus();
+  }
+
+  // A step has just been drawn. TourGuide looks for room around its target and may find some outside the window (a phone,
+  // a page zoomed in): the card comes back in, without its arrow, which would point at nothing. The focus stays in the
+  // card, even when « Retour », which goes off on the first step, held it.
+  function settle({ client: { dialog } }) {
+    const inside = (start, size, room) => Math.max(Math.min(start, room - size - 8), 8);
+    const left = parseFloat(dialog.style.left);
+    const top = parseFloat(dialog.style.top);
+    const x = inside(left, dialog.offsetWidth, window.innerWidth);
+    const y = inside(top, dialog.offsetHeight, window.innerHeight);
+    if (x !== left || y !== top) {
+      Object.assign(dialog.style, { left: `${x}px`, top: `${y}px` });
+      dialog.querySelector(".tg-arrow").style.display = "none";
+    }
+    const held = document.activeElement;
+    if (!dialog.contains(held) || held.disabled) dialog.querySelector("#tg-dialog-next-btn").focus({ preventScroll: true });
+  }
+
+  // The target may have moved: another window size, or labels filled in by the health check after the first measure.
+  const measureAgain = () => { if (tour) tour.client.updatePositions(); };
+
+  // However the tour ends: last button, close button, Escape, another tour.
+  function closed(current) {
+    if (tour !== current) return;
+    tour = null;
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", measureAgain);
+    for (const node of current.asleep) node.inert = false;
+    // TourGuide finds its elements by id and leaves them in the page: the next tour would fill in this one's card.
+    current.client.dialog.remove();
+    current.client.backdrop.remove();
+    markDone();
+    if (current.opener.isConnected) current.opener.focus({ preventScroll: true });
+    if (document.activeElement === document.body) document.getElementById("main-content")?.focus({ preventScroll: true });
+    // Last: closing the settings then gives the focus back to the page too.
+    if (current.finished && !hooks.connected()) hooks.openSettings("ai");
+  }
+
   // The tour; from the welcome screen it skips its own welcome step.
   async function start({ fromWelcome = false } = {}) {
     const Tour = window.tourguide && window.tourguide.TourGuideClient;
     if (!Tour) return false;
-    hooks.beforeStart();
-    if (client) {
-      try { await client.exit(); } catch { /* not running */ }
+    if (tour) {
+      const previous = tour;
+      try { await previous.client.exit(); } catch { /* not running */ }
+      closed(previous);
     }
-    const connected = hooks.connected();
-    client = new Tour({
-      steps: fromWelcome ? steps().slice(1) : steps(),
+    hooks.beforeStart();
+    const shown = fromWelcome ? steps().slice(1) : steps();
+    const client = new Tour({
+      steps: shown.map((step, index) => ({ ...step, title: `${step.title} <span class="sr-only">(étape ${index + 1} sur ${shown.length})</span>` })),
       nextLabel: "Suivant",
       prevLabel: "Retour",
-      finishLabel: connected ? "C’est parti" : "Brancher mon IA",
+      finishLabel: hooks.connected() ? "C’est parti" : "Brancher mon IA",
       closeButton: true,
       dialogClass: "kenobi-tour",
       backdropColor: "rgba(23, 28, 46, 0.62)",
       targetPadding: 6,
-      dialogMaxWidth: Math.min(380, window.innerWidth - 24),
+      dialogMaxWidth: 0, // styles.css sets the width
       dialogZ: 1000,
       exitOnClickOutside: false,
+      exitOnEscape: false,
       keyboardControls: true,
       showStepDots: true,
       showStepProgress: true,
       completeOnFinish: false,
       rememberStep: false,
       autoScroll: true,
-      autoScrollSmooth: false
+      autoScrollSmooth: false,
+      debug: false
     });
-    // The top bar may still move after the first measure (labels filled in by the health check): measure again.
-    client.onAfterStepChange(() => setTimeout(() => client && client.updatePositions && client.updatePositions(), 60));
-    client.onFinish(() => {
-      markDone();
-      if (!hooks.connected()) hooks.openSettings("ai");
+    const current = { client, opener: document.activeElement || document.body, asleep: [], finished: false };
+    tour = current;
+    // TourGuide waits 300 ms for its animation before it listens to anything: here the card answers as soon as it shows.
+    const place = client.updatePositions;
+    client.updatePositions = () => new Promise((resolve) => {
+      place.call(client);
+      setTimeout(() => {
+        if (tour === current) {
+          if (!client.dialog.hasAttribute("role")) openAsDialog(current);
+          settle(current);
+        }
+        resolve(true);
+      });
     });
-    client.onAfterExit(() => markDone());
+    client.onAfterStepChange(() => { setTimeout(measureAgain, 350); });
+    client.onFinish(() => { current.finished = true; });
+    client.onAfterExit(() => closed(current));
     await client.start();
-    setTimeout(() => client && client.updatePositions && client.updatePositions(), 120);
+    if (tour !== current) { // another tour took its place meanwhile
+      client.destroyListeners();
+      return false;
+    }
+    setTimeout(measureAgain, 350);
     return true;
   }
 
