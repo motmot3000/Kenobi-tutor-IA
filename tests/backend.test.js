@@ -577,7 +577,9 @@ test("texts are cut between characters, never inside one", async (context) => {
   assert.equal((await importCourse(RUST, { filename: `${"a".repeat(119)}😀😀` })).source.file, `${"a".repeat(119)}😀`);
   let carry;
   context.mock.method(Voice, "turn", async function* (options) { carry = options.carry; yield ["done", {}]; });
-  await (await post("call/turn", { audio: "UklGRg==", carry: `${"b".repeat(1999)}😀😀`, place: { view: "home" } })).text();
+  // One sample of silence, 16-bit mono at 16 kHz.
+  const audio = Buffer.from("RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\x02\0\0\0\0\0", "latin1").toString("base64");
+  await (await post("call/turn", { audio, carry: `${"b".repeat(1999)}😀😀`, place: { view: "home" } })).text();
   assert.equal(carry, `${"b".repeat(1999)}😀`);
 });
 
