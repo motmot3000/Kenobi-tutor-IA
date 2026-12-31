@@ -326,6 +326,22 @@
     return fields;
   }
 
+  // A QCM without two different choices has nothing to click: its question and its lines stay in the text, to be answered
+  // in words, but not its answer nor the explanation.
+  function plainQuiz(body) {
+    const lines = [];
+    let hidden = false;
+    for (const line of body.split("\n")) {
+      const [key, value] = Object.entries(parseBlockFields(line))[0] || [];
+      if (KNOWN_FIELDS.has(key)) hidden = key === "explication"; // it may go on over several lines
+      if (hidden || key === "reponse") continue;
+      if (key === "question") lines.push(value);
+      else if (key === "choix") lines.push(...value.map((choice) => `- ${choice}`));
+      else lines.push(line.trim());
+    }
+    return lines.join("\n");
+  }
+
   // Interface blocks emitted by Kenobi at the end of a reply (```kenobi-lecon, -pret, -qcm, -boutons, -exercice,
   // -verdict, -bilan, -revision, -memoire). Only a closed block is a block. A closed block of an unknown kind stays in
   // the text, and the text after it with it; only a block that is never closed is « pending » (still being written, or
@@ -340,7 +356,9 @@
       const lower = kind.toLowerCase();
       const type = hasOwn(BLOCK_KINDS, plain) ? BLOCK_KINDS[plain] : hasOwn(BLOCK_KINDS, lower) ? BLOCK_KINDS[lower] : null;
       if (!type) return whole;
-      blocks.push({ type, fields: parseBlockFields(body) });
+      const fields = parseBlockFields(body);
+      if (type === "qcm" && new Set(fields.choix).size < 2) return plainQuiz(body);
+      blocks.push({ type, fields });
       return "";
     });
     const open = clean.search(/```[ \t]*kenobi[-_](?![\s\S]*?```)/);

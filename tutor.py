@@ -879,6 +879,25 @@ def _block_fields(body):
     return fields
 
 
+def _plain_quiz(body):
+    """Un QCM sans deux choix différents n'a rien à cliquer : sa question et ses lignes restent dans le texte, pour une
+    réponse avec des mots, sans sa réponse ni l'explication (core.js : plainQuiz)."""
+    lines, hidden = [], False
+    for line in body.split("\n"):
+        key, value = next(iter(_block_fields(line).items()), ("", ""))
+        if key in _KNOWN_FIELDS:
+            hidden = key == "explication"  # elle peut tenir sur plusieurs lignes
+        if hidden or key == "reponse":
+            continue
+        if key == "question":
+            lines.append(value)
+        elif key == "choix":
+            lines += [f"- {choice}" for choice in value]
+        else:
+            lines.append(line.strip())
+    return "\n".join(lines)
+
+
 def read_blocks(value):
     """(texte, blocs, ouvert) : la réponse sans ses blocs, les blocs fermés {type, fields}, et si un bloc n'est jamais
     fermé (le texte s'arrête alors à lui). Un bloc fermé d'un nom inconnu reste dans le texte, avec ce qui le suit."""
@@ -889,7 +908,10 @@ def read_blocks(value):
         block_type = BLOCK_KINDS.get(_strip_accents(kind).lower()) or BLOCK_KINDS.get(kind.lower())
         if not block_type:
             return match.group(0)
-        blocks.append({"type": block_type, "fields": _block_fields(match.group(2))})
+        fields = _block_fields(match.group(2))
+        if block_type == "qcm" and len(set(fields.get("choix", []))) < 2:
+            return _plain_quiz(match.group(2))
+        blocks.append({"type": block_type, "fields": fields})
         return ""
 
     clean = _BLOCK.sub(take, "" if value is None else str(value))

@@ -1141,6 +1141,20 @@ test("a QCM card always asks its question, once", () => {
   assert.equal(C.quizPrompt(bare, "Que vaut `x` ?"), "");
 });
 
+test("a QCM without two different choices stays in the text, to be answered in words", () => {
+  const read = (body) => C.extractKenobiBlocks(`Regarde.\n\n\`\`\`kenobi-qcm\n${body}\n\`\`\`\n\nÀ toi.`);
+  assert.deepEqual(read("question: Que vaut `x` ?\nchoix: 12\nreponse: 1\nexplication: 3 fois 4,\ndonc 12"),
+    { text: "Regarde.\n\nQue vaut `x` ?\n- 12\n\nÀ toi.", blocks: [], pending: false }, "its answer is not given away");
+  assert.equal(read("question: Que vaut x ?\nA. 12\nB : 13\nchoix 3: 14\nréponse: A").text, "Regarde.\n\nQue vaut x ?\nA. 12\nB : 13\nchoix 3: 14\n\nÀ toi.");
+  assert.equal(read("question: Que vaut x ?\nréponse: 2\n- 12\n- 13").text, "Regarde.\n\nQue vaut x ?\n- 12\n- 13\n\nÀ toi.", "nothing named its choices");
+  assert.equal(read("choix:\n- oui\n- oui\nreponse: 1").text, "Regarde.\n\n- oui\n- oui\n\nÀ toi.", "the same choice twice is one choice");
+  assert.equal(read("choix: oui\nchoix: non").blocks.length, 1, "two choices are enough");
+  // It takes the place of nothing: the QCM before it still waits for its click.
+  const session = { status: "active", messages: [quizReply("q1"), { id: "q2", role: "tutor", content: "Et là ?\n\n```kenobi-qcm\nchoix: 12\n```" }] };
+  assert.equal(C.latestQuiz(session), "q1");
+  assert.equal(C.messageQuiz(session.messages[1]), null);
+});
+
 test("a QCM is answered once, with the newest one alone waiting for a click", () => {
   const session = { messages: [quizReply("q1")] };
   const quiz = C.messageQuiz(session.messages[0]);

@@ -70,7 +70,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 |---|---|
 | `kenobi-lecon` | the lesson contract: goal and success criteria |
 | `kenobi-pret` | « C'est parti ! » / « J'ai une question » after the opening course |
-| `kenobi-qcm` | a three-choice question, judged on click, with the explanation |
+| `kenobi-qcm` | a three-choice question, judged on click, with the explanation; without two different choices it is no block: its question and its lines stay in the text, to be answered in words |
 | `kenobi-boutons` | one-click answers |
 | `kenobi-exercice` | an open instruction: file and expected result |
 | `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |

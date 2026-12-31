@@ -388,6 +388,22 @@
     return fields;
   }
 
+  // A QCM without two different choices has nothing to click: its question and its lines stay in the text, but not its
+  // answer nor the explanation (tutor._plain_quiz, core.js: plainQuiz).
+  function plainQuiz(body) {
+    const lines = [];
+    let hidden = false;
+    for (const line of body.split("\n")) {
+      const [key, value] = Object.entries(blockFields(line))[0] || [];
+      if (KNOWN_FIELDS.has(key)) hidden = key === "explication"; // it may go on over several lines
+      if (hidden || key === "reponse") continue;
+      if (key === "question") lines.push(value);
+      else if (key === "choix") lines.push(...value.map((choice) => `- ${choice}`));
+      else lines.push(strip(line));
+    }
+    return lines.join("\n");
+  }
+
   // [text, blocks, open]: the reply without its blocks, its closed blocks {type, fields}, and whether a block is never
   // closed (the text then stops at it). A closed block of an unknown name stays in the text, with what follows it.
   function readBlocks(value) {
@@ -397,7 +413,9 @@
       const lower = kind.toLowerCase();
       const type = hasOwn(T.BLOCK_KINDS, plain) ? T.BLOCK_KINDS[plain] : hasOwn(T.BLOCK_KINDS, lower) ? T.BLOCK_KINDS[lower] : null;
       if (!type) return whole;
-      blocks.push({ type, fields: blockFields(body) });
+      const fields = blockFields(body);
+      if (type === "qcm" && new Set(fields.choix).size < 2) return plainQuiz(body);
+      blocks.push({ type, fields });
       return "";
     });
     const opened = clean.search(OPEN_BLOCK);
