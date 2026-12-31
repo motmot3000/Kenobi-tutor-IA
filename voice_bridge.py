@@ -409,6 +409,7 @@ MODELS = ("whisper", "piper")
 IDLE_SECONDS = 15 * 60
 START_SECONDS = 120
 REQUEST_SECONDS = 90
+LATE_SECONDS = 15  # a reply given up is waited for this long by the next request: about what a new start would take
 BUSY_SECONDS = 120
 MAX_REPLY_LINE = 65536
 
@@ -631,6 +632,7 @@ class Worker:
         self.stopped = False
         self.replies = queue.Queue()
         self.asked = 0  # number of the last request: its reply bears it
+        self.late = False  # that reply was given up, and is still owed
         # Only what the worker says while loading: once ready, its stderr is read and dropped (no content kept).
         self.errors = collections.deque(maxlen=4)
         self.collect_errors = True
@@ -705,8 +707,7 @@ class Worker:
             try:
                 reply = self.replies.get(timeout=max(0.0, deadline - time.monotonic()))
             except queue.Empty:
-                raise unavailable("La voix locale ne répond pas : elle redémarre à la prochaine demande.",
-                                  504) from None
+                raise unavailable("La voix locale ne répond pas : réessaie dans un instant.", 504) from None
             if reply is None:
                 raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
             if number is None or reply.get("id") == number:
@@ -853,18 +854,19 @@ class LocalEngine:
     def _request(self, payload, gone=None):
         self._take_turn(gone or (lambda: False))
         try:
+            self._wait_late_reply()
             worker = self._ensure_worker()
             self.last_used = time.monotonic()
             try:
                 return worker.request(payload, REQUEST_SECONDS)
             except VoiceBridgeError as error:
-                code = worker.exit_code(wait=0 if error.status == 504 else 1)
+                if error.status == 504 and worker.alive:
+                    worker.late = True  # slow is not broken: the worker and its models are kept
+                    self.say(f"La voix met plus de {REQUEST_SECONDS} secondes à répondre : cette demande est abandonnée.")
+                    raise
+                code = worker.exit_code(wait=1)
                 self._stop_worker()
-                if self.closed:
-                    pass  # stopped by close(): not a crash
-                elif error.status == 504:
-                    self.say("La voix ne répondait plus : elle est arrêtée et redémarrera à la prochaine demande.")
-                else:
+                if not self.closed:  # stopped by close(), it is not a crash
                     detail = f" (code {code})" if code is not None else ""
                     self.say(f"La voix s'est arrêtée pendant une demande{detail} : elle redémarrera à la prochaine.")
                 raise
@@ -876,6 +878,20 @@ class LocalEngine:
             raise
         finally:
             self.lock.release()
+
+    def _wait_late_reply(self):
+        """The worker answers in order: what it owes to the request given up comes before the reply to the next one. If
+        it still says nothing, the next request gets a new worker."""
+        worker = self.worker
+        if worker is None or not worker.late:
+            return
+        try:
+            worker.receive(LATE_SECONDS, worker.asked)
+            worker.late = False
+        except VoiceBridgeError as error:
+            self._stop_worker()
+            if error.status == 504 and not self.closed:
+                self.say("La voix ne répond plus : elle redémarre.")
 
     def _take_turn(self, gone):
         """Hold the lock, one request at a time. What has begun is finished, even for nobody: the models cannot be

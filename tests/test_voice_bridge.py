@@ -1651,6 +1651,7 @@ class WhisperFilesTests(unittest.TestCase):
 
 FAKE_WORKER = r'''
 import json
+import os
 import sys
 import time
 import wave
@@ -1670,6 +1671,11 @@ for line in sys.stdin:
             sys.exit(3)
         if request["text"] == "lente":
             time.sleep(30)
+        if request["text"] == "lent":  # as long as the file « busy » is there; its own sound is gone by then
+            while os.path.exists(os.path.join(os.path.dirname(sys.argv[0]), "busy")):
+                time.sleep(0.01)
+            print(json.dumps({"ok": False, "error": "late", "id": request["id"]}), flush=True)
+            continue
         with wave.open(request["path"], "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
@@ -1766,6 +1772,31 @@ class LocalEngineTests(unittest.TestCase):
         self.assertIn("La voix s'est arrêtée pendant une demande (code 3) : elle redémarrera à la prochaine.",
                       self.messages)
         self.assertFalse([message for message in self.messages if "plante" in message or "Bonjour" in message])
+
+    def test_a_slow_worker_is_kept_with_its_models(self):
+        engine, busy = self.engine(), self.dir / "busy"
+
+        def give_up():
+            busy.touch()
+            with mock.patch.object(vb, "REQUEST_SECONDS", 0.2), self.assertRaises(vb.VoiceBridgeError) as caught:
+                engine.speak("lent", "pierre")
+            self.assertEqual(caught.exception.status, 504)
+
+        engine.speak("Bonjour", "pierre")
+        process = engine.worker.process
+        give_up()
+        busy.unlink()
+        self.assertEqual(engine.transcribe(wav_bytes(0.5, 8000), "fr", "mot"), "4000 fr mot")
+        self.assertIs(engine.worker.process, process)
+        self.assertFalse(engine.worker.late)
+        # One that says nothing more is replaced, by the request that finds out.
+        give_up()
+        with mock.patch.object(vb, "LATE_SECONDS", 0.2):
+            self.assertTrue(engine.speak("Encore", "pierre").startswith(b"RIFF"))
+        self.assertIsNot(engine.worker.process, process)
+        self.assertIsNotNone(process.poll())
+        self.assertEqual(self.starts(), 2)
+        self.assertIn("La voix ne répond plus : elle redémarre.", self.messages)
 
     def test_an_idle_worker_is_stopped_then_started_again(self):
         engine = self.engine(idle=0.3)
