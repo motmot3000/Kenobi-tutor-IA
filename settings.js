@@ -270,9 +270,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   async function forgetKeys() {
     const before = info.vault?.mode;
     const reset = before === "passphrase" && info.vault?.locked ? " Les clés sont verrouillées : la phrase secrète ne peut pas être gardée, le mode reviendra à « sur cet appareil »." : "";
-    const yes = await confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true });
+    const yes = await confirm({ title: "Oublier toutes les clés ?", text: `Les clés d’API du modèle et de la voix, et les codes du pont vocal et du pont du terminal, sont effacés de ce navigateur : le terminal et la voix locale se débranchent, dans tous les onglets. Tes cours restent.${reset}`, confirmLabel: "Oublier les clés", danger: true });
     if (!yes) return;
+    const { paired, bridge } = info.voice.local;
     await vault("forget");
+    // The keys are gone, what they opened goes too: the shell of the terminal, in every tab, and the voice bridge, whose
+    // address alone would still pass for a voice that is ready.
+    window.KenobiTerminal?.unplug?.();
+    if (paired && bridge) await unpairVoice();
     renderPanel();
     const kept = info.vault?.mode === before;
     setStatus("vault-status", kept ? "Clés oubliées." : "Clés oubliées. Le mode est revenu à « sur cet appareil » : choisis de nouveau ta phrase secrète si tu en veux une.", "ok");

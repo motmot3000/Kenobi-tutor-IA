@@ -525,6 +525,40 @@ test("forgetting the saved key leaves the one being typed, and its address", asy
   assert.deepEqual(["ai-key", "ai-base"].map((id) => doc.getElementById(id).value), ["cle-nouvelle", "https://autre.test/v1"]);
 });
 
+test("« Oublier toutes les clés » also unplugs the terminal and the voice bridge", async () => {
+  const bridge = { voice: "pierre", url: "http://127.0.0.1:8196", paired: true, bridge: true };
+  const other = { voice: "pierre", url: "http://127.0.0.1:8000", paired: true, bridge: false };
+  const cases = [
+    // [the voice in use, the answer of the learner, the vault, what must be sent after the vault, the terminal unplugged]
+    [bridge, "yes", 200, [{ voice: { local: { clear: true } } }], 1],
+    [other, "yes", 200, [], 1], // its address was typed by hand: it is not a key
+    [bridge, "no", 200, [], 0],
+    [bridge, "yes", 500, [], 0]
+  ];
+  for (const [local, answer, vaultStatus, sent, unplugged] of cases) {
+    const payload = webInfo({ voice: { local } });
+    const order = [];
+    const { settings, doc, ctx, posted } = mount({ payload, backend: "browser", routes: {
+      "api/settings/vault": () => { order.push("vault"); return json(vaultStatus, vaultStatus === 200 ? webInfo({ voice: { local: { ...local, paired: false, bridge: false } } }) : { error: "Refus du test." }); },
+      "api/settings": () => json(200, payload)
+    } });
+    ctx.KenobiTerminal = { unplug() { order.push("terminal"); } };
+    await settings.open("ai");
+    await tick();
+    const button = q(doc, '[data-settings="vault-forget"]');
+    button.click();
+    button.click();
+    await tick();
+    assert.match(dialogHtml(doc, "confirm-dialog"), /tous les onglets/);
+    q(doc, `[data-confirm="${answer}"]`).click();
+    await tick();
+    assert.equal(doc.getElementById("confirm-dialog").open, false, "asked once for two clicks");
+    assert.deepEqual(posted("api/settings").map((call) => call.body), sent);
+    assert.deepEqual(order, answer === "no" ? [] : unplugged ? ["vault", "terminal"] : ["vault"]);
+    assert.match(doc.getElementById("vault-status").textContent, answer === "no" ? /^$/ : unplugged ? /^Clés oubliées/ : /Refus du test/);
+  }
+});
+
 test("the message names what is missing: the address, not a key the service does not ask for", async () => {
   const custom = publicInfo({ ai: { provider: "custom", label: "Autre", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
   const missingAddress = { ...custom, ai: { ...custom.ai, model: "m" } };
