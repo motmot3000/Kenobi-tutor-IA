@@ -241,32 +241,33 @@
     return value?.token ? C.parsePairing(`${value.port}-${value.token}`) : null;
   }
 
+  // Read again each time: another tab may have saved a newer code, or forgotten it.
   async function loadPairing() {
-    if (knownPairing) return knownPairing;
     const legacy = takeLegacyPairing();
-    if (legacy) {
-      savePairing(legacy);
-      return knownPairing;
-    }
-    let text = "";
+    if (legacy) savePairing(legacy);
+    if (knownPairing?.opening) return knownPairing;
+    // The session storage only holds a code that the vault refused (locked): the newer of the two.
+    const refused = C.parsePairing(sessionGet());
+    if (refused || !vault()) return (knownPairing = refused || knownPairing);
+    const before = knownPairing;
     try {
-      text = (await vault()?.get(PAIRING_SECRET)) || "";
+      const text = await vault().get(PAIRING_SECRET);
+      if (knownPairing === before) knownPairing = C.parsePairing(text);
     } catch {
-      /* Vault locked, or no Web Crypto on this page: the session storage keeps it for this tab. */
+      /* Vault locked, or no Web Crypto on this page: the code this page knows still holds. */
     }
-    knownPairing = knownPairing || C.parsePairing(text || sessionGet());
     return knownPairing;
   }
 
   async function savePairing(pairing) {
     knownPairing = pairing;
     const text = `${pairing.port}-${pairing.token}`;
+    sessionSet("");
     try {
       if (!vault()) throw new Error("no vault");
       await vault().set(PAIRING_SECRET, text);
-      sessionSet("");
     } catch {
-      sessionSet(text);
+      if (knownPairing === pairing) sessionSet(text);
     }
   }
 
@@ -282,7 +283,7 @@
   function takePairingFromUrl() {
     const pairing = C.parsePairing(location.hash);
     if (!pairing) return false;
-    knownPairing = pairing;
+    knownPairing = { ...pairing, opening: true };
     history.replaceState(null, "", location.pathname + location.search);
     settings.open = true;
     return true;
@@ -484,8 +485,9 @@
         plugError = "";
         typedCode = "";
         pasted = false;
-        // The port of a bridge that has proved itself is the one to look for next time.
-        if (paired && target.port !== config.port) {
+        // The port of a bridge that has proved itself is the one to look for next time, and its code the right one: the
+        // vault takes it now if it could not before.
+        if (paired && (target.port !== config.port || (vault() && sessionGet()))) {
           Object.assign(config, { port: target.port, url: target.url });
           savePairing({ port: target.port, token: config.token });
         }
@@ -631,7 +633,7 @@
     plugError = "";
     plugBusy = true;
     pasted = true;
-    if (link) knownPairing = pairing;
+    if (link) knownPairing = { ...pairing, opening: true };
     else savePairing(pairing);
     config = { available: true, mode: "paired", ...pairing, url: wsUrl(pairing.port) };
     clearTimeout(reconnectTimer);

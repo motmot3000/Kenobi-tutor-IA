@@ -22,6 +22,7 @@ const local = (options = {}) => boot({
   routes: { terminal: { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN }, health: { 8194: health() } },
   ...options
 });
+const retry = (h) => h.el("term-overlay").dispatchEvent({ type: "click", target: { closest: (query) => (query === "[data-plug]" ? { dataset: { plug: "retry" } } : null) } });
 const click = (h, action) => {
   const button = { dataset: { term: action }, closest: () => null };
   h.el("terminal-drawer").dispatchEvent({ type: "click", target: { closest: () => button } });
@@ -468,4 +469,47 @@ test("two readings of the configuration at once are one: a slow failure does not
   assert.equal(h.status(), "ready");
   assert.equal(h.sockets().length, 1);
   assert.equal(h.fetches.filter((url) => url === "api/terminal").length, 1);
+});
+
+test("a code the vault could not keep wins over the older one it holds, then takes its place once accepted", async () => {
+  const secrets = { "terminal-pairing": `8194-${OTHER}` };
+  let locked = true;
+  const vault = {
+    get: async (name) => { if (locked) throw new Error("locked"); return secrets[name] || ""; },
+    set: async (name, value) => { if (locked) throw new Error("locked"); if (value) secrets[name] = value; else delete secrets[name]; }
+  };
+  const routes = { terminal: { available: false, reason: "remote" }, health: { 8194: health() } };
+  const h = boot({ backend: "browser", vault, routes });
+  await h.settle();
+  h.el("term-overlay").dispatchEvent({ type: "submit", target: { matches: () => true, elements: { code: { value: `8194-${TOKEN}` } } }, preventDefault() {} });
+  await h.settle();
+  assert.equal(h.tab.get(SESSION_KEY), `8194-${TOKEN}`);
+  locked = false; // the passphrase given in the settings, then the page loaded again
+  const again = boot({ backend: "browser", vault, routes, session: Object.fromEntries(h.tab) });
+  await again.settle();
+  assert.equal(secrets["terminal-pairing"], `8194-${OTHER}`, "not replaced before the bridge says it is the right one");
+  await again.plug(again.last(), { token: TOKEN, port: 8194 });
+  assert.equal(again.status(), "ready");
+  assert.equal(secrets["terminal-pairing"], `8194-${TOKEN}`);
+  assert.equal(again.tab.has(SESSION_KEY), false);
+});
+
+test("a code pasted in another tab is found at the next try, and a vault emptied there empties this page", async () => {
+  const secrets = { "terminal-pairing": `8194-${OTHER}` };
+  const vault = { get: async (name) => secrets[name] || "", set: async (name, value) => { if (value) secrets[name] = value; else delete secrets[name]; } };
+  const h = boot({ backend: "browser", vault, routes: { terminal: { available: false, reason: "remote" }, health: { 8194: health() } } });
+  await h.settle();
+  h.last().open();
+  h.last().says({ t: "denied", reason: "token", message: "x", version: "1.5.0", protocol: 3 });
+  h.last().fall(4401);
+  assert.equal(h.status(), "rekey");
+  secrets["terminal-pairing"] = `8194-${TOKEN}`;
+  retry(h);
+  await h.settle();
+  await h.plug(h.last(), { token: TOKEN, port: 8194 });
+  assert.equal(h.status(), "ready");
+  delete secrets["terminal-pairing"];
+  h.last().fall(1006);
+  await h.clock.advance(2000);
+  assert.equal(h.status(), "unpaired");
 });
