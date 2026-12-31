@@ -202,10 +202,11 @@ test("HTTP failures of a voice service are told like Python's _send", async () =
   const engine = (reply) => new V.MistralVoice(KEY, "v", { fetchImpl: server(reply).fetchImpl });
   const cases = [
     [status(401), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
-    [status(403), 502, "Clé refusée par Mistral : vérifie-la dans les réglages de la voix."],
+    [status(402), 502, "Crédit épuisé chez Mistral : vérifie ton compte, ou change de voix dans les réglages."],
+    [status(403), 502, "Accès refusé par Mistral : vérifie les droits de ta clé et ton abonnement."],
     [status(429), 503, "Limite ou crédit atteint chez Mistral."],
     [status(500), 502, "Mistral a répondu par une erreur 500."],
-    [() => { throw new TypeError("Failed to fetch"); }, 503, "Mistral est injoignable."],
+    [() => { throw new TypeError("Failed to fetch"); }, 503, "Mistral est injoignable (erreur réseau)."],
     [bytes(new Uint8Array(65537)), 502, "Réponse de Mistral trop volumineuse."],
   ];
   for (const [reply, code, message] of cases) {
@@ -233,7 +234,9 @@ test("a key never follows a redirection", async () => {
     // The real fetch, sent to a service of this computer instead of the provider.
     const fetchImpl = (url, init) => fetch(start + new URL(url).pathname, init);
     for (const work of [() => V.elevenLabsVoices(KEY, { fetchImpl }), () => new V.MistralVoice(KEY, "v", { fetchImpl }).transcribe(wav(0.1))]) {
-      assert.match((await failure(work())).message, /ne suit pas pour protéger ta clé\.$/);
+      const error = await failure(work());
+      assert.equal(error.code, "redirect");
+      assert.match(error.message, /ne suit pas pour protéger ta clé\.$/);
     }
     assert.deepEqual(received, []);  // nobody else was asked anything
   } finally {
@@ -241,7 +244,7 @@ test("a key never follows a redirection", async () => {
   }
   // A browser hides the status of the redirection it did not follow.
   const hidden = server(() => ({ ok: false, status: 0, type: "opaqueredirect", body: null }));
-  assert.match((await failure(new V.MistralVoice(KEY, "v", { fetchImpl: hidden.fetchImpl }).speak("Salut"))).message, /redirection/);
+  assert.equal((await failure(new V.MistralVoice(KEY, "v", { fetchImpl: hidden.fetchImpl }).speak("Salut"))).code, "redirect");
   assert.equal(hidden.calls[0].init.redirect, "manual");
 });
 
@@ -285,8 +288,8 @@ test("ElevenLabs: transcription fields, synthesis URL and language, voices Frenc
   assert.equal(refused.calls.length, 1);
   assert.equal((await failure(V.voices({ config: voiceConfig() }))).message, "Clé ElevenLabs manquante.");
   const byKey = server(json({ voices: [{ voice_id: "z", name: "Zoé", labels: { language: "fr" } }] }));
-  assert.deepEqual((await V.elevenLabsVoices("autre-clé", { fetchImpl: byKey.fetchImpl })).map((voice) => voice.id), ["z"]);
-  assert.deepEqual(byKey.calls[0].headers, { "xi-api-key": "autre-clé" });
+  assert.deepEqual((await V.elevenLabsVoices("autre-clef", { fetchImpl: byKey.fetchImpl })).map((voice) => voice.id), ["z"]);
+  assert.deepEqual(byKey.calls[0].headers, { "xi-api-key": "autre-clef" });
   assert.equal((await failure(V.elevenLabsVoices(""))).status, 400);
 });
 

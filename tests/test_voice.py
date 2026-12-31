@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import struct
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+import urllib.error
 import wave
 from pathlib import Path
 from unittest import mock
@@ -369,7 +371,7 @@ class MistralAnswerTests(unittest.TestCase):
 
         opener = mock.Mock(open=lambda request, timeout=None: Body(json.dumps(answer).encode("utf-8")))
         with mock.patch.object(voice, "_OPENER", opener):
-            return voice.MistralVoice("clé-pas-réelle", "voice_589").speak("Salut")
+            return voice.MistralVoice("clef-pas-reelle", "voice_589").speak("Salut")
 
     def test_a_base64_with_too_much_padding_is_refused_the_same_on_every_python(self):
         # Python 3.8 and 3.9 decode "QUJD=" to three bytes; 3.13 and browser/voice.js refuse it.
@@ -431,9 +433,54 @@ class ServiceTests(unittest.TestCase):
             with mock.patch.multiple(voice, MISTRAL_API=service, ELEVEN_API=service), self.subTest(status=status):
                 for work in (lambda: voice.ElevenLabsVoice("clef-fictive", "v", "m").voices(),
                              lambda: voice.MistralVoice("clef-fictive", "v").transcribe(wav_bytes(0.1))):
-                    self.assertIn("ne suit pas pour protéger ta clé", self.error(work).message)
+                    error = self.error(work)
+                    self.assertEqual(error.code, "redirect")
+                    self.assertIn("ne suit pas pour protéger ta clé", error.message)
                 self.assertIn("clef-fictive", (seen[0].get("xi-api-key"), seen[-1]["authorization"].split()[-1]))
         self.assertEqual(received, [])  # nobody else was asked anything
+
+    def refused(self, status, body=b""):
+        opener = mock.Mock(open=mock.Mock(side_effect=lambda request, timeout: (_ for _ in ()).throw(
+            urllib.error.HTTPError(request.full_url, status, "x", None, io.BytesIO(body)))))
+        with mock.patch.object(voice, "_OPENER", opener):
+            error = self.error(voice.ElevenLabsVoice("clef-fictive", "v", "m").voices)
+        self.assertNotIn("SECRET", error.message)
+        return error, opener.open.call_count
+
+    def test_a_refusal_says_its_real_cause(self):
+        def body(**detail):
+            return json.dumps({"detail": {"message": "SECRET", **detail}}).encode()
+
+        for status, content, code, words, tries in (
+                (401, b'{"detail": "Invalid API Key"}', "auth", "Clé refusée par ElevenLabs", 1),
+                (401, body(status="invalid_api_key"), "auth", "Clé refusée par ElevenLabs", 1),
+                (401, body(status="quota_exceeded"), "credit", "Crédit épuisé chez ElevenLabs", 1),
+                (401, body(code="unauthorized", status="missing_permissions"), "forbidden", "Accès refusé par ElevenLabs", 1),
+                (401, b"[1]", "auth", "Clé refusée par ElevenLabs", 1),
+                (402, body(code="insufficient_credits"), "credit", "Crédit épuisé chez ElevenLabs", 1),
+                (403, body(code="subscription_required"), "forbidden", "Accès refusé par ElevenLabs", 1),
+                (429, b"", "rate", "Limite ou crédit atteint chez ElevenLabs", 2),
+                (500, b"", "upstream", "ElevenLabs a répondu par une erreur 500", 2)):  # the older address is tried too
+            with self.subTest(status=status, content=content):
+                error, asked = self.refused(status, content)
+                self.assertEqual((error.code, asked), (code, tries))
+                self.assertIn(words, error.message)
+
+    def test_a_service_out_of_reach_says_why(self):
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            address = f"http://127.0.0.1:{closed.getsockname()[1]}"
+            with mock.patch.object(voice, "MISTRAL_API", address):
+                error = self.error(lambda: voice.MistralVoice("clef-fictive", "v").speak("Salut"))
+        self.assertEqual((error.status, error.code, error.message), (503, "unreachable", "Mistral est injoignable (connexion refusée)."))
+        release = threading.Event()
+        self.addCleanup(release.set)
+        address, _seen = self.serve(lambda request: release.wait(20))
+        with self.assertRaises(voice.VoiceError) as caught:
+            voice._send(voice.urllib.request.Request(address), 0.2, 100, "Mistral")
+        self.assertEqual(caught.exception.message, "Mistral est injoignable (délai dépassé).")
+        error = self.error(lambda: voice.MistralVoice("clef “fictive”", "v").speak("Salut"))
+        self.assertEqual((error.code, error.message.split(" ")[0]), ("auth", "Clé illisible pour Mistral"))
 
 
 QUIET_WORKER = """

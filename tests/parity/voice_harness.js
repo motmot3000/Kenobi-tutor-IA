@@ -10,11 +10,11 @@ const bytesOf = (text) => new Uint8Array(Buffer.from(text || "", "base64"));
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 
 function describe(error) {
-  if (error instanceof V.VoiceError) return { error: { status: error.status, message: error.message } };
+  if (error instanceof V.VoiceError) return { error: { status: error.status, message: error.message, code: error.code } };
   return { crash: true };
 }
 
-// An answer: {status, base64} or {network: true}.
+// An answer: {status, base64}, {network: true} or {timeout: true}.
 function fetcher(replies, requests) {
   let index = 0;
   return async (url, init) => {
@@ -25,6 +25,7 @@ function fetcher(replies, requests) {
     const reply = replies[Math.min(index, replies.length - 1)];
     index += 1;
     if (reply.network) throw new TypeError("Failed to fetch");
+    if (reply.timeout) throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
     return new Response(bytesOf(reply.base64), { status: reply.status || 200 });
   };
 }

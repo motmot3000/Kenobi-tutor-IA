@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import re
+import socket
 import struct
 import tempfile
 import types
@@ -147,8 +148,10 @@ class FakeOpener:
                               "json": json.loads(request.data) if content_type == "application/json" else None})
         reply = self.replies[min(self.index, len(self.replies) - 1)]
         self.index += 1
-        if reply.get("network"):
-            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        if reply.get("network"):  # a browser does not say more
+            raise urllib.error.URLError(OSError(101, "Network is unreachable"))
+        if reply.get("timeout"):
+            raise socket.timeout("timed out")
         data = base64.b64decode(reply.get("base64", ""))
         if reply.get("status", 200) != 200:
             raise urllib.error.HTTPError(request.full_url, reply["status"], "error", None, io.BytesIO(data))
@@ -167,7 +170,7 @@ def replaying(replies, requests):
 
 def describe(error):
     if isinstance(error, voice.VoiceError):
-        return {"error": {"status": error.status, "message": error.message}}
+        return {"error": {"status": error.status, "message": error.message, "code": error.code}}
     return {"crash": True}
 
 
@@ -209,10 +212,20 @@ def engine_cases():
                  b'{"text": "caf\xff"}', '{"text": NaN}', {"text": "\u00a0espaces\u3000"}):
         cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(body)]})
         cases.append({**eleven, "method": "transcribe", "args": [sound, ["Python"]], "replies": [answer(body)]})
-    for status in (302, 307, 401, 403, 404, 429, 500, 503):
+    for status in (302, 307, 401, 402, 403, 404, 429, 500, 503):
         cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"{}", status)]})
         cases.append({**eleven, "method": "speak", "args": ["Salut"], "replies": [answer(b"{}", status)]})
+    for detail in ("Invalid API Key", {"status": "invalid_api_key"}, {"status": "quota_exceeded"}, {"code": "insufficient_credits"},
+                   {"code": "unauthorized", "status": "missing_permissions"}, {"code": ["x"], "status": {}}, [], None, "x" * 5000):
+        for status in (401, 429):
+            cases.append({**eleven, "method": "voices", "args": [], "replies": [answer({"detail": detail}, status)]})
+    for body in (b"", b"[]", b"\xff", b'"x"'):
+        cases.append({**mistral, "method": "speak", "args": ["Salut"], "replies": [answer(body, 401)]})
+    for key in ("clé", "a b", "“a”", "a\nb", "a\u200b"):
+        cases.append({**mistral, "key": key, "method": "speak", "args": ["Salut"], "replies": [wav_answer]})
+        cases.append({**eleven, "key": key, "method": "voices", "args": [], "replies": [answer({"voices": []})]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [{"network": True}]})
+    cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [{"timeout": True}]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"x" * 65537)]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"{\"text\": \"" + b"y" * 65520 + b"\"}")]})
     for body in ({"audio_data": b64(b"RIFF" + b"\x00" * 60)}, {"audio_data": "!!"}, {"audio_data": b64(b"RIFF" + b"\x00" * 61).rstrip("=")},

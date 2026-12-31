@@ -11,6 +11,7 @@ dite pendant que la suite s'écrit, dans l'ordre, et tout s'arrête dès que la 
 """
 import base64
 import collections
+import http.client
 import io
 import json
 import os
@@ -62,6 +63,9 @@ RETRY_SECONDS = 0.5
 _BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 _PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
 _SPEECH = re.compile(r"[^\W_]")
+# What ElevenLabs says of a 401 that is not about the key itself (`detail.code`, or the older `detail.status`).
+_NO_CREDIT = {"quota_exceeded", "insufficient_credits"}
+_NO_RIGHT = {"missing_permissions", "insufficient_permissions"}
 # Dites dans la voix de Kenobi si la réponse tarde ; courtes, sans promesse.
 FILLERS = ("Mmh, une seconde.", "Voyons voir.", "Attends, je regarde.", "Un instant.", "Ok, je réfléchis.",
            "Alors, attends voir.")
@@ -72,10 +76,13 @@ _OPENER = urllib.request.build_opener(providers._NoRedirect)  # a redirection wo
 
 
 class VoiceError(Exception):
-    def __init__(self, message, status=502):
+    """`message` says what went wrong to the learner, `code` ("auth", "credit"…) to the program."""
+
+    def __init__(self, message, status=502, code=""):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.code = code
 
 
 class NothingToSay(VoiceError):
@@ -137,22 +144,47 @@ def _multipart(fields, file_field, filename, content, mime):
     return body, f"multipart/form-data; boundary={boundary}"
 
 
+def _key(key, service):
+    if re.search(r"[^\x21-\x7e]", key):  # no header can carry it: the request would fail as if the network was down
+        raise VoiceError(f"Clé illisible pour {service} : elle contient un caractère non permis. Retape-la dans les "
+                         "réglages de la voix.", 502, "auth")
+    return key
+
+
+def _refusal(error, service):
+    """Why the service refused, by its status and codes; never by its sentences, which may repeat the request."""
+    status, codes = error.code, set()
+    if status == 401:
+        try:
+            detail = json.loads(error.read(4096))["detail"]
+            codes = {detail.get("code"), detail.get("status")}
+        except Exception:
+            pass  # another service, or a body that says nothing usable: the key it is
+    if status == 402 or codes & _NO_CREDIT:
+        return VoiceError(f"Crédit épuisé chez {service} : vérifie ton compte, ou change de voix dans les réglages.", 502,
+                          "credit")
+    if status == 403 or codes & _NO_RIGHT:
+        return VoiceError(f"Accès refusé par {service} : vérifie les droits de ta clé et ton abonnement.", 502, "forbidden")
+    if status == 401:
+        return VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.", 502, "auth")
+    if status == 429:
+        return VoiceError(f"Limite ou crédit atteint chez {service}.", 503, "rate")
+    if 300 <= status < 400:
+        return VoiceError(f"{service} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé.", 502,
+                          "redirect")
+    return VoiceError(f"{service} a répondu par une erreur {status}.", 502, "upstream")
+
+
 def _send(request, timeout, limit, service):
     try:
         with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read(limit + 1)
     except urllib.error.HTTPError as error:
+        refusal = _refusal(error, service)
         error.close()
-        # Le code seulement : le corps et les en-têtes peuvent reprendre la demande.
-        if error.code in (401, 403):
-            raise VoiceError(f"Clé refusée par {service} : vérifie-la dans les réglages de la voix.") from None
-        if error.code == 429:
-            raise VoiceError(f"Limite ou crédit atteint chez {service}.", 503) from None
-        if 300 <= error.code < 400:
-            raise VoiceError(f"{service} répond par une redirection, que Kenobi ne suit pas pour protéger ta clé.") from None
-        raise VoiceError(f"{service} a répondu par une erreur {error.code}.") from None
-    except Exception:
-        raise VoiceError(f"{service} est injoignable.", 503) from None
+        raise refusal from None
+    except (OSError, http.client.HTTPException) as error:
+        raise VoiceError(f"{service} est injoignable ({providers._reason(error)}).", 503, "unreachable") from None
     if len(raw) > limit:
         raise VoiceError(f"Réponse de {service} trop volumineuse.")
     return raw
@@ -489,12 +521,15 @@ class MistralVoice:
     def problem(self):
         return None if self.key else "Voix Voxtral : il manque la clé d’API Mistral dans les réglages de la voix."
 
+    def _headers(self, headers):
+        return {**headers, "Authorization": "Bearer " + _key(self.key, "Mistral")}
+
     def transcribe(self, audio, terms=()):
         fields = [("model", MISTRAL_STT_MODEL), ("language", "fr")]
         fields += [("context_bias", term) for term in list(terms)[:24] if re.fullmatch(r"[\w'’.-]{2,40}", term)]
         body, content_type = _multipart(fields, "file", "voix.wav", audio, "audio/wav")
         request = urllib.request.Request(MISTRAL_API + "/audio/transcriptions", body,
-                                         {"Content-Type": content_type, "Authorization": "Bearer " + self.key})
+                                         self._headers({"Content-Type": content_type}))
         raw = _send(request, 60, 65536, "Mistral")
         try:
             text = json.loads(raw).get("text")
@@ -506,7 +541,7 @@ class MistralVoice:
         payload = {"model": MISTRAL_TTS_MODEL, "input": text[:MAX_SPOKEN], "voice_id": voice or self.voice,
                    "response_format": "wav"}
         request = urllib.request.Request(MISTRAL_API + "/audio/speech", json.dumps(payload).encode("utf-8"),
-                                         {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+                                         self._headers({"Content-Type": "application/json"}))
         raw = _send(request, 60, 64 * 1024 * 1024, "Mistral")
         try:
             audio = _decode_base64(json.loads(raw).get("audio_data", ""))
@@ -536,12 +571,15 @@ class ElevenLabsVoice:
             return "Voix ElevenLabs : choisis une voix dans les réglages."
         return None
 
+    def _headers(self, headers):
+        return {**headers, "xi-api-key": _key(self.key, "ElevenLabs")}
+
     def transcribe(self, audio, terms=()):
         fields = [("model_id", ELEVEN_STT_MODEL), ("language_code", "fr"), ("tag_audio_events", "false"),
                   ("diarize", "false")]
         body, content_type = _multipart(fields, "file", "voix.wav", audio, "audio/wav")
         request = urllib.request.Request(ELEVEN_API + "/v1/speech-to-text", body,
-                                         {"Content-Type": content_type, "xi-api-key": self.key})
+                                         self._headers({"Content-Type": content_type}))
         raw = _send(request, 60, 1024 * 1024, "ElevenLabs")
         try:
             text = json.loads(raw).get("text")
@@ -555,8 +593,7 @@ class ElevenLabsVoice:
             payload["language_code"] = "fr"
         url = f"{ELEVEN_API}/v1/text-to-speech/{quote(voice or self.voice, safe='')}?output_format=mp3_44100_128"
         request = urllib.request.Request(url, json.dumps(payload).encode("utf-8"),
-                                         {"Content-Type": "application/json", "xi-api-key": self.key,
-                                          "Accept": "audio/mpeg"})
+                                         self._headers({"Content-Type": "application/json", "Accept": "audio/mpeg"}))
         audio = _send(request, 60, 32 * 1024 * 1024, "ElevenLabs")
         if len(audio) < 200:
             raise VoiceError("Audio ElevenLabs invalide.")
@@ -566,12 +603,12 @@ class ElevenLabsVoice:
         """Voix du compte : [{id, name, language, gender, category}], les françaises d'abord."""
         raw = None
         for path in ("/v2/voices?page_size=100", "/v1/voices"):
-            request = urllib.request.Request(ELEVEN_API + path, headers={"xi-api-key": self.key})
+            request = urllib.request.Request(ELEVEN_API + path, headers=self._headers({}))
             try:
                 raw = _send(request, 30, 8 * 1024 * 1024, "ElevenLabs")
                 break
             except VoiceError as error:
-                if "Clé refusée" in error.message or path == "/v1/voices":
+                if error.code in ("auth", "credit", "forbidden") or path == "/v1/voices":
                     raise
         try:
             items = json.loads(raw).get("voices") or []
