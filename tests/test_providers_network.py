@@ -410,22 +410,26 @@ class StopAndDeadlineTests(NetworkCase):
         self.assertEqual((error.status, error.code), (504, "timeout"))
         self.assertLess(time.monotonic() - started, 2.5)
 
-    def test_a_slow_local_model_is_not_declared_unreachable_for_late_headers(self):
+    def test_a_model_of_the_house_that_loads_slowly_is_not_declared_unreachable(self):
         def script(conn, request):
             time.sleep(0.8)
             stream_headers(conn)
             conn.sendall(OPENAI_PART + OPENAI_END)
-        with mock.patch.object(providers, "CONNECT_TIMEOUT", 0.3):
-            events = list(providers.stream_chat(self.raw(script).config(), "", USER, timeout=10))
-        self.assertEqual("".join(value for name, value in events if name == "delta"), "Bonjour, je fin")
+        for host in ("127.0.0.1", "127.0.0.2"):  # this computer, then what stands for another one of the network
+            with self.subTest(host=host):
+                try:
+                    server = self.raw(script, host=host)
+                except OSError:
+                    self.skipTest(f"{host} is not available")
+                with mock.patch.object(providers, "CONNECT_TIMEOUT", 0.3):
+                    events = list(providers.stream_chat(server.config(), "", USER, timeout=10))
+                self.assertEqual("".join(value for name, value in events if name == "delta"), "Bonjour, je fin")
 
-    def test_a_remote_address_keeps_the_short_wait_for_the_headers(self):
-        try:
-            server = self.raw(lambda conn, request: time.sleep(3), host="127.0.0.2")
-        except OSError:
-            self.skipTest("127.0.0.2 is not available")
+    def test_a_service_of_the_internet_keeps_the_short_wait_for_the_headers(self):
+        self.assertFalse(providers._at_home("https://api.exemple.test/v1"))
+        server = self.raw(lambda conn, request: time.sleep(3))
         started = time.monotonic()
-        with mock.patch.object(providers, "CONNECT_TIMEOUT", 0.4):
+        with mock.patch.object(providers, "CONNECT_TIMEOUT", 0.4), mock.patch.object(providers, "_at_home", lambda url: False):
             error = self.failure(server.config(), timeout=10)
         self.assertEqual((error.status, error.code, error.message), (503, "unreachable", "Stub est injoignable (délai dépassé)."))
         self.assertLess(time.monotonic() - started, 2)

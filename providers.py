@@ -190,10 +190,15 @@ def _is_local(url):
     return (urlsplit(url).hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
 
 
+def _at_home(url):
+    """On this computer or its owner's network: plain HTTP goes nowhere else (settings.py)."""
+    return _is_local(url) or urlsplit(url).scheme == "http"
+
+
 def _opener(url):
-    """Plain HTTP only goes to this computer and its owner's network (settings.py): straight there, since a proxy of the
-    environment would read the key on the way and does not reach that network. HTTPS follows it, the key in the tunnel."""
-    return _LOCAL_OPENER if _is_local(url) or urlsplit(url).scheme == "http" else _OPENER
+    """At home, straight there: a proxy of the environment would read the key on the way, and does not reach that
+    network. HTTPS follows it, the key in the tunnel."""
+    return _LOCAL_OPENER if _at_home(url) else _OPENER
 
 
 def _abort(response):
@@ -293,15 +298,15 @@ def _http_error(config, error, body=b""):
 
 
 def _open(config, path, payload=None, *, stream=True, timeout=None, call=None):
-    """La réponse dès l'arrivée de ses en-têtes. `timeout` borne la connexion et l'attente des en-têtes ; un modèle
-    local, qui peut charger avant de répondre, n'est borné que par l'échéance totale de `call`."""
+    """La réponse dès l'arrivée de ses en-têtes. `timeout` borne la connexion et l'attente des en-têtes ; un modèle de la
+    maison (_at_home), qui peut charger avant de répondre, n'est borné que par l'échéance totale de `call`."""
     label = config.get("label") or "Le fournisseur"
     headers = _headers(config, stream and payload is not None)
     _check(call)
     connect = CONNECT_TIMEOUT if timeout is None else timeout
     url = config["baseUrl"].rstrip("/") + path
     wait = connect
-    if stream and call is not None and _is_local(url):
+    if stream and call is not None and _at_home(url):
         wait = max(call.deadline - time.monotonic(), 0) + 1
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     try:
