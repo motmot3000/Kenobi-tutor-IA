@@ -105,6 +105,21 @@ class HelperTests(unittest.TestCase):
     def test_mark_escapes_are_decoded(self):
         self.assertEqual(unescape_mark(r"a\\b\nc"), "a\\b\nc")
 
+    @unittest.skipIf(os.name == "nt", "file modes and links")
+    def test_a_folder_that_was_there_keeps_its_rights_and_no_link_is_followed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shared, mine = Path(folder) / "shared", Path(folder) / "mine"
+            shared.mkdir(mode=0o755)
+            os.chmod(shared, 0o755)
+            mine.write_text("à moi", encoding="utf-8")
+            for name in ("token", f".token.{os.getpid()}"):  # links left where the token, or its draft, is written
+                os.symlink(mine, shared / name)
+            write_token(shared / "token", "a" * 48)
+            self.assertEqual((read_token(shared / "token"), mine.read_text(encoding="utf-8")), ("a" * 48, "à moi"))
+            self.assertEqual(shared.stat().st_mode & 0o777, 0o755)
+            write_token(Path(folder) / "new" / "token", "b" * 48)
+            self.assertEqual((Path(folder) / "new").stat().st_mode & 0o777, 0o700)
+
     def test_token_file_must_be_private(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sub" / "token"
