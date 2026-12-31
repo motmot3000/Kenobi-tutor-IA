@@ -1227,6 +1227,7 @@ function renderChat(session) {
     <section class="chat-view" aria-labelledby="chat-title">
       <h1 class="sr-only" id="chat-title">${e(session.title)}</h1>
       ${messages.length && connected ? `<a class="skip-link" href="#message-input">Aller à la zone de message</a>` : ""}
+      ${messages.length ? `<h2 class="sr-only">Discussion</h2>` : ""}
       <div class="message-list">
         ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : session.recallId ? renderRecallStart(session) : renderChatStart(lesson, session)}
       </div>
