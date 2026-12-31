@@ -244,6 +244,7 @@ test("the call greets for the place the learner is at and answers apart from the
   assert.match(sent.messages.at(-1).content, /^C'est quoi un if \?\n\n\[Interface — appel/);
   assert.equal(JSON.stringify((await (await api("state")).json()).courses[0].sessions), before, "nothing written in the sessions");
   assert.equal((await post("call/turn", { audio: "pas du base64 !" })).status, 400);
+  assert.equal((await post("call/turn", { audio: Buffer.from("pas un WAV").toString("base64") })).status, 400, "said before the stream answers 200");
   assert.equal((await post("call/turn", {})).status, 400);
 });
 

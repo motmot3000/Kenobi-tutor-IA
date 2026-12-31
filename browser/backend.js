@@ -961,6 +961,7 @@
       if (payload.audio.length > Math.floor((Shared.voice.MAX_AUDIO + 2) / 3) * 4) throw new ApiError(413, "Enregistrement trop long.");
       audio = Voice.fromBase64(payload.audio);
       if (!audio) throw new ApiError(400, "Enregistrement illisible.");
+      Voice.checkWav(audio); // refused with its own status, before the stream answers 200
     } else {
       textValue = strip(String(payload.text || ""));
       if (!textValue) throw new ApiError(400, "Message vide.");
