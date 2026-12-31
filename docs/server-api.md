@@ -9,26 +9,33 @@ Errors are JSON `{"error": "message in French"}` with the HTTP status; streamed 
 serve:
 
 - a body that is not a JSON object: **400** `Un objet JSON est attendu.` (invalid JSON or UTF-8: **400**
-  `Corps JSON invalide.`); a body past 16 MiB, counted in bytes: **413**;
+  `Corps JSON invalide.`); a body past 16 MiB (64 MiB for `POST api/state`), counted in bytes: **413**;
 - an unexpected failure: **500** `Erreur interne de Kenobi.` (also the `message` of a stream's `error` event);
 - **server** only: a `Host` that does not name the server's computer: **403** (see
   [self-hosting.md](self-hosting.md#use-it-from-other-devices)); a known path asked with another method: **405**
-  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**.
+  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**; a write that
+  finds the disk full: **507**. `HEAD` answers like `GET`, without the body.
 
 ## Health and state
 
-- `GET api/health` → `{status, version, mode: "server"|"browser", agent}`. `agent`: `{configured, model, provider,
-  providerId, problem, detail}` — is a model plugged, and the last error seen. No network call.
+- `GET api/health` → `{status, version, mode: "server"|"browser", agent}`. `agent`: `{connected, configured, name,
+  model, provider, providerId, problem, detail}` — is a model plugged (`connected` and `configured` say the same), and
+  the last error of that model: a limit or an outage for 10 minutes, a refused key or an unknown model until a reply
+  works. `name` is the tutor's. No network call.
 - `GET api/state` → the whole state (courses, modules, lessons, sessions, messages, memories), header `ETag` with the
   version tag. On first read the built-in course (`data/default-state.json`) is copied.
 - `GET api/state/tag` → `{tag}`: cheap check used by open pages every few seconds.
-- `POST api/state` (JSON, ≤ 16 MiB): saves the whole state. With `If-Match: "<tag>"`, refused with **409**
-  `{error, conflict: true, tag}` if the state changed since that version; the page then merges the messages it does
-  not have, drops the courses that were deleted elsewhere, and saves again. Answer: `{ok: true, tag}`. Validation
-  errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste des cours est
-  illisible. »), never a field name. A course removed from the state goes to the trash with its sessions, memory and
-  document. The page gives up a request that gets no answer after 20 seconds, plus one second for every
-  32 KiB that it sends or that the answer announces, and shows the save as failed.
+- `POST api/state` (JSON, ≤ 64 MiB): saves the whole state. With `If-Match: "<tag>"`, refused with **409**
+  `{error, conflict: true, tag}` if the state changed since that version; the page then reads the saved state, merges
+  both sides' changes against the version they share, and saves again. The page always sends the header; without it the
+  state is replaced as it is, whatever was saved meanwhile. Answer: `{ok: true, tag}`; the tag depends on the saved
+  content only. Validation errors: 400, with a sentence for the learner (« Cette sauvegarde est incomplète : la liste
+  des cours est illisible. »), never a field name. A secondary field of the wrong type is repaired or left out, and a
+  field the server does not know is kept as it is. Past 64 MiB: 413, and the message tells the learner how to make
+  room. A course removed from the state goes to the trash with its sessions, memory and document. The page gives up a
+  request that gets no answer after 20 seconds, plus one second for every 32 KiB that it sends or that the answer
+  announces, shows the save as failed and tries again; a refused save (400, 413) waits for a change, or for the learner
+  to come back to the page.
 - `GET api/memory?courseId=<id>[&download=1]` → the course memory, Markdown.
 
 ## Conversation
@@ -47,7 +54,9 @@ serve:
 ## Settings
 
 - `GET api/settings` → public settings: `learner`, `ai` (`provider, label, baseUrl, model, reasoning, hasKey,
-  keySource, configured`), `voice`, `providers`, `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.**
+  keySource, configured`), `voice`, `providers` (`id, label, baseUrl, keyUrl, keyless, keyOptional, editableUrl,
+  envKey`), `mistralVoices`, `localVoices`, `editable`, `mode`. **Never a key.** `envKey` says that the server's
+  environment holds a key for that provider (always false in the web version).
   **web**: also `vault {mode, locked, available, persistent}`, `voice.locked` and `voice.local {url, paired}`
   (`paired` only for a bridge paired by code, not for a speech server typed by hand). A key that is saved but locked
   by the passphrase counts as saved (`hasKey: true`), never as missing. `keyLost`: a sorted list of the saved
@@ -65,7 +74,8 @@ serve:
   (`<port>-<token>`), `voice.local.url` (+ `token`) sets any OpenAI-compatible speech server, `voice.local.clear`
   unpairs.
 - `POST api/settings/models` `{ai: {provider, baseUrl?, apiKey?}}` → `{models: [{id, label}]}` from the provider
-  (non-chat models filtered out).
+  (non-chat models filtered out). **server**: like every route of the settings page (`api/settings/test`,
+  `api/voice/test`, `api/voice/voices` and `api/voice/install` too), only from the server's computer.
 - `POST api/settings/test` → a tiny question to the saved model: `{ok, model, provider, sample, firstToken, elapsed}`.
 - **web** `POST api/settings/vault` `{action}`: `unlock {passphrase}`, `lock`, `mode {mode: device|passphrase|session,
   passphrase?}`, `forget` → public settings.
@@ -78,7 +88,8 @@ serve:
 ## Courses
 
 - `POST api/courses/import` `{filename, markdown, useAi?}` (≤ 300 000 characters) → events `progress {stage,
-  received?}`, then `done {course, notice}` or `error`. The document is kept; the course enters the state when the
+  received?}`, then `done {course, notice}` or `error`. The document is kept at once, under an id that no course of
+  the state or of the trash has, nor another document kept this way (**server**); the course enters the state when the
   page saves it.
 - `POST api/courses/write` `{wish}` (10 to 4 000 characters: what the learner wants to learn) → events `delta {text}`
   (the course document as the plugged model writes it), then `done {markdown, model, elapsed, truncated}` or `error`.

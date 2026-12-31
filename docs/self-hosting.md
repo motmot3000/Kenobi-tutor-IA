@@ -96,6 +96,12 @@ connection to a terminal bridge from a plain-HTTP page. Solutions:
 
 Other computers plug their own terminal with the downloaded bridge ([terminal.md](terminal.md)).
 
+**Whoever reaches the port is trusted.** There is no account and no password: every device of the network reads and
+saves the same progress, and can talk to Kenobi or call him, on your keys and at your expense. Only the settings and the
+server's terminal stay with the server's computer. In the same way the server cannot tell the accounts of that computer
+apart: each of them can change the settings and open a terminal with the rights of the account that runs the services.
+Do not open Kenobi to a network, nor run it on a computer, that you share with people you do not trust.
+
 **Which addresses are accepted.** Every route answers **403** when the `Host` header of the request does not name the
 server, so that a web page cannot reach your progress and your key through a domain name that it points to your
 computer (DNS rebinding). Accepted: an IP address, `localhost`, the name of the machine, any `*.local` (mDNS) or
@@ -136,6 +142,16 @@ Delete the token file to close the gateway.
 Progress lives in `data/runtime/` (`state.json`, one folder per course with `MEMORY.md` and the imported
 `COURSE.md`). Back it up like any folder. `~/.config/kenobi/settings.json` holds keys: never put it in a shared
 backup.
+
+`state.json` holds everything; a `MEMORY.md` is a readable summary of a course (its 20 latest sessions), written again
+when it changes. The page saves up to 64 MiB, hundreds of long sessions; past that it says so, and deleting a course
+makes room.
+
+**The trash.** A course you delete is kept in `data/runtime/corbeille/<course>-<date>-<time>/`: `course.json` (its plan,
+sessions and memory), `MEMORY.md` and `COURSE.md`. Kenobi never empties this folder: delete the copies you do not want
+any more whenever you like. To bring a course back, stop the server, add the content of its `course.json` to the
+`courses` list of `state.json`, and move its `COURSE.md` to `data/runtime/<course>/`. A folder of `data/runtime/` that
+only holds a `COURSE.md` comes from an import that was given up: it can go too.
 
 ## Tests
 
