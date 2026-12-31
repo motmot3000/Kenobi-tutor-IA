@@ -703,8 +703,8 @@
     const [voiceEngine, voice] = chooseEngine(config, engine, fetchImpl);
     if (voiceEngine.problem()) return { greetings: [], fillers: [] };
     const clean = Py.slice(Py.strip(String(name || "").replace(NAME_UNSAFE, "")), 30);
-    const server = voiceEngine instanceof LocalVoice ? [voiceEngine.url, voiceEngine.sttModel, voiceEngine.ttsModel] : [];
-    const key = JSON.stringify([config.engine, voice, clean, config.swissNumbers, config.fillers, ...server]);
+    const model = voiceEngine instanceof LocalVoice ? [voiceEngine.url, voiceEngine.sttModel, voiceEngine.ttsModel] : [voiceEngine.model];
+    const key = JSON.stringify([config.engine, voice, clean, config.swissNumbers, config.fillers, ...model]);
     const cached = phraseCache.get(key);
     if (cached && (cached.greetings.length || clock() - cached.at < 60)) {
       return { greetings: cached.greetings, fillers: cached.fillers };

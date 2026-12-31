@@ -450,6 +450,11 @@ test("greetings and fillers are said once in the chosen voice and kept", async (
   assert.equal(engine.spoken.length, count);
   const plain = await V.phrases({ config: voiceConfig({ fillers: false }), engine: [engine, "voix"], name: "" });
   assert.deepEqual([plain.greetings[0].text, plain.fillers.length], ["Oui ?", 0]);
+  // Another ElevenLabs model of the same voice does not say them the same way.
+  const before = engine.spoken.length;
+  engine.model = "eleven_multilingual_v2";
+  await V.phrases({ config: voiceConfig({ fillers: false }), engine: [engine, "voix"], name: "" });
+  assert.equal(engine.spoken.length, before + Shared.voice.GREETINGS.length);
 
   V._resetPhrases();
   const broken = new FakeEngine({ failOn: "Voyons" });

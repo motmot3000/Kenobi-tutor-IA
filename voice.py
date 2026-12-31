@@ -753,7 +753,7 @@ class VoiceManager:
         if engine.problem():
             return {"greetings": [], "fillers": []}
         name = re.sub(r"[^\w' -]", "", name or "").strip()[:30]
-        key = (config["engine"], voice, name, config["swissNumbers"], config["fillers"])
+        key = (config["engine"], voice, getattr(engine, "model", ""), name, config["swissNumbers"], config["fillers"])
         with self._phrases_lock:
             cached = self._phrases.get(key)
         if cached and (cached["greetings"] or time.monotonic() - cached["at"] < 60):

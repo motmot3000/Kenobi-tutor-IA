@@ -333,6 +333,11 @@ class TurnTests(unittest.TestCase):
         self.manager.phrases("Camille")
         self.assertEqual(len(engine.spoken), count)
         self.assertEqual(self.manager.phrases("")["greetings"][0]["text"], "Oui ?")
+        # Another ElevenLabs model of the same voice does not say them the same way.
+        count = len(engine.spoken)
+        engine.model = "eleven_multilingual_v2"
+        self.manager.phrases("")
+        self.assertEqual(len(engine.spoken), count + len(voice.GREETINGS) + len(voice.FILLERS))
 
     def test_a_failed_greeting_stops_the_other_syntheses(self):
         lock, started = threading.Lock(), []
