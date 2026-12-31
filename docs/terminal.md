@@ -39,7 +39,8 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
   `bash exercice.sh`, `ruby`, `php`, `go run`, `java`. A second Run is ignored until the shell says the command
   started, and a shell that has exited must be restarted first.
 - Run is refused while something else holds the terminal: a program that has not ended, or a question asked by the
-  start-up files of the shell. Only cmd cannot tell (it has no command tracking): wait for its prompt.
+  start-up files of the shell. Two cases stay out of sight, where you have to wait for the prompt: anything that runs
+  in cmd, which has no command tracking, and the `read` of a plain `sh`.
 - Saving keeps the file's permissions (an executable script stays executable); a new file is yours only (0600). The
   file is replaced whole: a crash, a full disk or a power cut leaves the version before. Each save carries the
   modification date of the version the editor holds: if the file changed on disk since (another editor, a command of
