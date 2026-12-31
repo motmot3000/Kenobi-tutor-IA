@@ -388,8 +388,8 @@
     return fields;
   }
 
-  // A QCM without two different choices has nothing to click: its question and its lines stay in the text, but not its
-  // answer nor the explanation (tutor._plain_quiz, core.js: plainQuiz).
+  // A QCM without two different choices has nothing to click, and a click answers one QCM per reply, the first: the
+  // question and the lines of the others stay in the text, but not their answer nor explanation (core.js: plainQuiz).
   function plainQuiz(body) {
     const lines = [];
     let hidden = false;
@@ -414,7 +414,7 @@
       const type = hasOwn(T.BLOCK_KINDS, plain) ? T.BLOCK_KINDS[plain] : hasOwn(T.BLOCK_KINDS, lower) ? T.BLOCK_KINDS[lower] : null;
       if (!type) return whole;
       const fields = blockFields(body);
-      if (type === "qcm" && new Set(fields.choix).size < 2) return plainQuiz(body);
+      if (type === "qcm" && (new Set(fields.choix).size < 2 || blocks.some((block) => block.type === "qcm"))) return plainQuiz(body);
       blocks.push({ type, fields });
       return "";
     });

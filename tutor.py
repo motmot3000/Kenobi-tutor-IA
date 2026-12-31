@@ -880,8 +880,8 @@ def _block_fields(body):
 
 
 def _plain_quiz(body):
-    """Un QCM sans deux choix différents n'a rien à cliquer : sa question et ses lignes restent dans le texte, pour une
-    réponse avec des mots, sans sa réponse ni l'explication (core.js : plainQuiz)."""
+    """Un QCM sans deux choix différents n'a rien à cliquer, et un clic répond à un seul QCM par réponse, le premier : la
+    question et les lignes des autres restent dans le texte, sans leur réponse ni l'explication (core.js : plainQuiz)."""
     lines, hidden = [], False
     for line in body.split("\n"):
         key, value = next(iter(_block_fields(line).items()), ("", ""))
@@ -909,7 +909,8 @@ def read_blocks(value):
         if not block_type:
             return match.group(0)
         fields = _block_fields(match.group(2))
-        if block_type == "qcm" and len(set(fields.get("choix", []))) < 2:
+        already = any(block["type"] == "qcm" for block in blocks)
+        if block_type == "qcm" and (already or len(set(fields.get("choix", []))) < 2):
             return _plain_quiz(match.group(2))
         blocks.append({"type": block_type, "fields": fields})
         return ""

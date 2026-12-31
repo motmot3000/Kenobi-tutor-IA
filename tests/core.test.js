@@ -1266,6 +1266,13 @@ test("a QCM without two different choices stays in the text, to be answered in w
   assert.equal(C.messageQuiz(session.messages[1]), null);
 });
 
+test("a reply has one QCM to click: a second one stays in the text", () => {
+  const quiz = (question, right) => `\`\`\`kenobi-qcm\nquestion: ${question}\nchoix: a\nchoix: b\nreponse: ${right}\n\`\`\``;
+  const { text, blocks } = C.extractKenobiBlocks(`Deux questions.\n\n${quiz("Un ?", 1)}\n\n${quiz("Deux ?", 2)}`);
+  assert.deepEqual(blocks.map((block) => block.fields.question), ["Un ?"], "a click is judged by the QCM it was made on");
+  assert.equal(text, "Deux questions.\n\nDeux ?\n- a\n- b");
+});
+
 test("the same choice written twice is one option, and the click and the message tell the same verdict", () => {
   for (const [reponse, right] of [["1", "Oui"], ["2", "Oui"], ["3", "Non"], ["Non", "Non"]]) {
     for (const seed of ["a", "b", "c", "d"]) {

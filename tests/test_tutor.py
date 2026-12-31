@@ -840,6 +840,10 @@ class BlockReadingTests(unittest.TestCase):
         self.assertEqual(read("question: Que vaut x ?\nA. 12\nB : 13\nréponse: A")[0],
                          "Regarde.\n\nQue vaut x ?\nA. 12\nB : 13\n\nÀ toi.")
         self.assertEqual([block["type"] for block in read("choix: oui\nchoix: non")[1]], ["qcm"])
+        # Une réponse a une seule carte : un second QCM reste dans le texte.
+        quiz = "```kenobi-qcm\nquestion: {}\nchoix: a\nchoix: b\nreponse: 1\n```"
+        text, blocks, _opened = tutor.read_blocks("Deux.\n\n" + quiz.format("Un ?") + "\n\n" + quiz.format("Deux ?"))
+        self.assertEqual((text, [block["fields"]["question"] for block in blocks]), ("Deux.\n\nDeux ?\n- a\n- b", ["Un ?"]))
         # Il n'a pas eu de carte à cliquer : le rappel de proposer un QCM reste dû.
         self.assertEqual(tutor.replies_since_quiz({"messages": [says("Q ?\n```kenobi-qcm\nchoix: 12\n```")]}), 1)
 

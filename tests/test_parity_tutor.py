@@ -1073,6 +1073,8 @@ BLOCK_TEXTS = [
     "```kenobi-memoire\nretenir: un fait simple\n- Note libre : un fait\n- un autre fait derrière\n```",
     "```kenobi-bilan\n- statut: acquise\n- acquis: écrit une boucle\n- à revoir: portée\n- résumé: bien\n```",
     "```kenobi-bilan\nacquis:\n- statut: acquise\n```",
+    "Un.\n```kenobi-qcm\nquestion: a ?\nchoix: 1\nchoix: 2\n```\nDeux.\n```kenobi-qcm\nquestion: b ?\nchoix: 3\nchoix: 4\nreponse: 1\n```",
+    "```kenobi-qcm\nchoix: 1\n```\n```kenobi-pret\n```\n```kenobi-qcm\nchoix: 1\nchoix: 2\n```",
 ]
 
 # Every short sequence of these lines is a block body: what one reader makes of a line depends on the lines before it.
