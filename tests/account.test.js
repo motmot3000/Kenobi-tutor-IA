@@ -379,6 +379,26 @@ test("a backup over the limit of an account is refused before it is read", async
   assert.equal(calls.filter((call) => call.url === "api/backup").length, 1);
 });
 
+test("what the server says of the account, its messages and its devices is shown as text", async () => {
+  const MARKUP = "\"'><img src=x onerror=alert(1)>";
+  const refused = { status: 500, body: { error: MARKUP } };
+  const routes = {
+    "api/account": ok({ account: { ...ACCOUNT, email: MARKUP, name: MARKUP, hasPassword: false, google: true }, unread: 0 }),
+    "api/account/sessions": ok({ sessions: [{ agent: MARKUP, lastSeenAt: MARKUP, current: true }] }),
+    "GET api/account/messages": ok({ messages: [{ id: "m-1", from: "team", subject: MARKUP, body: MARKUP, at: MARKUP }] })
+  };
+  for (const [tab, extra] of [["account", {}], ["messages", {}], ["data", {}],
+    ["account", { "api/account/sessions": refused }], ["messages", { "GET api/account/messages": refused }]]) {
+    const { doc } = await opened({ reply: server({ ...routes, ...extra }) }, tab);
+    for (const id of ["account-body-panel", "account-devices", "account-thread"]) {
+      const part = doc.getElementById(id);
+      if (!part) continue; // the list of another tab
+      assert.doesNotMatch(part.innerHTML, /<img/, `${tab}, ${id}`);
+      assert.match(part.innerHTML, /&lt;img/, `${tab}, ${id}`);
+    }
+  }
+});
+
 test("a request the browser cannot send, or an answer with no sentence, is told in French with no code", async () => {
   const offline = await opened({ reply: server({ "POST api/account/profile": () => { throw new TypeError("Failed to fetch"); } }) });
   offline.doc.getElementById("account-name").value = "Ada";
