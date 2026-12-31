@@ -105,6 +105,39 @@ test("a slow microphone is recorded at its own rate", async () => {
   }
 });
 
+test("a page that freezes while someone starts to speak loses nothing of the sentence", async () => {
+  const env = createEnv();
+  await startCall(env);
+  await feed(env, 0.001, 400);
+  const from = env.world.now;
+  const meter = env.world.meters.at(-1);
+  const frame = (rms) => new Float32Array(1920).fill(rms);
+  advance(env.world, 1200); // the frames wait for the page, then come all at once
+  for (let index = 1; index <= 30; index += 1) meter.port.onmessage({ data: { rms: 0.2, ms: from + 40 * index, pcm: frame(0.2) } });
+  await feed(env, 0.2, 400);
+  await feed(env, 0.001, 800);
+  await flushAll();
+  const { samples, rate } = recording(lastTurn(env));
+  const spoken = samples.filter((value) => value > 0.1 * 0x7fff).length / rate;
+  assert.ok(Math.abs(spoken - 1.6) < 0.01, `${spoken} s of the 1.6 s said`);
+});
+
+test("each call listens to the room afresh, though its audio clock starts again", async () => {
+  const env = createEnv();
+  await startCall(env);
+  await feed(env, 0.02, 6000); // a noisy room: the gate rises
+  env.api.hangup();
+  await flushAll();
+  env.world.now = 0;
+  element(env, "call-start").click();
+  await flushAll(30);
+  await feed(env, 0.001, 400);
+  await feed(env, 0.03, 1200); // a soft voice, in a quiet one
+  await feed(env, 0.001, 800);
+  await flushAll();
+  assert.equal(env.world.turns.length, 1);
+});
+
 test("the audio thread hands its frames over, it does not copy them", () => {
   const { messages, hear } = createMeter();
   hear(new Float32Array(48000).fill(0.25));

@@ -57,7 +57,7 @@
   // Les échanges de l'appel en cours ({role: user | assistant, content}), et leur fil à l'écran.
   let transcript = [];
   let thread = [];
-  const vad = VoiceActivity ? new VoiceActivity() : null;
+  let vad = null;                // one per call, like the audio clock it follows
 
   // ── Voix de Kenobi ────────────────────────────────────────────────────────
 
@@ -371,17 +371,17 @@
 
   // ── Micro ─────────────────────────────────────────────────────────────────
 
-  function onFrame({ rms, pcm }) {
+  // `ms` is the time of the frame on the audio clock: when the page was busy, frames arrive all at once.
+  function onFrame({ rms, ms, pcm }) {
     if (!call || muted || suspended) return;
-    const now = performance.now();
     micLevel = rms;
     const sound = call.encode(pcm);
-    const ms = (frame) => frame.length / call.rate * 1000;
+    const length = (frame) => frame.length / call.rate * 1000;
     ring.push(sound);
-    ringMs += ms(sound);
-    while (ring.length > 1 && ringMs - ms(ring[0]) >= PREROLL_MS) ringMs -= ms(ring.shift());
+    ringMs += length(sound);
+    while (ring.length > 1 && ringMs - length(ring[0]) >= PREROLL_MS) ringMs -= length(ring.shift());
     const speaking = player.playing();
-    const event = vad.tick(rms, now, speaking);
+    const event = vad.tick(rms, ms, speaking);
     if (event === "start") beginUtterance(speaking);
     else if (utt) utt.frames.push(sound);
     if (utt && utt.barge && !utt.confirmed && vad.voicedMs >= BARGE_CONFIRM_MS) confirmBarge();
@@ -988,6 +988,7 @@
         else if (suspended) resumeMic();
       };
       starting = false; muted = false; suspended = false;
+      vad = new VoiceActivity();
       forgetSound(); utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
       transcript = []; thread = [];
       changeThread((box) => box.replaceChildren());
