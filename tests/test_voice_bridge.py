@@ -1411,6 +1411,7 @@ class WhisperFilesTests(unittest.TestCase):
 FAKE_WORKER = r'''
 import json
 import sys
+import time
 import wave
 
 with open(sys.argv[1], "a") as log:
@@ -1426,6 +1427,8 @@ for line in sys.stdin:
     if request["op"] == "tts":
         if request["text"] == "plante":
             sys.exit(3)
+        if request["text"] == "lente":
+            time.sleep(30)
         with wave.open(request["path"], "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
@@ -1555,6 +1558,42 @@ class LocalEngineTests(unittest.TestCase):
         with self.assertRaises(vb.VoiceBridgeError):
             engine.speak("Encore", "pierre")
         self.assertEqual(self.starts(), 1)
+
+    def test_closing_during_a_request_says_so(self):
+        engine, failures = self.engine(), []
+
+        def request():
+            try:
+                engine.speak("lente", "pierre")
+            except vb.VoiceBridgeError as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (engine.worker and engine.worker.asked):
+            time.sleep(0.02)
+        process = engine.worker.process
+        engine.close()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNotNone(process.poll())
+        # Not « elle redémarre à la prochaine demande »: nothing starts again once the bridge is closed.
+        self.assertEqual([(error.status, error.message) for error in failures], [(503, "Le pont de la voix s'arrête.")])
+        self.assertFalse([message for message in self.messages if "arrêtée" in message])
+
+    def test_a_stop_asked_while_the_worker_is_being_launched_is_obeyed(self):
+        launched, real = [], subprocess.Popen
+
+        def launch(*arguments, **options):
+            worker.stop()  # close() comes in just before the process exists
+            launched.append(real(*arguments, **options))
+            return launched[0]
+
+        worker = vb.Worker([sys.executable, str(self.script), str(self.log)])
+        with mock.patch.object(vb.subprocess, "Popen", launch), self.assertRaises(vb.VoiceBridgeError):
+            worker.start()
+        self.assertIsNotNone(launched[0].poll())
 
     def test_closing_while_the_models_load_stops_the_worker_that_is_loading(self):
         script = self.dir / "slow_worker.py"

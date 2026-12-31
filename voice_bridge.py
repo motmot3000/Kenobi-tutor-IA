@@ -428,6 +428,7 @@ class Worker:
     def __init__(self, command):
         self.command = [str(part) for part in command]
         self.process = None
+        self.stopped = False
         self.replies = queue.Queue()
         self.asked = 0  # number of the last request: its reply bears it
         # Only what the worker says while loading: once ready, its stderr is read and dropped (no content kept).
@@ -457,6 +458,9 @@ class Worker:
             raise unavailable(f"Impossible de lancer la voix ({self.command[0]}) : relance kenobi-voice.py avec "
                               "--installer pour la réparer.") from None
         process = self.process
+        if self.stopped:  # asked while the process was being launched: there was nothing to stop yet
+            self.stop()
+            raise unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
         threading.Thread(target=self._read_replies, args=(process,), daemon=True).start()
         errors = threading.Thread(target=self._read_errors, args=(process,), daemon=True)
         errors.start()
@@ -533,6 +537,7 @@ class Worker:
             pass
 
     def stop(self):
+        self.stopped = True
         process, self.process = self.process, None
         if process is None:
             return
@@ -612,6 +617,7 @@ class LocalEngine:
                 raise VoiceBridgeError("La synthèse de la voix n'a rien produit.", 500) from None
 
     def close(self):
+        """Stop the worker for good, even in the middle of a request: closing the window does not wait for it."""
         self.closed = True  # first: no worker starts from now on, one that is loading is stopped below
         acquired = self.lock.acquire(timeout=1)
         try:
@@ -649,6 +655,10 @@ class LocalEngine:
                 raise
             finally:
                 self.last_used = time.monotonic()
+        except VoiceBridgeError:
+            if self.closed:  # whatever the worker was doing: nothing is broken, and nothing will start again
+                raise unavailable("Le pont de la voix s'arrête.") from None
+            raise
         finally:
             self.lock.release()
 
