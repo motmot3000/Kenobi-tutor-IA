@@ -56,7 +56,7 @@ if not WINDOWS:
     import pwd
     import termios
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 # 2 : un refus est expliqué dans la WebSocket (code faux, adresse refusée) ; toute page locale entre avec le jeton.
 # 3 : le jeton ne circule plus. Page et pont se prouvent l'un à l'autre qu'ils le connaissent (message `hello`, puis
 #     `challenge`, puis `auth`) ; le lien qui ouvre Kenobi porte un code d'ouverture à usage unique, que le pont
