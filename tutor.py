@@ -570,7 +570,12 @@ TERMINAL_STATES = {
     "open": "Terminal intégré : ouvert. Tu ne reçois que ce qu'il choisit de te montrer.",
     "closed": "Terminal intégré : fermé. Il peut l'ouvrir en bas de la page.",
 }
-DEFAULT_FILES = {"python": "exercice.py", "javascript": "exercice.js", "shell": "exercice.sh", "autre": "exercice.txt"}
+DEFAULT_FILES = {"python": "exercice.py", "javascript": "exercice.js", "cpp": "exercice.cpp",
+                 "shell": "exercice.sh", "autre": "exercice.txt"}
+CPP_RULES = """C++ : Run local compile un seul fichier .cpp en C++20 avec g++ ou clang++ puis le lance si la compilation
+réussit. Pour plusieurs fichiers, CMake ou des arguments, donne les commandes du terminal ; demande les sources ou
+sorties pertinentes si tu ne les as pas. Fais prédire le résultat avant l'essai. En cas d'erreur, distingue compilation,
+édition de liens et exécution. Un résultat correct ne valide pas un accès hors limites ni un emprunt périmé."""
 
 
 # ── Lecture de l'état ───────────────────────────────────────────────────────
@@ -1175,9 +1180,11 @@ def build_system(state, session_id, *, learner=None, data_dir=None, runtime_dir=
     tools = turn.tools
     persona = PERSONA.replace("{name}", name).replace("{course}", _line(turn.course.get("title") or "cours"))
     protocol = PROTOCOL_BASE.replace("{name}", name) + "\n\n" + (
-        PROTOCOL_SHELL if tools["terminal"] and tools["language"] not in ("python", "javascript") else
+        PROTOCOL_SHELL if tools["terminal"] and tools["language"] not in ("python", "javascript", "cpp") else
         PROTOCOL_CODE.replace("{file}", tools["file"])
         if tools["terminal"] else PROTOCOL_NO_CODE)
+    if tools["terminal"] and tools["language"] == "cpp":
+        protocol += "\n\n" + CPP_RULES
     rules = [RECAP_RULES] if turn.lesson and turn.lesson.get("kind") == "recap" else []
     if turn.recall is not None:
         rules = [RECALL_RULES.replace("{name}", name)]
@@ -1373,7 +1380,7 @@ def turn_note(session, message, tools, revision=False, module_recap=False, worki
                      "puis la suite ; sortie juste : ce qui manque par rapport à la consigne ; pas encore : ce qui ne "
                      "va pas, précisément, et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne "
                      "répète pas l'attendu")
-        if tools.get("language") not in ("python", "javascript"):
+        if tools.get("language") not in ("python", "javascript", "cpp"):
             notes.append("ne sois pas pointilleux : juge la compréhension, l'effet des commandes dans l'ordre et l'état démontré "
                          "(une sortie vide peut être normale, une erreur corrigée en chemin ou une variante valable "
                          "ne pénalise pas) ; si une preuve manque vraiment, demande-la")

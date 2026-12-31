@@ -33,15 +33,16 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Four full built-in courses to start from zero**: **Python** (14 modules, 129 lessons), **Linux** (9 modules, 61
+- **Five full built-in courses to start from zero**: **Python** (14 modules, 129 lessons), **Linux** (9 modules, 61
   lessons — terminal, servers, security, Docker, AI era), **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
-  bisect, secrets, AI era) and **JavaScript** (11 modules, 77 lessons — mental models, modern ES, DOM, async, APIs,
-  Canvas, Node.js, tests, AI era). Add your own courses from a Markdown document, or describe what you want to learn
-  and let your AI write the course for you.
+  bisect, secrets, AI era), **JavaScript** (11 modules, 77 lessons — mental models, modern ES, DOM, async, APIs,
+  Canvas, Node.js, tests, AI era) and **C++** (21 modules, 123 lessons — from the first compilation to a tested
+  prediction tool and the review of AI-generated code). Add your own courses from a Markdown document, or describe what
+  you want to learn and let your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
   answer buttons), feedback on submitted work, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
-- **An integrated terminal**: run Python and JavaScript locally as often as you like. « Montrer à Kenobi » sends
+- **An integrated terminal**: run Python, JavaScript and C++ locally as often as you like. « Montrer à Kenobi » sends
   the latest run's code and output for feedback. In Linux and Git, share selected text or recent commands and results.
 - **A voice call**: call Kenobi from anywhere in the app to ask questions; it knows where you are (the plan, a
   lesson) and what you have learned, explains the notions and leaves the lesson itself to the conversation. An
@@ -199,7 +200,7 @@ Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 | `terminal_bridge.py` | The terminal bridge (downloaded as `kenobi-terminal.py`) |
 | `voice_bridge.py` | The local voice bridge (downloaded as `kenobi-voice.py`) |
 | `account/` | « Mon compte », for a hosted version with accounts only: inactive in both versions above |
-| `data/` | The built-in courses: Python, Linux, Git and JavaScript (`default-state.json`, `plan-formation-*.md`) |
+| `data/` | The built-in courses: Python, Linux, Git, JavaScript and C++ (`default-state.json`, `plan-formation-*.md`) |
 | `courses/` | Community course library |
 | `assets/` | Pictures, fonts, xterm.js and TourGuide JS |
 | `scripts/` | `build_browser.py` (shared texts and constants), `build_site.py` (static site), `installer_voix.py` (local voice) |

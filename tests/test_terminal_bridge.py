@@ -1030,6 +1030,32 @@ class FileTests(unittest.TestCase):
             self.bridge.start_run("lecon", "donnees.csv", "a,b\n")
         self.assertFalse((Path(self.folder.name) / "lecon" / "donnees.csv").exists())  # rien d'écrit pour un Run refusé
 
+    def test_cpp_requires_a_compiler_and_does_not_follow_an_output_link(self):
+        with mock.patch.object(bridge_module, "find_executable", return_value=None):
+            with self.assertRaisesRegex(BridgeError, "Compilateur C\\+\\+20"):
+                self.bridge.start_run("lesson", "main.cpp", "int main() {}")
+        self.assertFalse((Path(self.folder.name) / "lesson" / "main.cpp").exists())
+        folder = self.bridge.lesson_dir("lesson")
+        folder.mkdir()
+        output = folder / (".kenobi-run.exe" if bridge_module.WINDOWS else ".kenobi-run")
+        try:
+            output.symlink_to(folder / "other")
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        with mock.patch.object(bridge_module, "find_executable", return_value="/usr/bin/g++"):
+            with self.assertRaisesRegex(BridgeError, "lien"):
+                self.bridge.run_command("lesson", "main.cpp")
+
+    def test_cpp_falls_back_to_clang_and_guards_execution_on_windows(self):
+        with mock.patch.object(bridge_module, "WINDOWS", True), \
+                mock.patch.object(bridge_module, "find_executable", side_effect=lambda name: name == "clang++"):
+            self.bridge.shell_kind = "powershell"
+            command = self.bridge.run_command("lesson", "sample.cpp")
+            self.assertIn("clang++ -std=c++20", command)
+            self.assertIn("; if ($?) { ./.kenobi-run.exe }", command)
+            self.bridge.shell_kind = "cmd"
+            self.assertTrue(self.bridge.run_command("lesson", "sample.cpp").endswith(" && .\\.kenobi-run.exe"))
+
     def test_run_command_changes_folder_only_when_needed(self):
         command = self.bridge.run_command("mimo-basics", "exercice.py")
         python = self.bridge.python_cmd or "python3"
@@ -1358,6 +1384,28 @@ class LiveBridgeMixin:
         refused = client.wait_for(lambda event: event.get("id") == "o1")
         self.assertEqual(refused["t"], "error")
         client.close()
+
+    @unittest.skipUnless(shutil.which("g++") or shutil.which("clang++"), "C++ compiler unavailable")
+    def test_cpp_run_compiles_the_first_example_and_never_runs_a_stale_binary(self):
+        document = (ROOT / "data" / "plan-formation-cpp.md").read_text(encoding="utf-8")
+        source = document.split("```cpp\n", 1)[1].split("```", 1)[0]
+        client = self.connect()
+        self.addCleanup(client.close)
+        place = {"lesson": "cpp0-affichage", "course": "cpp", "file": "exercice.cpp"}
+        for key, code in (("valid", source), ("broken", "int main() { return 0 }\n")):
+            client.send({"t": "open", "id": f"open-{key}", **place})
+            opened = client.wait_for(lambda event: event.get("id") == f"open-{key}")
+            client.send({"t": "run", "id": key, **place, "code": code, "mtime": opened.get("mtime", 0)})
+            started = client.wait_for(lambda event: event.get("id") == key)
+            self.assertEqual(started["t"], "run-started")
+            done = client.wait_for(lambda event: event["t"] == "command-done", timeout=30)
+            self.assertEqual((done["source"], done["runId"], done["code"]), ("run", started["runId"], code))
+            if key == "valid":
+                self.assertEqual((done["exit"], done["output"]), (0, "Quai 3\nDepart"))
+            else:
+                self.assertNotEqual(done["exit"], 0)
+                self.assertIn("exercice.cpp", done["output"])
+                self.assertNotIn("Quai 3", done["output"])
 
     def test_linux_git_sequence_reports_directory_errors_and_silent_success(self):
         if self.shell not in ("bash", "zsh") or not shutil.which("git"):

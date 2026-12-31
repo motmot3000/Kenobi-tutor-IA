@@ -20,13 +20,13 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
 
 - With an AI connected, the model analyses the document: title, level, goals, modules and lessons, what each lesson
   must teach (observable skills), durations, and whether the course needs the editor and terminal (Python,
-  JavaScript, shell, other language) or not (theory). The document is sent to your AI provider for this.
+  JavaScript, C++, shell, other language) or not (theory). The document is sent to your AI provider for this.
 - Without AI, or if the analysis fails, the plan comes from the headings: `##` modules, `###` lessons (or the list
   items of a module without lessons). The preview says so, and that the durations are indicative: 20 minutes per
   lesson, 45 for a lesson whose title says « projet ». Also read without AI:
   - the lines **Niveau :** and **Langage et outils :** of the header. The second one decides the terminal: anything
     but « sans terminal » opens the editor and the terminal, and the first tool named gives the language (Python,
-    JavaScript, or shell for the command line and Git). Without this line, a code block (` ```python `…) opens it;
+    JavaScript, C++ or shell for the command line and Git). Without this line, a code block (` ```python `, ` ```cpp `…) opens it;
   - the lines **Objectif :** of a lesson (« Notions : » and « Exercice type : » describe the lesson, they are not goals).
 
   Only a section whose whole title is one of these names is set aside, never a module that merely contains such a
@@ -52,7 +52,7 @@ Rail › **« Ajouter un cours »**. Three ways to get the document:
 One or two sentences: who it is for and what it teaches.
 
 **Niveau :** débutant
-**Langage et outils :** Python, dans l'éditeur et le terminal — or JavaScript, shell, Git, SQL… ;
+**Langage et outils :** Python, dans l'éditeur et le terminal — or C++20, JavaScript, shell, Git, SQL… ;
 « sans terminal » for a theory course
 
 ## Objectifs du cours
@@ -99,10 +99,13 @@ to be imported, nothing needs to be:
   sets the level Kenobi aims at;
 - **Linux** (9 modules, 61 lessons, 9 of them recaps) — `data/plan-formation-linux.md`;
 - **Git** (8 modules, 51 lessons, 8 of them recaps) — `data/plan-formation-git.md`;
-- **JavaScript** (11 modules, 77 lessons, 11 of them recaps) — `data/plan-formation-javascript.md`.
+- **JavaScript** (11 modules, 77 lessons, 11 of them recaps) — `data/plan-formation-javascript.md`;
+- [**C++**](../data/plan-formation-cpp.md) (21 modules, 123 lessons, including 21 recaps and 21 projects) —
+  C++20, the standard library, object lifetimes, testing, performance, concurrency, inference and AI code review.
+  See [running C++](terminal.md#c) for the local compiler requirements.
 
-The recaps are in the plans only (`"kind": "recap"`), not in the documents: the final module of Python,
-the portfolio, has none.
+The plans mark recaps with `"kind": "recap"`. The C++ document also gives each recap its own objectives.
+The final module of Python, the portfolio, has none.
 
 The plan of each built-in course present in the learner's state follows these files: on load and save, titles,
 durations, goals and order are aligned, while progress and sessions are kept. A renamed lesson keeps its progress

@@ -100,12 +100,13 @@ FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 TEXT_SUFFIXES = {
     ".py", ".txt", ".csv", ".json", ".md", ".toml", ".cfg", ".ini", ".xml",
     ".html", ".css", ".js", ".sql", ".yaml", ".yml",
-    ".sh", ".mjs", ".ts", ".c", ".h", ".cpp", ".java", ".rs", ".go", ".rb", ".php",
+    ".sh", ".mjs", ".ts", ".c", ".h", ".hpp", ".cpp", ".java", ".rs", ".go", ".rb", ".php",
 }
 # Ce que Run sait lancer d'un clic : un interpréteur par extension. Le reste se tape dans le terminal.
 RUNNERS = {".js": "node", ".mjs": "node", ".sh": "bash", ".rb": "ruby", ".php": "php", ".go": "go run", ".java": "java"}
 SCRIPT_PROGRAM_RE = re.compile(r"(?:node|nodejs|bash|sh|zsh|ruby|php|java)(?:\.exe)?$", re.IGNORECASE)
 PYTHON_PROGRAM_RE = re.compile(r"(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?$", re.IGNORECASE)
+CPP_PROGRAM_RE = re.compile(r"(?:g\+\+|clang\+\+|c\+\+)(?:\.exe)?$", re.IGNORECASE)
 POWERSHELL_KINDS = {"pwsh", "powershell"}
 # Shells that edit the line being typed themselves: at their prompt, the terminal neither echoes nor waits for Enter.
 LINE_EDITORS = {"bash", "zsh", "fish"} | POWERSHELL_KINDS
@@ -1605,6 +1606,8 @@ class TerminalBridge:
                 continue
             if PYTHON_PROGRAM_RE.fullmatch(program):
                 suffixes = (".py",)
+            elif CPP_PROGRAM_RE.fullmatch(program):
+                suffixes = (".cpp",)
             elif SCRIPT_PROGRAM_RE.fullmatch(program):
                 suffixes = tuple(RUNNERS)
             else:
@@ -1691,7 +1694,7 @@ class TerminalBridge:
         if not isinstance(name, str) or not FILE_RE.fullmatch(name):
             raise BridgeError("Nom de fichier refusé : lettres sans accent, chiffres, point, tiret ou souligné.")
         if Path(name).suffix.lower() not in TEXT_SUFFIXES:
-            raise BridgeError("L'éditeur ouvre les fichiers texte : .py, .js, .sh, .txt, .csv, .json, .md…")
+            raise BridgeError("L'éditeur ouvre les fichiers texte : .py, .js, .cpp, .h, .sh, .txt, .csv, .json, .md…")
         path = self.lesson_dir(lesson, course) / name
         if path.is_symlink():
             raise BridgeError("Ce fichier est un lien : ouvre-le dans le terminal.")
@@ -1771,19 +1774,37 @@ class TerminalBridge:
                     break
         return {"files": files, "path": pretty_path(folder, self.home)}
 
+    def _cpp_command(self, target, name):
+        compiler = next((tool for tool in ("g++", "clang++") if find_executable(tool)), None)
+        if not compiler:
+            raise BridgeError("Compilateur C++20 introuvable : installe g++ ou clang++, puis relance le pont du terminal.")
+        binary = ".kenobi-run.exe" if WINDOWS else ".kenobi-run"
+        output = target / binary
+        if output.is_symlink() or (output.exists() and (not output.is_file() or output.stat().st_nlink > 1)):
+            raise BridgeError(f"Compilation refusée : {binary} est un lien ou un fichier spécial.")
+        threads = "" if WINDOWS else " -pthread"
+        build = f"{compiler} -std=c++20 -Wall -Wextra -Wpedantic{threads} {name} -o {binary}"
+        # Never launch the previous binary after a compiler error. Windows PowerShell 5 has no &&.
+        if self.shell_kind in POWERSHELL_KINDS:
+            return f"{build}; if ($?) {{ ./{binary} }}"
+        run = f".\\{binary}" if self.shell_kind == "cmd" else f"./{binary}"
+        return f"{build} && {run}"
+
     def run_command(self, lesson, name, course=None):
         """La vraie commande à taper : se placer dans le dossier de la leçon si besoin, puis lancer le fichier."""
         target = self.lesson_dir(lesson, course).resolve()
         kind = self.shell_kind
-        suffix = Path(name).suffix.lower()
-        if suffix == ".py":
+        suffix = self.file_path(lesson, name, course).suffix.lower()
+        if suffix == ".cpp":
+            command = self._cpp_command(target, name)
+        elif suffix == ".py":
             runner = self.python_cmd or ("python" if WINDOWS else "python3")
+            command = f"{runner} {name}"
         elif suffix in RUNNERS:
-            runner = RUNNERS[suffix]
+            command = f"{RUNNERS[suffix]} {name}"
         else:
-            raise BridgeError("Run lance les fichiers .py, .js, .sh, .rb, .php, .go et .java : pour les autres, "
+            raise BridgeError("Run lance les fichiers .py, .js, .cpp, .sh, .rb, .php, .go et .java : pour les autres, "
                               "tape la commande dans le terminal.")
-        command = f"{runner} {name}"
         cwd = self.session.tracker.cwd if self.session else None
         try:
             here = Path(cwd).resolve() if cwd else None
@@ -1792,6 +1813,8 @@ class TerminalBridge:
         if here == target:
             return command
         if kind in POWERSHELL_KINDS:
+            if suffix == ".cpp":
+                return f"cd {powershell_path(target, self.home)}; if ($?) {{ {command} }}"
             return f"cd {powershell_path(target, self.home)}; {command}"
         if kind == "cmd":
             return f'cd /d "{target}" && {command}'

@@ -98,6 +98,8 @@ DOCUMENTS.update(REGRESSION_DOCUMENTS)
 DOCUMENTS["plan-linux"] = (ROOT / "data" / "plan-formation-linux.md").read_text(encoding="utf-8")
 DOCUMENTS["plan-git"] = (ROOT / "data" / "plan-formation-git.md").read_text(encoding="utf-8")
 DOCUMENTS["plan-javascript"] = (ROOT / "data" / "plan-formation-javascript.md").read_text(encoding="utf-8")
+DOCUMENTS["plan-cpp"] = (ROOT / "data" / "plan-formation-cpp.md").read_text(encoding="utf-8")
+DOCUMENTS["cpp-fence"] = "# Test\n## M\n```c++\nint main() {}\n```\n"
 DOCUMENTS["library-course"] = (ROOT / "courses" / "ligne-de-commande-et-git.md").read_text(encoding="utf-8")
 FILENAMES = ("cours.md", "Cours.MARKDOWN", "notes.txt", "x.mdx", "", None, "cours.md\n", "Un nom long " * 15 + ".md")
 ANALYSIS_EMOJI = {**ANALYSIS, "title": "Git 😀 : les bases", "notes": "Évaluation 🚀 sur un projet neuf."}
@@ -230,6 +232,7 @@ def build_cases():
              {"terminal": 1, "language": "PYTHON "}, {"terminal": True, "language": "bash", "file": "../../etc/passwd"},
              {"terminal": True, "language": "zsh", "file": "run.SH"}, {"terminal": True, "language": "git"},
              {"terminal": True, "language": "node", "file": "app.mjs"}, {"terminal": True, "language": "py", "file": "exo.PY"},
+             {"terminal": True, "language": "C++", "file": "main.cpp"}, {"terminal": True, "language": "cpp", "file": "a.txt"},
              {"terminal": True, "language": "Rust", "file": "main.rs"}, {"terminal": True, "language": "", "file": "notes.md"},
              {"terminal": True, "language": None, "file": ".hidden.py"}, {"terminal": True, "file": "_ok.yml"},
              {"terminal": True, "file": "a b.py"}, {"terminal": True, "file": "x" * 61 + ".py"},

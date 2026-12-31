@@ -776,8 +776,9 @@
     const name = strip(str(or(get(or(options.learner, {}), "name"), ""))) || "ton élève";
     const persona = replaceAll(replaceAll(T.PERSONA, "{name}", name), "{course}", oneLine(or(get(course, "title"), "cours")));
     let protocol = replaceAll(T.PROTOCOL_BASE, "{name}", name) + "\n\n" + (tools.terminal
-      ? ["python", "javascript"].includes(tools.language) ? replaceAll(T.PROTOCOL_CODE, "{file}", tools.file) : T.PROTOCOL_SHELL
+      ? ["python", "javascript", "cpp"].includes(tools.language) ? replaceAll(T.PROTOCOL_CODE, "{file}", tools.file) : T.PROTOCOL_SHELL
       : T.PROTOCOL_NO_CODE);
+    if (tools.terminal && tools.language === "cpp") protocol += "\n\n" + T.CPP_RULES;
     let rules = truthy(lesson) && get(lesson, "kind") === "recap" ? [T.RECAP_RULES] : [];
     if (turn.recall !== null) {
       rules = [replaceAll(T.RECALL_RULES, "{name}", name)];
@@ -986,7 +987,7 @@
         "puis la suite ; sortie juste : ce qui manque par rapport à la consigne ; pas encore : ce qui ne " +
         "va pas, précisément, et une piste pour le régler ; ni la ligne corrigée, ni le code attendu, ne " +
         "répète pas l'attendu");
-      if (!["python", "javascript"].includes(tools.language)) {
+      if (!["python", "javascript", "cpp"].includes(tools.language)) {
         notes.push("ne sois pas pointilleux : juge la compréhension, l'effet des commandes dans l'ordre et l'état démontré " +
           "(une sortie vide peut être normale, une erreur corrigée en chemin ou une variante valable " +
           "ne pénalise pas) ; si une preuve manque vraiment, demande-la");

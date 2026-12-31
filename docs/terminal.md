@@ -55,6 +55,17 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
   If you change the code, run it again before sharing. On shells without output tracking, the page warns you
   that only the file can be shared. Ordinary chat messages never include terminal activity automatically.
 
+### C++
+
+Use terminal bridge 1.5.0 or later and a C++20 compiler on the computer running the bridge. If an older bridge
+refuses `.cpp`, download the bridge again and restart it. Check `g++ --version` or `clang++ --version` there.
+**Run local** builds the current `.cpp` file with `g++` (or `clang++` if `g++` is absent), `-std=c++20 -Wall -Wextra
+-Wpedantic` and `-pthread` on POSIX. It runs the resulting `.kenobi-run` (`.kenobi-run.exe` on Windows) in the lesson
+folder only after a successful build. The file and the compiler diagnostics or program output can then be shared.
+
+For multiple source files, command-line arguments, sanitizers or a CMake build, use the terminal directly.
+Module 11 introduces CMake 3.20+ and CTest. Each lesson has its own folder: copy the source files you want to reuse.
+
 ### Linux and Git
 
 The tab keeps up to 12 completed commands from the last 30 minutes of the open lesson session.

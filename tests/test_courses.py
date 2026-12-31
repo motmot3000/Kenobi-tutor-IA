@@ -175,7 +175,7 @@ class OutlineTests(unittest.TestCase):
                          ("chapitres", ["Partie A", "Partie B"]))
 
     def test_the_built_in_plan_documents_give_their_modules_without_a_model(self):
-        for course_id in ("python", "linux", "git", "javascript"):
+        for course_id in ("python", "linux", "git", "javascript", "cpp"):
             document = (DATA / f"plan-formation-{course_id}.md").read_text(encoding="utf-8")
             modules = re.findall(r"^## (Module \d+ .*)$", document, re.M)
             with self.subTest(course=course_id):
@@ -206,6 +206,16 @@ class OutlineTests(unittest.TestCase):
         raw = courses.outline("# C\n\n## M\n\n```python\nx = 1\n```\n", "c.md")
         self.assertEqual((raw["level"], raw["tools"]["terminal"]), ("", True))
         self.assertEqual(courses.build_course(raw)["level"], "Niveau libre")
+
+    def test_cpp_tools_follow_the_first_language_but_respect_a_theory_course(self):
+        for label in ("C++", "cpp", "C++20 avec CMake", "C++ dans le terminal"):
+            raw = courses.outline(f"# Test\n**Langage et outils :** {label}\n## M\n")
+            self.assertEqual(raw["tools"], {"terminal": True, "language": "cpp", "file": "exercice.cpp"})
+        for fence in ("cpp", "c++"):
+            raw = courses.outline(f"# Test\n## M\n```{fence}\nint main() {{}}\n```\n")
+            self.assertEqual(raw["tools"]["language"], "cpp")
+        self.assertEqual(courses.outline("# Test\nLangage et outils : Python puis C++")["tools"]["language"], "python")
+        self.assertFalse(courses.outline("# Test\nLangage et outils : C++ sans terminal")["tools"]["terminal"])
 
     def test_lessons_of_the_headings_get_a_duration_and_the_notice_says_so(self):
         raw = courses.outline(REGRESSION_DOCUMENTS["durations-by-title"], "c.md")
@@ -269,7 +279,7 @@ class OutlineTests(unittest.TestCase):
 class BuiltInPlanTests(unittest.TestCase):
     def test_the_modules_of_the_plan_and_of_its_document_have_the_same_titles(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
-        self.assertEqual([course["id"] for course in default["courses"]], ["python", "linux", "git", "javascript"])
+        self.assertEqual([course["id"] for course in default["courses"]], ["python", "linux", "git", "javascript", "cpp"])
         for course in default["courses"]:
             document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
             headings = re.findall(r"^## (Module \d+ .*)$", re.sub(r"```.*?```", "", document, flags=re.S), re.M)
@@ -279,6 +289,11 @@ class BuiltInPlanTests(unittest.TestCase):
     def test_a_module_has_one_name_in_the_plan_its_recap_and_the_overview(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
         for course in default["courses"]:
+            if course["id"] == "cpp":  # its recaps ask a question of their own, its overview goes by stages
+                recaps = [lesson["title"] for module in course["modules"] for lesson in module["lessons"] if lesson.get("kind") == "recap"]
+                self.assertEqual(len(set(recaps)), len(course["modules"]))
+                self.assertTrue(all(title.startswith("Récapitulatif : ") for title in recaps))
+                continue
             names = [module["title"].split(" — ", 1)[1] for module in course["modules"]]
             names = [re.split(r" : | \(", name)[0] for name in names]  # without the subtitle
             for module, name in zip(course["modules"], names):
@@ -323,6 +338,24 @@ class BuiltInPlanTests(unittest.TestCase):
             with self.subTest(course=course["id"]):
                 self.assertEqual([module["title"] for module in imported["modules"]],
                                  [module["title"] for module in course["modules"]])
+
+    def test_cpp_lessons_and_project_instructions_reach_the_tutor_in_full(self):
+        default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
+        course = next(item for item in default["courses"] if item["id"] == "cpp")
+        document = (DATA / "plan-formation-cpp.md").read_text(encoding="utf-8")
+        imported, _ = courses.import_course(document, "plan-formation-cpp.md")
+        self.assertEqual(course["tools"], imported["tools"])
+        self.assertEqual(course["tools"], {"terminal": True, "language": "cpp", "file": "exercice.cpp"})
+        for module, original in zip(course["modules"], imported["modules"]):
+            with self.subTest(module=module["id"]):
+                excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
+                self.assertIn(module["lessons"][-1]["title"], excerpt)
+                self.assertNotIn("\n[…]", excerpt)
+                self.assertEqual(len(module["lessons"]), len(original["lessons"]))
+                for lesson, source in zip(module["lessons"], original["lessons"]):
+                    self.assertEqual(lesson["title"], re.sub(r"^Leçon \d+ — ", "", source["title"]))
+                    # Only the sentence's period is omitted in the UI; a C++ member-access dot must survive.
+                    self.assertEqual([item + "." for item in lesson["objectives"]], source["objectives"])
 
 
 class CleanDocumentTests(unittest.TestCase):

@@ -84,6 +84,8 @@ VOICE_TERMS = {
     "javascript": ("JavaScript", "console.log", "const", "let", "function", "return", "tableau", "objet", "Node",
                    "async", "await", "Promise", "fetch", "DOM", "querySelector", "addEventListener", "map", "filter",
                    "reduce", "closure", "JSON", "import", "export", "npm"),
+    "cpp": ("C++", "g++", "clang++", "CMake", "CTest", "std::cout", "std::vector", "const", "pointeur",
+            "référence", "RAII", "compilateur", "éditeur de liens"),
     "shell": ("Linux", "terminal", "commande", "dossier", "bash", "cd", "ls", "chmod", "sudo", "grep", "pipe",
               "SSH", "systemd", "journalctl", "Docker", "git", "commit", "branche", "merge", "rebase", "diff",
               "stash", "reflog", "pull", "push", "remote"),

@@ -35,7 +35,7 @@
       },
       {
         title: "Tes cours",
-        content: "<p>Ici, tes cours. Les parcours <strong>Python</strong>, <strong>Linux</strong>, <strong>Git</strong> et <strong>JavaScript</strong> sont déjà là pour partir de zéro.</p><p>Tu peux <strong>en ajouter un toi-même</strong> (« Ajouter un cours ») : un document Markdown, ou un cours que ton IA écrit à partir de ce que tu veux apprendre. La bibliothèque officielle des cours de Kenobi arrive bientôt.</p>",
+        content: "<p>Ici, tes cours. Les parcours <strong>Python</strong>, <strong>Linux</strong>, <strong>Git</strong>, <strong>JavaScript</strong> et <strong>C++</strong> sont déjà là pour partir de zéro.</p><p>Tu peux <strong>en ajouter un toi-même</strong> (« Ajouter un cours ») : un document Markdown, ou un cours que ton IA écrit à partir de ce que tu veux apprendre. La bibliothèque officielle des cours de Kenobi arrive bientôt.</p>",
         target: first(".learning-section", "#course-list", ".menu-button")
       },
       {
@@ -59,7 +59,7 @@
       },
       {
         title: "Ici, le terminal",
-        content: "<p>En Python et en JavaScript, écris à gauche et teste avec <strong>Run local</strong>. Le résultat s’affiche à droite. Tu peux recommencer autant que tu veux.</p><p><strong>Montrer à Kenobi</strong> envoie le fichier et le résultat du dernier essai. En Linux et Git, tu tapes directement dans le terminal et tu envoies ta sélection ou tes commandes récentes avec leurs sorties.</p>",
+        content: "<p>En Python, en JavaScript et en C++, écris à gauche et teste avec <strong>Run local</strong>. Le résultat s’affiche à droite. Tu peux recommencer autant que tu veux.</p><p><strong>Montrer à Kenobi</strong> envoie le fichier et le résultat du dernier essai. En Linux et Git, tu tapes directement dans le terminal et tu envoies ta sélection ou tes commandes récentes avec leurs sorties.</p>",
         target: first("#terminal-toggle", "#terminal-drawer")
       },
       {
@@ -147,7 +147,7 @@
           <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : le plan du cours à gauche, l’objectif de la leçon et l’exercice au centre, le contrat de la leçon à droite" width="960" height="600" loading="lazy">
         </figure>
         <ul class="welcome-points">
-          <li>${icon("book")}<span><strong>Quatre vrais parcours inclus.</strong> Python, Linux, Git et JavaScript sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
+          <li>${icon("book")}<span><strong>Cinq vrais parcours inclus.</strong> Python, Linux, Git, JavaScript et C++ sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
           <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Réponds aux QCM en un clic. Dans le terminal intégré, teste librement puis montre ton travail à Kenobi quand tu veux son avis.</span></li>
           <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> ${cloud() ? "Un appel vocal, avec une clé vocale (Mistral, ElevenLabs)." : "Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs)."}</span></li>
           <li>${icon("lock")}<span><strong>Ton IA, tes données.</strong> Tu branches ta propre clé d’API (Mistral, OpenAI, Anthropic, Google, OpenRouter…). ${data}</span></li>
@@ -155,7 +155,7 @@
         <h3 class="welcome-subtitle">Pour commencer</h3>
         <ol class="welcome-steps">
           <li><strong>Branche ton IA</strong> : un fournisseur, ta clé d’API, un modèle rapide.</li>
-          <li><strong>Ouvre ta première leçon</strong> (Python, Linux, Git ou JavaScript) : « Reprendre le cours ».</li>
+          <li><strong>Ouvre ta première leçon</strong> (Python, Linux, Git, JavaScript ou C++) : « Reprendre le cours ».</li>
           <li><strong>Apprends</strong> : écris, lance ton code, pose tes questions, à l’écrit ou à voix haute.</li>
         </ol>
         <div class="sheet-actions welcome-actions">
