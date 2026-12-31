@@ -90,4 +90,5 @@ async function withLatency(work) {
   }
 }
 
-module.exports = { HOST, BASE, PAGE, Backend, Store, idb, api, post, currentTag, ifMatch, sleep, withLatency, openTab, freshProfile, outbound };
+module.exports = { HOST, BASE, PAGE, Backend, Store, idb, api, post, currentTag, ifMatch, sleep, withLatency, openTab, freshProfile,
+  fakeFetch, outbound };

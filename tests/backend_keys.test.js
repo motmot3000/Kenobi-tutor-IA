@@ -5,7 +5,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { HOST, BASE, openTab, freshProfile, ifMatch, outbound } = require("./web-fixture.js");
+const { HOST, BASE, openTab, freshProfile, fakeFetch, ifMatch, outbound, sleep } = require("./web-fixture.js");
 
 const PASSPHRASE = "une phrase assez longue";
 const KEY = "sk-test-123456";
@@ -340,4 +340,77 @@ test("the store reopens after the browser closed the connection", async () => {
   idb.abnormalClose("kenobi");
   assert.equal((await tab.post("settings", { learner: { name: "Léo" } })).status, 200);
   assert.equal((await tab.json(await tab.api("state"))).courses.length > 0, true);
+});
+
+// ── Several tabs of one browser ─────────────────────────────────────────────
+
+const notes = (state, value) => {
+  const copy = structuredClone(state);
+  copy.courses[0].memory.notes = value;
+  return copy;
+};
+
+test("two tabs that save on the same version: one goes through, the other is told to merge", async () => {
+  const { idb, tab: a } = freshProfile({ latency: 1 });
+  const b = openTab();
+  const { value, tag } = await a.state();
+  const answers = await Promise.all([a.post("state", notes(value, "Onglet A"), ifMatch(tag)), b.post("state", notes(value, "Onglet B"), ifMatch(tag))]);
+  assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 409]);
+  const [won, lost] = answers[0].status === 200 ? [answers[0], answers[1]] : [answers[1], answers[0]];
+  const saved = (await a.json(won)).tag;
+  assert.deepEqual(await b.json(lost), { error: "L’état a changé ailleurs (appel, autre onglet) : la page le relit.", conflict: true, tag: saved });
+  assert.equal(idb.read("kenobi", "state").state.courses[0].memory.notes, won === answers[0] ? "Onglet A" : "Onglet B");
+});
+
+test("the version tag follows what is saved: the same state again is no conflict for the other tab", async () => {
+  const { tab: a } = freshProfile();
+  const b = openTab();
+  const { value, tag } = await a.state();
+  const changed = notes(value, "Une fois");
+  const first = (await a.json(await a.post("state", changed, ifMatch(tag)))).tag;
+  assert.notEqual(first, tag);
+  const again = await a.post("state", changed, ifMatch(first));
+  assert.equal((await a.json(again)).tag, first);
+  assert.equal(again.headers.get("ETag"), `"${first}"`);
+  assert.equal((await b.post("state", notes(value, "Deux fois"), ifMatch(first))).status, 200, "nothing had changed for this tab");
+  assert.equal((await a.json(await a.post("state", changed, {}))).tag, first, "the same content, the same tag");
+});
+
+test("two tabs opened together on a first visit start from one version, and do not undo what is saved meanwhile", async () => {
+  const { tab: a } = freshProfile({ latency: 1 });
+  const b = openTab();
+  const [one, two] = await Promise.all([a.state(), b.state()]);
+  assert.equal(one.tag, two.tag);
+  assert.equal((await b.post("state", notes(two.value, "Onglet B"), ifMatch(two.tag))).status, 200);
+
+  // This tab found nothing saved, then waits for the shipped courses while the other one opens and saves.
+  const { tab: quick } = freshProfile();
+  let release;
+  const slow = openTab({ fetch: async (input) => {
+    await new Promise((resolve) => { release = resolve; });
+    return fakeFetch(input);
+  } });
+  const opening = slow.state();
+  const { value, tag } = await quick.state();
+  assert.equal((await quick.post("state", notes(value, "Déjà là"), ifMatch(tag))).status, 200);
+  while (!release) await sleep(1);
+  release();
+  assert.equal((await opening).value.courses[0].memory.notes, "Déjà là");
+});
+
+test("a progress already saved opens and saves without the shipped courses", async (context) => {
+  const { tab } = freshProfile();
+  const { value, tag } = await tab.state();
+  await tab.post("state", notes(value, "Hors ligne"), ifMatch(tag));
+  context.mock.method(console, "error", () => {});
+  const offline = openTab({ fetch: async () => { throw new TypeError("Failed to fetch"); } });
+  const opened = await offline.api("state");
+  assert.equal(opened.status, 200);
+  const state = await offline.json(opened);
+  assert.equal(state.courses[0].memory.notes, "Hors ligne");
+  assert.equal((await offline.post("state", notes(state, "Encore"))).status, 200);
+
+  freshProfile();
+  const first = openTab({ fetch: async () => { throw new TypeError("Failed to fetch"); } });
+  assert.equal((await first.api("state")).status, 500, "a first visit has nothing else to show");
 });

@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { Backend, Store, api, post, currentTag, ifMatch, sleep, withLatency } = require("./web-fixture.js");
+const { Backend, Store, idb, api, post, currentTag, ifMatch, sleep, withLatency } = require("./web-fixture.js");
 
 test("two saves on the same version: one wins, the other is told to reload", async () => {
   const state = await (await api("state")).json();
@@ -44,18 +44,8 @@ test("a state that cannot be written leaves the removed course, its document and
   const before = await Store.get("state");
 
   state.courses = state.courses.filter((course) => course.id !== "cours-test");
-  const original = Store.set;
-  Store.set = async (key, value) => {
-    if (key === "state") throw new Error("QuotaExceededError");
-    return original(key, value);
-  };
-  let failed;
-  try {
-    failed = await post("state", state, ifMatch(before.tag));
-  } finally {
-    Store.set = original;
-  }
-  assert.equal(failed.status, 500);
+  idb.fail((operation) => operation.type === "put" && operation.key === "state", new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+  assert.equal((await post("state", state, ifMatch(before.tag))).status, 507);
   assert.equal(await Store.get("doc:cours-test"), "# Document du cours");
   assert.deepEqual(await Store.get("state"), before);
   assert.deepEqual((await Store.get("trash")) || [], []);

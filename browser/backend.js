@@ -182,6 +182,9 @@
     return JSON.parse(await staticText("data/default-state.json"));
   }
 
+  // The same, or null when the file cannot be read: a progress already saved opens and saves without it (state_store.py).
+  const shippedPlan = () => defaultState().catch(() => null);
+
   // ── Settings (same rules as settings.py; secrets in the vault) ────────────
 
   // By code points, like settings.py: an emoji is never cut in two.
@@ -493,24 +496,47 @@
 
   // ── State (same contract as server.py, with a version tag) ────────────────
 
-  const newTag = () => `b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  // The tag of a version is a print of what is saved, as state_tag in state_store.py: the same state saved again is no new
+  // version for the other tabs. Two 32-bit sums and the length: Web Crypto is missing from a page served over plain HTTP.
+  function stateTag(text) {
+    let [a, b] = [0xdeadbeef, 0x41c6ce57];
+    for (let index = 0; index < text.length; index += 1) {
+      const unit = text.charCodeAt(index);
+      a = Math.imul(a ^ unit, 2654435761);
+      b = Math.imul(b ^ unit, 1597334677);
+    }
+    const hex = (sum) => (sum >>> 0).toString(16).padStart(8, "0");
+    return `b-${text.length.toString(36)}-${hex(a)}${hex(b)}`;
+  }
+
+  // The courses of a stored state: the entries that are an object with an id (state_store.py `_courses`).
+  const coursesOf = (state) => (Array.isArray(state?.courses) ? state.courses : [])
+    .filter((course) => isPlain(course) && typeof course.id === "string");
 
   async function loadStateRecord() {
     let record = await Store.get("state");
-    if (!record || !record.state) {
-      record = { state: await defaultState(), tag: newTag() };
+    if (!record?.state) {
+      const state = await defaultState();
+      record = { state, tag: stateTag(JSON.stringify(state)) };
       try {
-        await Store.set("state", record);
+        record = await Store.atomic(function* (kv) {
+          const stored = yield kv.get("state");
+          if (stored?.state) return stored; // another tab came first
+          yield kv.put(record, "state");
+          return record;
+        });
       } catch (error) {
         // No storage: the course is still shown; every save then fails and says why.
         if (error.name !== "StorageError") throw error;
       }
     }
+    const Memory = lazy.memory();
+    const defaults = await shippedPlan();
     try {
-      lazy.memory().syncBuiltinPlan(record.state, await defaultState());
+      Memory.syncBuiltinPlan(record.state, defaults);
     } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
-    lazy.memory().offerBuiltinCourses(record.state, await defaultState());
-    lazy.memory().migrateMemory(record.state);
+    Memory.offerBuiltinCourses(record.state, defaults);
+    Memory.migrateMemory(record.state);
     return record;
   }
 
@@ -518,68 +544,66 @@
   const byteLength = (value) => new TextEncoder().encode(value).length;
   const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-  async function saveState(state, expectedTag) {
-    const Memory = lazy.memory();
-    const defaults = await defaultState();
-    Memory.validateState(state);
-    if (!Object.prototype.hasOwnProperty.call(state, "builtinCourses")) {
-      // A page opened before the state kept this list does not send it back: the stored one stands, or a shipped
-      // course that this page has just removed would come back (as in state_store.py).
-      let stored = null;
-      try {
-        stored = (await Store.get("state"))?.state?.builtinCourses;
-      } catch { /* no storage: the write below fails and says why */ }
-      if (Array.isArray(stored)) state.builtinCourses = stored;
-    }
-    Memory.syncBuiltinPlan(state, defaults);
-    Memory.offerBuiltinCourses(state, defaults);
-    Memory.migrateMemory(state);
-    Memory.validateState(state);
-    if (byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
-    return withStateLock(() => writeState(state, expectedTag));
-  }
+  // One writer at a time, inside this page and, where the browser has Web Locks, across tabs. A page served over plain
+  // HTTP has none: what must hold between tabs is one transaction of the store.
+  const queues = new Map();
 
-  // One writer at a time, across tabs (Web Locks, where the browser has them) and inside this page: the tag check
-  // and the writes of writeState are one block, as under `state_lock` in state_store.py.
-  let stateQueue = Promise.resolve();
-
-  function withStateLock(action) {
+  function withLock(name, action) {
     const locks = root.navigator?.locks;
-    if (locks?.request) return locks.request("kenobi-state", action);
-    const turn = stateQueue.then(action);
-    stateQueue = turn.catch(() => {});
+    if (locks?.request) return locks.request(name, action);
+    const turn = (queues.get(name) || Promise.resolve()).then(action);
+    queues.set(name, turn.catch(() => {}));
     return turn;
   }
 
-  async function writeState(state, expectedTag) {
-    const previous = await Store.get("state");
-    if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
-      const conflict = new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.");
-      conflict.tag = previous.tag;
-      throw conflict;
-    }
-    const kept = new Set(state.courses.map((course) => course.id));
-    const removed = (previous?.state?.courses || []).filter((course) => course && !kept.has(course.id));
-    // A removed course is copied to the trash first and its document leaves only after the state is written: if the
-    // state cannot be written, the trash goes back as it was and nothing else has moved.
-    const trashBefore = removed.length ? ((await Store.get("trash")) || []) : null;
-    if (removed.length) {
-      const entries = [];
-      for (const course of removed) {
-        entries.unshift({ removedAt: new Date().toISOString(), course, document: (await Store.get(`doc:${course.id}`)) || null });
+  const withStateLock = (action) => withLock("kenobi-state", action);
+
+  // A valid state as it is stored: its shipped courses up to date, its odd fields put right, with its tag (serialize_state
+  // in state_store.py).
+  function stateRecord(state, defaults) {
+    const Memory = lazy.memory();
+    Memory.syncBuiltinPlan(state, defaults);
+    Memory.offerBuiltinCourses(state, defaults);
+    Memory.migrateMemory(state);
+    const text = JSON.stringify(state);
+    if (byteLength(text) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    return { state, tag: stateTag(text) };
+  }
+
+  // The check of the version, the state, the trash and the documents are one step: another tab writes before or after it,
+  // and what cannot be written changes nothing.
+  async function saveState(state, expectedTag) {
+    lazy.memory().validateState(state);
+    const defaults = await shippedPlan();
+    return withStateLock(() => Store.atomic(function* (kv) {
+      const previous = yield kv.get("state");
+      if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
+        const conflict = new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.");
+        conflict.tag = previous.tag;
+        throw conflict;
       }
-      await Store.set("trash", [...entries, ...trashBefore].slice(0, TRASH_MAX));
+      // A page opened before the state kept this list does not send it back: the stored one stands, or a shipped course
+      // that this page has just removed would come back.
+      const offered = previous?.state?.builtinCourses;
+      if (!hasOwn(state, "builtinCourses") && Array.isArray(offered)) state.builtinCourses = offered;
+      const record = stateRecord(state, defaults);
+      const kept = new Set(state.courses.map((course) => course.id));
+      yield* discard(kv, coursesOf(previous?.state).filter((course) => !kept.has(course.id)));
+      yield kv.put(record, "state");
+      return record.tag;
+    }));
+  }
+
+  // Courses that leave the state go to the trash with their document, ahead of those already there.
+  function* discard(kv, courses) {
+    if (!courses.length) return;
+    const removedAt = new Date().toISOString();
+    const entries = [];
+    for (const course of courses) {
+      entries.unshift({ removedAt, course, document: (yield kv.get(`doc:${course.id}`)) || null });
+      yield kv.delete(`doc:${course.id}`);
     }
-    const tag = newTag();
-    try {
-      await Store.set("state", { state, tag });
-    } catch (error) {
-      if (removed.length) await Store.set("trash", trashBefore).catch(() => {});
-      throw error;
-    }
-    // The save is done: a document that cannot be removed now stays under its key (the trash has its copy).
-    for (const course of removed) await Store.remove(`doc:${course.id}`).catch(() => {});
-    return tag;
+    yield kv.put([...entries, ...((yield kv.get("trash")) || [])].slice(0, TRASH_MAX), "trash");
   }
 
   async function courseDocument(courseId) {
@@ -957,17 +981,16 @@
     if (!value || value.app !== "kenobi" || value.kind !== "backup" || !value.state) {
       throw new ApiError(400, "Ce fichier n’est pas une sauvegarde de Kenobi.");
     }
-    const Memory = lazy.memory();
-    Memory.validateState(value.state);
+    lazy.memory().validateState(value.state);
+    const record = stateRecord(value.state, await shippedPlan());
     const documents = Object.entries(isPlain(value.documents) ? value.documents : {})
       .filter(([id, markdown]) => COURSE_ID_RE.test(id) && documentFits(markdown));
     const trash = cleanTrash(value.trash);
     await restoreSettings(value.settings); // first: a locked vault refuses the backup before anything else is written
     for (const [id, markdown] of documents) await Store.set(`doc:${id}`, markdown);
     if (trash) await Store.set("trash", trash);
-    const tag = newTag();
-    await Store.set("state", { state: value.state, tag });
-    return json(200, { ok: true, tag, courses: value.state.courses.length });
+    await Store.set("state", record);
+    return json(200, { ok: true, tag: record.tag, courses: value.state.courses.length });
   }
 
   async function vaultAction(request) {
