@@ -426,6 +426,28 @@ test("a progress already saved opens and saves without the shipped courses", asy
   assert.equal((await first.api("state")).status, 500, "a first visit has nothing else to show");
 });
 
+test("a damaged progress is served as it is, and a save says what is wrong with it", async () => {
+  const { tab } = freshProfile();
+  const { value } = await tab.state();
+  const damage = {
+    "no modules": (state) => { delete state.courses[0].modules; },
+    "a course that is nothing": (state) => { state.courses.unshift(null); },
+    "a memory that is a list": (state) => { state.courses[0].memory = [null]; },
+    "lessons that are a text": (state) => { state.courses[0].modules[0].lessons = "m0"; },
+    "no list of courses": (state) => { state.courses = {}; }
+  };
+  for (const [what, spoil] of Object.entries(damage)) {
+    const state = structuredClone(value);
+    spoil(state);
+    await tab.Store.set("state", { state, tag: "ancienne" });
+    const opened = await tab.api("state");
+    assert.equal(opened.status, 200, what);
+    const refused = await tab.post("state", await tab.json(opened));
+    assert.equal(refused.status, 400, what);
+    assert.notEqual((await tab.json(refused)).error, "Erreur interne de Kenobi.", what);
+  }
+});
+
 test("settings changed in two tabs at the same time are both kept", async () => {
   const { tab: a } = freshProfile({ latency: 1 });
   const b = openTab();
