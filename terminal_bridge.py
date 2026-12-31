@@ -60,8 +60,7 @@ VERSION = "1.4.0"
 # 2 : un refus est expliqué dans la WebSocket (code faux, adresse refusée) ; toute page locale entre avec le jeton.
 # 3 : le jeton ne circule plus. Page et pont se prouvent l'un à l'autre qu'ils le connaissent (message `hello`, puis
 #     `challenge`, puis `auth`) ; le lien qui ouvre Kenobi porte un code d'ouverture à usage unique, que le pont
-#     échange contre le jeton (message `paired`). Une page qui présente encore le jeton en sous-protocole (« token.… »)
-#     entre comme avant.
+#     échange contre le jeton (message `paired`). Les pages d'avant, qui envoyaient le jeton, n'entrent plus.
 PROTOCOL = 3
 # Remplie par Kenobi au téléchargement (Terminal › Brancher) : l'adresse de la page qui l'a téléchargé.
 EMBEDDED_KENOBI_URL = ""
@@ -71,14 +70,12 @@ SPARE_PORTS = range(8195, 8200)
 DEFAULT_ORIGINS = ("http://127.0.0.1:8192", "http://localhost:8192")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SUBPROTOCOL = "kenobi-terminal.v1"
-TOKEN_PREFIX = "token."
 TOKEN_RE = re.compile(r"[0-9a-f]{48}")
 ORIGIN_RE = re.compile(r"https?://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?", re.IGNORECASE)
 # Adresses qui ne sont pas sur Internet : réseau local, tailnet (100.64.0.0/10, *.ts.net), noms sans domaine.
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
 LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
 CLOSE_BAD_CODE = 4401
-CLOSE_BAD_ORIGIN = 4403
 AUTH_TIMEOUT = 10
 OPEN_CODE_TTL = 120
 PROOF_LABEL = "kenobi-terminal.v3"
@@ -1841,11 +1838,10 @@ class TerminalBridge:
                 self._refusal("request", f"Connexion refusée : {refusal}.", always=True)
                 _respond(writer, 403, "Forbidden", b'{"error":"Connexion refusee."}')
                 return
-            token_ok = self._token_ok(headers)
-            origin_ok = self.origin_allowed(origin)
-            if not token_ok and not origin_ok:
-                # Une page d'Internet sans le code : rien à lui expliquer.
-                self._refusal("page", f"Connexion refusée : page {origin or 'sans origine'}, sans le bon code.", always=True)
+            if not self.origin_allowed(origin):
+                # A page of the Internet gets no explanation. Kenobi's own page knows: it could not read /health.
+                self._refusal("page", f"Connexion refusée : page {origin or 'sans origine'}, hors de ce réseau. "
+                              "Une adresse d'Internet s'autorise avec --kenobi.", always=True)
                 _respond(writer, 403, "Forbidden", b'{"error":"Connexion refusee."}')
                 return
             writer.write((
@@ -1854,20 +1850,11 @@ class TerminalBridge:
                 f"Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
             ).encode("ascii"))
             socket_ = WebSocket(reader, writer)
-            granted = "token" if token_ok else None
-            if not token_ok and not any(item.startswith(TOKEN_PREFIX) for item in self._offered(headers)):
-                granted = await self._authenticate(socket_)
+            granted = await self._authenticate(socket_)
             if not granted:
-                await self._deny(socket_, "token", CLOSE_BAD_CODE,
-                                 "Ce code n'est pas celui du pont : colle celui qu'affiche sa fenêtre.")
+                await self._deny(socket_)
                 self._refusal("token", "Refusé : ce navigateur a un ancien code. Colle dans Kenobi le code ci-dessous :",
                               f"  {self.pairing_code}")
-                return
-            if not origin_ok:
-                await self._deny(socket_, "origin", CLOSE_BAD_ORIGIN,
-                                 f"Ce pont n'accepte pas l'adresse {origin}. Relance-le avec : --kenobi {origin}")
-                self._refusal("origin", f"Refusé : la page {origin} n'est pas sur ce réseau. Si c'est bien ton Kenobi, "
-                              f"relance le pont avec --kenobi {origin}", always=True)
                 return
             if granted == "code":
                 self._open_code = None  # à usage unique
@@ -1884,18 +1871,9 @@ class TerminalBridge:
             return "version WebSocket non prise en charge"
         if not self._allowed_host(headers.get("host")):
             return f"hôte inattendu ({headers.get('host') or 'absent'})"
-        if SUBPROTOCOL not in self._offered(headers):
+        if SUBPROTOCOL not in [item.strip() for item in headers.get("sec-websocket-protocol", "").split(",")]:
             return "client qui n'est pas Kenobi"
         return None
-
-    @staticmethod
-    def _offered(headers):
-        return [item.strip() for item in headers.get("sec-websocket-protocol", "").split(",")]
-
-    def _token_ok(self, headers):
-        token = next((item[len(TOKEN_PREFIX):] for item in self._offered(headers) if item.startswith(TOKEN_PREFIX)), "")
-        expected = self.current_token() or ""
-        return bool(expected) and hmac.compare_digest(token.encode(), expected.encode())
 
     async def _authenticate(self, socket_):
         """Preuve mutuelle, sans que le jeton circule : la page envoie un nonce (`hello`), le pont répond par le sien et
@@ -1931,11 +1909,11 @@ class TerminalBridge:
                 return kind
         return None
 
-    async def _deny(self, socket_, reason, code, message):
-        """Refus expliqué à la page : elle sait alors s'il faut un nouveau code ou une autre adresse."""
-        socket_.send_json({"t": "denied", "reason": reason, "message": message, "version": VERSION,
-                           "protocol": PROTOCOL})
-        socket_.send_frame(0x8, struct.pack("!H", code) + (b"Code faux" if reason == "token" else b"Adresse refusee"))
+    async def _deny(self, socket_):
+        """Refus expliqué à la page : elle sait alors qu'il lui faut le nouveau code."""
+        socket_.send_json({"t": "denied", "reason": "token", "version": VERSION, "protocol": PROTOCOL,
+                           "message": "Ce code n’est pas celui du pont : colle celui qu’affiche sa fenêtre."})
+        socket_.send_frame(0x8, struct.pack("!H", CLOSE_BAD_CODE) + b"Code faux")
 
         async def closing_reply():
             while (await socket_.receive())[0] != 0x8:

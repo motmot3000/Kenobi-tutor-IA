@@ -95,7 +95,7 @@ Bridge 1.4.0 speaks protocol 3 (`PROTOCOL` in `terminal_bridge.py`, `BRIDGE_PROT
 the WebSocket with the sub-protocol `kenobi-terminal.v1`, sends `{t: "hello", nonce}`, receives `{t: "challenge",
 nonce, proofs, protocol, version}`, checks a proof, answers `{t: "auth", proof}`, and gets `ready` (and `paired` with
 the real code first, when it came in with the opening code). `/health` tells the protocol, which lets the page warn
-about an old bridge before it connects. A page that still sends the code as a `token.<code>` sub-protocol is accepted.
+about an old bridge before it connects. The pages from before protocol 3 sent the code itself: they are refused.
 The bridge answers an `input`, `resize`, `interrupt` or `restart` it cannot do with `{t: "error", message, for}` (and
 the `id` of the request, if any).
 

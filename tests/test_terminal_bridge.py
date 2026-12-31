@@ -922,18 +922,18 @@ class BridgeProcess:
 
 
 class Client:
-    def __init__(self, port, *, origin=ORIGIN, token="", host=None, protocol="kenobi-terminal.v1"):
+    """Une page de Kenobi : avec un `token`, elle prouve qu'elle le connaît dès que le pont lui ouvre."""
+
+    def __init__(self, port, *, origin=ORIGIN, token=None, host=None, protocol="kenobi-terminal.v1"):
         self.port = port
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=15)
         key = base64.b64encode(os.urandom(16)).decode()
-        # token=None : aucun jeton dans le sous-protocole, comme une page du protocole 3 (preuve ensuite).
-        offered = ", ".join(item for item in (protocol, None if token is None else f"token.{token}") if item)
         request = (
             "GET /terminal HTTP/1.1\r\n"
             f"Host: {host or f'127.0.0.1:{port}'}\r\n"
             "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
             f"Sec-WebSocket-Key: {key}\r\nOrigin: {origin}\r\n"
-            f"Sec-WebSocket-Protocol: {offered}\r\n\r\n"
+            f"Sec-WebSocket-Protocol: {protocol}\r\n\r\n"
         )
         self.sock.sendall(request.encode())
         self.buffer = b""
@@ -941,6 +941,8 @@ class Client:
         self.status = int(head.split(b" ")[1])
         self.output = bytearray()
         self.events = []
+        if token and self.status == 101:
+            self.handshake(token)
 
     def _read_until(self, marker):
         while marker not in self.buffer:
@@ -1204,31 +1206,26 @@ class LiveBridgeMixin:
         again.close()
 
     def test_wrong_origin_token_or_host_are_refused(self):
-        # Sans explication : hôte qui n'est pas la boucle locale (rebond DNS), client qui n'est pas Kenobi,
-        # page d'Internet sans le code.
+        # Tout de suite : hôte qui n'est pas la boucle locale (rebond DNS), client qui n'est pas Kenobi, page d'Internet
+        # que rien n'autorise, même avec le code.
         attempts = (
             {"token": self.bridge.token, "host": f"evil.test:{self.bridge.port}"},
-            {"token": self.bridge.token, "protocol": ""},
-            {"token": "0" * 48, "origin": "http://evil.test"},
-            {"token": "", "origin": "http://evil.test"},
+            {"token": self.bridge.token, "protocol": "autre"},
+            {"token": self.bridge.token, "origin": "http://evil.test"},
+            {"token": self.bridge.token, "origin": "https://kenobi.example.com"},
         )
         for options in attempts:
             with self.subTest(**options):
                 client = Client(self.bridge.port, **options)
                 self.assertEqual(client.status, 403)
                 client.close()
-        # Expliqué : code faux depuis une page locale, page d'Internet avec le bon code.
-        for options, reason, code in (
-            ({"token": "0" * 48}, "token", 4401),
-            ({"token": self.bridge.token, "origin": "https://kenobi.example.com"}, "origin", 4403),
-        ):
-            with self.subTest(reason=reason):
-                client = Client(self.bridge.port, **options)
-                self.assertEqual(client.status, 101)
-                event, closed = client.denial()
-                self.assertEqual((event["t"], event["reason"], closed), ("denied", reason, code))
-                self.assertNotIn(self.bridge.token, json.dumps(event))
-                client.close()
+        # Avec une explication : le code faux d'une page locale.
+        client = Client(self.bridge.port, token="0" * 48)
+        self.assertEqual(client.status, 101)
+        event, closed = client.denial()
+        self.assertEqual((event["t"], event["reason"], closed), ("denied", "token", 4401))
+        self.assertNotIn(self.bridge.token, json.dumps(event))
+        client.close()
 
     def test_any_address_of_kenobi_on_this_network_enters_with_the_code(self):
         # Le pont n'a été réglé que pour ORIGIN : les autres adresses locales de Kenobi entrent avec le jeton.
@@ -1559,7 +1556,7 @@ class HandshakeTests(unittest.TestCase):
         self.addCleanup(self.bridge.stop)
 
     def test_page_and_bridge_prove_the_token_without_sending_it(self):
-        client = Client(self.bridge.port, token=None)
+        client = Client(self.bridge.port)
         self.assertEqual(client.status, 101)
         challenge, nonce = client.handshake(self.bridge.token)
         self.assertEqual((challenge["protocol"], challenge["version"]), (bridge_module.PROTOCOL, bridge_module.VERSION))
@@ -1574,13 +1571,13 @@ class HandshakeTests(unittest.TestCase):
     def test_a_wrong_proof_is_denied_with_an_explanation(self):
         for options in ({"wrong": True}, {"port": self.bridge.port + 1}):
             with self.subTest(**options):
-                client = Client(self.bridge.port, token=None)
+                client = Client(self.bridge.port)
                 client.handshake(self.bridge.token, **options)  # preuve fausse, ou liée à un autre pont (relais)
                 event, closed = client.denial()
                 self.assertEqual((event["t"], event["reason"], closed, event["protocol"]),
                                  ("denied", "token", 4401, bridge_module.PROTOCOL))
                 client.close()
-        client = Client(self.bridge.port, token=None)
+        client = Client(self.bridge.port)
         client.handshake("f" * 48)  # une page qui a un autre code : même refus
         self.assertEqual(client.denial()[1], 4401)
         client.close()
@@ -1589,15 +1586,15 @@ class HandshakeTests(unittest.TestCase):
         for first in ({"t": "hello"}, {"t": "hello", "nonce": "zz"}, {"t": "input", "d": "echo piraté\r"},
                       {"t": "auth", "proof": "0" * 64}):
             with self.subTest(first=first):
-                client = Client(self.bridge.port, token=None)
+                client = Client(self.bridge.port)
                 client.send(first)
                 event, closed = client.denial()
                 self.assertEqual((event["t"], closed), ("denied", 4401))
                 client.close()
-
-    def test_a_page_of_the_internet_without_the_token_is_still_refused_at_once(self):
-        client = Client(self.bridge.port, token=None, origin="https://kenobi.example.com")
-        self.assertEqual(client.status, 403)
+        # Not even the code itself, which the pages from before the proof put in the handshake of the WebSocket.
+        client = Client(self.bridge.port, protocol=f"kenobi-terminal.v1, token.{self.bridge.token}")
+        client.send({"t": "ping", "id": "p1"})
+        self.assertEqual(client.denial()[1], 4401)
         client.close()
 
     def test_the_open_code_expires(self):
@@ -1734,7 +1731,7 @@ class OtherComputerTests(unittest.TestCase):
     def test_the_link_carries_a_one_time_code_that_hands_the_token_over(self):
         _, port, token, text = self.launch("--kenobi", f"{self.kenobi}/")
         code = re.search(rf"#terminal={port}-([0-9a-f]{{48}})", text).group(1)
-        client = Client(port, token=None, origin=self.kenobi)
+        client = Client(port, origin=self.kenobi)
         challenge, nonce = client.handshake(code)
         # Le pont prouve qu'il connaît le code d'ouverture (et, sans le dire, le jeton) ; la page le vérifie.
         self.assertIn(bridge_module.auth_proof("bridge", code, port, nonce, challenge["nonce"]), challenge["proofs"])
@@ -1745,7 +1742,7 @@ class OtherComputerTests(unittest.TestCase):
         client.wait_for(lambda event: event["t"] == "ready")
         client.close()
         # Le code est à usage unique : le suivant n'ouvre rien, et le pont ne le prouve plus.
-        again = Client(port, token=None, origin=self.kenobi)
+        again = Client(port, origin=self.kenobi)
         challenge, nonce = again.handshake(code)
         self.assertEqual(challenge["proofs"], [bridge_module.auth_proof("bridge", token, port, nonce, challenge["nonce"])])
         event, closed = again.denial()
