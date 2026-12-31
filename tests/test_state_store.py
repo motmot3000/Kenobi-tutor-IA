@@ -99,12 +99,9 @@ class StateStoreTests(unittest.TestCase):
 
     def test_what_the_application_writes_comes_back_as_it_was(self):
         written = written_by_the_application()
+        written["courses"][0]["id"] = written["activeCourseId"] = "importe"  # the plan of a shipped course is the application's
         self.store.save_state(copy.deepcopy(written))
-        stored = self.store.load_state()
-        self.assertEqual(stored["later"], written["later"])
-        for key in ("sessions", "memory", "tools", "later"):
-            with self.subTest(key=key):
-                self.assertEqual(stored["courses"][0][key], written["courses"][0][key])
+        self.assertEqual(self.store.load_state(), written)
 
     def test_an_unreadable_state_file_is_not_overwritten(self):
         self.store.state_path.write_text('{"version": 1, "courses": [', encoding="utf-8")
