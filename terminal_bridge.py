@@ -165,7 +165,7 @@ class FileConflict(BridgeError):
     """The page wants to replace a version of the file that is no longer the one on disk."""
 
     def __init__(self, mtime):
-        super().__init__("Le fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.")
+        super().__init__("Le fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.")
         self.mtime = mtime
 
 
@@ -1262,14 +1262,14 @@ class ShellSession:
             workspace.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             _log(f"Dossier de travail inutilisable ({workspace}) : {error}")
-            raise BridgeError("Impossible de lancer le terminal : le dossier de travail est introuvable ou "
+            raise BridgeError("Impossible de lancer le terminal : le dossier de travail est introuvable ou "
                               "inaccessible.") from error
         try:
             argv, env = self.bridge.shell_command(self.mark_key)
             self.pty.spawn(argv, env, str(workspace), self.cols, self.rows)
         except Exception as error:
             _log(f"Terminal non lancé ({self.bridge.shell}) : {error}")
-            raise BridgeError("Impossible de lancer le terminal : le shell ne démarre pas. Le détail est dans le "
+            raise BridgeError("Impossible de lancer le terminal : le shell ne démarre pas. Le détail est dans le "
                               "journal du pont.") from error
         self.alive = True
 
@@ -1682,12 +1682,12 @@ class TerminalBridge:
 
     def file_path(self, lesson, name, course=None):
         if not isinstance(name, str) or not FILE_RE.fullmatch(name):
-            raise BridgeError("Nom de fichier refusé : lettres sans accent, chiffres, point, tiret ou souligné.")
+            raise BridgeError("Nom de fichier refusé : lettres sans accent, chiffres, point, tiret ou souligné.")
         if Path(name).suffix.lower() not in TEXT_SUFFIXES:
             raise BridgeError("L'éditeur ouvre les fichiers texte : .py, .js, .sh, .txt, .csv, .json, .md…")
         path = self.lesson_dir(lesson, course) / name
         if path.is_symlink():
-            raise BridgeError("Ce fichier est un lien : ouvre-le dans le terminal.")
+            raise BridgeError("Ce fichier est un lien : ouvre-le dans le terminal.")
         return path
 
     def open_file(self, lesson, name, course=None):
@@ -1795,7 +1795,7 @@ class TerminalBridge:
         if code is not None:
             self.save_file(lesson, name, code, course, mtime)
         elif not self.file_path(lesson, name, course).is_file():
-            raise BridgeError("Ce fichier n'existe pas encore : écris ton code, puis Run.")
+            raise BridgeError("Ce fichier n’existe pas encore : écris ton code, puis Run.")
         session = self.ensure_session()
         reason = session.unready()
         if reason:
