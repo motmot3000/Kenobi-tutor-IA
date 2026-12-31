@@ -274,6 +274,33 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((status, self.spoken(raw)), (200, ("Autre réponse.", True)))
         self.assertEqual(stderr.getvalue().count("OSError"), 2)
 
+    def test_a_state_that_becomes_unreadable_during_the_reply_does_not_lose_it(self):
+        gateway.create_token(self.token_file)
+        self.request("GET", "/api/state")
+        saved = self.server.state_path.read_bytes()
+
+        def stream_reply(state, payload, **options):
+            yield "delta", {"text": "Réponse dite à l'appel."}
+            self.server.state_path.write_bytes(b'{"version": 1, "SECRET-STATE')
+            yield "done", {}
+
+        for stream in (True, False):
+            with self.subTest(stream=stream), mock.patch.object(gateway.tutor, "stream_reply", stream_reply), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                status, _, raw = self.call("Question orale", stream=stream)
+                said = self.spoken(raw) if stream else (json.loads(raw)["choices"][0]["message"]["content"], True)
+                self.assertEqual((status, said), (200, ("Réponse dite à l'appel.", True)))
+                self.assertEqual(stderr.getvalue().count("ApiError"), 2)  # neither recorded, nor the question removed
+                for content in ("SECRET-STATE", "Question orale", "Réponse dite"):
+                    self.assertNotIn(content, stderr.getvalue())
+                # Unreadable from the start: the reason is given in the shape the call application reads.
+                error = {"message": "Le fichier d’état ne contient pas un JSON valide.", "type": "kenobi_error"}
+                status, _, raw = self.call("Question", stream=stream)
+                self.assertEqual((status, openai_chunks(raw)[0][-1] if stream else json.loads(raw)),
+                                 (200 if stream else 500, {"error": error}))
+            self.server.state_path.write_bytes(saved)
+        self.assertEqual(self.stub.chat_requests(), [])
+
     def test_a_programming_error_while_recording_is_not_hidden(self):
         gateway.create_token(self.token_file)
         self.stub.say("Une réponse.")

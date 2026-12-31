@@ -30,6 +30,7 @@ import providers
 import settings as settings_module
 import speech_text
 import tutor
+from state_store import ApiError
 
 MODEL = "kenobi"
 MAX_BODY = 512 * 1024
@@ -185,7 +186,7 @@ def answer(server, payload, cancel=None):
     heard = heard_text(payload)
     message = f"[Appel vocal] {heard}"
     user_id = _message_id()
-    holder = {}
+    turn = {}
 
     def add_question(state):
         course, session = current_session(state)
@@ -195,18 +196,20 @@ def answer(server, payload, cancel=None):
         session.setdefault("messages", []).append({"id": user_id, "role": "user", "createdAt": now, "content": message,
                                                    "text": heard, "voice": True, "via": "gateway"})
         session["updatedAt"] = now
-        holder["session"] = session["id"]
+        turn.update(state=state, session=session["id"])
         return True
 
-    server.update_state(add_question)
-    if "session" not in holder:
+    try:
+        server.update_state(add_question)
+    except ApiError as error:  # the state cannot be read: the call application gets the reason in the shape it knows
+        raise GatewayError(error.status, error.message, "kenobi_error") from None
+    if not turn:
         yield "text", "Ouvre d'abord une leçon dans Kenobi, puis rappelle-moi."
         yield "done", {"reply": "", "recorded": False}
         return
-    state = server.load_state()
     segmenter = speech_text.StreamSegmenter()
     parts, result = [], {}
-    events = tutor.stream_reply(state, {"sessionId": holder["session"], "message": message, "terminal": "closed"},
+    events = tutor.stream_reply(turn["state"], {"sessionId": turn["session"], "message": message, "terminal": "closed"},
                                 settings=server.settings, data_dir=server.data_dir, runtime_dir=server.runtime_dir,
                                 phone=True, cancel=cancel)
     finished = recorded = False
@@ -225,7 +228,7 @@ def answer(server, payload, cancel=None):
         raise GatewayError(error.status if error.status >= 400 else 502, error.message, "kenobi_error") from None
     finally:
         events.close()
-        recorded = _record_reply(server, holder["session"], user_id, "".join(parts).strip(), result, finished)
+        recorded = _record_reply(server, turn["session"], user_id, "".join(parts).strip(), result, finished)
     yield "done", {"reply": "".join(parts).strip(), "recorded": recorded}
 
 
@@ -267,12 +270,12 @@ def _record_reply(server, session_id, user_id, reply, result, finished):
     try:
         # Nothing was answered: the question does not stay alone in the discussion.
         return server.update_state(add_reply if reply else drop_question) is not None and bool(reply)
-    except (OSError, ValueError) as error:
+    except (ApiError, OSError, ValueError) as error:
         log_error("réponse de l'appel non enregistrée", error)
     if reply:
         try:
             server.update_state(drop_question)
-        except (OSError, ValueError) as error:
+        except (ApiError, OSError, ValueError) as error:
             log_error("question de l'appel sans réponse non retirée", error)
     return False
 
