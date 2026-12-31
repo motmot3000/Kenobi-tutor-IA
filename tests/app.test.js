@@ -1253,6 +1253,7 @@ test("a past review shows what it covered then, whatever became of its notions s
     assert.match(html, /is-miss"><svg[^>]*>.*?<\/svg><span>Comparer avec ==/, when);
     assert.equal((html.match(/recall-marks[\s\S]*?<\/ul>/)[0].match(/<li/g) || []).length, 4, `${when}: the four notions of the pack`);
     assert.doesNotMatch(html, /Elle reste dans ta liste|Révision réussie\./, when);
+    assert.match(html, /Comparer avec ==<span class="sr-only">\s: à revoir<\/span>/, `${when}: in words for a screen reader`);
     assert.match(html, /réussie depuis/, when);
     assert.match(app.node("context-panel").innerHTML, /Révision terminée[\s\S]*Comparer avec ==/, when);
   };

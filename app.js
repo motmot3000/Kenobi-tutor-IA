@@ -902,7 +902,10 @@ function recallSince(session) {
   return C.pendingRecalls(owner).some((recall) => recall.id === session.recallId) ? "todo" : "gone";
 }
 
-const renderRecallMarks = (items) => `<ul class="recall-marks">${items.map((item) => `<li class="${item.ok === true ? "is-ok" : item.ok === false ? "is-miss" : ""}">${icon(item.ok === true ? "check" : "repeat")}<span>${C.inlineMarkdown(capitalize(item.name))}</span></li>`).join("")}</ul>`;
+// The icon and its colour say how each notion went: a screen reader hears it in words.
+function renderRecallMarks(items, label = "") {
+  return `<ul class="recall-marks"${label ? ` aria-labelledby="${label}"` : ""}>${items.map(({ name, ok }) => `<li class="${ok === true ? "is-ok" : ok === false ? "is-miss" : ""}">${icon(ok === true ? "check" : "repeat")}<span>${C.inlineMarkdown(capitalize(name))}<span class="sr-only"> : ${ok === true ? "retrouvée" : ok === false ? "à revoir" : "sans avis"}</span></span></li>`).join("")}</ul>`;
+}
 
 // The end of a recall in the conversation: passed, or to be tried again another day, notion by notion.
 function renderRecallResult(fields, message, session) {
@@ -944,7 +947,7 @@ function renderRecallContext(session) {
       <h3>${e(session.title)}</h3>
       ${details ? `<p>${icon("clock")}${details.minutes} min environ</p>` : ""}
     </section>
-    ${end?.items.length ? `<h3 class="path-heading">Revu</h3>${renderRecallMarks(end.items)}` : ""}
+    ${end?.items.length ? `<h3 class="path-heading" id="recall-heading">Revu</h3>${renderRecallMarks(end.items, "recall-heading")}` : ""}
     ${details?.items.length ? `<h3 class="path-heading" id="recall-heading">À revoir</h3>
     <ul class="recall-notions" aria-labelledby="recall-heading">${details.items.map((entry) => `<li class="is-${e(entry.level)}"><span>${C.inlineMarkdown(capitalize(entry.name))}</span></li>`).join("")}</ul>` : ""}`;
 }
