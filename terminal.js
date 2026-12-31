@@ -479,10 +479,9 @@
         return retryLater(paired ? "outdated" : "stale", { port: target.port, version: denied.version });
       }
       // A refusal on another port than the paired one comes from someone else's bridge: ours is not there (yet).
-      if (denied || mismatch || event.code === 4401 || event.code === 4403) {
+      if (denied || mismatch || event.code === 4401) {
         // On the computer that runs the server, the token comes from it: ask again, it may have been renewed.
         if (!paired) return retryLater("offline");
-        if (denied?.reason === "origin" || event.code === 4403) return settle("foreign", { origin: true, message: denied?.message || "" });
         if (target.port === config.port) chain.pairedRefused = true;
         if (others.length) return openSocket(others, chain);
         if (!chain.pairedRefused) return retryLater(chain.missing, { port: config.port });
@@ -498,8 +497,8 @@
     });
   }
 
-  // A plug status that waits for the learner (new code, other address): no retry, the bridge would print a refusal
-  // in its window at each attempt.
+  // A plug status that waits for the learner (a new code): no retry, the bridge would print a refusal in its window at
+  // each attempt.
   function settle(next, detail = {}) {
     plugDetail = detail;
     explainPaste(next);
@@ -841,9 +840,6 @@
     // Where the code is kept (see loadPairing) decides how often it is asked for.
     const kept = vault() ? "Le pont se télécharge une seule fois, et ce navigateur garde son code avec tes clés."
       : "Le pont se télécharge une seule fois ; son code est redemandé dans chaque nouvel onglet.";
-    if (status === "foreign" && plugDetail.origin) {
-      return ["Le pont refuse l’adresse de cette page", `${plugDetail.message || "Ce pont n’accepte pas cette adresse."} Ou ouvre Kenobi par l’adresse du réseau local.`];
-    }
     return {
       unpaired: ["Brancher le terminal de cet ordinateur", `Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. ${kept}`],
       absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
@@ -873,7 +869,7 @@
     const launch = C.bridgeLaunch(plugOs);
     const download = `${serverInfo?.download || "api/terminal/pont"}?kenobi=${encodeURIComponent(location.origin)}`;
     const copy = plugCopy();
-    const fresh = status === "unpaired" || status === "outdated" || (status === "foreign" && !plugDetail.origin);
+    const fresh = ["unpaired", "outdated", "foreign"].includes(status);
     const steps = [];
     if (fresh) {
       steps.push(`
