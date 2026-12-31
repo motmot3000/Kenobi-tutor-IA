@@ -1,65 +1,15 @@
-// Keys, vault and backups of the web version (browser/backend.js): a locked vault is said to be locked, a backup
-// cannot send a saved key somewhere else, the trash travels in the backup, and storage failures are told plainly.
+// Keys, vault, backups and several tabs of the web version (browser/backend.js): a locked vault is said to be locked, a
+// backup cannot send a saved key somewhere else, the trash travels in the backup, two tabs lose nothing of each other,
+// and storage failures are told plainly.
 "use strict";
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { createFakeIDB } = require("./idb_fake.js");
+const { HOST, BASE, openTab, freshProfile, ifMatch, outbound } = require("./web-fixture.js");
 
-const ROOT = path.join(__dirname, "..");
-const HOST = "https://example.github.io";
-const BASE = "/Kenobi-tutor-IA/";
-const PAGE = `${HOST}${BASE}`;
 const PASSPHRASE = "une phrase assez longue";
 const KEY = "sk-test-123456";
 const PAIRING = `8196-${"a".repeat(43)}`;
-
-globalThis.document = { baseURI: PAGE };
-globalThis.location = new URL(PAGE);
-
-const outbound = [];
-
-// The files of the app come from the repository; every `.test` host is a fake service that records what it receives.
-async function fakeFetch(input, init = {}) {
-  const request = input && typeof input === "object" && "url" in input ? input : null;
-  const url = new URL(request ? request.url : String(input));
-  if (url.origin === HOST) {
-    const file = path.join(ROOT, decodeURIComponent(url.pathname).replace(/^\/(Kenobi-tutor-IA|a\$&b)\//, ""));
-    if (!fs.existsSync(file)) return new Response("not found", { status: 404 });
-    return new Response(fs.readFileSync(file));
-  }
-  const headers = Object.fromEntries(new Headers(init.headers || (request && request.headers) || {}).entries());
-  if (url.hostname.endsWith(".test")) {
-    outbound.push({ host: url.host, path: url.pathname, headers });
-    if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "stub-fast" }] });
-    return new Response("unexpected", { status: 599 });
-  }
-  return new Response("unexpected", { status: 599 });
-}
-
-// One "tab" of the page: its own copies of every module of the web version, on the shared fake IndexedDB.
-function openTab() {
-  const folder = path.join(ROOT, "browser") + path.sep;
-  for (const file of Object.keys(require.cache)) if (file.startsWith(folder)) delete require.cache[file];
-  const Backend = require("../browser/backend.js");
-  Backend._internals.setNativeFetch(fakeFetch);
-  Backend._internals.setBasePath(BASE);
-  const api = (route, init) => Backend.handle(new URL(`api/${route}`, globalThis.document.baseURI).href, init);
-  const post = (route, body, headers = {}) => api(route, {
-    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body)
-  });
-  const json = async (response) => response.json();
-  return { Backend, Vault: require("../browser/vault.js"), Store: require("../browser/store.js"), api, post, json };
-}
-
-function freshProfile(options = {}) {
-  const idb = createFakeIDB({ latency: 0, ...options });
-  globalThis.indexedDB = idb;
-  outbound.length = 0;
-  return { idb, tab: openTab() };
-}
 
 async function configure(tab, extra = {}) {
   const response = await tab.post("settings", {
@@ -294,7 +244,7 @@ test("the trash is in the backup, and the import restores it", async () => {
   const removed = state.courses.find((course) => course.id === "linux");
   await tab.Store.set("doc:linux", "# Document de Linux");
   state.courses = state.courses.filter((course) => course.id !== "linux");
-  assert.equal((await tab.post("state", state, { "If-Match": `"${tag}"` })).status, 200);
+  assert.equal((await tab.post("state", state, ifMatch(tag))).status, 200);
   const backup = await tab.json(await tab.api("backup"));
   assert.equal(backup.trash.length, 1);
   assert.equal(backup.trash[0].course.id, removed.id);
