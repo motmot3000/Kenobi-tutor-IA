@@ -134,6 +134,26 @@ test("a field that has the focus shows it with a ring, never by hiding the outli
   assert.deepEqual(silent, [".primary-panel:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
 });
 
+const TOUCH = "@media (pointer: coarse), (max-width: 760px) {";
+
+test("what one taps is 44 px under a finger: it grows, or answers around its drawn size", () => {
+  assert.equal(TOKENS.tap, "0px", "nothing changes under a mouse");
+  const touch = STYLES.slice(STYLES.indexOf(TOUCH));
+  assert.match(touch, /:root \{ --tap: 44px; \}/);
+  for (const control of [".button", ".icon-button", ".nav-item", ".text-button", ".reply-button", ".send-button, .stop-button", ".lesson-open", ".sheet-tabs [role=\"tab\"]", ".pane-action"]) {
+    assert.match(declaration(rule(STYLES, control), "min-height") || declaration(rule(STYLES, control), "height"), /^max\(\d+px, var\(--tap\)\)$/, control);
+  }
+  // Heights that stay: what no one taps, and the controls widened by the last block of the file.
+  const widened = [".model-button", ".call-button", ".theory-button", ".quick-action", ".terminal-last .last-delivery.is-reply"];
+  const words = [".code-head", ".code-block.is-output .code-head", ".terminal-last", ".run-card-head", ".file-card-list li", ".status-badge"];
+  const call = [".voice-actions .button", ".call-foot .text-button"];
+  const fixed = RULES.filter(([, block]) => /^(2\d|3\d|4[0-3])px$/.test(declaration(block, "min-height") || "")).map(([selector]) => selector);
+  assert.deepEqual([...new Set(fixed)].sort(), [...widened, ...words, ...call].sort());
+  const around = /:where\(([^)]*)\)::after \{ content: ""; position: absolute; inset: -5px; \}/.exec(touch)[1].split(", ");
+  for (const control of [...widened.slice(0, 4), ".last-delivery.is-reply", ".lesson-check", ".composer-tool"]) assert.ok(around.includes(control), control);
+  assert.ok(parseInt(declaration(rule(STYLES, ".lesson-check"), "height"), 10) >= 24, "24 px at least under a mouse (WCAG 2.5.8)");
+});
+
 test("a toast never takes a click and does not sit over the input", () => {
   const toast = rule(STYLES, ".toast");
   assert.equal(declaration(toast, "pointer-events"), "none");
