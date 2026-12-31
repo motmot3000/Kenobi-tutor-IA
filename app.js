@@ -2272,7 +2272,8 @@ async function runMemoryTurn(turn) {
     turn.answered = true;
     const fields = C.extractKenobiBlocks(reply).blocks.find((block) => block.type === "memoire")?.fields;
     const { owner, session } = lookup();
-    if (!fields || !session) throw new Error("la réponse de Kenobi n’était pas lisible.");
+    if (!session) return; // deleted meanwhile, here or elsewhere
+    if (!fields) throw new Error("la réponse de Kenobi n’était pas lisible.");
     const done = C.applyMemoryUpdate(owner, session, fields);
     C.syncRecalls(owner);
     render();

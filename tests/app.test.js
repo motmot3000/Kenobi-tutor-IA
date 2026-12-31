@@ -1087,6 +1087,18 @@ test("two lessons validated in a row are read one after the other: the last read
   assert.deepEqual(app.json("course().memory.profile"), ["Lu après la deuxième."]);
 });
 
+test("a course deleted while Kenobi reads its lesson again is not an error", async () => {
+  const server = createServer();
+  addCourse(server, "cours-b");
+  const app = await bootApp({ server, globals: { KenobiSettings: settingsStub() } });
+  app.run("validateLesson(activeSessionId)");
+  await settle();
+  await app.run("deleteCourse('python')");
+  memoryReply(app.control.chatStreams[0], "Trop tard.");
+  await settle();
+  assert.match(app.toastText(), /^Cours supprimé/);
+});
+
 test("a message sent while Kenobi updates the memory goes first, and the reading starts again after the reply", async () => {
   const app = await bootApp();
   app.run("validateLesson(activeSessionId)");
