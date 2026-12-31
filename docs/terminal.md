@@ -39,9 +39,10 @@ On the server's computer, update Kenobi and restart `kenobi-terminal.service`.
   started, and a shell that has exited must be restarted first.
 - Run is refused while something else holds the terminal: a program that has not ended, or a question asked by the
   start-up files of the shell. Only cmd cannot tell (it has no command tracking): wait for its prompt.
-- Saving keeps the file's permissions (an executable script stays executable). Each save carries the modification
-  date of the version the editor holds: if the file changed on disk since (another editor, a command of the
-  terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le
+- Saving keeps the file's permissions (an executable script stays executable); a new file is yours only (0600). The
+  file is replaced whole: a crash, a full disk or a power cut leaves the version before. Each save carries the
+  modification date of the version the editor holds: if the file changed on disk since (another editor, a command of
+  the terminal), the bridge refuses (`conflict`) and the editor offers « Garder ma version » or « Recharger le
   fichier » instead of overwriting; Run waits for that choice.
 - While the bridge is unplugged, what you type stays in the page, tied to its file: changing lesson or file does
   not move it, and it is saved in its own file when the terminal is back.

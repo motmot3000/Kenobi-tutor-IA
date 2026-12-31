@@ -39,6 +39,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -90,6 +91,7 @@ CAPTURE_HEAD = 64 * 1024
 CAPTURE_TAIL = 64 * 1024
 HIGH_WATER = 1024 * 1024
 MAX_UNTERMINATED_MARK = 16 * 1024
+LEFTOVER_AGE = 60
 LESSON_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 TEXT_SUFFIXES = {
@@ -373,6 +375,22 @@ def write_private(path, text):
 
 def write_token(path, token):
     write_private(path, token)
+
+
+def fsync_folder(folder):
+    """Makes the new name of a file survive a power cut. Windows has no such call, and some file systems refuse it."""
+    if WINDOWS:
+        return
+    try:
+        descriptor = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
 
 
 def load_settings():
@@ -1565,7 +1583,7 @@ class TerminalBridge:
         return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": mtime}
 
     def save_file(self, lesson, name, code, course=None, mtime=None):
-        """Write the file; `mtime` is the modification date the page last saw (0: it saw no file).
+        """Write the file, whole or not at all; `mtime` is the date of the version the page holds (0: it saw no file).
 
         Without `mtime` (a page from before the check, Run) the file is replaced as it always was.
         """
@@ -1573,23 +1591,44 @@ class TerminalBridge:
             raise BridgeError("Contenu de fichier invalide.")
         data = code.encode("utf-8")
         if len(data) > MAX_FILE:
-            raise BridgeError("Fichier trop grand pour l'éditeur (512 Kio au plus).")
+            raise BridgeError(f"Fichier trop grand pour l’éditeur ({MAX_FILE // 1024} Kio au plus).")
         path = self.file_path(lesson, name, course)
-        try:
-            existing = path.stat()
-        except OSError:
-            existing = None
-        if isinstance(mtime, (int, float)) and not isinstance(mtime, bool) and existing is not None:
-            # A file deleted since is simply written again: nothing of anyone's is lost.
-            if mtime == 0 or existing.st_mtime != mtime:
-                raise FileConflict(existing.st_mtime)
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.kenobi-{os.getpid()}")
-        temporary.write_bytes(data)
-        # The mode of the file stays (chmod +x, a private 0600); 0644 only for a file that did not exist.
-        os.chmod(temporary, existing.st_mode & 0o7777 if existing is not None else 0o644)
-        os.replace(temporary, path)
-        return {"path": pretty_path(path, self.home), "mtime": path.stat().st_mtime}
+        for leftover in path.parent.glob(f".{name}.kenobi-*"):
+            try:  # the copy of a bridge that was killed in the middle of a save, not of one that is saving now
+                if time.time() - leftover.lstat().st_mtime > LEFTOVER_AGE:
+                    leftover.unlink()
+            except OSError:
+                pass
+        # Private from the start: the mode of the file it replaces is given back at the end, a new file stays 0600.
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{name}.kenobi-", dir=str(path.parent))
+        try:
+            with open(descriptor, "wb") as stream:
+                self._check_place(path, descriptor)
+                stream.write(data)
+                stream.flush()
+                os.fsync(descriptor)
+            # Looked at last: a version written while this one was prepared counts too.
+            try:
+                existing = path.lstat()
+            except FileNotFoundError:
+                existing = None  # deleted since: written again, nothing of anyone's is lost
+            if existing is not None:
+                dated = isinstance(mtime, (int, float)) and not isinstance(mtime, bool)
+                if dated and (mtime == 0 or mtime != existing.st_mtime):
+                    raise FileConflict(existing.st_mtime)
+                if not WINDOWS:
+                    os.chmod(temporary, stat.S_IMODE(existing.st_mode))
+            saved = os.stat(temporary).st_mtime  # the date of this very text, whoever writes the file next
+            os.replace(temporary, path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        fsync_folder(path.parent)
+        return {"path": pretty_path(path, self.home), "mtime": saved}
 
     def list_files(self, lesson, course=None):
         folder = self.lesson_dir(lesson, course)

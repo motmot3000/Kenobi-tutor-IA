@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import base64
 import contextlib
+import errno
 import http.client
 import io
 import json
@@ -11,6 +12,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -317,15 +319,12 @@ class FileTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "les droits POSIX n'existent pas sous Windows")
     def test_saving_keeps_the_mode_of_the_file(self):
         path = Path(self.folder.name) / "shell" / "exercice.sh"
-        self.bridge.save_file("shell", "exercice.sh", "echo 1\n")
-        self.assertEqual(path.stat().st_mode & 0o7777, 0o644)  # a new file
-        path.chmod(0o755)
-        self.bridge.save_file("shell", "exercice.sh", "echo 2\n")
-        self.assertEqual(path.stat().st_mode & 0o7777, 0o755)
-        path.chmod(0o600)
-        self.bridge.save_file("shell", "exercice.sh", "echo 3\n")
-        self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
-        self.assertEqual(path.read_text(), "echo 3\n")
+        saved = self.bridge.save_file("shell", "exercice.sh", "echo 1\n")
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o600)  # a new file is the learner's only
+        for number, mode in ((2, 0o755), (3, 0o644), (4, 0o600)):
+            path.chmod(mode)
+            saved = self.bridge.save_file("shell", "exercice.sh", f"echo {number}\n", mtime=saved["mtime"])
+            self.assertEqual((path.stat().st_mode & 0o7777, path.read_text()), (mode, f"echo {number}\n"))
 
     def test_saving_refuses_a_file_changed_since_it_was_opened(self):
         path = Path(self.folder.name) / "mimo" / "exercice.py"
@@ -363,6 +362,59 @@ class FileTests(unittest.TestCase):
         for value in (None, "12", True, [1]):
             with self.subTest(mtime=value):
                 self.bridge.save_file("mimo", "autre.py", "print(2)\n", mtime=value)
+
+    def test_the_date_of_a_save_is_the_one_of_its_own_text(self):
+        path = Path(self.folder.name) / "mimo" / "exercice.py"
+        replace = os.replace
+
+        def then_another_editor_writes(source, target):
+            replace(source, target)
+            path.write_text("print('ailleurs')\n", encoding="utf-8")
+            os.utime(path, (2_000_000_000, 2_000_000_000))
+
+        with mock.patch.object(bridge_module.os, "replace", then_another_editor_writes):
+            saved = self.bridge.save_file("mimo", "exercice.py", "print('moi')\n")
+        with self.assertRaises(bridge_module.FileConflict):  # the page does not know the version written after its own
+            self.bridge.save_file("mimo", "exercice.py", "print('moi encore')\n", mtime=saved["mtime"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('ailleurs')\n")
+
+    def test_a_save_puts_the_whole_file_in_place_or_leaves_the_one_before(self):
+        path = Path(self.folder.name) / "mimo" / "exercice.py"
+        saved = self.bridge.save_file("mimo", "exercice.py", "print('avant')\n")
+        steps = []
+        fsync, replace = os.fsync, os.replace
+
+        def recorded_fsync(descriptor):
+            steps.append("folder" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "text")
+            fsync(descriptor)
+
+        def recorded_replace(source, target):
+            steps.append("rename")
+            replace(source, target)
+
+        with mock.patch.object(bridge_module.os, "fsync", recorded_fsync), \
+                mock.patch.object(bridge_module.os, "replace", recorded_replace):
+            saved = self.bridge.save_file("mimo", "exercice.py", "print('apres')\n", mtime=saved["mtime"])
+        # On the disk before it takes the name, and the name after: a power cut leaves one version or the other.
+        self.assertEqual(steps, ["text", "rename"] + ([] if os.name == "nt" else ["folder"]))
+        for name in ("fsync", "replace"):
+            with self.subTest(failing=name), \
+                    mock.patch.object(bridge_module.os, name, side_effect=OSError(errno.ENOSPC, "disque plein")), \
+                    self.assertRaises(OSError):
+                self.bridge.save_file("mimo", "exercice.py", "print('perdu')\n", mtime=saved["mtime"])
+            self.assertEqual([item.name for item in path.parent.iterdir()], ["exercice.py"])  # no copy left behind
+        self.assertEqual(path.read_text(encoding="utf-8"), "print('apres')\n")
+
+    def test_the_copy_left_by_a_bridge_that_was_killed_goes_with_the_next_save(self):
+        folder = Path(self.folder.name) / "mimo"
+        folder.mkdir()
+        names = (".exercice.py.kenobi-4242", ".exercice.py.kenobi-recent", ".autre.py.kenobi-4242", ".exercice.py")
+        for name in names:
+            (folder / name).write_text("reste", encoding="utf-8")
+            if not name.endswith("recent"):  # the one another bridge is writing now
+                os.utime(folder / name, (time.time() - 3600, time.time() - 3600))
+        self.bridge.save_file("mimo", "exercice.py", "print(1)\n")
+        self.assertEqual(sorted(item.name for item in folder.iterdir()), sorted(names[1:] + ("exercice.py",)))
 
     def test_the_save_message_answers_saved_or_conflict(self):
         class Recorder:
@@ -486,7 +538,8 @@ class FileTests(unittest.TestCase):
             deadline = time.monotonic() + 1
             while time.monotonic() < deadline:
                 for ask in (lambda: self.bridge.open_file("lecon", "exercice.py"),
-                            lambda: self.bridge._script_of("python3 exercice.py", str(lesson))):
+                            lambda: self.bridge._script_of("python3 exercice.py", str(lesson)),
+                            lambda: self.bridge.save_file("lecon", "copie.py", "TEXTE = 1\n")):
                     try:
                         answers.append(str(ask()))
                     except (BridgeError, OSError):
@@ -496,6 +549,7 @@ class FileTests(unittest.TestCase):
             swapper.join()
         self.assertTrue(any("print('ok')" in answer for answer in answers))
         self.assertFalse(any("SECRET" in answer for answer in answers))
+        self.assertEqual([item.name for item in outside.iterdir() if "TEXTE" in item.read_text(encoding="utf-8")], [])
 
     def test_the_text_and_the_date_of_a_file_belong_to_the_same_version(self):
         path = Path(self.folder.name) / "lecon" / "exercice.py"
