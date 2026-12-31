@@ -966,6 +966,35 @@ test("on Linux the launch command finds the newest copy, whatever the folder is 
   }
 });
 
+test("on Windows the launch command finds the newest copy, wherever the downloads folder has been moved", (t) => {
+  if (process.platform === "win32" || spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status !== 0) return t.skip("needs PowerShell 7 on Unix");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kenobi-launch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const save = (folder, name, minutesAgo) => {
+    fs.mkdirSync(path.join(root, folder), { recursive: true });
+    fs.writeFileSync(path.join(root, folder, name), "");
+    const at = Date.now() / 1000 - minutesAgo * 60;
+    fs.utimesSync(path.join(root, folder, name), at, at);
+  };
+  save("Disque d'à côté", "kenobi-terminal.py", 60);
+  save("Disque d'à côté", "kenobi-terminal(1).py", 5);
+  save("usual/Downloads", "kenobi-terminal (2).py", 5);
+  fs.mkdirSync(path.join(root, "moved"));
+  // What Windows has and this computer has not: two aliases, the object that knows its folders, the Python launcher.
+  const script = `
+    Set-Alias ls Get-ChildItem; Set-Alias sort Sort-Object
+    function New-Object { [CmdletBinding()] param($ComObject)
+      if (!$env:TEST_DOWNLOADS) { $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new([Exception]::new("refused"), "refused", "PermissionDenied", $null)) }
+      [pscustomobject]@{} | Add-Member ScriptMethod NameSpace { param($name) if ($name -eq 'shell:Downloads') { @{ Self = @{ Path = $env:TEST_DOWNLOADS } } } } -PassThru }
+    function py { Write-Output "$($args.Count) $(Split-Path -Leaf $args[0])" }
+    ${C.bridgeLaunch("windows").command}`;
+  const launch = (home, downloads) => spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script],
+    { encoding: "utf8", env: { PATH: process.env.PATH, HOME: path.join(root, home), TEST_DOWNLOADS: downloads && path.join(root, downloads) } }).stdout.trim();
+  assert.equal(launch("moved", "Disque d'à côté"), "1 kenobi-terminal(1).py");
+  assert.equal(launch("usual", "usual/Downloads"), "1 kenobi-terminal (2).py");
+  assert.equal(launch("usual", ""), "1 kenobi-terminal (2).py", "a computer that refuses the question still has the usual folder");
+});
+
 const exerciseMessage = { id: "m1", role: "tutor", content: "Écris un programme qui affiche ton prénom en majuscules.\n\n```kenobi-exercice\nfichier: prenom.py\nattendu: TOM\n```" };
 const verdictMessage = (id, verdict, more = "") => ({ id, role: "tutor", content: `Voilà.${more}\n\n\`\`\`kenobi-verdict\nresultat: ${verdict}\n\`\`\`` });
 
