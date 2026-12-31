@@ -598,6 +598,22 @@ test("« Oublier toutes les clés » also unplugs the terminal and the voice bri
   }
 });
 
+test("a key that cannot be read any more is told in its own tab, and a settings file that is ignored for what it is", async () => {
+  const [again, ignored] = [/colle-la de nouveau/, /n’a pas pu lire son fichier de réglages/];
+  const all = ["ai.apiKey", "voice.elevenlabs.apiKey", "voice.mistral.apiKey"];
+  for (const [mode, keyLost, model, voice] of [
+    ["browser", ["voice.mistral.apiKey"], null, again], ["cloud", ["ai.apiKey"], again, null], ["server", all, ignored, ignored], ["server", [], null, null]
+  ]) {
+    const { settings, doc } = mount({ payload: publicInfo({ mode, keyLost }) });
+    for (const [tab, expected] of [["ai", model], ["voice", voice]]) {
+      await settings.open(tab);
+      await tick();
+      const shown = [again, ignored].filter((text) => text.test(dialogHtml(doc, "settings-body")));
+      assert.deepEqual(shown, expected ? [expected] : [], `${mode}, ${keyLost.length} lost, ${tab}`);
+    }
+  }
+});
+
 test("an address that a backup brought is told where it is to be saved, until it is", async () => {
   const waiting = webInfo({
     ai: { provider: "custom", baseUrl: "https://inconnu.test/v1", unconfirmed: true },

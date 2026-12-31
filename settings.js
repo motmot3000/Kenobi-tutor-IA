@@ -187,6 +187,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return `<div class="field"><span class="field-label">${label}</span>${control}${hint ? `<span class="field-hint">${hint}</span>` : ""}</div>`;
   }
 
+  // Saved keys that cannot be read any more (`info.keyLost`). On the learner's own server, it means that the whole settings
+  // file is ignored: a key pasted again would be refused, with what there is to repair.
+  function lostKeyWarning(part, advice) {
+    if (!info.keyLost?.some((path) => path.startsWith(part))) return "";
+    return `<p class="sheet-warning">${icon("key")}<span>${info.mode === "server"
+      ? "Kenobi n’a pas pu lire son fichier de réglages : il l’ignore. Enregistre un réglage pour savoir quoi réparer." : advice}</span></p>`;
+  }
+
   function renderAi() {
     const ai = info.ai;
     // Nothing is plugged at first: no provider is shown as chosen until the learner picks one.
@@ -201,7 +209,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         : cloud()
           ? "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. Ta clé est chiffrée sur le serveur de Kenobi, ne revient jamais dans ton navigateur et ne part que chez le fournisseur choisi."
           : "Kenobi répond avec le modèle que tu branches ici : un modèle rapide suffit. La clé reste sur cet ordinateur et ne part que chez le fournisseur choisi."}</p>
-      ${info.keyLost?.length ? `<p class="sheet-warning">${icon("key")}<span>Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
+      ${lostKeyWarning("ai.", "Ta clé enregistrée n’a pas pu être relue : colle-la de nouveau.")}
       ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
@@ -535,7 +543,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         : cloud()
           ? "Avec ton compte, la voix passe par une clé d’API : Mistral (Voxtral) ou ElevenLabs. Comme celle du modèle, ta clé est chiffrée sur le serveur."
           : "La voix locale tourne sur cet ordinateur ; les deux autres passent par une clé d’API."}</p>
-      ${info.keyLost?.some((path) => path.startsWith("voice.")) ? `<p class="sheet-warning">${icon("key")}<span>Une clé de la voix enregistrée n’a pas pu être relue : colle-la de nouveau.</span></p>` : ""}
+      ${lostKeyWarning("voice.", "Une clé de la voix enregistrée n’a pas pu être relue : colle-la de nouveau.")}
       ${info.vault?.locked ? renderUnlock() : ""}
       ${locked ? `<p class="sheet-warning">${icon("lock")}<span>Les réglages se modifient depuis l’ordinateur qui héberge Kenobi (http://127.0.0.1).</span></p>` : ""}
       <fieldset class="field-set" ${locked ? "disabled" : ""}>
