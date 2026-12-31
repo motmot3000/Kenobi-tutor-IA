@@ -9,6 +9,14 @@ function released(chunks) {
   return pieces.concat(segmenter.finish());
 }
 
+// Processor time of work() in seconds, which a busy computer does not change much.
+function cpuSeconds(work) {
+  const begin = process.cpuUsage();
+  work();
+  const { user, system } = process.cpuUsage(begin);
+  return (user + system) / 1e6;
+}
+
 test("a sentence end inside a code block is not a cut", () => {
   const chunks = ["Voici :\n", "```python\n", 'print("Bonjour, je suis Kenobi.")\n', "```", "\nFin de l'exemple."];
   assert.deepEqual(released(chunks), ["Voici: Fin de l'exemple."]);
@@ -49,10 +57,10 @@ test("a block or a bold never closed is not read again at each delta", () => {
   for (const [opening, sentence, length] of [["```python\n", "# a. b. c. \n", 51200], ["**Attention. ", "Il faut lire. ", 12800]]) {
     const text = opening + sentence.repeat(length / sentence.length);
     const segmenter = new S.StreamSegmenter();
-    const begin = process.cpuUsage();
-    for (let index = 0; index < text.length; index += 8) assert.deepEqual(segmenter.feed(text.slice(index, index + 8)), []);
-    const { user, system } = process.cpuUsage(begin);
-    assert.ok(user + system < 1e6, `${opening.trim()}: ${(user + system) / 1000} ms`);
+    const spent = cpuSeconds(() => {
+      for (let index = 0; index < text.length; index += 8) assert.deepEqual(segmenter.feed(text.slice(index, index + 8)), []);
+    });
+    assert.ok(spent < 1, `${opening.trim()}: ${spent} s`);
   }
 });
 
@@ -103,4 +111,13 @@ test("an hour is not cut between two pieces", () => {
     assert.equal(S.spokenFr(parts[1]), "dix heures trente suite.");
   }
   assert.deepEqual(S._cutLong("a b  c", 1), ["a", "b", "c"]);
+});
+
+test("a long timetable is cut in a time that follows its length", () => {
+  const text = "10 h 30 ".repeat(25000);
+  let segments = [];
+  const spent = cpuSeconds(() => { segments = S.splitSegments(text); });
+  assert.ok(spent < 1, `${spent} s`);
+  assert.equal(segments.join(" "), text.trim());
+  assert.ok(segments.every((segment) => segment.startsWith("10 h") && segment.endsWith("h 30")));  // no hour is cut
 });

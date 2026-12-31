@@ -195,14 +195,14 @@
 
   // The words of a sentence; an hour ("10 h 30") stays in one piece: cut, it would no longer read as an hour.
   function pieces(sentence) {
-    const spans = Array.from(sentence.matchAll(HOUR), (match) => [match.index, match.index + match[0].length]);
+    const inside = new Set();
+    for (const hour of sentence.matchAll(HOUR)) for (const space of hour[0].matchAll(WS_RUN)) inside.add(hour.index + space.index);
     const out = [];
     let start = 0;
     for (const space of sentence.matchAll(WS_RUN)) {
-      const from = space.index, to = from + space[0].length;
-      if (spans.some(([begin, end]) => begin < from && to < end)) continue;
-      out.push(sentence.slice(start, from));
-      start = to;
+      if (inside.has(space.index)) continue;
+      out.push(sentence.slice(start, space.index));
+      start = space.index + space[0].length;
     }
     out.push(sentence.slice(start));
     return out;

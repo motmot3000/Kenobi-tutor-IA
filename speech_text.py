@@ -25,6 +25,7 @@ _CLOSING_MARKER = re.compile(r"\*\*|__|~~|\S[*_](?![\w*])")
 # the very end of the text, which the next delta may complete.
 _STOP = re.compile(r"```|[.!?…][\"»)\]]*\s+")
 _STOP_BEGUN = re.compile(r"(?:`{1,2}|[.!?…][\"»)\]]*\s*)\Z")
+_SPACES = re.compile(r"\s+")
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 _SYMBOLS = [
     (re.compile(r"\s*%"), " pour cent"), (re.compile(r"\s*€"), " euros"),
@@ -165,10 +166,10 @@ def sentences(text):
 
 def _pieces(sentence):
     """The words of a sentence; an hour ("10 h 30") stays in one piece: cut, it would no longer read as an hour."""
-    spans = [match.span() for match in _HOUR.finditer(sentence)]
+    inside = {hour.start() + space.start() for hour in _HOUR.finditer(sentence) for space in _SPACES.finditer(hour[0])}
     pieces, start = [], 0
-    for space in re.finditer(r"\s+", sentence):
-        if any(begin < space.start() and space.end() < end for begin, end in spans):
+    for space in _SPACES.finditer(sentence):
+        if space.start() in inside:
             continue
         pieces.append(sentence[start:space.start()])
         start = space.end()

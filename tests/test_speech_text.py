@@ -13,6 +13,13 @@ except ImportError:  # run as tests.test_speech_text
 import speech_text
 
 
+def cpu_seconds(work):
+    """Processor time of work(), which a busy computer does not change much."""
+    begin = time.process_time()
+    work()
+    return time.process_time() - begin
+
+
 class SpeechFlowTests(unittest.TestCase):
     def released(self, chunks):
         segmenter = speech_text.StreamSegmenter()
@@ -54,12 +61,10 @@ class SpeechFlowTests(unittest.TestCase):
         # Reading them from their start at each delta took from seconds to minutes: the voice, and the page, stood still.
         for opening, sentence, length in (("```python\n", "# a. b. c. \n", 25600), ("**Attention. ", "Il faut lire. ", 6400)):
             text = opening + sentence * (length // len(sentence))
-            segmenter = speech_text.StreamSegmenter()
-            begin = time.process_time()
-            released = [piece for index in range(0, len(text), 8) for piece in segmenter.feed(text[index:index + 8])]
+            feed = speech_text.StreamSegmenter().feed
             with self.subTest(opening=opening):
-                self.assertLess(time.process_time() - begin, 1)
-                self.assertEqual(released, [])
+                self.assertLess(cpu_seconds(lambda: [self.assertEqual(feed(text[index:index + 8]), [])
+                                                     for index in range(0, len(text), 8)]), 1)
 
     def test_a_number_with_separators_is_read_as_one(self):
         for text, spoken in (("2 500 euros", "deux mille cinq cents euros"), ("1 000 lignes", "mille lignes"),
@@ -102,6 +107,12 @@ class SpeechFlowTests(unittest.TestCase):
                 self.assertEqual(parts, ["x" * 47, f"{hour} suite."])
                 self.assertEqual(speech_text.spoken_fr(parts[1]), "dix heures trente suite.")
         self.assertEqual(speech_text._cut_long("a b  c", 1), ["a", "b", "c"])
+
+    def test_a_long_timetable_is_cut_in_a_time_that_follows_its_length(self):
+        text, segments = "10 h 30 " * 5000, []
+        self.assertLess(cpu_seconds(lambda: segments.extend(speech_text.split_segments(text))), 1)
+        self.assertEqual(" ".join(segments), text.strip())
+        self.assertEqual({(segment[:4], segment[-4:]) for segment in segments}, {("10 h", "h 30")})  # no hour is cut
 
 
 if __name__ == "__main__":
