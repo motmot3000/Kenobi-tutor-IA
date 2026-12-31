@@ -115,6 +115,18 @@ class WavTests(unittest.TestCase):
                 with self.assertRaises(voice.VoiceError):
                     voice.check_wav(bad)
 
+    def test_a_damaged_recording_is_unreadable_not_too_long(self):
+        sound = wav_bytes(1)
+        for damaged in (sound[:24] + bytes(4) + sound[28:],  # a rate of zero: « too long », it used to say
+                        sound[:4] + struct.pack("<I", 4) + sound[8:],  # a RIFF chunk shorter than what it holds
+                        sound[:30]):
+            with self.assertRaises(voice.VoiceError) as caught:
+                voice.check_wav(damaged)
+            self.assertEqual((caught.exception.status, caught.exception.message), (400, "Enregistrement audio illisible."))
+        with mock.patch.object(voice, "MAX_SECONDS", 2), self.assertRaises(voice.VoiceError) as caught:
+            voice.check_wav(wav_bytes(3))
+        self.assertEqual((caught.exception.status, caught.exception.message), (413, "Phrase trop longue (2 secondes au plus)."))
+
     def test_noise_transcripts_are_recognised(self):
         for text in ("Sous-titres réalisés par la communauté d'Amara.org", "...", "Merci d'avoir regardé cette vidéo !", "[Musique]",
                      "  SOUS-TITRAGE ST' 501  ", "Sous-titrage Société Radio-Canada", "Abonnez-vous à la chaîne !", "Amara.org", "…"):

@@ -122,9 +122,22 @@ test("recordings are checked like Python's check_wav", () => {
     [wav(Shared.voice.MAX_SECONDS + 1, { rate: 8000 }), 413, "Phrase trop longue (60 secondes au plus)."],
     [new Uint8Array(Shared.voice.MAX_AUDIO + 1), 413, "Enregistrement vide ou trop volumineux."],
     [wav(1).subarray(0, 30), 400, "Enregistrement audio illisible."],
+    [wav(1, { rate: 16000 }).fill(0, 24, 28), 400, "Enregistrement audio illisible."],  // a rate of zero, not « too long »
   ];
   for (const [audio, code, message] of cases) {
     assert.throws(() => V.checkWav(audio), (error) => error instanceof V.VoiceError && error.status === code && error.message === message);
+  }
+});
+
+test("a sentence too long says the limit the server has", () => {
+  const paths = ["shared.js", "voice.js"].map((name) => require.resolve(`../browser/${name}`));
+  const loaded = paths.map((path) => require.cache[path]);
+  try {
+    require.cache[paths[0]] = { ...loaded[0], exports: { ...Shared, voice: { ...Shared.voice, MAX_SECONDS: 2 } } };
+    delete require.cache[paths[1]];
+    assert.throws(() => require("../browser/voice.js").checkWav(wav(3)), { message: "Phrase trop longue (2 secondes au plus)." });
+  } finally {
+    paths.forEach((path, index) => { require.cache[path] = loaded[index]; });
   }
 });
 

@@ -423,7 +423,7 @@ class VoiceParityTests(unittest.TestCase):
         results = js(HARNESS, "checkWav", [b64(data) for data in RECORDINGS])
         for index, (result, wanted) in enumerate(zip(results, expected)):
             self.assertEqual(result, wanted, f"recording {index}")
-        self.assertIn({"crash": True}, expected)  # the RuntimeError of Python's wave module, kept as a fault
+        self.assertNotIn({"crash": True}, expected)  # a damaged recording is an answer to the page, not a fault
 
     def test_noise_transcripts_are_recognised_the_same(self):
         self.assertEqual(js(HARNESS, "noise", NOISES), [bool(voice.NOISE_TRANSCRIPTS.match(text)) for text in NOISES])

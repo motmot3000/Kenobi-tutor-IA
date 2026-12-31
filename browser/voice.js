@@ -155,7 +155,7 @@
     seek(position, whence = 0) {
       if (whence === 1) position += this.done;
       else if (whence === 2) position += this.size;
-      if (position < 0 || position > this.size) throw new Error("RuntimeError");  // not caught by check_wav either
+      if (position < 0 || position > this.size) throw new WavFormat("seek out of the chunk");
       this.file.seek(this.offset + position, 0);
       this.done = position;
     }
@@ -227,8 +227,9 @@
       throw error;
     }
     if (wav.width !== 2 || (wav.channels !== 1 && wav.channels !== 2)) throw new VoiceError("Format audio inattendu.", 400);
-    const seconds = wav.frames / Math.max(1, wav.rate);
-    if (seconds > MAX_SECONDS) throw new VoiceError("Phrase trop longue (60 secondes au plus).", 413);
+    if (!wav.rate) throw new VoiceError("Enregistrement audio illisible.", 400);
+    const seconds = wav.frames / wav.rate;
+    if (seconds > MAX_SECONDS) throw new VoiceError(`Phrase trop longue (${MAX_SECONDS} secondes au plus).`, 413);
     return seconds;
   }
 

@@ -126,11 +126,11 @@ def check_wav(audio):
         with wave.open(io.BytesIO(_plain_pcm(audio)), "rb") as source:
             if source.getsampwidth() != 2 or source.getnchannels() not in (1, 2):
                 raise VoiceError("Format audio inattendu.", 400)
-            seconds = source.getnframes() / max(1, source.getframerate())
-    except (wave.Error, EOFError):
+            seconds = source.getnframes() / source.getframerate()
+    except (wave.Error, EOFError, RuntimeError, ZeroDivisionError):  # a damaged file raises any of them
         raise VoiceError("Enregistrement audio illisible.", 400) from None
     if seconds > MAX_SECONDS:
-        raise VoiceError("Phrase trop longue (60 secondes au plus).", 413)
+        raise VoiceError(f"Phrase trop longue ({MAX_SECONDS} secondes au plus).", 413)
     return seconds
 
 
