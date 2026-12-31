@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import errno
 import ipaddress
 import json
 import math
@@ -50,6 +51,7 @@ _ESCAPED_PAIR_OR_LONE = re.compile(
 HOST_LABEL = re.compile(r"[a-z0-9_-]+")
 # A client that left (or stopped reading for the whole timeout) while the answer was written: nothing to report.
 CLIENT_GONE = (ConnectionError, socket.timeout)
+DISK_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 # What http.server would write as an HTML page, said in the language of the API.
 HTTP_ERRORS = {
     400: "Requête illisible.",
@@ -272,7 +274,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._send_error_json(500, "Erreur interne de Kenobi.")
+            if isinstance(error, OSError) and error.errno in DISK_FULL:
+                self._send_error_json(507, "Le disque de l’ordinateur qui héberge Kenobi est plein : rien ne s’enregistre tant "
+                                           "qu’il n’a pas de place libre.")
+            else:
+                self._send_error_json(500, "Erreur interne de Kenobi.")
 
     def _serve(self, route):
         """Every method comes in here: a `Host` that is not this computer's is refused before any route runs.

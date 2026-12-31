@@ -13,8 +13,8 @@ serve:
 - an unexpected failure: **500** `Erreur interne de Kenobi.` (also the `message` of a stream's `error` event);
 - **server** only: a `Host` that does not name the server's computer: **403** (see
   [self-hosting.md](self-hosting.md#use-it-from-other-devices)); a known path asked with another method: **405**
-  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**. `HEAD` answers
-  like `GET`, without the body.
+  with an `Allow` header; an unknown path: **404**; a request body that stops coming for 30 s: **408**; a write that
+  finds the disk full: **507**. `HEAD` answers like `GET`, without the body.
 
 ## Health and state
 

@@ -1,4 +1,5 @@
 import base64
+import errno
 import http.client
 import http.server
 import io
@@ -1157,6 +1158,16 @@ class ServerTests(unittest.TestCase):
                 mock.patch.object(server.tutor, "call_greeting", side_effect=RuntimeError(secret)):
             status, _, raw = self.post("/api/call/greeting", {"place": {"view": "home"}})
         self.assertEqual((status, json.loads(raw)["error"]), (500, "Erreur interne de Kenobi."))
+
+    def test_a_full_disk_is_told_as_such(self):
+        for code, status, words in ((errno.ENOSPC, 507, "plein"), (errno.EIO, 500, "Erreur interne de Kenobi.")):
+            with self.subTest(errno=code), mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, \
+                    mock.patch("state_store.atomic_write", side_effect=OSError(code, "SECRET")):
+                answer, _, raw = self.post_json(sample_state())
+                self.assertEqual(answer, status)
+                self.assertIn(words, json.loads(raw)["error"])
+                self.assertIn("OSError", stderr.getvalue())
+                self.assertNotIn("SECRET", stderr.getvalue() + raw.decode("utf-8"))
 
     def test_a_lone_surrogate_in_a_text_does_not_block_saving(self):
         state = sample_state()
