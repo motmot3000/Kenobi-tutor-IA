@@ -304,4 +304,15 @@ test("settings damaged in the browser give way to the usual ones", async () => {
 
 // ── Which lesson a typed command belongs to ────────────────────────────────
 
+test("the error of a typed command shows in the editor of its lesson only, not of another course's lesson of the same name", async () => {
+  const failed = (cwd) => done("x", { source: "shell", lesson: undefined, runId: undefined, cwd, exit: 1, output: 'File "exercice.py", line 1\nNameError: x', code: "print('a')\n" });
+  const marked = (bench) => bench.$("code-editor").querySelector(".editor-gutter-lines").children[0].classList.contains("is-error");
+  for (const [cwd, expected] of [["/tmp/kenobi-ws/boucles-1", true], ["/tmp/kenobi-ws/javascript/boucles-1", false], ["/tmp/boucles-1", false]]) {
+    const bench = await boot();
+    await bench.emit({ t: "command-start", cmd: COMMAND });
+    await bench.emit(failed(cwd));
+    assert.equal(marked(bench), expected, cwd);
+  }
+});
+
 // ── What a closed drawer leaves behind ─────────────────────────────────────

@@ -842,7 +842,8 @@
       hideLast();
       return;
     }
-    if (!run.lesson && run.cwd.replace(/\\/g, "/").endsWith(`/${lesson.id}`)) run.lesson = lesson.id;
+    // Typed by hand: it belongs to this lesson in its own folder only, another course may have a lesson of the same name.
+    if (!run.lesson && lessonFolder() && lastFolders(run.cwd) === lastFolders(lessonFolder())) run.lesson = lesson.id;
     if (run.source === "run" || C.isCourseCommand(run.cmd, lesson.language)) {
       lastRun = run;
       showDiagnostic(run);
@@ -1457,6 +1458,9 @@
     const base = lesson.course && lesson.course !== "python" && info.root ? `${info.root}${sep}${lesson.course}` : info.workspace;
     return base ? `${base}${sep}${lesson.id}` : "";
   }
+
+  // Its course and its lesson: what comes before may be written in two ways, through a link for example.
+  const lastFolders = (path) => path.split(/[\\/]/).slice(-2).join("/");
 
   function updateFileLabels() {
     $("file-name").textContent = file;
