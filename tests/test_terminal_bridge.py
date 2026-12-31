@@ -929,6 +929,15 @@ class FileTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.bridge._script_of(command, str(root)))
 
+    def test_run_is_welcome_from_the_end_of_a_command_on(self):
+        session = bridge_module.ShellSession(self.bridge)
+        said = []
+        for payload in ("P;Cwd=/tmp", "A", "E;python3 x.py", "C", "D;0", "P;Cwd=/tmp", "A"):
+            session.tracker.feed(mark(f"{payload};{session.mark_key}"))
+            said.append(session.unready())
+        # The end of a command and the prompt are two marks: the page may ask for a Run in between.
+        self.assertEqual(said, [None, None, None, "busy", None, None, None])
+
     def test_run_picks_the_interpreter_from_the_file(self):
         python = self.bridge.python_cmd or "python3"
         for name, runner in (("exercice.py", python), ("app.js", "node"), ("script.sh", "bash"), ("main.go", "go run")):
@@ -1327,8 +1336,8 @@ class LiveBridgeMixin:
 
     def test_busy_terminal_refuses_run_and_reconnection_replays(self):
         client = self.connect()
-        client.send({"t": "input", "d": "python3 -c 'input()'\r"})
-        client.wait_for(lambda event: event["t"] == "command-start")
+        client.send({"t": "input", "d": "python3 -c \"input('pret' + ' ? ')\"\r"})
+        client.wait_output("pret ? ")  # the program itself is there: PowerShell keeps for itself a Ctrl+C that comes sooner
         client.send({"t": "run", "id": "r1", "lesson": "mimo-types", "file": "exercice.py", "code": "print(1)\n"})
         refused = client.wait_for(lambda event: event.get("id") == "r1")
         self.assertEqual((refused["t"], refused["reason"]), ("run-refused", "busy"))

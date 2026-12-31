@@ -1305,7 +1305,7 @@ class ShellSession:
         """Why a command typed now would not reach the prompt ("busy", "starting"), or None. The marks of the shell say
         it; before the first one, or without them, the terminal does."""
         if self.tracker.seen:
-            return None if self.tracker.idle else "busy"
+            return "busy" if self.tracker.capturing else None  # between the end of a command and the prompt, it may come
         return self.pty.unready(self.bridge.shell_kind)
 
     def interrupt(self):
