@@ -21,8 +21,8 @@ LEGACY_MEMORY_KEYS = ("acquired", "toReview", "reviews")
 # Une révision à la demande (memory.recalls) : à faire, ou faite (elle reste alors pour le numéro des suivantes).
 RECALL_STATUSES = ("todo", "done")
 
-# Anciens identifiants des leçons du parcours Python livré avec l'application (leçons renommées le 2026-11-14) :
-# une leçon renommée garde sa progression et ses séances.
+# Anciens identifiants des leçons du parcours Python livré avec l'application (leçons renommées le 2026-11-14 et le
+# 2026-12-30) : une leçon renommée garde sa progression et ses séances. Une leçon refaite, elle, a un identifiant neuf.
 FORMER_LESSON_IDS = {
     "mimo-basics": "m0-premiers-pas",
     "mimo-types": "m0-types",
@@ -40,6 +40,9 @@ FORMER_LESSON_IDS = {
     "mimo-errors": "m0-exceptions",
     "mimo-diagnostic": "m0-projet-nombre",
     "m8-api-rest": "m10-api-web",
+    "m2-parcours": "m2-deballage",
+    "m5-tests": "m3-pytest",
+    "m5-venv": "m3-venv",
 }
 PLAN_COURSE_FIELDS = ("title", "shortTitle", "description", "level", "goals")
 PLAN_MODULE_FIELDS = ("id", "title", "description", "brief", "source")
@@ -360,7 +363,8 @@ def sync_builtin_plan(state, default_state):
     """Le plan d'un cours livré avec l'application suit data/default-state.json ; la progression reste celle de
     l'état. Un cours de l'état est concerné s'il a le même identifiant et au moins une leçon connue (ou un ancien
     identifiant) : titres, durées, objectifs et ordre viennent de l'application, statuts et séances de l'apprenant.
-    Une page restée ouverte sur un ancien plan ne peut donc pas le réenregistrer. Renvoie True si l'état a changé."""
+    Une page restée ouverte sur un ancien plan ne peut donc pas le réenregistrer. Une séance en cours dont la leçon a
+    quitté le plan se termine : « Reprendre » mène à la leçon suivante. Renvoie True si l'état a changé."""
     changed = False
     references = {course.get("id"): course for course in (default_state or {}).get("courses") or [] if isinstance(course, dict)}
     for course in state.get("courses") or []:
@@ -378,11 +382,13 @@ def sync_builtin_plan(state, default_state):
         for module in reference.get("modules") or []:
             lessons = [{**{key: lesson[key] for key in PLAN_LESSON_FIELDS if key in lesson},
                         "status": "done" if lesson["id"] in done else "todo"} for lesson in module.get("lessons") or []]
-            # Un récapitulatif arrivé après coup dans un module dont le projet est déjà validé : il est passé.
-            for position, lesson in enumerate(lessons):
-                if lesson.get("kind") == "recap" and lesson["id"] not in current_ids \
-                        and any(later["status"] == "done" for later in lessons[position + 1:]):
-                    lesson["status"] = "done"
+            # Une leçon arrivée après coup dans un module dont le projet (sa dernière leçon) est déjà validé : elle est
+            # passée. Une leçon renommée n'arrive pas : l'apprenant l'avait déjà, elle garde son état.
+            if lessons and lessons[-1]["status"] == "done":
+                for lesson in lessons:
+                    names = [lesson["id"], *(old for old, new in moved.items() if new == lesson["id"])]
+                    if not any(name in current_ids for name in names):
+                        lesson["status"] = "done"
             modules.append({**{key: module[key] for key in PLAN_MODULE_FIELDS if key in module}, "lessons": lessons})
         first = next((lesson for module in modules for lesson in module["lessons"] if lesson["status"] != "done"), None)
         if first:
@@ -393,6 +399,10 @@ def sync_builtin_plan(state, default_state):
             if new_id:
                 session["lessonId"] = new_id
                 session["title"] = titles[new_id]
+                changed = True
+            elif session.get("status") == "active" and not session.get("recallId") \
+                    and session.get("lessonId") not in plan_ids:
+                session["status"] = "completed"
                 changed = True
         if course.get("modules") != modules:
             course["modules"] = modules

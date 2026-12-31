@@ -94,7 +94,9 @@ Good practice:
 reads for each module (the titles of the modules are the same in the plan and in the document); they are not meant
 to be imported, nothing needs to be:
 
-- **Python** (14 modules, 99 lessons, 13 of them recaps) — `data/plan-formation-python.md`;
+- **Python** (14 modules, 129 lessons, 13 of them recaps) — `data/plan-formation-python.md`; for each lesson of
+  modules 1 to 12, its table gives an example for the opening course and a typical exercise, kept for the practice: it
+  sets the level Kenobi aims at;
 - **Linux** (9 modules, 61 lessons, 9 of them recaps) — `data/plan-formation-linux.md`;
 - **Git** (8 modules, 51 lessons, 8 of them recaps) — `data/plan-formation-git.md`.
 
@@ -103,7 +105,8 @@ the portfolio, has none.
 
 The plan of each built-in course present in the learner's state follows these files: on load and save, titles,
 durations, goals and order are aligned, while progress and sessions are kept. A renamed lesson keeps its progress
-through `FORMER_LESSON_IDS` in `memory.py`.
+through `FORMER_LESSON_IDS` in `memory.py`; a rewritten one takes a new id and starts again. A lesson added to a
+module whose project is already validated counts as done, and an active session whose lesson left the plan is closed.
 
 A built-in course shipped after the learner started (Linux and Git, on 2026-12-04) joins their state once, as
 `data/default-state.json` gives it. The state lists the built-in courses it has received in `builtinCourses`: a course

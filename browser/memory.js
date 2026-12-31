@@ -502,7 +502,8 @@
   }
 
   /** The plan of a shipped course follows data/default-state.json, the learner keeps progress and sessions (see
-   * memory.sync_builtin_plan). Mutates `state`; returns true if it changed. */
+   * memory.sync_builtin_plan); an active session whose lesson left the plan is closed. Mutates `state`; returns true if
+   * it changed. */
   function syncBuiltinPlan(state, defaultState) {
     let changed = false;
     const references = new Map();
@@ -540,13 +541,14 @@
           entry.status = done.has(hashKey(item(lesson, "id"))) ? "done" : "todo";
           lessons.push(entry);
         }
-        // A recap that arrived later, in a module whose project is already validated: the module is behind.
-        lessons.forEach((lesson, position) => {
-          if (lesson.kind === "recap" && !currentIds.some((id) => equal(id, lesson.id)) &&
-              lessons.slice(position + 1).some((later) => later.status === "done")) {
-            lesson.status = "done";
+        // A lesson that arrived later, in a module whose project (its last lesson) is already validated, is behind. A
+        // renamed lesson did not arrive: the learner had it, it keeps its state.
+        if (lessons.length && lessons[lessons.length - 1].status === "done") {
+          for (const lesson of lessons) {
+            const names = [lesson.id, ...Object.keys(FORMER_LESSON_IDS).filter((former) => equal(FORMER_LESSON_IDS[former], lesson.id))];
+            if (!names.some((name) => currentIds.some((id) => equal(id, name)))) lesson.status = "done";
           }
-        });
+        }
         const entry = {};
         for (const field of PLAN_MODULE_FIELDS) if (contains(module, field)) entry[field] = item(module, field);
         entry.lessons = lessons;
@@ -565,7 +567,14 @@
       for (const session of iterate(orList(get(course, "sessions")))) {
         const lessonKey = hashKey(get(session, "lessonId"));
         const renamed = moved.has(lessonKey) ? moved.get(lessonKey) : null;
-        if (!truthy(renamed)) continue;
+        if (!truthy(renamed)) {
+          // The lesson left the plan: « Reprendre » must not lead back to it.
+          if (equal(get(session, "status"), "active") && !truthy(get(session, "recallId")) && !planIds.has(lessonKey)) {
+            session.status = "completed";
+            changed = true;
+          }
+          continue;
+        }
         session.lessonId = renamed;
         if (!titles.has(hashKey(renamed))) throw new PythonError("KeyError", repr(renamed));
         session.title = titles.get(hashKey(renamed));

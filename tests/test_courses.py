@@ -288,10 +288,9 @@ class BuiltInPlanTests(unittest.TestCase):
                     with self.subTest(recap=lesson["id"]):
                         self.assertEqual(lesson["title"].lower(), f"récapitulatif : {name}".lower())
                         self.assertIn(f"du module « {lesson['title'].split(' : ', 1)[1]} »", lesson["objectives"][0])
-            if course["id"] in ("linux", "git"):
-                document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
-                with self.subTest(overview=course["id"]):
-                    self.assertEqual(re.findall(r"^\| \d+ \| \*\*(.+?)\*\* \|", document, re.M), names)
+            document = (DATA / f"plan-formation-{course['id']}.md").read_text(encoding="utf-8")
+            with self.subTest(overview=course["id"]):
+                self.assertEqual(re.findall(r"^\| \d+ \| \*\*(.+?)\*\* \|", document, re.M), names)
 
     def test_a_new_learner_finds_the_tools_and_the_first_lesson_of_each_course(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))
@@ -303,6 +302,18 @@ class BuiltInPlanTests(unittest.TestCase):
         # A Python course saved before courses had tools keeps the same ones.
         python = default["courses"][0]
         self.assertEqual(tutor.course_tools(python), tutor.course_tools({"id": "python"}))
+
+    def test_the_tutor_receives_each_python_module_whole_with_its_lessons(self):
+        course = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"][0]
+        for number, module in enumerate(course["modules"]):
+            excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
+            rows = re.findall(r"^\| (\d+) \| (.+?) \|", excerpt, re.M)
+            lessons = [lesson["title"] for lesson in module["lessons"] if lesson.get("kind") != "recap"]
+            with self.subTest(module=module["id"]):
+                self.assertNotIn("passage coupé", excerpt)
+                self.assertEqual([int(row[0]) for row in rows], list(range(1, len(lessons) + 1)))
+                if number:  # the document shortens the titles of module 0
+                    self.assertEqual([row[1].replace("`", "") for row in rows], lessons)
 
     def test_the_documents_are_read_back_with_the_titles_of_the_plan(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))

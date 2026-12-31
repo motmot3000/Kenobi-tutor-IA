@@ -86,7 +86,7 @@ class ContextTests(unittest.TestCase):
         for expected in (
             "dimanche 8 novembre 2026",
             "Apprenant : Camille — Débute en programmation.",
-            "0 leçon(s) validée(s) sur 99",
+            "0 leçon(s) validée(s) sur 129",
             "Leçon en cours : « Premiers pas : afficher, variables, lancer un script » (1/17 du module)",
             "Ce que la leçon doit lui apprendre :",
             "afficher du texte et des valeurs avec print()",
@@ -213,6 +213,14 @@ class ContextTests(unittest.TestCase):
                     self.assertEqual(tutor.plan_excerpt(course, module, data_dir=DATA), f"{title}\n\n{body.strip()}",
                                      f"section of {len(sections[title])} characters, limit {tutor.PLAN_EXCERPT_LIMIT}")
 
+    def test_the_tutor_judges_the_final_python_project_on_its_whole_grid(self):
+        course = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"][0]
+        excerpt = tutor.plan_excerpt(course, course["modules"][-1], data_dir=DATA)
+        self.assertEqual([lesson["title"] for lesson in course["modules"][-1]["lessons"]],
+                         re.findall(r"^\| \d \| (.+?) \|", excerpt, re.M))
+        for criterion in ("Utilité et fonctionnement", "Autonomie", "Architecture", "Qualité", "Données", "Documentation", "Réflexion"):
+            self.assertIn(f"| {criterion} | ", excerpt)
+
     def test_a_section_over_the_limit_keeps_its_end_and_says_it_is_cut(self):
         steps = "\n".join(f"- étape {index} : " + "x" * 60 for index in range(100))
         with tempfile.TemporaryDirectory() as folder:
@@ -304,7 +312,7 @@ class HistoryTests(unittest.TestCase):
         tools = {"terminal": True, "language": "python", "file": "exercice.py"}
         opening = tutor.turn_note({"messages": []}, "On commence", tools)
         for expected in ("c'est le cours", "sans exercice ni question de rappel", "kenobi-lecon puis ```kenobi-pret",
-                         "(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)"):
+                         "(10 à 20 lignes hors code, 5 à 8 s'il dit déjà savoir)", "jamais son exercice type"):
             self.assertIn(expected, opening)
         session = {"contract": {"objective": "Lire", "criteria": []}}
         free = tutor.turn_note(session, "Une question", tools)
@@ -383,6 +391,9 @@ class HistoryTests(unittest.TestCase):
         self.assertIn("tu viens de lui demander s'il est prêt", note)
         self.assertIn("le premier exercice, terminé par son bloc ```kenobi-exercice", note)
         self.assertIn("termine par le bloc ```kenobi-pret", note)
+        # The first exercise is at the level of the lesson; a recap brings nothing new.
+        self.assertIn(tutor.FIRST_EXERCISE, note)
+        self.assertNotIn(tutor.FIRST_EXERCISE, tutor.turn_note(session, "C’est parti !", tools, module_recap=True))
         self.assertIn("dans la discussion", tutor.turn_note(session, "oui", {"terminal": False, "language": "", "file": ""}))
         # Une réponse en échec ne compte pas ; la pratique commencée, le départ n'est plus attendu.
         session["messages"].append({"role": "tutor", "content": "Kenobi n'a pas pu répondre", "error": True})
@@ -554,7 +565,7 @@ class CallTests(unittest.TestCase):
             "CONTEXTE DE L'APPEL",
             "Apprenant : Camille — Débute en programmation.",
             "Où il est dans l'application : la leçon « Types et comparaisons » du cours « Parcours Python",
-            "(1/99 leçons validées, prochaine leçon : « Types et comparaisons »)",
+            "(1/129 leçons validées, prochaine leçon : « Types et comparaisons »)",
             "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/17.",
             "Objectif annoncé dans la discussion : Comparer deux valeurs",
             "Dans le plan : avant, « Premiers pas : afficher, variables, lancer un script » ; ensuite,",

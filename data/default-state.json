@@ -11,15 +11,16 @@
       "id": "python",
       "title": "Parcours Python — apprendre à programmer pour créer",
       "shortTitle": "Python",
-      "description": "Programme progressif et fondé sur des projets : chaque leçon commence par le cours, puis la pratique. Référentiel IFAGE niveaux 1 et 2, enrichi de pratiques modernes. Sans calendrier.",
+      "description": "Programme progressif et fondé sur des projets : chaque leçon commence par le cours, puis la pratique. Couvre les programmes Python 1 et 2 de l'IFAGE, avec les tests et les outils d'aujourd'hui. Sans calendrier.",
       "level": "Débutant → autonome",
       "createdAt": "2026-10-28T18:00:00.000Z",
       "goals": [
-        "analyser un problème et concevoir une solution en Python",
+        "analyser un problème nouveau et trouver l'algorithme qui le résout",
         "écrire, lire, déboguer et tester ton code seul",
         "structurer un programme en fonctions, modules et classes",
-        "exploiter fichiers, données, API et bases SQL",
-        "livrer une petite application utile et documentée"
+        "exploiter fichiers, API, bases SQL et jeux de données",
+        "créer une interface, un service web ou un programme en réseau",
+        "livrer une application documentée et installable"
       ],
       "tools": {
         "terminal": true,
@@ -225,72 +226,89 @@
         {
           "id": "module-1-penser",
           "title": "Module 1 — Penser comme un programmeur",
-          "description": "Passer d'un problème exprimé en français à un programme fiable. Entrées, traitements, sorties, débogage.",
+          "description": "Partir d'un problème nouveau et arriver à un programme vérifié : étapes, motifs d'algorithmes, cas limites, débogage. Rien n'y refait le module 0.",
           "lessons": [
             {
-              "id": "m1-decomposer",
-              "title": "Reformuler un besoin en entrées, traitements et sorties",
-              "duration": 20,
-              "objectives": [
-                "reformuler un énoncé en entrées, traitements et sorties",
-                "découper un problème en étapes et l'écrire en pseudo-code"
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m1-etat",
-              "title": "Variables, expressions, instructions et état",
-              "duration": 20,
-              "objectives": [
-                "distinguer variable, expression et instruction",
-                "suivre l'état d'un programme ligne par ligne dans un tableau de trace"
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m1-conditions-boucles",
-              "title": "Construire un algorithme avec conditions et boucles",
+              "id": "m1-probleme",
+              "title": "Du problème au programme : exemples, étapes, pseudo-code",
               "duration": 25,
               "objectives": [
-                "combiner conditions et boucles pour résoudre un petit problème",
-                "corriger une boucle qui ne s'arrête pas ou s'arrête trop tôt"
+                "décrire un problème par ses entrées, ses sorties et trois exemples, dont un cas limite",
+                "écrire les étapes en pseudo-code avant de coder",
+                "programmer une étape à la fois, en lançant le programme à chaque étape"
               ],
               "status": "todo"
             },
             {
-              "id": "m1-erreurs",
-              "title": "Lire une trace d'exécution et distinguer les erreurs",
+              "id": "m1-nombres",
+              "title": "Nombres à virgule et arrondis : les pièges du calcul",
               "duration": 20,
               "objectives": [
-                "lire un traceback de bas en haut : type, message et ligne",
-                "distinguer erreur de syntaxe, exception et erreur de logique"
+                "expliquer pourquoi 0.1 + 0.2 == 0.3 est faux et comparer avec math.isclose",
+                "arrondir pour afficher sans fausser la suite du calcul",
+                "compter de l'argent en centimes, ou avec Decimal"
               ],
               "status": "todo"
             },
             {
-              "id": "m1-environnement",
-              "title": "Terminal, VS Code, interpréteur et débogueur",
+              "id": "m1-boucles",
+              "title": "Des boucles maîtrisées : break, continue, else, boucles imbriquées",
               "duration": 30,
               "objectives": [
-                "lancer un script dans le terminal et essayer une ligne dans l'interpréteur",
-                "poser un point d'arrêt et inspecter les variables dans VS Code"
+                "arrêter une boucle avec break, passer un tour avec continue, traiter « rien trouvé » avec else",
+                "écrire deux boucles imbriquées et prédire leur sortie",
+                "repérer et corriger une boucle infinie ou décalée d'un tour"
               ],
               "status": "todo"
             },
             {
-              "id": "m1-assert",
-              "title": "Premiers tests avec assert : attendu / obtenu",
-              "duration": 20,
+              "id": "m1-motifs",
+              "title": "Les motifs qui reviennent : compter, cumuler, chercher, garder le meilleur",
+              "duration": 30,
               "objectives": [
-                "écrire un assert qui compare l'obtenu à l'attendu",
-                "tester un cas normal et un cas limite"
+                "reconnaître dans un énoncé le motif utile : compteur, cumul, premier trouvé, meilleur jusqu'ici",
+                "trouver un maximum et sa position avec une boucle, puis avec max()",
+                "combiner plusieurs motifs dans un même parcours"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m1-verifier",
+              "title": "Vérifier son code : assert et cas limites",
+              "duration": 25,
+              "objectives": [
+                "écrire les assert d'une fonction avant de la coder, à partir de ses exemples",
+                "trouver les cas limites : vide, un seul élément, bornes, doublons",
+                "décider, devant un AssertionError, si l'erreur vient du code ou du test"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m1-debogage",
+              "title": "Déboguer avec méthode, et avec un débogueur",
+              "duration": 30,
+              "objectives": [
+                "reproduire un bug sur le plus petit exemple et poser une hypothèse avant de modifier",
+                "lire un traceback qui traverse plusieurs fonctions",
+                "poser un point d'arrêt, avancer pas à pas et suivre les variables"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m1-dichotomie",
+              "title": "Chercher vite : force brute et dichotomie",
+              "duration": 30,
+              "objectives": [
+                "résoudre un problème en essayant toutes les possibilités",
+                "programmer une dichotomie qui trouve un nombre de 1 à 100 en 7 essais au plus",
+                "compter les étapes des deux méthodes et les comparer"
               ],
               "status": "todo"
             },
             {
               "id": "m1-recap",
               "title": "Récapitulatif : penser comme un programmeur",
-              "duration": 25,
+              "duration": 30,
               "objectives": [
                 "retrouver de mémoire les notions du module « penser comme un programmeur » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -302,11 +320,11 @@
             {
               "id": "m1-projet-duel",
               "title": "Mini-projet : simulateur de duel",
-              "duration": 60,
+              "duration": 75,
               "objectives": [
-                "transformer des règles de jeu en algorithme",
-                "programmer une version jouable au tour par tour",
-                "corriger un bug introduit dans le code"
+                "programmer un duel jouable au tour par tour à partir de règles écrites",
+                "faire jouer 1 000 duels à l'ordinateur et équilibrer les règles d'après les résultats",
+                "corriger avec méthode un bug introduit dans le code"
               ],
               "status": "todo"
             }
@@ -315,63 +333,110 @@
         {
           "id": "module-2-algorithmes",
           "title": "Module 2 — Algorithmes et collections",
-          "description": "Représenter un problème et choisir la bonne structure de données.",
+          "description": "Combiner listes, dictionnaires et ensembles, choisir la bonne structure et mesurer son coût. Chaque leçon fabrique une pièce du jeu d'exploration.",
           "lessons": [
             {
-              "id": "m2-sequences",
-              "title": "Listes, tuples et chaînes : choisir la bonne séquence",
-              "duration": 25,
+              "id": "m2-grilles",
+              "title": "Grilles et listes imbriquées",
+              "duration": 30,
               "objectives": [
-                "choisir entre liste, tuple et chaîne selon le besoin",
-                "distinguer données mutables et immuables"
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m2-dictionnaires",
-              "title": "Dictionnaires et ensembles en pratique",
-              "duration": 25,
-              "objectives": [
-                "compter, regrouper et rechercher avec un dictionnaire",
-                "utiliser un ensemble pour les doublons et les appartenances"
+                "créer une grille avec des listes de listes et l'afficher proprement",
+                "lire et modifier la case grille[ligne][colonne]",
+                "visiter les cases voisines sans sortir de la grille"
               ],
               "status": "todo"
             },
             {
               "id": "m2-mutation",
-              "title": "Copies, mutation et alias",
-              "duration": 20,
+              "title": "Références, copies et alias",
+              "duration": 25,
               "objectives": [
                 "prédire l'effet d'une modification quand deux noms désignent la même liste",
-                "copier une liste pour éviter un effet de bord"
+                "choisir entre une copie simple et une copie profonde (deepcopy)",
+                "distinguer is et =="
               ],
               "status": "todo"
             },
             {
-              "id": "m2-parcours",
-              "title": "Parcourir, filtrer et transformer",
+              "id": "m2-deballage",
+              "title": "Déballer et parcourir : *, enumerate, zip",
+              "duration": 25,
+              "objectives": [
+                "déballer une séquence, y compris avec *reste, et échanger deux variables",
+                "parcourir avec enumerate et zip plutôt qu'avec des indices",
+                "renvoyer plusieurs valeurs d'une fonction et les déballer"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m2-dictionnaires",
+              "title": "Compter, regrouper, indexer avec un dictionnaire",
               "duration": 30,
               "objectives": [
-                "utiliser enumerate, zip et sorted avec key",
-                "calculer avec min, max, sum, any et all",
-                "filtrer et transformer une collection"
+                "compter et regrouper avec get, setdefault, Counter et defaultdict",
+                "ranger des fiches dans des dictionnaires imbriqués et les lire sans KeyError",
+                "construire un index pour retrouver une donnée sans tout parcourir"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m2-ensembles",
+              "title": "Ensembles et choix d'une structure",
+              "duration": 25,
+              "objectives": [
+                "trouver ce que deux collections ont en commun, ce qui manque et ce qui est en trop",
+                "expliquer ce qui peut servir de clé ou d'élément d'un ensemble",
+                "choisir entre liste, tuple, dictionnaire et ensemble, et le justifier"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m2-tri",
+              "title": "Trier selon ses règles, et comprendre un tri",
+              "duration": 30,
+              "objectives": [
+                "trier avec sorted et key, sur un puis plusieurs critères",
+                "programmer un tri par sélection ou par insertion",
+                "expliquer ce que garantit un tri stable"
               ],
               "status": "todo"
             },
             {
               "id": "m2-complexite",
-              "title": "Complexité intuitive : pourquoi certaines solutions sont lentes",
+              "title": "Le coût d'un algorithme, estimé puis mesuré",
+              "duration": 25,
+              "objectives": [
+                "estimer le nombre d'opérations d'une boucle, de deux boucles imbriquées et d'une dichotomie",
+                "mesurer une durée avec time.perf_counter",
+                "accélérer une recherche avec un ensemble ou un dictionnaire"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m2-piles-files",
+              "title": "Piles et files : list et deque",
+              "duration": 25,
+              "objectives": [
+                "annuler une action avec une pile, traiter dans l'ordre d'arrivée avec une file",
+                "vérifier des parenthèses équilibrées avec une pile",
+                "expliquer pourquoi deque remplace pop(0)"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m2-match",
+              "title": "Interpréter une commande avec match et case",
               "duration": 20,
               "objectives": [
-                "estimer le nombre d'opérations d'une boucle simple ou imbriquée",
-                "choisir un ensemble ou un dictionnaire pour une recherche rapide"
+                "choisir une action selon la forme d'une donnée avec match et case",
+                "découper une commande tapée et réagir à chacune de ses formes"
               ],
               "status": "todo"
             },
             {
               "id": "m2-recap",
               "title": "Récapitulatif : algorithmes et collections",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « algorithmes et collections » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -383,10 +448,11 @@
             {
               "id": "m2-projet-exploration",
               "title": "Mini-projet : jeu d'exploration textuel",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
-                "représenter une carte par une grille et des objets par des dictionnaires",
-                "programmer déplacements, inventaire et interactions"
+                "représenter la carte par une grille et les objets par des dictionnaires",
+                "interpréter les commandes : aller, prendre, utiliser, inventaire, annuler",
+                "garder les règles dans des fonctions vérifiées par des assert"
               ],
               "status": "todo"
             }
@@ -395,35 +461,38 @@
         {
           "id": "module-3-fonctions",
           "title": "Module 3 — Fonctions et conception",
-          "description": "Structurer une logique réutilisable. Paramètres, valeurs de retour, portée, décomposition, récursivité.",
+          "description": "Concevoir des fonctions souples, documentées et testées. Paramètres, portée, environnement virtuel, pytest, récursivité.",
           "lessons": [
             {
               "id": "m3-definir",
-              "title": "Concevoir une fonction : paramètres, valeurs par défaut, docstring",
-              "duration": 25,
+              "title": "Des paramètres souples : défauts, arguments nommés, *args, **kwargs",
+              "duration": 30,
               "objectives": [
-                "écrire une fonction avec des paramètres et des valeurs par défaut",
-                "documenter une fonction : docstring et annotations de type simples"
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m3-retour",
-              "title": "Calculer ou afficher : return et effets",
-              "duration": 25,
-              "objectives": [
-                "séparer une fonction qui calcule d'une fonction qui affiche",
-                "expliquer la différence entre print et return"
+                "concevoir une signature avec valeurs par défaut et arguments nommés",
+                "accepter un nombre variable d'arguments avec *args et **kwargs",
+                "éviter le piège d'une liste comme valeur par défaut"
               ],
               "status": "todo"
             },
             {
               "id": "m3-portee",
-              "title": "Portée des variables",
-              "duration": 20,
+              "title": "Portée des variables et effets de bord",
+              "duration": 25,
               "objectives": [
-                "prédire quelle variable est utilisée : locale ou globale",
-                "remplacer une variable globale par un argument"
+                "prédire quelle variable est lue : locale, englobante, globale ou intégrée",
+                "remplacer une variable globale par un paramètre et une valeur renvoyée",
+                "séparer les fonctions qui calculent de celles qui affichent ou modifient"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m3-annotations",
+              "title": "Annoter et documenter : types et docstrings",
+              "duration": 25,
+              "objectives": [
+                "annoter les paramètres et le résultat, collections et None compris",
+                "écrire une docstring qui dit ce que fait la fonction, ses paramètres et ses erreurs",
+                "corriger une erreur de type signalée par l'éditeur avant de lancer le programme"
               ],
               "status": "todo"
             },
@@ -432,25 +501,59 @@
               "title": "Décomposer un programme en fonctions",
               "duration": 30,
               "objectives": [
-                "transformer un long script en petites fonctions testables",
-                "nommer chaque fonction selon sa responsabilité"
+                "transformer un long script en fonctions courtes, une responsabilité chacune",
+                "écrire un main() qui se lit comme un résumé du programme"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m3-venv",
+              "title": "Installer une bibliothèque : environnement virtuel et pip",
+              "duration": 20,
+              "objectives": [
+                "créer et activer un environnement virtuel, et dire à quoi il sert",
+                "installer une bibliothèque avec pip et noter sa version",
+                "reconnaître un ModuleNotFoundError dû au mauvais environnement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m3-pytest",
+              "title": "Tester ses fonctions avec pytest",
+              "duration": 30,
+              "objectives": [
+                "écrire des tests pour les cas normaux, limites et invalides",
+                "vérifier une erreur attendue avec pytest.raises et regrouper des cas avec parametrize",
+                "lire un test qui échoue, corriger le code et relancer"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m3-fonctions-valeurs",
+              "title": "Des fonctions comme valeurs : table d'aiguillage et lambda",
+              "duration": 25,
+              "objectives": [
+                "passer une fonction en argument et la ranger dans un dictionnaire",
+                "remplacer une cascade de if / elif par une table d'aiguillage",
+                "écrire une lambda courte comme clé de tri, et savoir quand nommer la fonction"
               ],
               "status": "todo"
             },
             {
               "id": "m3-recursivite",
-              "title": "Première approche de la récursivité",
-              "duration": 25,
+              "title": "Penser récursif",
+              "duration": 30,
               "objectives": [
-                "écrire une fonction récursive avec un cas de base",
-                "suivre les appels récursifs sur un petit exemple"
+                "écrire une fonction récursive avec un cas de base et un appel qui s'en rapproche",
+                "dérouler la pile d'appels sur un petit exemple",
+                "parcourir une structure emboîtée : dossiers ou listes de listes"
               ],
               "status": "todo"
             },
             {
               "id": "m3-recap",
               "title": "Récapitulatif : fonctions et conception",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « fonctions et conception » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -462,10 +565,11 @@
             {
               "id": "m3-projet-quiz",
               "title": "Mini-projet : moteur de quiz pédagogique",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
-                "construire un quiz avec score et retour, par petites fonctions",
-                "ajouter un mode de jeu sans dupliquer de code"
+                "construire un quiz en petites fonctions testées : tirage, question, correction, score",
+                "ajouter un mode de jeu sans dupliquer de code",
+                "écrire au moins six tests sur la logique du quiz"
               ],
               "status": "todo"
             }
@@ -474,62 +578,100 @@
         {
           "id": "module-4-fichiers",
           "title": "Module 4 — Fichiers, erreurs et formats",
-          "description": "Lire, écrire, conserver et exploiter des données. Exceptions, CSV, JSON, dates, expressions régulières.",
+          "description": "Lire, vérifier, transformer et conserver des données. Fichiers, exceptions, CSV, JSON, XML, dates, expressions régulières, automatisation.",
           "lessons": [
             {
               "id": "m4-lire-ecrire",
-              "title": "Lire et écrire un fichier",
-              "duration": 25,
+              "title": "Chemins et fichiers texte avec pathlib",
+              "duration": 30,
               "objectives": [
-                "ouvrir un fichier avec with et pathlib, en UTF-8",
-                "lire ligne par ligne et écrire sans écraser par accident"
+                "construire un chemin avec pathlib et lire un fichier ligne par ligne, en UTF-8",
+                "choisir entre les modes r, w, a et x sans rien écraser par accident",
+                "parcourir un dossier et ses sous-dossiers"
               ],
               "status": "todo"
             },
             {
               "id": "m4-exceptions",
-              "title": "Gérer les erreurs avec try / except",
-              "duration": 25,
+              "title": "Des programmes qui encaissent : les exceptions",
+              "duration": 30,
               "objectives": [
-                "intercepter une exception précise et réagir",
-                "utiliser else, finally et raise à bon escient"
+                "intercepter des exceptions précises et placer else et finally",
+                "signaler une donnée invalide avec raise et une exception à soi",
+                "laisser remonter une erreur que l'on ne sait pas traiter"
               ],
               "status": "todo"
             },
             {
               "id": "m4-csv-json",
-              "title": "CSV et JSON",
+              "title": "CSV et JSON : échanger des données",
               "duration": 30,
               "objectives": [
-                "lire et écrire un fichier CSV avec le module csv",
-                "sauvegarder et recharger des données en JSON"
+                "lire et écrire un CSV avec DictReader et DictWriter",
+                "sauvegarder et recharger des données en JSON, accents compris",
+                "convertir les types et signaler les lignes invalides"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m4-xml",
+              "title": "XML avec ElementTree",
+              "duration": 25,
+              "objectives": [
+                "lire un fichier XML et en extraire éléments et attributs",
+                "créer et enregistrer un petit document XML",
+                "choisir entre CSV, JSON et XML selon l'usage"
               ],
               "status": "todo"
             },
             {
               "id": "m4-dates",
-              "title": "Dates et heures",
-              "duration": 20,
+              "title": "Dates, heures et durées",
+              "duration": 25,
               "objectives": [
-                "créer, formater et comparer des dates avec datetime",
-                "calculer une durée avec timedelta"
+                "lire et écrire une date avec strptime et strftime",
+                "calculer un délai avec timedelta et trier par date",
+                "tenir compte d'un fuseau horaire avec zoneinfo"
               ],
               "status": "todo"
             },
             {
               "id": "m4-regex",
-              "title": "Expressions régulières",
+              "title": "Expressions régulières : chercher et extraire",
               "duration": 30,
               "objectives": [
-                "trouver un motif avec re.search et re.findall",
+                "écrire un motif avec classes, quantificateurs et ancres",
+                "extraire des informations avec re.search, re.findall et des groupes nommés",
                 "préférer une méthode de chaîne quand elle suffit"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m4-regex-nettoyer",
+              "title": "Expressions régulières : valider et nettoyer",
+              "duration": 25,
+              "objectives": [
+                "valider un format entier avec re.fullmatch",
+                "nettoyer un texte avec re.sub et re.split",
+                "rendre lisible un motif long avec re.VERBOSE"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m4-automatiser",
+              "title": "Automatiser : ranger un dossier sans rien perdre",
+              "duration": 30,
+              "objectives": [
+                "trier, renommer et déplacer des fichiers avec pathlib et shutil",
+                "prévoir un mode simulation qui montre avant d'agir",
+                "rendre compte de ce qui a été fait et de ce qui a été ignoré"
               ],
               "status": "todo"
             },
             {
               "id": "m4-recap",
               "title": "Récapitulatif : fichiers, erreurs et formats",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « fichiers, erreurs et formats » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -541,10 +683,11 @@
             {
               "id": "m4-projet-fiches",
               "title": "Mini-projet : fabrique de questions et fiches",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
-                "charger des questions en CSV ou JSON et signaler les lignes mal formées",
-                "générer une série d'exercices en texte ou en HTML simple"
+                "charger des questions en CSV ou JSON et signaler chaque ligne mal formée",
+                "générer une série d'exercices et son corrigé, en texte et en HTML",
+                "tester la validation et la génération"
               ],
               "status": "todo"
             }
@@ -553,62 +696,88 @@
         {
           "id": "module-5-modules-tests",
           "title": "Module 5 — Modules, tests et qualité",
-          "description": "Maintenir et faire évoluer du code. Modules, environnements virtuels, tests, Git, refactorisation.",
+          "description": "Passer du script au projet que l'on maintient. Paquets, dépendances, ligne de commande, journal, tests, Git, reprise de code existant.",
           "lessons": [
             {
               "id": "m5-modules",
-              "title": "Organiser son code en modules",
-              "duration": 25,
-              "objectives": [
-                "découper un projet en modules et en paquet",
-                "écrire un point d'entrée main() avec if __name__ == \"__main__\""
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m5-venv",
-              "title": "Environnements virtuels et dépendances",
-              "duration": 20,
-              "objectives": [
-                "créer et activer un environnement virtuel avec venv",
-                "installer une dépendance avec pip et la noter"
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m5-tests",
-              "title": "Écrire des tests avec pytest",
+              "title": "Organiser son code en modules et paquets",
               "duration": 30,
               "objectives": [
-                "écrire des tests pytest pour des cas normaux, limites et invalides",
-                "lire un test qui échoue et corriger le code"
+                "découper un projet en modules et en paquet avec des imports clairs",
+                "écrire un point d'entrée main() avec if __name__ == \"__main__\"",
+                "expliquer où Python cherche un module et défaire un import circulaire"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m5-dependances",
+              "title": "Les dépendances d'un projet : pyproject.toml et uv",
+              "duration": 25,
+              "objectives": [
+                "décrire un projet et ses dépendances dans pyproject.toml",
+                "recréer le même environnement ailleurs avec un fichier de verrouillage",
+                "choisir une bibliothèque sur PyPI : nom exact, entretien, licence"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m5-cli",
+              "title": "Une vraie commande avec argparse",
+              "duration": 25,
+              "objectives": [
+                "lire des arguments et des options avec argparse, aide comprise",
+                "écrire les erreurs sur stderr et renvoyer un code de sortie",
+                "séparer la lecture des arguments de la logique"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m5-logging",
+              "title": "Journaliser et configurer",
+              "duration": 20,
+              "objectives": [
+                "remplacer les print de mise au point par logging et ses niveaux",
+                "sortir les réglages et les secrets du code avec des variables d'environnement"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m5-tests-avances",
+              "title": "Tester fichiers, saisies et hasard",
+              "duration": 30,
+              "objectives": [
+                "tester du code qui lit et écrit des fichiers avec tmp_path",
+                "remplacer une saisie, le hasard ou l'heure avec monkeypatch",
+                "lire une mesure de couverture et choisir le prochain test utile"
               ],
               "status": "todo"
             },
             {
               "id": "m5-git",
-              "title": "Git : conserver et faire évoluer son code",
-              "duration": 30,
+              "title": "Git pour un projet Python",
+              "duration": 25,
               "objectives": [
-                "créer un dépôt, faire des commits clairs et lire l'historique",
-                "revenir sur une modification"
+                "faire des commits clairs et relire l'historique",
+                "écarter .venv, __pycache__ et les secrets avec .gitignore",
+                "essayer une idée dans une branche et revenir en arrière"
               ],
               "status": "todo"
             },
             {
               "id": "m5-refactor",
-              "title": "Relire, refactoriser et documenter",
-              "duration": 25,
+              "title": "Reprendre et améliorer du code existant",
+              "duration": 30,
               "objectives": [
-                "renommer, simplifier et supprimer une duplication sans changer le comportement",
-                "utiliser un formateur et un vérificateur (Ruff) en comprenant ses remarques"
+                "cartographier un projet inconnu : point d'entrée, modules, données, tests",
+                "renommer, simplifier et supprimer une duplication sous la protection des tests",
+                "utiliser Ruff pour formater et vérifier, en comprenant ses remarques"
               ],
               "status": "todo"
             },
             {
               "id": "m5-recap",
               "title": "Récapitulatif : modules, tests et qualité",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « modules, tests et qualité » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -620,10 +789,11 @@
             {
               "id": "m5-projet-refactor",
               "title": "Mini-projet : sauver un projet mal organisé",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
-                "comprendre un projet inconnu, corriger ses bugs et ajouter des tests",
-                "extraire des modules sans casser le comportement"
+                "comprendre un projet inconnu et écrire les tests qui protègent son comportement",
+                "corriger ses bugs et extraire des modules sans rien casser",
+                "ajouter une fonction demandée et livrer un historique Git propre"
               ],
               "status": "todo"
             }
@@ -632,52 +802,99 @@
         {
           "id": "module-6-poo",
           "title": "Module 6 — Programmation orientée objet",
-          "description": "Modéliser les comportements d'une application. Classes, encapsulation, composition, héritage, méthodes spéciales.",
+          "description": "Modéliser avec des objets, et savoir s'en passer. Propriétés, dataclass, opérateurs, héritage simple et multiple, composition.",
           "lessons": [
             {
               "id": "m6-classes",
-              "title": "Modéliser avec des classes",
+              "title": "Concevoir une classe utile",
               "duration": 30,
               "objectives": [
-                "choisir entre fonction, dictionnaire, dataclass et classe",
-                "concevoir une classe dont l'état reste cohérent"
+                "décider entre fonction, dictionnaire et classe",
+                "concevoir une classe dont l'état reste toujours valide",
+                "distinguer attribut d'instance et attribut de classe"
               ],
               "status": "todo"
             },
             {
               "id": "m6-encapsulation",
-              "title": "Encapsulation et responsabilités",
-              "duration": 25,
+              "title": "Encapsulation : propriétés, getters et setters",
+              "duration": 30,
               "objectives": [
-                "protéger l'état d'un objet avec des méthodes et @property",
-                "donner une seule responsabilité à chaque classe"
+                "signaler ce qui est interne avec _nom et expliquer __nom",
+                "contrôler une valeur avec @property et son setter",
+                "offrir une valeur calculée en lecture seule"
               ],
               "status": "todo"
             },
             {
-              "id": "m6-heritage",
-              "title": "Composition, héritage et polymorphisme",
-              "duration": 30,
+              "id": "m6-constructeurs",
+              "title": "Méthodes de classe et méthodes statiques",
+              "duration": 25,
               "objectives": [
-                "choisir entre composition et héritage, et le justifier",
-                "appeler une même méthode sur des objets de classes différentes"
+                "créer un objet depuis un dictionnaire ou une ligne CSV avec @classmethod",
+                "choisir entre méthode d'instance, de classe, statique ou simple fonction"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m6-dataclass",
+              "title": "Modèles légers : dataclass et Enum",
+              "duration": 25,
+              "objectives": [
+                "écrire une classe de données avec @dataclass et des valeurs par défaut",
+                "rendre un objet non modifiable avec frozen",
+                "nommer un ensemble fermé de valeurs avec Enum"
               ],
               "status": "todo"
             },
             {
               "id": "m6-methodes-speciales",
-              "title": "Méthodes spéciales et surcharge d'opérateurs",
-              "duration": 25,
+              "title": "Méthodes spéciales : afficher, comparer, parcourir",
+              "duration": 30,
               "objectives": [
                 "écrire __str__, __repr__ et __eq__",
-                "surcharger un opérateur quand c'est naturel"
+                "rendre des objets triables avec __lt__ et total_ordering",
+                "donner à un objet len(), in et les crochets"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m6-operateurs",
+              "title": "Redéfinir les opérateurs",
+              "duration": 25,
+              "objectives": [
+                "redéfinir + - * / pour un type qui s'y prête : argent, vecteur, durée",
+                "renvoyer NotImplemented devant un type inconnu",
+                "renoncer à un opérateur qui surprendrait le lecteur"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m6-heritage",
+              "title": "Héritage, polymorphisme et classes abstraites",
+              "duration": 30,
+              "objectives": [
+                "spécialiser une classe et prolonger une méthode avec super()",
+                "appeler une même méthode sur des objets de classes différentes",
+                "imposer une interface avec une classe abstraite"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m6-composition",
+              "title": "Composition, héritage multiple et mixins",
+              "duration": 30,
+              "objectives": [
+                "choisir entre « est un » et « a un », et le justifier",
+                "prédire quelle méthode est appelée dans un héritage multiple (MRO)",
+                "ajouter une capacité avec un petit mixin"
               ],
               "status": "todo"
             },
             {
               "id": "m6-recap",
               "title": "Récapitulatif : programmation orientée objet",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « programmation orientée objet » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -691,8 +908,9 @@
               "title": "Mini-projet : mini-RPG pédagogique",
               "duration": 90,
               "objectives": [
-                "modéliser personnages, objets et quêtes avec des classes utiles",
-                "ajouter un type d'objet sans modifier toutes les classes"
+                "modéliser personnages, objets et quêtes avec des classes utiles et testées",
+                "ajouter un type d'objet sans modifier les classes existantes",
+                "sauvegarder et recharger une partie en JSON"
               ],
               "status": "todo"
             }
@@ -701,25 +919,27 @@
         {
           "id": "module-7-avance",
           "title": "Module 7 — Python expressif et avancé",
-          "description": "Manipuler proprement des traitements. Lambda, map/filter/reduce, closures, générateurs, décorateurs.",
+          "description": "Les outils expressifs de Python, sans rendre le code obscur. Compréhensions, closures, décorateurs, générateurs, gestionnaires de contexte.",
           "lessons": [
             {
-              "id": "m7-lambda",
-              "title": "Lambda, map, filter, reduce",
+              "id": "m7-comprehensions",
+              "title": "Compréhensions avancées et expressions génératrices",
               "duration": 25,
               "objectives": [
-                "écrire une lambda comme clé de tri ou de filtre",
-                "comparer map et filter à une compréhension, et choisir la plus lisible"
+                "écrire des compréhensions de dictionnaires, d'ensembles et imbriquées",
+                "utiliser une expression génératrice avec sum, any ou all",
+                "réécrire en boucle une compréhension devenue illisible"
               ],
               "status": "todo"
             },
             {
-              "id": "m7-comprehensions",
-              "title": "Compréhensions avancées et expressions génératrices",
-              "duration": 20,
+              "id": "m7-lambda",
+              "title": "Lambda, map, filter et reduce",
+              "duration": 25,
               "objectives": [
-                "écrire des compréhensions de dictionnaires et d'ensembles",
-                "utiliser une expression génératrice avec sum, any ou all"
+                "transformer et filtrer avec map et filter",
+                "réduire une suite à une seule valeur avec functools.reduce",
+                "choisir entre map, compréhension et boucle, et le justifier"
               ],
               "status": "todo"
             },
@@ -728,35 +948,59 @@
               "title": "Fonctions imbriquées et closures",
               "duration": 25,
               "objectives": [
-                "passer une fonction en argument et en renvoyer une",
-                "expliquer ce qu'une closure retient"
-              ],
-              "status": "todo"
-            },
-            {
-              "id": "m7-generateurs",
-              "title": "Itérateurs et générateurs",
-              "duration": 25,
-              "objectives": [
-                "écrire un générateur avec yield",
-                "traiter un flux élément par élément sans tout charger"
+                "écrire une fonction qui fabrique et renvoie une fonction",
+                "expliquer ce qu'une closure retient et le modifier avec nonlocal",
+                "éviter le piège de la variable de boucle capturée"
               ],
               "status": "todo"
             },
             {
               "id": "m7-decorateurs",
               "title": "Décorateurs",
+              "duration": 30,
+              "objectives": [
+                "écrire un décorateur avec functools.wraps : chronomètre, journal ou nouvel essai",
+                "écrire un décorateur qui prend un argument",
+                "lire ceux des bibliothèques et dire ce qu'ils ajoutent"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m7-generateurs",
+              "title": "Itérateurs et générateurs",
+              "duration": 30,
+              "objectives": [
+                "expliquer ce que fait une boucle for avec iter() et next()",
+                "écrire un générateur avec yield et enchaîner des étapes",
+                "traiter un gros fichier sans le charger en mémoire"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m7-itertools",
+              "title": "La boîte à outils : itertools et functools",
               "duration": 25,
               "objectives": [
-                "lire et expliquer un décorateur d'une bibliothèque",
-                "écrire un décorateur simple : chronomètre ou journal"
+                "produire combinaisons, permutations et produits avec itertools",
+                "accélérer une fonction récursive avec functools.cache",
+                "trouver le bon outil dans la documentation officielle et lire sa signature"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m7-contexte",
+              "title": "Écrire son propre with",
+              "duration": 25,
+              "objectives": [
+                "expliquer ce que garantit with, même en cas d'erreur",
+                "écrire un gestionnaire de contexte avec @contextmanager, puis avec une classe"
               ],
               "status": "todo"
             },
             {
               "id": "m7-recap",
               "title": "Récapitulatif : Python expressif et avancé",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « Python expressif et avancé » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -768,10 +1012,11 @@
             {
               "id": "m7-projet-defis",
               "title": "Mini-projet : générateur de défis logiques",
-              "duration": 60,
+              "duration": 75,
               "objectives": [
                 "produire des défis variés à la demande avec un générateur",
-                "filtrer les défis selon des critères"
+                "filtrer les défis selon des critères réglables",
+                "vérifier que chaque défi a une seule solution"
               ],
               "status": "todo"
             }
@@ -780,15 +1025,15 @@
         {
           "id": "module-8-api-bdd",
           "title": "Module 8 — API, Web et bases de données",
-          "description": "Connecter une application au monde extérieur. HTTP, API JSON, SQL avec SQLite, secrets hors du code.",
+          "description": "Connecter une application au monde extérieur. HTTP, API JSON, pages HTML, SQL avec SQLite, puis MySQL ou PostgreSQL.",
           "lessons": [
             {
               "id": "m8-http",
-              "title": "HTTP et requêtes réseau",
+              "title": "HTTP : ce qui circule entre client et serveur",
               "duration": 25,
               "objectives": [
                 "expliquer client, serveur, URL, GET, POST et codes de statut",
-                "lire une réponse HTTP et ses en-têtes"
+                "lire une requête et une réponse HTTP, en-têtes compris"
               ],
               "status": "todo"
             },
@@ -797,37 +1042,71 @@
               "title": "Consommer une API JSON",
               "duration": 30,
               "objectives": [
-                "interroger une API JSON avec requests et exploiter la réponse",
-                "gérer erreurs, délais d'attente et données manquantes",
-                "garder une clé d'API hors du code et de Git"
+                "interroger une API publique avec requests et exploiter sa réponse",
+                "gérer délai d'attente, code d'erreur et donnée manquante",
+                "utiliser une clé d'API sans l'écrire dans le code"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m8-html",
+              "title": "Extraire des données d'une page HTML",
+              "duration": 25,
+              "objectives": [
+                "trouver des éléments par balise, classe ou sélecteur avec Beautiful Soup",
+                "transformer un tableau HTML en liste de dictionnaires",
+                "vérifier ce qui est permis : conditions du site, robots.txt, données personnelles"
               ],
               "status": "todo"
             },
             {
               "id": "m8-sqlite",
-              "title": "SQL avec SQLite",
-              "duration": 35,
+              "title": "SQL : créer, lire, modifier, supprimer",
+              "duration": 30,
               "objectives": [
-                "créer une table, puis insérer, lire, modifier et supprimer des lignes",
-                "filtrer, trier et joindre deux tables"
+                "créer une table avec une clé primaire et des contraintes",
+                "insérer, lire, modifier et supprimer des lignes avec WHERE",
+                "trier et limiter un résultat"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m8-jointures",
+              "title": "SQL : relier des tables et résumer",
+              "duration": 30,
+              "objectives": [
+                "relier deux tables par une clé étrangère et les joindre avec JOIN",
+                "compter et regrouper avec GROUP BY",
+                "dessiner un petit schéma qui ne répète pas les données"
               ],
               "status": "todo"
             },
             {
               "id": "m8-sql-python",
-              "title": "SQLite depuis Python : requêtes paramétrées",
+              "title": "SQLite depuis Python",
               "duration": 30,
               "objectives": [
-                "interroger une base SQLite depuis Python avec sqlite3",
-                "passer les valeurs en paramètres plutôt que dans la chaîne SQL",
-                "choisir entre JSON, CSV et base de données"
+                "interroger une base avec sqlite3 et des requêtes paramétrées",
+                "regrouper des écritures dans une transaction et annuler en cas d'erreur",
+                "isoler l'accès aux données dans un module testé"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m8-serveur-sql",
+              "title": "De SQLite à MySQL ou PostgreSQL",
+              "duration": 25,
+              "objectives": [
+                "expliquer ce qu'apporte un serveur de base de données : comptes, réseau, accès simultanés",
+                "adapter une connexion et des requêtes paramétrées à un autre pilote",
+                "lire une erreur de connexion et savoir où chercher"
               ],
               "status": "todo"
             },
             {
               "id": "m8-recap",
               "title": "Récapitulatif : API, web et bases de données",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « API, web et bases de données » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -839,10 +1118,11 @@
             {
               "id": "m8-projet-bibliotheque",
               "title": "Mini-projet : bibliothèque d'activités",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
                 "concevoir un petit schéma et écrire les requêtes essentielles",
-                "importer et exporter du JSON, et intégrer une source externe"
+                "importer et exporter du JSON, et intégrer une source externe",
+                "tester l'accès aux données sur une base temporaire"
               ],
               "status": "todo"
             }
@@ -851,25 +1131,38 @@
         {
           "id": "module-9-donnees",
           "title": "Module 9 — Analyse et visualisation",
-          "description": "Explorer, transformer et représenter des données avec NumPy, pandas et Matplotlib.",
+          "description": "Nettoyer, résumer et montrer des données avec NumPy, pandas, SciPy et Matplotlib, sans leur faire dire plus qu'elles ne disent.",
           "lessons": [
             {
               "id": "m9-numpy",
-              "title": "NumPy : tableaux et calcul",
-              "duration": 25,
+              "title": "NumPy : calculer sans boucle",
+              "duration": 30,
               "objectives": [
-                "créer un tableau NumPy et calculer sans boucle",
-                "sélectionner des valeurs avec un masque"
+                "créer un tableau, lire sa forme et calculer élément par élément",
+                "sélectionner avec des tranches et des masques",
+                "calculer par ligne ou par colonne avec axis"
               ],
               "status": "todo"
             },
             {
               "id": "m9-pandas",
-              "title": "pandas : charger et transformer des données",
+              "title": "pandas : charger et nettoyer des données",
               "duration": 35,
               "objectives": [
-                "charger un CSV dans un DataFrame et repérer les problèmes de qualité",
-                "filtrer, regrouper et agréger des données"
+                "charger un CSV ou un fichier Excel dans un DataFrame et l'inspecter",
+                "traiter valeurs manquantes, doublons et mauvais types",
+                "sélectionner et filtrer avec loc et des conditions"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m9-agreger",
+              "title": "pandas : regrouper, croiser, joindre",
+              "duration": 30,
+              "objectives": [
+                "résumer par groupe avec groupby et agg",
+                "croiser deux variables dans un tableau croisé",
+                "joindre deux tables avec merge et vérifier le nombre de lignes"
               ],
               "status": "todo"
             },
@@ -878,9 +1171,20 @@
               "title": "Statistiques descriptives utiles",
               "duration": 25,
               "objectives": [
-                "calculer moyenne, médiane et dispersion, et repérer une valeur aberrante",
-                "utiliser SciPy sur un cas concret",
-                "distinguer corrélation et conclusion"
+                "calculer moyenne, médiane, écart-type et quartiles, et dire ce qu'ils cachent",
+                "repérer une valeur aberrante et décider quoi en faire",
+                "distinguer corrélation et cause"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m9-scipy",
+              "title": "SciPy : ajuster et comparer",
+              "duration": 25,
+              "objectives": [
+                "ajuster une droite à des mesures et juger si elle convient",
+                "dire si l'écart entre deux groupes peut venir du hasard",
+                "trouver la bonne fonction dans la documentation et lire son résultat"
               ],
               "status": "todo"
             },
@@ -889,15 +1193,16 @@
               "title": "Visualiser avec Matplotlib",
               "duration": 30,
               "objectives": [
-                "tracer un graphique lisible : axes, titre et légende",
-                "choisir le type de graphique adapté à la question"
+                "tracer courbe, barres, histogramme et nuage de points avec titre, axes et légende",
+                "choisir le graphique adapté à la question",
+                "composer une figure de plusieurs graphiques et l'enregistrer"
               ],
               "status": "todo"
             },
             {
               "id": "m9-recap",
               "title": "Récapitulatif : analyse et visualisation",
-              "duration": 25,
+              "duration": 35,
               "objectives": [
                 "retrouver de mémoire les notions du module « analyse et visualisation » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -909,9 +1214,10 @@
             {
               "id": "m9-projet-dashboard",
               "title": "Mini-projet : observatoire des apprentissages",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
-                "analyser des résultats fictifs par notion et montrer leur évolution",
+                "importer, nettoyer et croiser des résultats fictifs venus de deux fichiers",
+                "montrer leur évolution par notion dans un rapport visuel",
                 "écrire ce que les chiffres permettent de conclure, et ce qu'ils ne permettent pas"
               ],
               "status": "todo"
@@ -921,25 +1227,26 @@
         {
           "id": "module-10-interfaces",
           "title": "Module 10 — Interfaces et architecture",
-          "description": "Passer du script à un outil utilisable. Séparation des responsabilités, Tkinter, API web.",
+          "description": "Donner une interface à un programme sans réécrire sa logique. Architecture, Tkinter, pages web, API avec FastAPI.",
           "lessons": [
             {
               "id": "m10-architecture",
               "title": "Séparer logique, données et interface",
-              "duration": 25,
+              "duration": 30,
               "objectives": [
-                "séparer règles métier, données et affichage",
+                "repérer dans un programme ce qui relève des règles, des données et de l'affichage",
+                "brancher deux interfaces sur la même logique",
                 "tester la logique sans l'interface"
               ],
               "status": "todo"
             },
             {
               "id": "m10-tkinter",
-              "title": "Première interface avec Tkinter",
+              "title": "Première fenêtre avec Tkinter",
               "duration": 30,
               "objectives": [
-                "créer une fenêtre avec des widgets : champ, bouton, étiquette",
-                "réagir à un clic"
+                "créer une fenêtre avec champ, bouton et étiquette, et les placer avec grid",
+                "réagir à un clic et lire une saisie"
               ],
               "status": "todo"
             },
@@ -948,8 +1255,20 @@
               "title": "Événements et état de l'interface",
               "duration": 30,
               "objectives": [
-                "mettre l'interface à jour quand l'état change",
-                "afficher un message d'erreur clair"
+                "mettre l'affichage à jour quand l'état change",
+                "afficher une erreur claire et désactiver ce qui n'est pas possible",
+                "lancer une action différée sans figer la fenêtre"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m10-pages-web",
+              "title": "Python côté serveur : pages et formulaires",
+              "duration": 30,
+              "objectives": [
+                "expliquer le trajet d'une page produite par Python, du CGI d'hier à FastAPI",
+                "servir une page HTML à partir d'un modèle",
+                "recevoir un formulaire et valider ce qu'il envoie"
               ],
               "status": "todo"
             },
@@ -958,15 +1277,16 @@
               "title": "Exposer une API web avec FastAPI",
               "duration": 30,
               "objectives": [
-                "créer une route GET et une route POST avec FastAPI",
-                "réutiliser la logique existante sans la réécrire"
+                "créer des routes GET et POST avec des données validées",
+                "réutiliser la logique existante sans la réécrire",
+                "essayer l'API dans sa documentation interactive, puis la tester"
               ],
               "status": "todo"
             },
             {
               "id": "m10-recap",
               "title": "Récapitulatif : interfaces et architecture",
-              "duration": 25,
+              "duration": 30,
               "objectives": [
                 "retrouver de mémoire les notions du module « interfaces et architecture » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -980,8 +1300,9 @@
               "title": "Mini-projet : atelier pédagogique utilisable",
               "duration": 90,
               "objectives": [
-                "donner une interface, Tkinter ou API, à un projet existant",
-                "garder la logique centrale intacte et testée"
+                "donner une interface, Tkinter ou web, à un projet existant",
+                "garder la logique centrale intacte et testée",
+                "traiter les erreurs de saisie sans perdre le travail en cours"
               ],
               "status": "todo"
             }
@@ -990,25 +1311,49 @@
         {
           "id": "module-11-reseau",
           "title": "Module 11 — Réseau et concurrence",
-          "description": "Comprendre les échanges et l'exécution simultanée. Sockets, threads, asynchronisme.",
+          "description": "Faire dialoguer des programmes et mener plusieurs tâches à la fois. Sockets, e-mail, threads, processus, asyncio.",
           "lessons": [
             {
               "id": "m11-sockets",
-              "title": "Sockets et client/serveur",
+              "title": "Sockets TCP : un serveur et un client",
               "duration": 35,
               "objectives": [
                 "écrire un petit serveur et un client TCP locaux",
-                "expliquer adresse IP, port et trajet d'un message"
+                "expliquer adresse IP, port et trajet d'un message",
+                "délimiter les messages pour les recevoir en entier"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m11-email",
+              "title": "Envoyer un e-mail depuis Python",
+              "duration": 25,
+              "objectives": [
+                "composer un message avec sujet, texte et pièce jointe",
+                "l'envoyer avec smtplib à un serveur d'essai local",
+                "garder les identifiants d'envoi hors du code"
               ],
               "status": "todo"
             },
             {
               "id": "m11-threads",
-              "title": "Threads et processus",
+              "title": "Threads : plusieurs tâches et un verrou",
               "duration": 30,
               "objectives": [
-                "lancer des tâches en parallèle avec concurrent.futures",
-                "savoir quand des threads n'accélèrent pas un calcul"
+                "lancer des threads et attendre leur fin",
+                "provoquer un accès concurrent, puis le corriger avec un verrou",
+                "servir plusieurs clients à la fois"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m11-processus",
+              "title": "Threads ou processus : concurrent.futures",
+              "duration": 25,
+              "objectives": [
+                "répartir un travail avec un groupe de threads ou de processus",
+                "choisir selon la tâche : attente ou calcul",
+                "mesurer le gain réel"
               ],
               "status": "todo"
             },
@@ -1018,14 +1363,15 @@
               "duration": 30,
               "objectives": [
                 "écrire des coroutines avec async et await",
-                "attendre plusieurs tâches avec asyncio.gather"
+                "attendre plusieurs tâches avec un TaskGroup",
+                "dire quand asyncio convient mieux que des threads"
               ],
               "status": "todo"
             },
             {
               "id": "m11-recap",
               "title": "Récapitulatif : réseau et concurrence",
-              "duration": 20,
+              "duration": 30,
               "objectives": [
                 "retrouver de mémoire les notions du module « réseau et concurrence » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -1037,10 +1383,10 @@
             {
               "id": "m11-projet-reseau",
               "title": "Mini-projet : jeu de devinettes en réseau local",
-              "duration": 75,
+              "duration": 90,
               "objectives": [
-                "faire dialoguer un serveur et des clients textuels",
-                "gérer les erreurs réseau courantes"
+                "faire dialoguer un serveur et plusieurs clients textuels selon un protocole écrit",
+                "gérer déconnexion, message invalide et délai dépassé"
               ],
               "status": "todo"
             }
@@ -1049,15 +1395,27 @@
         {
           "id": "module-12-distribution",
           "title": "Module 12 — Finalisation et distribution",
-          "description": "Livrer, documenter et intégrer un logiciel. Empaquetage, documentation, interopérabilité.",
+          "description": "Livrer un logiciel à quelqu'un d'autre. Paquet, programme d'installation, documentation, interopérabilité, travail avec une IA.",
           "lessons": [
             {
               "id": "m12-empaqueter",
               "title": "Empaqueter et installer son application",
               "duration": 30,
               "objectives": [
-                "décrire un projet dans pyproject.toml",
-                "installer son projet dans un environnement neuf et le lancer"
+                "construire un paquet qui installe une commande",
+                "l'installer dans un environnement neuf et la lancer",
+                "numéroter une version et tenir la liste des changements"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m12-installateur",
+              "title": "Créer un exécutable et son programme d'installation",
+              "duration": 30,
+              "objectives": [
+                "produire un exécutable avec PyInstaller, fichiers de données compris",
+                "fournir un script qui installe et désinstalle l'application",
+                "l'essayer sur une machine ou un compte sans l'environnement de développement"
               ],
               "status": "todo"
             },
@@ -1067,24 +1425,37 @@
               "duration": 25,
               "objectives": [
                 "écrire un README : but, installation, utilisation, limites",
+                "produire une documentation à partir des docstrings",
                 "fournir un exemple reproductible"
               ],
               "status": "todo"
             },
             {
               "id": "m12-interop",
-              "title": "Interopérabilité avec d'autres systèmes",
+              "title": "Relier Python à C, Java et aux autres programmes",
               "duration": 30,
               "objectives": [
-                "échanger avec un autre programme par fichier, API ou sous-processus",
-                "expliquer le principe d'une extension C avec ctypes"
+                "lancer un autre programme avec subprocess et lire sa sortie",
+                "appeler une fonction C avec ctypes",
+                "choisir entre fichier, API, sous-processus et extension"
+              ],
+              "status": "todo"
+            },
+            {
+              "id": "m12-ia",
+              "title": "Programmer avec une IA sans perdre la main",
+              "duration": 30,
+              "objectives": [
+                "rédiger une demande précise : besoin, contexte, exemples, contraintes",
+                "relire et tester du code généré : exactitude, sécurité, fonctions inventées",
+                "décider ce que l'on délègue et ce que l'on garde"
               ],
               "status": "todo"
             },
             {
               "id": "m12-recap",
               "title": "Récapitulatif : finalisation et distribution",
-              "duration": 20,
+              "duration": 30,
               "objectives": [
                 "retrouver de mémoire les notions du module « finalisation et distribution » sur des questions courtes",
                 "appliquer seul plusieurs notions du module sur de petits exercices vifs",
@@ -1096,9 +1467,9 @@
             {
               "id": "m12-projet-livraison",
               "title": "Mini-projet : version distribuable",
-              "duration": 60,
+              "duration": 75,
               "objectives": [
-                "publier une version installable d'un projet précédent",
+                "livrer une version installable d'un projet précédent",
                 "faire suivre le README par quelqu'un d'autre, sans aide"
               ],
               "status": "todo"
@@ -1108,15 +1479,27 @@
         {
           "id": "module-13-portfolio",
           "title": "Module 13 — Projet final de portfolio",
-          "description": "Concevoir et réaliser une application originale de bout en bout.",
+          "description": "Un examen blanc, puis une application originale de bout en bout : cahier des charges, prototype, livraison, soutenance.",
           "lessons": [
             {
+              "id": "m13-examen",
+              "title": "Examen blanc : QCM et petits programmes",
+              "duration": 60,
+              "objectives": [
+                "répondre sans aide à des QCM pris dans tous les modules",
+                "écrire trois petits programmes sans indice",
+                "dresser la liste des notions à reprendre avant le projet"
+              ],
+              "status": "todo"
+            },
+            {
               "id": "m13-cadrage",
-              "title": "Cadrer le projet : problème, utilisateurs, périmètre",
+              "title": "Cadrer le projet : problème, utilisateurs, cahier des charges",
               "duration": 30,
               "objectives": [
                 "décrire l'utilisateur, le besoin et le scénario de démonstration",
-                "lister les fonctionnalités indispensables et les limites"
+                "séparer l'indispensable, l'optionnel et le hors sujet",
+                "fixer les critères qui diront que le projet est réussi"
               ],
               "status": "todo"
             },
@@ -1125,8 +1508,8 @@
               "title": "Concevoir l'architecture et les données",
               "duration": 45,
               "objectives": [
-                "découper le projet : données, logique, entrées-sorties, tests, interface",
-                "choisir le stockage et les structures de données"
+                "découper le projet : données, logique, entrées-sorties, interface, tests",
+                "choisir le stockage et les structures de données, et le justifier"
               ],
               "status": "todo"
             },
@@ -1145,8 +1528,8 @@
               "title": "Itérer : fonctionnalités, tests et relecture",
               "duration": 90,
               "objectives": [
-                "ajouter les fonctionnalités par petites itérations testées",
-                "faire relire le code et expliquer les changements"
+                "ajouter les fonctionnalités par petites étapes testées",
+                "faire relire le code et expliquer les changements acceptés ou refusés"
               ],
               "status": "todo"
             },
@@ -1155,8 +1538,8 @@
               "title": "Finaliser, documenter et soutenir",
               "duration": 60,
               "objectives": [
-                "rédiger le README, les captures et les limites connues",
-                "présenter l'architecture et modifier le code en direct"
+                "livrer une version installable et sa documentation",
+                "présenter l'architecture, expliquer une fonction prise au hasard et modifier le code en direct"
               ],
               "status": "todo"
             }
