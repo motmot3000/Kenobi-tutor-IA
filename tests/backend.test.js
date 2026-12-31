@@ -556,3 +556,43 @@ test("the analysis of a course reports as it goes, its last word included", asyn
   assert.match(await read(), /^event: done/);
   assert.equal(timers.mock.calls.filter((call) => call.arguments[1] === 200).length, 0, "told by the analysis, not found by looking again and again");
 });
+
+test("a key typed for the list of models is checked like a saved one", async () => {
+  const calls = providerCalls.length;
+  const ask = (apiKey) => post("settings/models", { ai: { provider: "custom", baseUrl: "https://llm.test/v1", apiKey } });
+  for (const key of ["k".repeat(513), "clé", "deux mots"]) {
+    const refused = await ask(key);
+    assert.equal(refused.status, 400, key.slice(0, 9));
+    assert.match((await refused.json()).error, /Clé d’API illisible/);
+  }
+  assert.equal(providerCalls.length, calls, "nothing leaves with it");
+  assert.equal((await ask("\ufeff sk-colle \u00a0")).status, 200);
+  assert.equal(providerCalls.at(-1).headers.authorization, "Bearer sk-colle", "what a copy leaves around it goes");
+});
+
+test("texts are cut between characters, never inside one", async (context) => {
+  const Voice = require("../browser/voice.js");
+  await plugModel();
+  assert.equal((await importCourse(RUST, { filename: `${"a".repeat(119)}😀😀` })).source.file, `${"a".repeat(119)}😀`);
+  let carry;
+  context.mock.method(Voice, "turn", async function* (options) { carry = options.carry; yield ["done", {}]; });
+  await (await post("call/turn", { audio: "UklGRg==", carry: `${"b".repeat(1999)}😀😀`, place: { view: "home" } })).text();
+  assert.equal(carry, `${"b".repeat(1999)}😀`);
+});
+
+test("a call knows the learner's first name and the date of their day", async (context) => {
+  const Voice = require("../browser/voice.js");
+  const Tutor = require("../browser/tutor.js");
+  const Store = require("../browser/store.js");
+  await plugModel();
+  let terms;
+  let day;
+  context.mock.method(Voice, "turn", async function* (options) {
+    terms = options.terms;
+    for await (const event of options.startReply("Bonjour", options.signal)) yield event;
+  });
+  context.mock.method(Tutor, "streamCallReply", async function* (state, payload) { day = payload.today; yield ["done", {}]; });
+  await Store.set("settings", { learner: { name: " \u0085Léa Martin" }, ai: { provider: "custom", baseUrl: "https://llm.test/v1", model: "stub-fast" } });
+  await (await post("call/turn", { text: "Bonjour", place: { view: "course", courseId: "python" }, today: "2026-12-24" })).text();
+  assert.deepEqual([terms.slice(0, 3), day], [["Kenobi", "Léa", "Python"], "2026-12-24"]);
+});

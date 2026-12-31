@@ -145,6 +145,23 @@ class RouteParityTests(unittest.TestCase):
         answers = js_many([("backend", "_internals.repairSurrogates", [text]) for text in texts])
         self.assertEqual([server._repair_surrogates(text) for text in texts], answers)
 
+    def test_texts_and_names_are_cleaned_the_same(self):
+        texts = ["Alex", " \ufeffAlex", "\u0085Alex\u0085", "\x1cAlex\x1f", "\u00a0Alex\u2003", "\u200bAlex", "Alex\x00\x0bB\tC\nD", "\u3000", "",
+                 0, False, "a" * 39 + "\u0085b", "😀" * 41]
+        answers = js_many([("backend", "_internals.cleanText", [text, 40]) for text in texts])
+        self.assertEqual([settings_module._clean_text(text, 40) for text in texts], answers)
+
+        state = json.loads((ROOT / "data" / "default-state.json").read_text(encoding="utf-8"))
+        names = ["", "Alex", "Alex Martin", "Alex\u0085Martin", "Alex\ufeffMartin", " Alex Martin ", "Jean-Luc\tMartin"]
+        hosted = []
+        for name in names:
+            handler = object.__new__(server.KenobiRequestHandler)
+            handler.server = mock.Mock()
+            handler.server.settings.learner_name.return_value = name
+            hosted.append([handler._voice_terms(state, {"courseId": course}) for course in ("linux", "inconnu")])
+        web = js_many([("backend", "_internals.voiceTerms", [state, course, name]) for name in names for course in ("linux", "inconnu")])
+        self.assertEqual([terms for pair in hosted for terms in pair], web)
+
     def test_a_course_gets_the_same_free_id(self):
         taken = [[], ["rust"], ["rust", "rust-2"], ["a" * 24], ["a" * 24, "a" * 22 + "-2"], ["cours-de-python-avance-x"]]
         taken.append(["b"] + [f"b-{number}" for number in range(2, 120)])

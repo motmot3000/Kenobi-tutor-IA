@@ -193,9 +193,11 @@
 
   // ── Settings (same rules as settings.py; secrets in the vault) ────────────
 
-  // By code points, like settings.py: an emoji is never cut in two.
-  const cleanText = (value, limit) => Array.from(String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim())
-    .slice(0, limit).join("");
+  // What Python does to a text: strip() leaves U+FEFF and takes U+0085, unlike trim(); a cut counts characters, so an
+  // emoji is never cut in two.
+  const strip = (value) => lazy.providers()._py.strip(value);
+  const cut = (value, limit) => lazy.providers()._py.slice(value, limit);
+  const cleanText = (value, limit) => cut(strip(String(value || "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")), limit);
 
   // The rules below are the ones of settings.py (tests/test_parity_settings.py compares them).
   // Blanks removed at the edges of a key or an address, pasted ones included (no-break space, U+0085, U+FEFF).
@@ -210,14 +212,14 @@
   const PLAIN_HTTP_HOSTS = ["localhost", "127.0.0.1"];
 
   function cleanKey(value) {
-    const key = String(value ?? "").replace(EDGE, "");
+    const key = String(value || "").replace(EDGE, "");
     if (!key) return "";
     if (!KEY_RE.test(key)) throw new SettingsError("Clé d’API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.");
     return key;
   }
 
   function normalizeBaseUrl(value) {
-    const text = String(value ?? "").replace(EDGE, "").replace(/\/+$/, "");
+    const text = String(value || "").replace(EDGE, "").replace(/\/+$/, "");
     if (!text) return "";
     const head = text.split(/[?#]/, 1)[0];
     const found = URL_RE.exec(head);
@@ -442,7 +444,7 @@
       // A key stays tied to the address it was given for: another provider or address forgets it.
       if (provider !== current.provider || base !== previousBase || next.clearKey) keep(SECRET.ai, "");
       if (next.apiKey) keep(SECRET.ai, cleanKey(next.apiKey), base);
-      let model = String(("model" in next ? next.model : current.model) || "").trim();
+      let model = strip(String(("model" in next ? next.model : current.model) || ""));
       if (provider !== current.provider && !("model" in next)) model = "";
       if (model && !MODEL_RE.test(model)) throw new SettingsError("Nom de modèle invalide.");
       const reasoning = String(("reasoning" in next ? next.reasoning : current.reasoning) || "none");
@@ -490,7 +492,7 @@
         if (part.clearKey) secrets[SECRET[name]] = "";
         if (part.apiKey) secrets[SECRET[name]] = cleanKey(part.apiKey);
         if ("voice" in part) {
-          const value = String(part.voice || "").trim();
+          const value = strip(String(part.voice || ""));
           if (value && !VOICE_RE.test(value)) throw new SettingsError("Identifiant de voix invalide.");
           current[name].voice = value;
         }
@@ -498,7 +500,7 @@
       const eleven = next.elevenlabs && typeof next.elevenlabs === "object" ? next.elevenlabs : {};
       if ("voiceName" in eleven) current.elevenlabs.voiceName = cleanText(eleven.voiceName, 60);
       if ("model" in eleven) {
-        const model = String(eleven.model || "").trim() || ELEVENLABS_MODEL;
+        const model = strip(String(eleven.model || "")) || ELEVENLABS_MODEL;
         if (!MODEL_RE.test(model)) throw new SettingsError("Modèle ElevenLabs invalide.");
         current.elevenlabs.model = model;
       }
@@ -541,7 +543,7 @@
         keyOptional: Boolean(item.keyOptional), editableUrl: Boolean(item.editableUrl), envKey: false
       })),
       mistralVoices: MISTRAL_VOICES.map(([id, label]) => ({ id, label })),
-      localVoices: [{ id: "pierre", label: "Pierre" }, { id: "jessica", label: "Jessica" }]
+      localVoices: LOCAL_VOICES.map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) }))
     };
   }
 
@@ -734,7 +736,7 @@
     const Tutor = lazy.tutor();
     const course = (state.courses || []).find((item) => item && item.id === courseId) || null;
     const terms = ["Kenobi"];
-    if (name) terms.push(name.split(/\s+/)[0]);
+    if (strip(name)) terms.push(strip(name).split(new RegExp(`[${lazy.providers()._py.WS}]`, "u"))[0]);
     if (course) terms.push(...(Shared.voiceTerms[Tutor.courseTools(course).language] || []));
     return terms;
   }
@@ -765,7 +767,7 @@
     if (!preset) throw new ApiError(400, "Fournisseur inconnu.");
     const data = await loadSettings();
     const base = preset.editableUrl ? (normalizeBaseUrl(wanted.baseUrl) || preset.baseUrl) : preset.baseUrl;
-    let key = String(wanted.apiKey || "").trim();
+    let key = cleanKey(wanted.apiKey);
     if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) {
       const saved = await secret(SECRET.ai, base);
       // A saved key that is only locked is not an absent key: nothing goes out without it.
@@ -808,7 +810,7 @@
   async function importCourse(request) {
     const payload = await readJson(request);
     const Courses = lazy.courses();
-    const filename = String(payload.filename || "cours.md").slice(0, 120);
+    const filename = cut(String(payload.filename || "cours.md"), 120);
     const textValue = Courses.checkDocument(payload.markdown);
     const { state } = await loadStateRecord();
     const existing = (await Store.atomic((kv) => takenIds(kv, textValue), "readonly")) || coursesOf(state).map((course) => course.id);
@@ -903,7 +905,7 @@
 
   async function elevenVoices(request) {
     const payload = await readJson(request);
-    let key = String(payload.apiKey || "").trim().slice(0, 512);
+    let key = cut(strip(String(payload.apiKey || "")), 512);
     if (!key) {
       const saved = await secret(SECRET.elevenlabs);
       if (saved.locked && saved.known) throw new Vault.VaultLocked();
@@ -956,14 +958,14 @@
       audio = Voice.fromBase64(payload.audio);
       if (!audio) throw new ApiError(400, "Enregistrement illisible.");
     } else {
-      textValue = lazy.providers()._py.strip(String(payload.text || "")); // Python's strip(), not trim()
+      textValue = strip(String(payload.text || ""));
       if (!textValue) throw new ApiError(400, "Message vide.");
     }
-    const carry = audio ? String(payload.carry || "").slice(0, 2000) : "";
+    const carry = audio ? cut(String(payload.carry || ""), 2000) : "";
     const { state } = await loadStateRecord();
     const Tutor = lazy.tutor();
     const place = Tutor.callPlace(state, payload.place);
-    const history = payload.history;
+    const { history, today } = payload;
     const data = await loadSettings();
     const ai = await requireAi();
     const refusal = await voiceRefusal(data);
@@ -973,7 +975,7 @@
     const terms = voiceTerms(state, place.courseId, data.learner.name);
     return sse((signal) => Voice.turn({
       config, audio, text: textValue, carry, terms, signal,
-      startReply: (heard, replySignal) => Tutor.streamCallReply(state, { message: heard, place, history },
+      startReply: (heard, replySignal) => Tutor.streamCallReply(state, { message: heard, place, history, today },
         { ai, learner: learnerOf(data), signal: replySignal, documentText })
     }), request.signal);
   }
@@ -1314,7 +1316,7 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, cleanText, withStateLock, repairSurrogates, checkSize, freeId,
+      loadStateRecord, cleanText, withStateLock, repairSurrogates, checkSize, freeId, voiceTerms,
       routes: () => ({ GET: Object.keys(GET_ROUTES), POST: Object.keys(POST_ROUTES) }),
       setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }
