@@ -699,6 +699,25 @@ class FileTests(unittest.TestCase):
             self.bridge.start_run("lecon", "donnees.csv", "a,b\n")
         self.assertFalse((Path(self.folder.name) / "lecon" / "donnees.csv").exists())  # rien d'écrit pour un Run refusé
 
+    def test_run_empties_the_line_being_typed_with_the_keys_of_the_shell(self):
+        self.bridge.save_file("lecon", "exercice.py", "print(1)\n")
+        keys = {}
+        for kind in ("bash", "zsh", "sh", "pwsh", "powershell", "cmd"):
+            self.bridge.shell_kind = kind
+            with mock.patch.object(self.bridge, "ensure_session") as session:
+                session().unready.return_value = None
+                self.bridge.start_run("lecon", "exercice.py", None)
+                (typed,), _ = session().write.call_args
+            keys[kind] = typed[:typed.index(b"cd ")]
+            self.assertTrue(keys[kind])
+        self.assertEqual({keys[kind] for kind in ("bash", "zsh", "sh", "pwsh")}, {b"\x05\x15"})
+        # On Windows, PowerShell and cmd both delete to the end, then to the start of the line. An escape character would
+        # be read as Alt with the first letter of the command, and the line would stay.
+        with mock.patch.object(bridge_module, "WINDOWS", True):
+            self.assertEqual({bridge_module.clearing_keys(kind) for kind in ("powershell", "pwsh", "cmd")}, {keys["cmd"]})
+            self.assertEqual(bridge_module.clearing_keys("bash"), keys["bash"])  # Git Bash
+        self.assertEqual(keys["cmd"], b"\x1b[1;5F\x1b[1;5H")
+
     def test_run_command_changes_folder_only_when_needed(self):
         command = self.bridge.run_command("mimo-basics", "exercice.py")
         python = self.bridge.python_cmd or "python3"
@@ -772,6 +791,7 @@ class BridgeProcess:
         self.token_file = root / "run" / "token"
         (root / "home").mkdir()
         for name, text in (startup or {}).items():
+            (root / "home" / name).parent.mkdir(parents=True, exist_ok=True)
             (root / "home" / name).write_text(text, encoding="utf-8")
         env = bridge_environment(root, shell, {
             "KENOBI_TERMINAL_PORT": "0",
@@ -874,22 +894,26 @@ class Client:
             elif opcode == 0x8:
                 return event, struct.unpack("!H", payload[:2])[0]
 
+    def receive(self):
+        """The next event of the bridge, or None for some output of the terminal."""
+        opcode, payload = self.frame()
+        if opcode == 0x8:
+            raise ConnectionError("fermeture par le pont")
+        if opcode == 0x1:
+            self.events.append(json.loads(payload))
+            return self.events[-1]
+        self.output += payload
+        # Like xterm.js, answer the cursor position requests (PowerShell waits for them).
+        for _ in range(payload.count(b"\x1b[6n")):
+            self.send({"t": "input", "d": "\x1b[1;1R"})
+        return None
+
     def wait_for(self, predicate, timeout=20):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            opcode, payload = self.frame()
-            if opcode == 0x2:
-                self.output += payload
-                # Like xterm.js, answer the cursor position requests (PowerShell waits for them).
-                for _ in range(payload.count(b"\x1b[6n")):
-                    self.send({"t": "input", "d": "\x1b[1;1R"})
-            elif opcode == 0x1:
-                event = json.loads(payload)
-                self.events.append(event)
-                if predicate(event):
-                    return event
-            elif opcode == 0x8:
-                raise ConnectionError("fermeture par le pont")
+            event = self.receive()
+            if event and predicate(event):
+                return event
         raise TimeoutError("évènement attendu absent")
 
     def wait_output(self, text, timeout=20):
@@ -898,11 +922,14 @@ class Client:
         while text.encode("utf-8") not in self.output:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{text!r} absent : {bytes(self.output)!r}")
-            opcode, payload = self.frame()
-            if opcode == 0x2:
-                self.output += payload
-            elif opcode == 0x1:
-                self.events.append(json.loads(payload))
+            self.receive()
+
+    def listen(self, seconds):
+        """Reads whatever comes for a while."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.buffer or select.select([self.sock], [], [], max(0, deadline - time.monotonic()))[0]:
+                self.receive()
 
     def close(self):
         self.sock.close()
@@ -990,6 +1017,22 @@ class LiveBridgeMixin:
         client.send({"t": "open", "id": "o1", "lesson": "../etc", "file": "passwd.py"})
         refused = client.wait_for(lambda event: event.get("id") == "o1")
         self.assertEqual(refused["t"], "error")
+        client.close()
+
+    def assert_run_replaces_what_is_being_typed(self, client, move="\x1b[D"):
+        client.listen(0.3)
+        client.send({"t": "input", "d": "echo pas-fini"})
+        client.listen(0.3)
+        client.send({"t": "input", "d": move})  # one character to the left: the cursor is not at the end
+        client.listen(0.3)
+        client.send({"t": "run", "id": "r1", "lesson": "saisie", "file": "exercice.py", "code": "print('ok')\n"})
+        self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "run-started")
+        done = client.wait_for(lambda event: event["t"] == "command-done")
+        self.assertEqual((done["source"], done["exit"], done["output"]), ("run", 0, "ok"))
+
+    def test_run_replaces_what_is_being_typed(self):
+        client = self.connect()
+        self.assert_run_replaces_what_is_being_typed(client)
         client.close()
 
     def test_linux_git_sequence_reports_directory_errors_and_silent_success(self):
@@ -1152,6 +1195,17 @@ class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
 
     shell = "pwsh"
     echo = 'echo "kenobi-$(40+2)"'
+
+    def test_run_replaces_what_is_being_typed_in_every_editing_mode(self):
+        # Windows is the default mode there, Emacs elsewhere; the profile of the learner may choose another one.
+        for mode in ("Windows", "Emacs", "Vi"):
+            with self.subTest(mode=mode):
+                self.bridge.stop()
+                self.bridge = BridgeProcess(shutil.which(self.shell), {
+                    ".config/powershell/Microsoft.PowerShell_profile.ps1": f"Set-PSReadLineOption -EditMode {mode}\n"})
+                client = self.connect()
+                self.assert_run_replaces_what_is_being_typed(client, "" if mode == "Vi" else "\x1b[D")
+                client.close()
 
 
 @unittest.skipIf(os.name == "nt", "groupes de processus POSIX")

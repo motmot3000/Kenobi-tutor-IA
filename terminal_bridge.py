@@ -306,6 +306,10 @@ if (-not $Global:__KenobiTerminal) {
       }
       return $line
     }
+    # Outside Windows, Run empties the line being typed with Ctrl+E, Ctrl+U (clearing_keys): this mode has no Ctrl+U.
+    if ($PSVersionTable['Platform'] -eq 'Unix' -and (Get-PSReadLineOption).EditMode -eq 'Windows') {
+      Set-PSReadLineKeyHandler -Chord 'Ctrl+u' -Function RevertLine
+    }
   }
 }
 """
@@ -510,6 +514,14 @@ def descriptor_path(descriptor):
 def shell_kind(path):
     name = Path(str(path)).name.lower()
     return name[:-4] if name.endswith(".exe") else name
+
+
+def clearing_keys(kind):
+    """Keys that empty the line being typed at the prompt, or Run would add its command to it."""
+    if kind == "cmd" or (WINDOWS and kind in POWERSHELL_KINDS):
+        # Ctrl+End, Ctrl+Home. Escape would do too, but the console reads it as Alt when a letter follows at once.
+        return b"\x1b[1;5F\x1b[1;5H"
+    return b"\x05\x15"  # Ctrl+E, Ctrl+U
 
 
 def find_executable(name, folders=None):
@@ -1720,13 +1732,7 @@ class TerminalBridge:
         run_id = secrets.token_hex(6)
         self.pending_run = {"runId": run_id, "command": command, "lesson": lesson, "file": name, "course": course or "",
                             "code": code if code is not None else self.open_file(lesson, name, course)["code"]}
-        if self.shell_kind in POWERSHELL_KINDS:
-            prefix = b""
-        elif self.shell_kind == "cmd":
-            prefix = b"\x1b"  # Échap efface la saisie en cours.
-        else:
-            prefix = b"\x05\x15"  # Ctrl+E puis Ctrl+U : efface une saisie en cours.
-        session.write(prefix + command.encode("utf-8") + b"\r")
+        session.write(clearing_keys(self.shell_kind) + command.encode("utf-8") + b"\r")
         return {"t": "run-started", "runId": run_id, "command": command, "captured": session.tracker.seen}
 
     # Connexions
