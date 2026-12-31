@@ -676,7 +676,7 @@
   }
 
   function leaveBridge() {
-    if (config?.mode === "local") return; // the code comes from the server, there is none to forget
+    if (config?.available && config.mode === "local") return; // the code comes from the server, there is none to forget
     keepDraft();
     forgetPairing();
     config = { available: false, mode: "paired", reason: "unpaired" };

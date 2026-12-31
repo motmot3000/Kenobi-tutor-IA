@@ -586,6 +586,17 @@ test("the other tabs of the browser are unplugged too, a closed drawer stays clo
   assert.equal(other.status(), "off");
 });
 
+test("unplug() forgets the code even while the server does not answer", async () => {
+  const h = paired({ routes: { terminal: "hold", health: { 8194: health() } } });
+  await h.settle();
+  await h.answer(null);
+  assert.equal(h.status(), "offline");
+  h.terminal.unplug();
+  await h.settle();
+  assert.equal(h.tab.size, 0);
+  assert.equal(h.status(), "unpaired");
+});
+
 test("on the computer that runs the server there is no code to forget: the terminal stays", async () => {
   const h = local();
   await h.settle();
