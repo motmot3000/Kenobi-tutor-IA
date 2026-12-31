@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const { bootApp } = require("./support/app_harness.js");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -17,6 +18,28 @@ test("config.js announces every backend value the interface tests", () => {
   assert.ok(used.has("cloud") && used.has("browser"), "the scan finds the values");
   for (const value of used) assert.ok(header.includes(`"${value}"`), `config.js does not describe "${value}"`);
   assert.match(config, /^window\.KENOBI_BACKEND = "browser";$/m, "build_site.py looks for this exact line");
+});
+
+test("the static page only opens in a frame of its own origin", () => {
+  // `chain`: the origin of each page that holds the next one, the outermost first.
+  const opened = (...chain) => {
+    let parent = null;
+    for (const origin of [...chain, "https://kenobi.example"]) {
+      const view = { origin, document: { body: { innerHTML: "Kenobi" } }, stopped: false, stop() { view.stopped = true; } };
+      view.parent = parent || view;
+      // Like a browser: a page of another origin has no readable address.
+      view.location = { get origin() { if (origin !== "https://kenobi.example") throw new Error("SecurityError"); return origin; } };
+      view.window = view;
+      parent = view;
+    }
+    vm.runInNewContext(read("config.js"), parent);
+    return parent;
+  };
+  for (const page of [opened(), opened("https://kenobi.example")]) assert.equal(page.document.body.innerHTML, "Kenobi");
+  for (const page of [opened("https://autre.example"), opened("https://autre.example", "https://kenobi.example")]) {
+    assert.match(page.document.body.innerHTML, /<a class="button primary" href="" target="_blank" rel="noopener">Ouvrir Kenobi<\/a>/);
+    assert.ok(page.stopped);
+  }
 });
 
 test("a page without JavaScript says so instead of loading for ever", () => {
