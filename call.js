@@ -6,6 +6,7 @@
 //   phrase est jouée dès qu'elle est prête, bout à bout en WebAudio, sans trou.
 // - Si la réponse tarde, une courte phrase d'attente est dite dans la même voix, au plus une toutes les 8 s.
 // - Un tour raté ne raccroche jamais : un mot à l'écran, et la ligne écoute de nouveau.
+// - Un seul appel à la fois dans le navigateur, quel que soit l'onglet.
 // L'appel est à part de la discussion écrite : Kenobi y répond aux questions et explique. Il sait où l'apprenant est
 // dans l'application (crochet `place`, renvoyé à chaque tour) et la mémoire du parcours ; ses échanges restent dans le
 // fil du panneau, le temps de l'appel, et ne touchent ni la séance ni sa progression.
@@ -183,10 +184,10 @@
   }
 
   function addLine(role, text, extra = {}) {
-    const box = (tag, className) => Object.assign(document.createElement(tag), { className });
+    const make = (tag, className) => Object.assign(document.createElement(tag), { className });
     const item = {
-      role, text, frame: 0, ...extra, who: box("span", "call-who"), body: box("div", "call-text"),
-      node: box("div", `call-line ${role === "assistant" ? "is-kenobi" : "is-learner"}`)
+      role, text, frame: 0, ...extra, who: make("span", "call-who"), body: make("div", "call-text"),
+      node: make("div", `call-line ${role === "assistant" ? "is-kenobi" : "is-learner"}`)
     };
     item.node.append(item.who, item.body);
     fillLine(item);
@@ -704,8 +705,10 @@
   function takeSegments(t, skip = false) {
     clearTimeout(t.segmentTimer);
     if (skip) t.nextSegment = Math.min(...t.early.keys());
-    for (let segment; (segment = t.early.get(t.nextSegment)); t.nextSegment += 1) {
+    while (t.early.has(t.nextSegment)) {
+      const segment = t.early.get(t.nextSegment);
       t.early.delete(t.nextSegment);
+      t.nextSegment += 1;
       t.received += 1;
       clearTimeout(fillerTimer);
       if (t.silenced) continue;
