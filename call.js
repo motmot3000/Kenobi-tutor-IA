@@ -335,7 +335,9 @@
     if (event === "start") beginUtterance(speaking);
     else if (utt && pcm && pcm.length) utt.frames.push(pcm);
     if (utt && utt.barge && !utt.confirmed && vad.voicedMs >= BARGE_CONFIRM_MS) confirmBarge();
+    if (utt?.before && vad.voicedMs >= MIN_VOICED_MS) sendBefore();
     if (event === "end") endUtterance(vad.lastVoicedMs);
+    else if (event === "cut") cutUtterance();
   }
 
   function beginUtterance(barge) {
@@ -366,14 +368,26 @@
   function endUtterance(voiced) {
     const spoken = utt;
     if (!spoken) return;
-    if (voiced < MIN_VOICED_MS || !spoken.confirmed) {
+    if (!spoken.before && (voiced < MIN_VOICED_MS || !spoken.confirmed)) {
       // Un bruit, ou l'écho de sa propre voix : rien n'est envoyé, Kenobi continue.
       cancelUtterance();
       display();
       return;
     }
     utt = null;
-    sendTurn({ frames: spoken.frames, rate: spoken.rate });
+    sendTurn({ frames: [...(spoken.before || []), ...spoken.frames], rate: spoken.rate });
+  }
+
+  // The sentence is as long as one request takes (the server refuses more than a minute): what follows is a new one, from
+  // the very next frame. What was said before leaves once the voice really goes on, or with the end of its last word.
+  function cutUtterance() {
+    if (utt) utt = { frames: [], rate: utt.rate, barge: false, confirmed: true, before: utt.frames };
+  }
+
+  function sendBefore() {
+    const { before, rate } = utt;
+    utt.before = null;
+    sendTurn({ frames: before, rate });
   }
 
   async function connectMic(owned, captured) {
