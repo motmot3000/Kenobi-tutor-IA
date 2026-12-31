@@ -151,6 +151,28 @@ test("a resume that fails for another reason does not claim the call was resumed
   assert.equal(status(env), "Micro suspendu");
 });
 
+// ── Screen kept on ──────────────────────────────────────────────────────────
+
+test("the screen stays on for the length of the call, no longer", async () => {
+  const env = createEnv();
+  await startCall(env);
+  assert.deepEqual(env.world.wakeLocks.map((lock) => lock.released), [false]);
+  env.api.hangup();
+  await flushAll();
+  assert.deepEqual(env.world.wakeLocks.map((lock) => lock.released), [true]);
+});
+
+test("a call hung up before the browser keeps the screen on does not leave it on", async () => {
+  const env = createEnv();
+  let granted;
+  env.world.wakeLockDelay = new Promise((resolve) => { granted = resolve; });
+  await startCall(env);
+  env.api.hangup();
+  granted();
+  await flushAll();
+  assert.deepEqual(env.world.wakeLocks.map((lock) => lock.released), [true]);
+});
+
 // ── Audio context and gesture ───────────────────────────────────────────────
 
 test("the audio context is created in the click, before any request", async () => {

@@ -100,6 +100,7 @@ function makeWorld() {
     requests: [],
     turns: [],
     streams: [],
+    wakeLocks: [],
     toasts: [],
     mic: { error: null, prompt: null },
     worklet: { error: null },
@@ -237,7 +238,14 @@ function makeNavigator(world, browser) {
         return stream;
       }
     },
-    wakeLock: null
+    wakeLock: {
+      request: async () => {
+        const lock = { released: false, addEventListener() {}, release: async () => { lock.released = true; } };
+        world.wakeLocks.push(lock);
+        await world.wakeLockDelay;
+        return lock;
+      }
+    }
   };
 }
 

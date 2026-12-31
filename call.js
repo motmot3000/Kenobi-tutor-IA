@@ -855,7 +855,9 @@
   async function keepAwake(on) {
     try {
       if (on && !wakeLock && navigator.wakeLock) {
-        wakeLock = await navigator.wakeLock.request("screen");
+        const lock = await navigator.wakeLock.request("screen");
+        if (!call || wakeLock) { await lock.release(); return; } // hung up meanwhile, or asked for twice
+        wakeLock = lock;
         wakeLock.addEventListener?.("release", () => { wakeLock = null; });
       } else if (!on && wakeLock) {
         const lock = wakeLock;
