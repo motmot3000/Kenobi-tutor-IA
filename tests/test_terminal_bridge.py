@@ -1587,6 +1587,25 @@ class RobustnessTests(unittest.TestCase):
             self.assertEqual(asyncio.run(hold(Page(900, 600, 300))), (False, []))
             self.assertEqual(asyncio.run(hold(Page(900, 600, 600, 100))), (True, [100]))
 
+    def test_a_silent_or_vanished_page_leaves_nothing_behind(self):
+        # Why the bridge pings nobody: a page takes the place of a silent one, and the system ends a dead one.
+        def browse(bridge):
+            def connections(expected):  # the tasks of the bridge, but this scenario
+                deadline = time.monotonic() + 5
+                while len(asyncio.all_tasks(bridge.loop)) - 1 != expected and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                return len(asyncio.all_tasks(bridge.loop)) - 1
+
+            silent = [Client(bridge.port, token=bridge.token) for _ in range(10)]
+            for page in silent:
+                page.wait_for(lambda event: event["t"] == "ready")
+            kept = connections(1)
+            for page in silent:
+                page.close()
+            return kept, connections(0), bridge.client
+
+        self.assertEqual(serve(browse), (1, 0, None))
+
     def test_the_end_of_the_shell_is_told_with_its_code(self):
         client = self.connect()
         self.type(client, "sleep 8 &")  # it keeps the terminal open after the shell

@@ -105,6 +105,8 @@ mtime}`. `run` launches the file as it is on disk; if it brings a `code`, that t
 
 While the page is late in reading, the bridge stops reading the shell, which waits. A page that reads nothing for 30
 seconds is disconnected, so that the program goes on: it plugs itself in again and gets the end of the output.
+The page sends a `ping` now and then, to notice a bridge that hangs. The bridge sends none: on the same computer, the
+system ends the connection of a browser that is gone at once, and the next page to come takes the place of a silent one.
 
 ## Browsers
 
