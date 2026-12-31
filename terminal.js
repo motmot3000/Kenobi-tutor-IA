@@ -67,8 +67,12 @@
   // failed: the bridge could not start the shell.
   const NEEDS_PLUG = new Set(["unpaired", "absent", "foreign", "rekey", "blocked", "outdated"]);
   // A refused code is not retried by itself: the bridge would print a refusal in its window each time.
-  const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "offline", "outdated", "stale", "failed"]);
+  const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "bridge", "offline", "outdated", "stale", "failed"]);
   const PROBE_TIMEOUT = 2500;
+  // Looking for a bridge while none is paired: soon at first, then less and less often.
+  const DETECT_FIRST = 300;
+  const DETECT_AGAIN = 3000;
+  const DETECT_LONGEST = 30000;
   // After a Run, how long a second one is ignored when the shell has not said yet that the command started.
   const LAUNCH_WINDOW = 1500;
   const UNTRACKED_DELAY = 3000;
@@ -179,7 +183,9 @@
   let typedCode = "";
   let overlayView = null;
   let detected = null;
+  let detecting = false;
   let detectTimer = 0;
+  let detectDelay = DETECT_FIRST;
   let probeCount = 0;
   let connectSeq = 0;
   let knownPairing = null;
@@ -563,7 +569,8 @@
     clearTimeout(reconnectTimer);
     const paired = config?.mode === "paired";
     reconnectTimer = setTimeout(() => {
-      if (!settings.open || socket) return;
+      // Nobody is looking: the page tries again as soon as it is back in front.
+      if (!settings.open || socket || document.visibilityState === "hidden") return;
       config = null; // reread: another tab may hold a newer code, the server a renewed token
       connect();
     }, reconnectDelay);
@@ -681,20 +688,20 @@
     clearTimeout(detectTimer);
     if (status !== "unpaired" || !settings.open || !available) {
       detected = null;
+      detectDelay = DETECT_FIRST;
       return;
     }
-    detectTimer = setTimeout(detectNow, detected === null ? 300 : 3000);
+    detectTimer = setTimeout(detectNow, detectDelay);
   }
 
   async function detectNow() {
     clearTimeout(detectTimer);
     if (status !== "unpaired" || !settings.open) return updateDetection();
-    if (document.visibilityState === "hidden") {
-      detectTimer = setTimeout(detectNow, 3000);
-      return;
-    }
+    if (detecting || document.visibilityState === "hidden") return;
+    detecting = true;
     // An old copy takes the first port, 8194: another program may well hold the next ones, it is not reported.
     const found = await findBridge(BRIDGE_PORTS[0], { scan: true });
+    detecting = false;
     if (status !== "unpaired") return;
     const next = {
       port: found.bridges.find((item) => !C.bridgeTooOld(item.health))?.port || 0,
@@ -704,8 +711,9 @@
     };
     if (JSON.stringify(next) !== JSON.stringify(detected)) {
       detected = next;
+      detectDelay = DETECT_AGAIN;
       updateOverlay();
-    }
+    } else detectDelay = Math.min(detectDelay * 2, DETECT_LONGEST);
     updateDetection();
   }
 
@@ -2215,7 +2223,10 @@
       loadTerminal();
       if (status === "ready") reloadFileIfChanged();
       else if (settings.open && available && RETRY_ON_RETURN.has(status) && !plugBusy) reconnectNow();
-      else if (status === "unpaired") detectNow();
+      else if (status === "unpaired") {
+        detectDelay = DETECT_AGAIN;
+        detectNow();
+      }
     };
     new ResizeObserver(() => {
       loadTerminal();

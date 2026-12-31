@@ -633,4 +633,52 @@ const unpaired = async () => {
   return h;
 };
 
+test("a page not paired yet looks for a bridge less and less often", async () => {
+  const h = await unpaired();
+  const first = probes(h);
+  assert.ok(first >= 6);
+  await h.clock.advance(60000);
+  assert.ok(probes(h) - first <= 5 * 7, `${probes(h) - first} requests in a minute`);
+  await h.clock.advance(300000);
+  const before = probes(h);
+  await h.clock.advance(31000);
+  assert.ok(probes(h) > before, "it never gives up while the page is looked at");
+});
+
+test("a hidden page looks for no bridge and tries no reconnection; back in front, it does both at once", async () => {
+  const h = await unpaired();
+  h.see(false);
+  await h.clock.advance(5000);
+  const before = probes(h);
+  await h.clock.advance(120000);
+  assert.equal(probes(h), before);
+  h.see(true);
+  await h.settle();
+  assert.ok(probes(h) > before);
+  const lost = paired({ routes: { terminal: { available: false, reason: "remote" }, health: {} } });
+  await lost.settle();
+  assert.equal(lost.status(), "absent");
+  lost.see(false);
+  await lost.clock.advance(10000);
+  const quiet = lost.fetches.length;
+  await lost.clock.advance(120000);
+  assert.equal(lost.fetches.length, quiet);
+  lost.see(true);
+  await lost.settle();
+  assert.ok(lost.fetches.length > quiet);
+});
+
+test("a service stopped on the server's computer is tried again when the page comes back in front", async () => {
+  let body = { available: false, reason: "bridge" };
+  const h = boot({ routes: { terminal: () => body, health: { 8194: health() } } });
+  await h.settle();
+  assert.equal(h.status(), "bridge");
+  h.see(false);
+  await h.clock.advance(60000);
+  body = { available: true, url: "ws://127.0.0.1:8194/terminal", token: TOKEN };
+  h.see(true);
+  await h.settle();
+  assert.equal(h.sockets().length, 1);
+});
+
 // ── The focus, when the panel is drawn again ───────────────────────────────
