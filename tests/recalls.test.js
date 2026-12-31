@@ -71,6 +71,22 @@ test("a notion that got better leaves its pack, and a pack with nothing left goe
   assert.deepEqual(course.memory.recalls, [], "the empty pack is dropped");
 });
 
+test("the pack that is saved loses its notions that got better too, a pack done keeps them all", () => {
+  const course = courseWith(WEAK);
+  const done = { id: "recall-0", number: 1, items: ["Afficher avec print"], attempts: 1, status: "done" };
+  course.memory.recalls = [done];
+  const [recall] = C.syncRecalls(course, { now: NOW });
+  const session = C.createRecallSession(course, recall);
+  course.sessions.push(session);
+  C.upsertSkill(course.memory, { name: "écrire une BOUCLE for", level: "acquis" });
+  C.syncRecalls(course, { now: NOW });
+  assert.deepEqual(C.sessionRecall(course, session).items, ["Comparer avec ==", "Lire une trace d'erreur", "Découper une chaîne"]);
+  assert.deepEqual(course.memory.recalls[0], { ...done, items: ["Afficher avec print"] });
+  // What the review took up is what is left of its pack: three notions out of three.
+  const result = C.applyRecall(course, session, rappel("", C.sessionRecall(course, session).items.map((name) => `${name} | ok`)).fields, { now: NOW });
+  assert.deepEqual([result.passed, result.items.length], [true, 3]);
+});
+
 test("what a pack shows: its notions, their modules, about how long it takes", () => {
   const course = courseWith(WEAK);
   const [recall] = C.syncRecalls(course, { now: NOW });

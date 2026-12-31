@@ -1136,16 +1136,17 @@
       .filter((recall) => recall.items.length);
   }
 
-  // Makes the packs the memory calls for. A pack with nothing left to review goes; the weak notions that are in no
-  // pack are packed, RECALL_MIN at least and RECALL_SIZE at most, the ones in difficulty first, while fewer than
-  // RECALL_OPEN packs wait. Returns the packs just made.
+  // Makes the packs the memory calls for. The notions that got better leave their pack for good, and a pack with nothing
+  // left to review goes; the weak notions that are in no pack are packed, RECALL_MIN at least and RECALL_SIZE at most, the
+  // ones in difficulty first, while fewer than RECALL_OPEN packs wait. Returns the packs just made.
   function syncRecalls(course, { now = new Date() } = {}) {
     const memory = course?.memory;
     if (!memory || typeof memory !== "object") return [];
     const weak = weakSkills(memory, Infinity);
     const isWeak = (name) => weak.some((skill) => sameItem(skill.name, name));
     const before = recallList(memory);
-    const kept = before.filter((recall) => recall.status === "done" || recall.items.some(isWeak));
+    for (const recall of before) if (recall.status !== "done") recall.items = recall.items.filter(isWeak);
+    const kept = before.filter((recall) => recall.status === "done" || recall.items.length);
     const open = () => kept.filter((recall) => recall.status !== "done");
     const waiting = weak.filter((skill) => !open().some((recall) => recall.items.some((name) => sameItem(name, skill.name))));
     const made = [];
