@@ -5,7 +5,7 @@
 **Organisation :** par modules et compétences acquises, **sans calendrier ni date limite**.  
 **Durées indicatives :** une leçon dure 15 à 35 minutes, cours compris ; un mini-projet ou une étape du projet final (module 13), 45 à 90 minutes, en une ou plusieurs séances. Ce sont des repères : on avance par maîtrise, pas par heures.  
 **Version de référence :** Python 3.13 ou plus récent.  
-**Langage enseigné : Python uniquement.** JavaScript et C++ restent des apprentissages autonomes, séparés de nos séances.
+**Langage enseigné : Python uniquement.** JavaScript et C++ ont chacun leur parcours dans Kenobi : ils ne se mélangent pas à nos séances.
 
 > **Notre ambition** : ne pas simplement « connaître la syntaxe Python », mais savoir analyser un problème, concevoir une solution, programmer, comprendre du code existant, déboguer, tester et livrer de petites applications utiles. Les compétences acquises doivent être aussi transférables que possible à d'autres langages.
 
@@ -568,7 +568,7 @@ Kenobi tient la mémoire du cours : notions, niveau de chacune, ce qui l'a montr
 
 ## 5. Une progression qui reste transférable, sans mélanger les apprentissages
 
-Nos séances **ne comprendront pas d'exercices JavaScript ou C++**. Je les travaille séparément, à mon rythme. Les correspondances servent uniquement à construire une culture générale de programmation.
+Nos séances de Python **ne comprennent pas d'exercices JavaScript ou C++** : chacun a son propre parcours, à suivre à mon rythme. Les correspondances servent uniquement à construire une culture générale de programmation.
 
 Nous ferons une courte mise en perspective lorsque cela éclaire réellement la notion :
 

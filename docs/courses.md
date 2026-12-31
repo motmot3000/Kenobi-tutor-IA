@@ -90,7 +90,7 @@ Good practice:
 
 ## The built-in courses
 
-`data/default-state.json` holds the plans of the four built-in courses. Their documents are the reference the tutor
+`data/default-state.json` holds the plans of the five built-in courses. Their documents are the reference the tutor
 reads for each module (the titles of the modules are the same in the plan and in the document); they are not meant
 to be imported, nothing needs to be:
 
@@ -112,9 +112,9 @@ durations, goals and order are aligned, while progress and sessions are kept. A 
 through `FORMER_LESSON_IDS` in `memory.py`; a rewritten one takes a new id and starts again. A lesson added to a
 module whose project is already validated counts as done, and an active session whose lesson left the plan is closed.
 
-A built-in course shipped after the learner started (Linux and Git on 2026-12-04, JavaScript on 2026-12-30) joins their state once, as
-`data/default-state.json` gives it. The state lists the built-in courses it has received in `builtinCourses`: a course
-the learner removed does not come back, and an imported course with the same id stays theirs.
+A built-in course shipped after the learner started (Linux and Git on 2026-12-04, then JavaScript and C++) joins their
+state once, as `data/default-state.json` gives it. The state lists the built-in courses it has received in
+`builtinCourses`: a course the learner removed does not come back, and an imported course with the same id stays theirs.
 
 ## Share a course
 

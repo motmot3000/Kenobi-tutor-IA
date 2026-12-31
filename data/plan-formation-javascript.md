@@ -71,7 +71,7 @@ Un module est acquis lorsque l'apprenant peut, sur **une tâche nouvelle et sans
 |---|---|---|
 | 1 | Premiers pas avec Node.js, `const` et `let` | lancer `node exercice.js`, `console.log`, `const` par défaut, `let` si réassignation, pourquoi éviter `var` |
 | 2 | Types primitifs, chaînes et égalité stricte `===` | `number`, `string`, `boolean`, `null`, `undefined`, `` `${...}` ``, `===` vs `==`, `Number()` / `String()` |
-| 3 | Conditions et logique booléenne | `if` / `else if` / `else`, valeurs *truthy*/*falsy*, `&&`, `||`, `!`, opérateur ternaire |
+| 3 | Conditions et logique booléenne | `if` / `else if` / `else`, valeurs *truthy*/*falsy*, `&&`, `\|\|`, `!`, opérateur ternaire |
 | 4 | Boucles et répétitions maîtrisées | `for`, `while`, `for...of`, `break`, `continue`, accumulateurs, éviter la boucle infinie |
 | 5 | Premières fonctions et fonctions fléchées | `function`, paramètres, `return` vs `console.log`, fonctions fléchées `() =>` |
 | 6 | Mini-projet : jeu du nombre mystère en terminal | tirage aléatoire, compteur d'essais, indices, validation des entrées, boucle de partie |

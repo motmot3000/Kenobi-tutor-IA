@@ -71,7 +71,7 @@ Un module est acquis lorsque l'apprenant peut, sur **une situation nouvelle et s
 | 2 | Naviguer et lire le manuel | `cd`, chemins absolus/relatifs, `Tab`, `man`, `--help` |
 | 3 | Créer, copier, déplacer et supprimer | `mkdir -p`, `touch`, `cp -r`, `mv`, `rm`, prudence `rm -i`/`-r` |
 | 4 | Lire et inspecter des fichiers | `cat`, `less`, `head`, `tail`, `wc`, `file`, `nano` |
-| 5 | Redirections et tubes | `>`, `>>`, `2>`, `|`, `&&`, `||`, code de retour `$?` |
+| 5 | Redirections et tubes | `>`, `>>`, `2>`, `\|`, `&&`, `\|\|`, code de retour `$?` |
 | 6 | Rechercher des fichiers et du texte | `grep`, `find`, jokers `*` et `?` |
 | 7 | Mini-projet : trier et auditer un dossier | combiner navigation, recherche et redirections |
 
