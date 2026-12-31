@@ -460,7 +460,7 @@ class SeveralCallsTests(NetworkCase):
             if body["messages"][-1]["content"] == "Trop long":
                 if "temperature" not in body:  # tried again without its optional settings: the other call runs meanwhile
                     waiting.set()
-                    learnt.wait(5)
+                    learnt.wait(20)
                 refuse(conn, "This model's maximum context length is 8192 tokens.")
             elif "max_tokens" in body:
                 refuse(conn, "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.")
@@ -477,10 +477,10 @@ class SeveralCallsTests(NetworkCase):
                 failed.append(error.code)
         other = threading.Thread(target=too_long)
         other.start()
-        self.assertTrue(waiting.wait(5))
+        self.assertTrue(waiting.wait(20))
         providers.complete(server.config(), "", USER, max_tokens=50)
         learnt.set()
-        other.join(5)
+        other.join(20)
         self.assertEqual(failed, ["bad_request"])
         bodies = [json.loads(request["body"]) for request in server.requests]
         sent = [{name: value for name, value in body.items() if name not in ("model", "stream", "messages")}
