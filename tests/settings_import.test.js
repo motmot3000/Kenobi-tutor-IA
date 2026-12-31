@@ -283,6 +283,18 @@ test("the two tabs are reached with the arrow keys, and name the panel they show
   await tick();
 });
 
+test("asked for twice while the settings are read, the dialog is not drawn again over what is being typed", async () => {
+  const { settings, doc } = mount();
+  const dialog = doc.getElementById("import-dialog");
+  const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(dialog), "innerHTML");
+  let drawn = 0;
+  Object.defineProperty(dialog, "innerHTML", { set(html) { drawn += 1; set.call(this, html); } });
+  settings.openImport();
+  settings.openImport();
+  await tick();
+  assert.deepEqual([dialog.open, drawn], [true, 1]);
+});
+
 test("the focus stays in the dialog when it is drawn again", async () => {
   const stream = heldStream();
   const { doc } = await openWriting({ routes: { "api/courses/write": stream.route } });

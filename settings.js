@@ -1082,11 +1082,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   async function openImport() {
     turn("file");
-    importState = { mode: "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
+    const state = { mode: "file", name: "", text: "", lines: 0, course: null, notice: "", running: false, controller: null, stage: "", received: 0, error: "",
       wish: "", draft: "", draftModel: "", incomplete: false, writing: false, writeController: null };
+    importState = state;
     const dialog = $("import-dialog");
     if (!info) {
       try { await load(); } catch { /* le dialogue le dira au moment d'analyser */ }
+      if (importState !== state) return; // asked for again meanwhile: that opening draws the dialog
     }
     renderImport();
     if (!dialog.open) dialog.showModal();
