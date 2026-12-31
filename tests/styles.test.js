@@ -176,6 +176,12 @@ test("what one taps is 44 px under a finger: it grows, or answers around its dra
   }
 });
 
+test("the invitation of the message box holds on one line, cut short when there is no room", () => {
+  const invitation = rule(STYLES, ".composer textarea::placeholder");
+  assert.deepEqual(["white-space", "overflow", "text-overflow"].map((name) => declaration(invitation, name)), ["nowrap", "hidden", "ellipsis"]);
+  assert.equal(declaration(rule(STYLES, ".composer textarea"), "text-overflow"), "ellipsis", "Chrome wants it on the field too");
+});
+
 test("a phone still shows whether a model is plugged, and says which one", () => {
   const hidden = RULES.filter(([selector, block]) => selector.startsWith(".model-button") && declaration(block, "display") === "none");
   assert.deepEqual(hidden, []);

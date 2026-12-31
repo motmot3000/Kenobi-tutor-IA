@@ -455,8 +455,9 @@ body:is(.sidebar-open, .context-open) .skip-link { visibility: hidden; }
 /* In a text field, by click or by keyboard, the focus is a ring right against the field, in place of its line. The box
    around the message plays the field. */
 .composer:not(.is-drop):has(textarea:focus-visible) { border-color: transparent; outline: 2px solid var(--blue); }
-.composer textarea { display: block; flex: 1; min-width: 0; min-height: max(36px, var(--tap)); max-height: 240px; resize: none; padding: max(7px, calc(var(--tap) / 2 - 11px)) 4px max(6px, calc(var(--tap) / 2 - 12px)); border: 0; outline: 0; background: transparent; color: var(--ink); font-size: var(--text-md); line-height: 1.45; }
-.composer textarea::placeholder { color: var(--muted); opacity: 1; }
+.composer textarea { display: block; flex: 1; min-width: 0; min-height: max(36px, var(--tap)); max-height: 240px; resize: none; padding: max(7px, calc(var(--tap) / 2 - 11px)) 4px max(6px, calc(var(--tap) / 2 - 12px)); border: 0; outline: 0; background: transparent; color: var(--ink); font-size: var(--text-md); line-height: 1.45; text-overflow: ellipsis; }
+/* On one line, cut short when there is no room: a second line would show by half. */
+.composer textarea::placeholder { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; opacity: 1; }
 .composer-tools { display: flex; align-items: center; gap: 1px; padding-bottom: calc(max(36px, var(--tap)) / 2 - 16px); }
 .composer-tool { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 7px; background: transparent; color: var(--muted); }
 .composer-tool:hover { background: var(--surface-soft); color: var(--ink); }
