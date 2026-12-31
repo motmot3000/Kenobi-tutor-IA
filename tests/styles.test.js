@@ -131,7 +131,7 @@ test("a field that has the focus shows it with a ring, never by hiding the outli
   assert.ok(contrast("var(--accent)", "#171c2e") >= 3);
   // What takes the outline away: the box that shows it instead is around the field, or it is no control at all.
   const silent = RULES.filter(([, block]) => /(^|[;\s])outline:\s*(0|none)/.test(block)).map(([selector]) => selector);
-  assert.deepEqual(silent, [".primary-panel:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
+  assert.deepEqual(silent, [".primary-panel:focus, .primary-panel h1:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
 });
 
 const TOUCH = "@media (pointer: coarse), (max-width: 760px) {";

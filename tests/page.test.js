@@ -1,8 +1,9 @@
-// The static page: index.html and config.js.
+// The static page: index.html and config.js. Then the way of the keyboard from the navigation to the content.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { bootApp } = require("./support/app_harness.js");
 
 const read = (file) => fs.readFileSync(path.join(__dirname, "..", file), "utf8");
 
@@ -34,4 +35,41 @@ test("every label in index.html sits on an element that accepts a name", () => {
   const bare = [...html.matchAll(/<(div|span|p|ul|ol|li)\b[^>]*aria-label=[^>]*>/g)].filter((match) => !/role=/.test(match[0]));
   assert.deepEqual(bare.map((match) => match[0]), []);
   assert.match(html, /<section class="call-thread" id="call-thread" aria-label="[^"]+" hidden><\/section>/);
+});
+
+test("Tab starts with a link past the navigation", () => {
+  const html = read("index.html");
+  const body = html.slice(html.indexOf("<body>"));
+  const [first] = /<(a|button|input|select|textarea|summary)\b[^>]*>/.exec(body);
+  assert.match(first, /^<a class="skip-link" href="#main-content">$/);
+  assert.match(body, /<main [^>]*id="main-content" tabindex="-1">/);
+});
+
+test("a new view gives the focus to its title, once the panel that covered it is closed", async () => {
+  const app = await bootApp({ matches: (query) => ["(max-width: 960px)", "(max-width: 760px)"].includes(query) });
+  const main = app.node("main-content");
+  const find = main.querySelector.bind(main);
+  const landed = [];
+  const covered = () => app.run("Boolean(document.querySelector('.main-shell').inert || document.querySelector('.primary-panel').inert)");
+  main.querySelector = (selector) => {
+    const node = find(selector);
+    if (selector === "h1") node.focus = () => landed.push({ view: main.dataset.screen, focusable: node.getAttribute("tabindex"), covered: covered() });
+    return node;
+  };
+  app.run("openPanel('sidebar', document.getElementById('menu'))");
+  assert.ok(covered());
+  app.run("setView('recalls')");
+  app.run("switchCourse(course().id)");
+  app.run("openChat(course().sessions[0])");
+  assert.deepEqual(landed, ["recalls", "overview", "chat"].map((view) => ({ view, focusable: "-1", covered: false })));
+  app.run("render()");
+  assert.equal(landed.length, 3, "drawing again does not move the focus");
+});
+
+test("a conversation starts with a link to its message box, when it has one", async () => {
+  const app = await bootApp();
+  const link = /<h1 [^>]*>[^<]*<\/h1>\s*<a class="skip-link" href="#message-input">/;
+  assert.match(app.html(), link);
+  app.run("health = { ...health, agent: { configured: false } }; render()");
+  assert.doesNotMatch(app.html(), /skip-link/);
 });

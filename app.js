@@ -228,14 +228,17 @@ function transitionRender(update) {
 }
 
 // A view other than the conversation opens at its top; the conversation opens at its bottom (render). The view changes at
-// once: only its drawing waits for the transition, which starts one frame later.
+// once: only its drawing waits for the transition, which starts one frame later. The title takes the focus: a screen
+// reader says where one has landed, and Tab goes on from there instead of the navigation. A panel closes first, since
+// what it covers cannot have the focus.
 function setView(view) {
   currentView = view;
+  closePanels();
   transitionRender(() => {
     render();
     if (view !== "chat") mainContent.scrollTop = 0;
+    mainContent.querySelector("h1")?.focus({ preventScroll: true });
   });
-  closePanels();
   if (view === "memory" && course()) loadMemory();
 }
 
@@ -455,6 +458,7 @@ function render() {
   }
   const global = Boolean(currentCourse) && GLOBAL_VIEWS.has(currentView);
   mainContent.innerHTML = content;
+  mainContent.querySelector("h1")?.setAttribute("tabindex", "-1"); // for setView
   // Not « data-view » : that attribute marks the navigation buttons, and a click anywhere in the conversation
   // would then reopen the view and scroll it back to the top.
   mainContent.dataset.screen = currentCourse ? currentView : "empty";
@@ -1222,6 +1226,7 @@ function renderChat(session) {
   return `
     <section class="chat-view" aria-labelledby="chat-title">
       <h1 class="sr-only" id="chat-title">${e(session.title)}</h1>
+      ${messages.length && connected ? `<a class="skip-link" href="#message-input">Aller à la zone de message</a>` : ""}
       <div class="message-list">
         ${messages.length ? messages.map((message) => renderMessage(message, session)).join("") : session.recallId ? renderRecallStart(session) : renderChatStart(lesson, session)}
       </div>
