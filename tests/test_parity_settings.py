@@ -41,6 +41,7 @@ ADDRESSES = [
     "https://x.test/v1?a=b", "https://x.test?a=b", "https://x.test/v1#a", "https://x.test#", "https://x.test/v1?",
     "https://x.test/" + "a" * 200, "https://x.test/" + "a" * 184, "https://x.test/v1?é",
     "\ufeffhttps://x.test/v1", "https://x.test/v1\u0085", "\u00a0https://x.test/v1\u00a0", "\u3000https://x.test/v1",
+    "http://api.exemple.test/v1?a=b", "http://api.exemple.test:99999/v1?a=b", "http://192.168.1.20:11434/v1#a",
     "https://x.test/v1\n", "https://\u212a.test/v1", "https://\u017f.test/v1", "ſ://x.test", "https://x.test/v1\u200b",
 ]
 

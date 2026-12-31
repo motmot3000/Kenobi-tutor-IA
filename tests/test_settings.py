@@ -267,11 +267,14 @@ class SettingsTests(unittest.TestCase):
         for address in ("http://[::1/v1", "http://127.0.0.1:abc/v1", "http://127.0.0.1:99999/v1",
                         "http://127.0.0.1:0/v1", "http://127.0.0.1:/v1", "http://exa mple.com/v1", "http:///v1",
                         "https:v1", "ftp://x/v1", "http://user:pass@x/v1", "http://127.0.0.1@evil.test/v1",
-                        "https://exämple.test/v1", "https://x.test/v\u00e9", "https://x.test\\v1", "x.test/v1"):
+                        "https://exämple.test/v1", "https://x.test/v\u00e9", "https://x.test\\v1", "x.test/v1",
+                        # Several faults: the shape is told first, then the parameters, then plain HTTP.
+                        "http://api.exemple.test:99999/v1?a=b"):
             with self.subTest(address=address):
                 with self.assertRaisesRegex(SettingsError, "attendu http"):
                     settings_module.normalize_base_url(address)
-        for address in ("https://x.test/v1?a=b", "https://x.test?a=b", "https://x.test/v1#a", "https://x.test/" + "a" * 200):
+        for address in ("https://x.test/v1?a=b", "https://x.test?a=b", "https://x.test/v1#a", "https://x.test/" + "a" * 200,
+                        "http://api.exemple.test/v1?a=b"):
             with self.subTest(address=address):
                 with self.assertRaisesRegex(SettingsError, "sans paramètres"):
                     settings_module.normalize_base_url(address)
