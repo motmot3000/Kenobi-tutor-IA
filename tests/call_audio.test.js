@@ -1,7 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const VoiceActivity = require("../vad.js");
-const { flushAll, createEnv, startCall, element, feed, advance, lastTurn, recording } = require("./call_harness.js");
+const {
+  flushAll, createEnv, createMeter, startCall, element, feed, advance, lastTurn, recording
+} = require("./call_harness.js");
 
 // ── Speech detection ────────────────────────────────────────────────────────
 
@@ -42,6 +44,17 @@ test("a pause does not cut an ordinary sentence, a silence ends it", () => {
 });
 
 // ── What is recorded ────────────────────────────────────────────────────────
+
+test("the audio thread hands its frames over, it does not copy them", () => {
+  const { messages, hear } = createMeter();
+  hear(new Float32Array(48000).fill(0.25));
+  assert.ok(messages.length >= 23 && messages.length <= 26, `${messages.length} messages in a second`);
+  assert.ok(messages.reduce((total, { data }) => total + data.pcm.length, 0) >= 46000, "nothing is left out");
+  for (const { data, transfer } of messages) {
+    assert.ok(Math.abs(data.rms - 0.25) < 1e-6 && data.pcm.every((value) => value === 0.25));
+    assert.ok(transfer.length === 1 && transfer[0] === data.pcm.buffer, "the samples of the message itself");
+  }
+});
 
 // How long a sentence holds the level of what was heard before the microphone closed.
 const OLD = 0.009; // under the detector's gate: kept as the start of a sentence, never one by itself

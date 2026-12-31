@@ -34,7 +34,7 @@ class VadMeter extends AudioWorkletProcessor {
       const pcm = new Float32Array(total);
       let offset = 0;
       for (const block of this.samples) { pcm.set(block, offset); offset += block.length; }
-      this.port.postMessage({ rms, ms: now, pcm });
+      this.port.postMessage({ rms, ms: now, pcm }, [pcm.buffer]);
       this.last = now;
       this.acc = 0;
       this.count = 0;

@@ -355,6 +355,27 @@ function createSoundsEnv(stored = null) {
   return { world, sandbox, sounds: sandbox.KenobiSounds, fire };
 }
 
+// vad-worklet.js in an audio thread of its own: `hear(samples)` passes them block by block, `messages` keeps what it posts.
+function createMeter() {
+  const messages = [];
+  const sandbox = {
+    currentTime: 0,
+    AudioWorkletProcessor: class {
+      constructor() { this.port = { postMessage: (data, transfer = []) => messages.push({ data, transfer }) }; }
+    },
+    registerProcessor: (_name, Processor) => { sandbox.meter = new Processor(); }
+  };
+  vm.createContext(sandbox);
+  load(sandbox, "vad-worklet.js");
+  const hear = (samples) => {
+    for (let at = 0; at < samples.length; at += 128) {
+      sandbox.meter.process([[samples.subarray(at, at + 128)]]);
+      sandbox.currentTime += 128 / 48000;
+    }
+  };
+  return { messages, hear };
+}
+
 function initCall(env, overrides = {}) {
   env.api.init({
     place: () => ({ view: "lesson", lessonId: "l1" }),
@@ -430,6 +451,6 @@ function plain(html) {
 }
 
 module.exports = {
-  flush, flushAll, sse, createEnv, createSoundsEnv, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
+  flush, flushAll, sse, createEnv, createSoundsEnv, createMeter, startCall, initCall, element, feed, speak, advance, lastTurn, plain,
   hanging, recording, notice, status, lastGain, callWithTurn, SEGMENT_A, SEGMENT_B
 };
