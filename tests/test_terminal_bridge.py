@@ -1,4 +1,5 @@
 import argparse
+import ast
 import asyncio
 import base64
 import contextlib
@@ -146,14 +147,14 @@ class HelperTests(unittest.TestCase):
                 os.waitstatus_to_exitcode = saved
 
     def test_kenobi_opens_in_firefox_when_it_is_there(self):
-        with mock.patch.object(bridge_module, "_firefox_command", return_value=[sys.executable, "-c", "pass"]), \
         started, popen = [], subprocess.Popen
-                mock.patch.object(bridge_module.webbrowser, "open") as default:
+        with mock.patch.object(bridge_module, "_firefox_command", return_value=[sys.executable, "-c", "pass"]), \
                 mock.patch.object(bridge_module.subprocess, "Popen", lambda *a, **k: started.append(popen(*a, **k))), \
+                mock.patch.object(bridge_module.webbrowser, "open") as default:
             self.assertEqual(bridge_module._open_browser("http://192.168.1.20:8192/#terminal=8194-x"), "Firefox")
             default.assert_not_called()
-        with mock.patch.object(bridge_module, "_firefox_command", return_value=None), \
         self.assertEqual(started[0].wait(20), 0)
+        with mock.patch.object(bridge_module, "_firefox_command", return_value=None), \
                 mock.patch.object(bridge_module.webbrowser, "open", return_value=True) as default:
             self.assertEqual(bridge_module._open_browser("http://kenobi/"), "ton navigateur")
             default.assert_called_once_with("http://kenobi/")
@@ -2036,6 +2037,27 @@ class KenobiPageTests(unittest.TestCase):
     def test_embedded_marker_stays_unique(self):
         source = Path(bridge_module.__file__).read_text(encoding="utf-8")
         self.assertEqual(source.count('EMBEDDED_KENOBI_URL = ""'), 1)
+
+
+class CompatibilityTests(unittest.TestCase):
+    """Learners run the downloaded file with the Python they have, 3.8 or later."""
+
+    def test_the_bridge_is_python_3_8(self):
+        source = Path(bridge_module.__file__).read_text(encoding="utf-8")
+        ast.parse(source, feature_version=(3, 8))  # no match statement, no newer grammar
+        for newer in (".removeprefix(", ".removesuffix(", ".is_relative_to(", "functools.cache", "strict=True",
+                      "asyncio.to_thread", "asyncio.timeout", "math.lcm"):
+            self.assertNotIn(newer, source)
+
+    def test_the_oldest_pythons_run_the_bridge(self):
+        found = [python for python in map(shutil.which, ("python3.8", "python3.9")) if python]
+        if not found:
+            self.skipTest("ni Python 3.8 ni 3.9 ici")
+        for python in found:
+            with self.subTest(python=python):
+                result = subprocess.run([python, bridge_module.__file__, "--help"], stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+                self.assertEqual((result.returncode, "--kenobi" in result.stdout), (0, True), result.stdout)
 
 
 if __name__ == "__main__":
