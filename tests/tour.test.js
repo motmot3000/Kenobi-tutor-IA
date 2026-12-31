@@ -5,6 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRealm } = require("./support/tree_dom.js");
 
+const DONE_KEY = "kenobi.tour.v1";
 const later = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function setup({ connected = true, ...options } = {}) {
@@ -150,4 +151,47 @@ test("the card comes back inside the window when its library places it out", asy
   assert.equal(card().style.top, "8px");
   assert.equal(card().style.left, "8px");
   assert.equal(card().querySelector(".tg-arrow").style.display, "none");
+});
+
+test("Escape, « Plus tard » and the cross all count as seen, and the welcome screen stays one click away", async () => {
+  const ways = {
+    Escape: ({ dialog }) => dialog.close(), // what the browser does
+    "Plus tard": ({ dialog }) => dialog.querySelectorAll("[data-welcome=\"close\"]")[1].click(),
+    cross: ({ dialog }) => dialog.querySelector("[aria-label=\"Fermer\"]").click()
+  };
+  for (const [name, leave] of Object.entries(ways)) {
+    const { Tour, document, storage } = setup();
+    Tour.maybeStart();
+    await later(450);
+    const dialog = document.getElementById("welcome-dialog");
+    assert.ok(dialog.open);
+    assert.equal(document.activeElement, dialog.querySelector(".welcome-body"), "the focus goes in");
+    leave({ dialog });
+    await later();
+    assert.ok(storage.has(DONE_KEY), name);
+    Tour.maybeStart();
+    await later(450);
+    assert.ok(!dialog.open, `${name}: not shown again by itself`);
+    Tour.welcome();
+    assert.ok(dialog.open, "« Comment ça marche »");
+  }
+});
+
+test("the welcome screen answered in another tab goes away here, unless it was asked for", async () => {
+  const { Tour, document, storage, window } = setup();
+  const dialog = document.getElementById("welcome-dialog");
+  const answeredElsewhere = () => {
+    storage.set(DONE_KEY, "2026-12-31T10:00:00.000Z");
+    window.dispatchEvent({ type: "storage", key: DONE_KEY });
+  };
+  Tour.maybeStart();
+  await later(450);
+  window.dispatchEvent({ type: "storage", key: "kenobi.layout.v1" });
+  assert.ok(dialog.open);
+  answeredElsewhere();
+  assert.ok(!dialog.open);
+  await later();
+  Tour.welcome();
+  answeredElsewhere();
+  assert.ok(dialog.open);
 });

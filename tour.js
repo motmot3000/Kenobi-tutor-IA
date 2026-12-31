@@ -9,6 +9,8 @@
   let hooks = { mode: () => "browser", connected: () => false, openSettings: () => {}, beforeStart: () => {} };
   // The tour on screen: { client, opener, asleep, finished }.
   let tour = null;
+  // The welcome screen opened by itself, on a first visit.
+  let greeting = false;
 
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const mascot = '<img class="tour-mascot" src="assets/kenobi-mascotte.svg" alt="" width="96" height="96">';
@@ -217,9 +219,10 @@
     return true;
   }
 
-  function welcome() {
+  function welcome({ asked = true } = {}) {
     const dialog = document.getElementById("welcome-dialog");
     if (!dialog) return start();
+    greeting = !asked;
     const data = web()
       ? "Pas de compte, pas de serveur Kenobi : tes cours, ta progression et ta clé restent dans ce navigateur."
       : cloud()
@@ -247,7 +250,7 @@
         <h3 class="welcome-subtitle">Pour commencer</h3>
         <ol class="welcome-steps">
           <li><strong>Branche ton IA</strong> : un fournisseur, ta clé d’API, un modèle rapide.</li>
-          <li><strong>Ouvre ta première leçon</strong> (Python, Linux ou Git) : « Reprendre le cours ».</li>
+          <li><strong>Ouvre ta première leçon</strong> (Python, Linux ou Git) : « Commencer la leçon ».</li>
           <li><strong>Apprends</strong> : écris, lance ton code, pose tes questions, à l’écrit ou à voix haute.</li>
         </ol>
         <div class="sheet-actions welcome-actions">
@@ -264,6 +267,7 @@
       if (action === "tour") start({ fromWelcome: true });
       else markDone();
     };
+    // Escape is the keyboard's « Plus tard »: seen, whichever way it closes. « Comment ça marche » brings it back.
     dialog.onclose = () => { if (!seen()) markDone(); };
     return true;
   }
@@ -272,8 +276,14 @@
   function maybeStart() {
     if (seen()) return;
     if (!web() && !cloud() && hooks.connected()) return;
-    setTimeout(welcome, 400);
+    setTimeout(() => { if (!seen()) welcome({ asked: false }); }, 400);
   }
+
+  // Answered in another tab: nothing left to ask here.
+  window.addEventListener("storage", ({ key }) => {
+    const dialog = document.getElementById("welcome-dialog");
+    if (key === DONE_KEY && greeting && dialog?.open && seen()) dialog.close();
+  });
 
   function init(options = {}) {
     hooks = { ...hooks, ...options };
