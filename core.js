@@ -1002,7 +1002,7 @@
   function closingQuestion(text) {
     const plain = withoutCode(text).replace(/[*_]+/g, "").trim();
     const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).pop() || "";
-    const match = last.match(/([^.!?…]*\?)[\s»"’)]*$/);
+    const match = last.match(/(?:^|[.!?…])([^.!?…]*\?)[\s»"’)]*$/);
     return match ? match[1].trim() : "";
   }
 

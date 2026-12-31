@@ -1234,6 +1234,10 @@ test("a yes/no question is told apart from a question to answer in words", () =>
   assert.equal(C.closingQuestion("Bien vu : `x.append(3)` ajoute **à la fin**.\n\nTu veux un autre exemple ?"), "Tu veux un autre exemple ?");
   assert.equal(C.closingQuestion("Voici :\n```python\nprint('ok ?')\n```"), "");
   assert.equal(C.closingQuestion("Prêt ? Alors lance."), "");
+  assert.equal(C.closingQuestion("Vraiment ??"), "?");
+  const start = Date.now();
+  assert.equal(C.closingQuestion("un mot ".repeat(20000)), "");
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms for a long line without punctuation`);
 });
 
 test("answers in one click are offered when Kenobi asks a yes/no question without buttons", () => {
