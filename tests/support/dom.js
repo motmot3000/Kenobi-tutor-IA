@@ -39,7 +39,7 @@ function makeNode(tag, realm) {
     },
     classList: classSet(),
     rect: { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 },
-    get innerHTML() { return this._html; },
+    get innerHTML() { return appended.length ? appended.map((child) => child.innerHTML || child.textContent).join("") : this._html; },
     set innerHTML(value) { this._html = String(value); appended.length = 0; subnodes.clear(); },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -88,8 +88,17 @@ function makeNode(tag, realm) {
       if (child && typeof child === "object") child.parentNode = node;
       return child;
     },
-    insertBefore(child) { return node.appendChild(child); },
-    remove() {},
+    insertBefore(child, next) {
+      appended.splice(appended.includes(next) ? appended.indexOf(next) : appended.length, 0, child);
+      child.parentNode = node;
+      return child;
+    },
+    get lastElementChild() { return appended[appended.length - 1] || null; },
+    remove() {
+      const siblings = node.parentNode?.children;
+      if (siblings?.includes(node)) siblings.splice(siblings.indexOf(node), 1);
+      node.parentNode = null;
+    },
     showPopover() {},
     hidePopover() {}
   };

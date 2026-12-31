@@ -5,6 +5,10 @@
 
   const C = root.KenobiCore;
   const INDENT = 4;
+  // What a quote opens, read as highlightCode (core.js) does: after « or » or « str », the r is no prefix. And a line
+  // break that no file contains.
+  const QUOTED = /#[^\n]*|\b(?:def|elif|for|if|or|str)\b|"""[\s\S]*?"""|'''[\s\S]*?'''|[fFrRbB]?"(?:\\.|[^"\\\n])*"|[fFrRbB]?'(?:\\.|[^'\\\n])*'/g;
+  const HELD_BREAK = "\udfff";
 
   function create(host, { onChange = () => {}, onRun = () => {}, onSave = () => {}, label = "Code", placeholder = "" } = {}) {
     host.innerHTML = `
@@ -15,8 +19,7 @@
       </div>`;
     const gutter = host.querySelector(".editor-gutter-lines");
     const surface = host.querySelector(".editor-surface");
-    const highlight = host.querySelector(".editor-highlight");
-    const code = highlight.querySelector("code");
+    const code = host.querySelector(".editor-highlight code");
     const input = host.querySelector(".editor-input");
     // Error from the last run, drawn on its line (like an "error lens"): band, gutter mark and message.
     const errorBand = document.createElement("div");
@@ -35,22 +38,51 @@
     input.setAttribute("aria-label", label);
     input.placeholder = placeholder;
     let language = "python";
+    // What is coloured on screen: { text, node }, a block per line, except a string on several lines, in one block.
+    let blocks = [];
     let lineCount = 0;
     let activeLine = -1;
     let escaped = false;
     let diagnostic = null;
+    let errorLine = null;
+    let errorSpot = { x: 0, y: 0 };
 
+    // Only the blocks that changed are coloured and laid out again: a key costs the same in a long file.
     function paint() {
-      const text = input.value;
-      code.innerHTML = `${language === "python" ? C.highlightCode(text, "python") : C.escapeHtml(text)}\n`;
-      const lines = text.split("\n").length;
-      if (lines !== lineCount) {
-        lineCount = lines;
-        gutter.innerHTML = Array.from({ length: lines }, (_, index) => `<span>${index + 1}</span>`).join("");
-        activeLine = -1;
-      }
+      const texts = splitBlocks(input.value);
+      const most = Math.min(texts.length, blocks.length);
+      let head = 0;
+      while (head < most && blocks[head].text === texts[head]) head += 1;
+      let tail = 0;
+      while (tail < most - head && blocks[blocks.length - 1 - tail].text === texts[texts.length - 1 - tail]) tail += 1;
+      const kept = blocks.slice(blocks.length - tail);
+      for (const { node } of blocks.slice(head, blocks.length - tail)) node.remove();
+      const fresh = texts.slice(head, texts.length - tail).map((text) => {
+        const node = document.createElement("span");
+        node.innerHTML = `${language === "python" ? C.highlightCode(text, "python") : C.escapeHtml(text)}\n`;
+        code.insertBefore(node, kept[0]?.node || null);
+        return { text, node };
+      });
+      blocks = [...blocks.slice(0, head), ...fresh, ...kept];
+      numberLines(input.value.split("\n").length);
       markActiveLine();
+      placeDiagnostic();
       sync();
+    }
+
+    function splitBlocks(text) {
+      if (language !== "python" || !/"""|'''/.test(text)) return text.split("\n");
+      const hold = (string) => string.replace(/\n/g, HELD_BREAK);
+      return text.replace(QUOTED, hold).split("\n").map((block) => block.split(HELD_BREAK).join("\n"));
+    }
+
+    function numberLines(count) {
+      for (; lineCount > count; lineCount -= 1) gutter.lastElementChild.remove();
+      for (; lineCount < count; lineCount += 1) {
+        const number = document.createElement("span");
+        number.textContent = String(lineCount + 1);
+        gutter.appendChild(number);
+      }
     }
 
     function metrics() {
@@ -63,34 +95,34 @@
       };
     }
 
+    // Measured when the error is shown or the text size changes: the scroll then only moves it.
     function placeDiagnostic() {
-      gutter.querySelector(".is-error")?.classList.remove("is-error");
-      const lines = input.value.split("\n");
-      if (!diagnostic || diagnostic.line < 1 || diagnostic.line > lines.length) {
-        errorBand.hidden = true;
-        errorNote.hidden = true;
-        return;
+      if (errorLine) {
+        errorLine.classList.remove("is-error");
+        errorLine.title = "";
       }
-      const { lineHeight, top, left, char } = metrics();
-      const y = top + (diagnostic.line - 1) * lineHeight - input.scrollTop;
-      const width = lines[diagnostic.line - 1].replace(/\t/g, "    ").length * char;
-      errorBand.style.cssText = `height:${lineHeight}px;transform:translateY(${y}px)`;
-      errorNote.style.cssText = `height:${lineHeight}px;line-height:${lineHeight}px;transform:translate(${left + width + 3 * char - input.scrollLeft}px,${y}px)`;
+      errorLine = diagnostic ? gutter.children[diagnostic.line - 1] || null : null;
+      errorBand.hidden = !errorLine;
+      errorNote.hidden = !errorLine;
+      if (!errorLine) return;
+      errorLine.classList.add("is-error");
+      errorLine.title = diagnostic.text;
       errorNote.textContent = diagnostic.text;
-      errorBand.hidden = false;
-      errorNote.hidden = false;
-      const mark = gutter.children[diagnostic.line - 1];
-      if (mark) {
-        mark.classList.add("is-error");
-        mark.title = diagnostic.text;
-      }
+      const { lineHeight, top, left, char } = metrics();
+      const columns = input.value.split("\n")[diagnostic.line - 1].replace(/\t/g, "    ").length;
+      errorSpot = { x: left + (columns + 3) * char, y: top + (diagnostic.line - 1) * lineHeight };
+      errorBand.style.height = `${lineHeight}px`;
+      errorNote.style.height = `${lineHeight}px`;
+      errorNote.style.lineHeight = `${lineHeight}px`;
     }
 
     function sync() {
-      highlight.scrollTop = input.scrollTop;
-      highlight.scrollLeft = input.scrollLeft;
-      gutter.style.transform = `translateY(${-input.scrollTop}px)`;
-      placeDiagnostic();
+      const { scrollTop, scrollLeft } = input;
+      code.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`;
+      gutter.style.transform = `translateY(${-scrollTop}px)`;
+      if (!errorLine) return;
+      errorBand.style.transform = `translateY(${errorSpot.y - scrollTop}px)`;
+      errorNote.style.transform = `translate(${errorSpot.x - scrollLeft}px, ${errorSpot.y - scrollTop}px)`;
     }
 
     function markActiveLine() {
@@ -275,7 +307,10 @@
         sync();
       },
       setLanguage(next) {
+        if (next === language) return;
         language = next;
+        for (const { node } of blocks) node.remove();
+        blocks = [];
         paint();
       },
       setReadOnly(flag) {
@@ -286,6 +321,7 @@
       setDiagnostic(next) {
         diagnostic = next && Number.isInteger(next.line) ? { line: next.line, text: String(next.text || "") } : null;
         placeDiagnostic();
+        sync();
       },
       goToLine(line) {
         const lines = input.value.split("\n");
