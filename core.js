@@ -905,25 +905,29 @@
     if (!raw) return -1;
     const number = raw.match(/^(?:n°\s*)?(\d)\s*(?:[).:]\s*)?(?:$|[-—–]\s)/);
     if (number && Number(number[1]) >= 1 && Number(number[1]) <= options.length) return Number(number[1]) - 1;
-    const wanted = plainOption(raw);
-    const named = options.findIndex((option) => plainOption(option) === wanted);
-    if (named !== -1) return named;
-    const letter = raw.match(/^([a-d])\s*(?:[).:]\s*)?(?:$|[-—–]\s)/i);
+    // The option written the same way first: `True` and `true` are two options, `12` and `"12"` too.
+    for (const read of [(text) => text.replace(/`/g, ""), plainOption]) {
+      const named = options.findIndex((option) => read(option) === read(raw));
+      if (named !== -1) return named;
+    }
+    const letter = raw.match(/^([a-h])\s*(?:[).:]\s*)?(?:$|[-—–]\s)/i);
     const position = letter ? letter[1].toLowerCase().charCodeAt(0) - 97 : -1;
     return position < options.length ? position : -1;
   }
 
   // A QCM ready to show: options in a stable mixed order (models tend to put the right answer at the same place),
-  // each one knowing whether it is the right one. `judged` is false when Kenobi gave no usable answer.
+  // each one knowing whether it is the right one. A choice written twice is one option: the answer is kept by its text.
+  // `judged` is false when Kenobi gave no usable answer.
   function quizOf(fields, seed) {
-    const options = (fields?.choix || []).map((item) => String(item).trim()).filter(Boolean).slice(0, 4);
+    const choices = (fields?.choix || []).map((item) => String(item).trim()).filter(Boolean).slice(0, 8);
+    const options = [...new Set(choices)];
     if (options.length < 2) return null;
-    const answer = quizAnswerIndex(fields.reponse, options);
+    const right = choices[quizAnswerIndex(fields.reponse, choices)];
     return {
       question: String(fields.question || "").trim(),
       explanation: String(fields.explication || "").trim(),
-      options: shuffledIndexes(options.length, seed).map((index) => ({ text: options[index], correct: index === answer })),
-      judged: answer !== -1
+      options: shuffledIndexes(options.length, seed).map((index) => ({ text: options[index], correct: options[index] === right })),
+      judged: right !== undefined
     };
   }
 

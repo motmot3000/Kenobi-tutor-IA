@@ -1106,6 +1106,9 @@ test("a QCM knows its right option whatever the way Kenobi names it", () => {
   assert.equal(C.quizAnswerIndex("5", ["6", "5", "4"]), 1);
   assert.equal(C.quizAnswerIndex("2 lignes", ["1 ligne", "3 lignes", "2 lignes"]), 2);
   assert.equal(C.quizAnswerIndex("a = 5", ["b = 5", "a = 5"]), 1);
+  // The option written exactly like the answer comes before one that only looks like it.
+  assert.equal(C.quizAnswerIndex("true", ["`True`", "`true`", "`TRUE`"]), 1);
+  assert.equal(C.quizAnswerIndex("`\"12\"`", ["`12`", "\"12\"", "une erreur"]), 1);
   // A one-letter option is its own text before being a position.
   assert.equal(C.quizAnswerIndex("c", ["c", "une erreur IndexError", "rien"]), 0);
   assert.equal(C.quizAnswerIndex("C)", ["c", "une erreur IndexError", "rien"]), 2);
@@ -1153,6 +1156,23 @@ test("a QCM without two different choices stays in the text, to be answered in w
   const session = { status: "active", messages: [quizReply("q1"), { id: "q2", role: "tutor", content: "Et là ?\n\n```kenobi-qcm\nchoix: 12\n```" }] };
   assert.equal(C.latestQuiz(session), "q1");
   assert.equal(C.messageQuiz(session.messages[1]), null);
+});
+
+test("the same choice written twice is one option, and the click and the message tell the same verdict", () => {
+  for (const [reponse, right] of [["1", "Oui"], ["2", "Oui"], ["3", "Non"], ["Non", "Non"]]) {
+    for (const seed of ["a", "b", "c", "d"]) {
+      const quiz = C.quizOf({ choix: ["Oui", "Oui", "Non"], reponse }, seed);
+      assert.deepEqual(quiz.options.map((option) => option.text).sort(), ["Non", "Oui"], reponse);
+      assert.deepEqual(quiz.options.filter((option) => option.correct).map((option) => option.text), [right], reponse);
+      for (const option of quiz.options) assert.equal(/: c'est la bonne réponse/.test(C.formatQuizAnswer(quiz, option.text)), option.correct);
+    }
+  }
+  assert.equal(C.quizOf({ choix: ["Oui", "Oui"], reponse: "1" }, "a"), null);
+  // Case, quotes and type matter in code: these are different choices.
+  assert.equal(C.quizOf({ choix: ["`True`", "`true`", "`\"True\"`"], reponse: "1" }, "a").options.length, 3);
+  // A choice too many is still a choice: the right one is not left out.
+  const long = C.quizOf({ choix: ["1", "2", "3", "4", "aucun"], reponse: "5" }, "a");
+  assert.deepEqual([long.options.length, long.options.find((option) => option.correct).text], [5, "aucun"]);
 });
 
 test("a QCM is answered once, with the newest one alone waiting for a click", () => {
