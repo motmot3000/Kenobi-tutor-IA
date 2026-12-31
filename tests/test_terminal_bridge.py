@@ -905,6 +905,24 @@ class Client:
         self.sock.close()
 
 
+def serve(browse, **limits):
+    """Result of `browse(bridge)`, run in a thread while a bridge serves bash from this process, where its limits can be
+    changed."""
+    async def scenario(folder):
+        bridge = TerminalBridge(port=0, workspace=folder / "Kenobi", origins=ORIGIN, token_file=folder / "token",
+                                shell=shutil.which("bash"))
+        await bridge.start()
+        try:
+            bridge.ensure_session()  # before the thread: a process with threads should not fork
+            return await asyncio.get_running_loop().run_in_executor(None, browse, bridge)
+        finally:
+            await bridge.close()
+
+    with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(bridge_module, **limits), \
+            mock.patch.dict(os.environ, bridge_environment(Path(folder)), clear=True):
+        return asyncio.run(scenario(Path(folder)))
+
+
 class LiveBridgeMixin:
     shell = None
     echo = "echo kenobi-$((40+2))"
@@ -1285,6 +1303,55 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(self.bridge.process.wait(timeout=10), 0)
         self.assertLess(time.monotonic() - started, 6)
         client.close()
+
+    def test_a_page_that_reads_nothing_any_more_does_not_hold_the_terminal(self):
+        def browse(bridge):
+            frozen = Client(bridge.port, token=bridge.token)
+            if not frozen.wait_for(lambda event: event["t"] == "ready")["integration"]:
+                frozen.wait_for(lambda event: event["t"] == "state" and event.get("integration"))
+            frozen.send({"t": "input", "d": "yes | head -c 30000000; touch fini\r"})
+            ended = bridge.workspace / "fini"
+            deadline = time.monotonic() + 15
+            while not ended.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            left = bridge.client is None
+            back = Client(bridge.port, token=bridge.token)  # the page comes back: the end of the output waits for it
+            back.wait_for(lambda event: event["t"] == "ready")
+            back.wait_output("y\r\ny\r\n")
+            back.close()
+            frozen.close()
+            return ended.exists(), left
+
+        self.assertEqual(serve(browse, DRAIN_TIMEOUT=0.5), (True, True))
+
+    def test_a_page_that_reads_slowly_keeps_its_terminal(self):
+        class Page:
+            """What is left to read, seen at each look; the last of it is never read."""
+
+            def __init__(self, *left):
+                self.left, self.writer, self.aborted = list(left), self, False
+
+            async def drain(self):
+                await asyncio.sleep(60 if self.left else 0)
+
+            def buffered(self):
+                return self.left.pop(0)
+
+            def abort(self):
+                self.aborted = True
+
+        async def hold(page):
+            with tempfile.TemporaryDirectory() as folder:
+                bridge = TerminalBridge(port=0, workspace=folder, origins=ORIGIN, token_file=Path(folder) / "token")
+                bridge.session = mock.Mock(alive=True)
+                bridge._paused = (page, bridge.session)
+                await bridge._drain(page, bridge.session)
+                bridge.session.resume_reading.assert_called_once_with()  # the shell goes on in every case
+                return page.aborted, page.left
+
+        with mock.patch.object(bridge_module, "DRAIN_TIMEOUT", 0.01):
+            self.assertEqual(asyncio.run(hold(Page(900, 600, 300))), (False, []))
+            self.assertEqual(asyncio.run(hold(Page(900, 600, 600, 100))), (True, [100]))
 
     def test_the_end_of_the_shell_is_told_with_its_code(self):
         client = self.connect()

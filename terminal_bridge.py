@@ -91,6 +91,7 @@ CAPTURE_HEAD = 64 * 1024
 CAPTURE_TAIL = 64 * 1024
 HIGH_WATER = 1024 * 1024
 MAX_UNTERMINATED_MARK = 16 * 1024
+DRAIN_TIMEOUT = 30
 LEFTOVER_AGE = 60
 # Seconds between two looks at a running shell, and those left to a shell whose terminal is closed.
 END_CHECK = 1.0
@@ -1446,8 +1447,21 @@ class TerminalBridge:
                 client.send_json(event)
 
     async def _drain(self, client, session):
+        """Holds the shell until the browser has read. One that reads nothing at all (a page stuck or stopped) is let go
+        after a while: the program goes on, and the page finds the end of its output when it comes back."""
         try:
-            await client.writer.drain()
+            before = client.buffered()
+            while True:
+                try:
+                    await asyncio.wait_for(client.writer.drain(), timeout=DRAIN_TIMEOUT)
+                    break
+                except asyncio.TimeoutError:
+                    left = client.buffered()
+                    if left >= before:
+                        self._say("Kenobi ne lit plus le terminal : sa connexion est coupée, la page se rebranchera seule.")
+                        client.abort()
+                        break
+                    before = left
         except Exception:
             pass
         finally:
@@ -1957,7 +1971,7 @@ class TerminalBridge:
         finally:
             if self.client is socket_:
                 self.client = None
-                self._say("Kenobi s'est débranché (terminal fermé dans la page). Le shell attend la prochaine ouverture.")
+                self._say("Kenobi s'est débranché. Le shell attend la prochaine ouverture.")
             socket_.close()
 
     def _dispatch(self, message, socket_):

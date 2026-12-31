@@ -103,6 +103,9 @@ the `id` of the request, if any).
 when it saw no file. A `save` that gives another date, or none, does not replace a file that exists: `{t: "conflict",
 mtime}`. `run` launches the file as it is on disk; if it brings a `code`, that text is saved first, under the same rule.
 
+While the page is late in reading, the bridge stops reading the shell, which waits. A page that reads nothing for 30
+seconds is disconnected, so that the program goes on: it plugs itself in again and gets the end of the output.
+
 ## Browsers
 
 Firefox and Chrome both work from the web version (HTTPS). Chrome asks once for permission to reach apps on your
