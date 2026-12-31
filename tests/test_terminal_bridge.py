@@ -64,9 +64,9 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(unmask(b"", b"abcd"), b"")
 
     def test_clean_output_removes_colors_and_applies_carriage_returns(self):
-        raw = b"\x1b[31mErreur\x1b[0m\r\nprogress 10%\rprogress 99%\r\nab\x08c\n/home/thomas/x.py\n\x1b(B\x1b=ok\x1b>\n\n"
+        raw = b"\x1b[31mErreur\x1b[0m\r\nprogress 10%\rprogress 99%\r\nab\x08c\n/home/lea/x.py\n\x1b(B\x1b=ok\x1b>\n\n"
         self.assertEqual(
-            clean_output(raw, home="/home/thomas"),
+            clean_output(raw, home="/home/lea"),
             "Erreur\nprogress 99%\nac\n~/x.py\nok",
         )
 
@@ -116,9 +116,9 @@ class HelperTests(unittest.TestCase):
 
     def test_local_origins_are_this_computer_the_lan_or_the_tailnet(self):
         local = (
-            "http://127.0.0.1:8192", "http://localhost:8192", "http://[::1]:8192", "http://192.168.1.220:8192",
-            "http://10.0.0.5:8192", "http://172.20.1.2:8192", "http://100.120.165.95:8192", "http://169.254.3.4",
-            "http://minix-de-tom:8192", "http://minix-de-tom.local:8192", "http://minix-de-tom.tail1234.ts.net:8192",
+            "http://127.0.0.1:8192", "http://localhost:8192", "http://[::1]:8192", "http://192.168.1.20:8192",
+            "http://10.0.0.5:8192", "http://172.20.1.2:8192", "http://100.101.102.103:8192", "http://169.254.3.4",
+            "http://poste-salon:8192", "http://poste-salon.local:8192", "http://poste-salon.tail1234.ts.net:8192",
             "http://kenobi.lan", "http://kenobi.home.arpa", "http://[fd7a:115c:a1e0::1]:8192", "http://[fe80::1]",
         )
         public = (
@@ -148,7 +148,7 @@ class HelperTests(unittest.TestCase):
     def test_kenobi_opens_in_firefox_when_it_is_there(self):
         with mock.patch.object(bridge_module, "_firefox_command", return_value=[sys.executable, "-c", "pass"]), \
                 mock.patch.object(bridge_module.webbrowser, "open") as default:
-            self.assertEqual(bridge_module._open_browser("http://192.168.1.220:8192/#terminal=8194-x"), "Firefox")
+            self.assertEqual(bridge_module._open_browser("http://192.168.1.20:8192/#terminal=8194-x"), "Firefox")
             default.assert_not_called()
         with mock.patch.object(bridge_module, "_firefox_command", return_value=None), \
                 mock.patch.object(bridge_module.webbrowser, "open", return_value=True) as default:
@@ -436,11 +436,11 @@ class SmallFixTests(unittest.TestCase):
 
 class TrackerTests(unittest.TestCase):
     def test_command_is_captured_even_when_marks_are_split(self):
-        tracker = CommandTracker(home="/home/thomas")
+        tracker = CommandTracker(home="/home/lea")
         stream = (
-            mark("P;Cwd=/home/thomas/Kenobi") + mark("A") + b"$ "
+            mark("P;Cwd=/home/lea/Kenobi") + mark("A") + b"$ "
             + mark("E;python3 exercice.py") + mark("C")
-            + b"Traceback (most recent call last):\r\n  File \"/home/thomas/Kenobi/exercice.py\", line 2\r\n"
+            + b"Traceback (most recent call last):\r\n  File \"/home/lea/Kenobi/exercice.py\", line 2\r\n"
             + b"NameError: name 'x' is not defined\r\n"
             + mark("D;1") + mark("A") + b"$ "
         )
@@ -464,21 +464,21 @@ class TrackerTests(unittest.TestCase):
 
     def test_marks_without_the_key_of_the_terminal_are_ignored(self):
         key = "0123456789abcdef"
-        tracker = CommandTracker(home="/home/thomas", key=key)
+        tracker = CommandTracker(home="/home/lea", key=key)
         # Une sortie forgée (fichier affiché, programme hostile) ne fait ni lire un script ni écrire un résultat.
         visible, events = tracker.feed(
             b"avant" + mark("E;python3 /etc/secret.py") + mark("C") + b"texte" + mark("D;0") + mark("A") + b"apres")
         self.assertEqual((visible, events), (b"avanttexteapres", []))
         self.assertFalse(tracker.seen)
         shown, events = tracker.feed(mark(f"E;ls;{key}") + mark(f"C;{key}") + b"ok\r\n" + mark(f"D;0;{key}")
-                                     + mark(f"P;Cwd=/home/thomas/Kenobi;{key}") + mark(f"A;{key}"))
+                                     + mark(f"P;Cwd=/home/lea/Kenobi;{key}") + mark(f"A;{key}"))
         self.assertEqual(shown, b"ok\r\n")
         self.assertEqual([event["t"] for event in events], ["command-start", "command-done", "cwd", "state"])
         self.assertEqual((events[1]["cmd"], events[1]["exit"], events[1]["output"]), ("ls", 0, "ok"))
         self.assertEqual(events[2]["cwd"], "~/Kenobi")
 
     def test_long_output_keeps_head_and_tail(self):
-        tracker = CommandTracker(home="/home/thomas")
+        tracker = CommandTracker(home="/home/lea")
         tracker.feed(mark("E;python3 boucle.py") + mark("C"))
         tracker.feed(b"debut\n" + b"x" * (bridge_module.CAPTURE_HEAD + bridge_module.CAPTURE_TAIL) + b"\nfin\n")
         _, events = tracker.feed(mark("D;0"))
@@ -972,7 +972,7 @@ class FileTests(unittest.TestCase):
         self.assertIn("function Global:prompt", script)
 
     def test_origins_are_strict(self):
-        self.assertEqual(bridge_module.normalize_origin("HTTP://192.168.1.220:8192/"), "http://192.168.1.220:8192")
+        self.assertEqual(bridge_module.normalize_origin("HTTP://192.168.1.20:8192/"), "http://192.168.1.20:8192")
         for value in ("http://evil.test/path", "javascript:alert(1)", "http://a b", "", None):
             with self.subTest(value=value):
                 self.assertIsNone(bridge_module.normalize_origin(value))
@@ -1211,7 +1211,7 @@ class LiveBridgeMixin:
         self.assertEqual(done["output"], "kenobi-42")
         self.assertEqual(done["source"], "shell")
 
-        code = "nom = 'Tom'\nprint(nom.uper())\n"
+        code = "nom = 'Lea'\nprint(nom.uper())\n"
         client.send({"t": "run", "id": "r1", "lesson": "mimo-types", "file": "exercice.py", "code": code})
         started = client.wait_for(lambda event: event.get("id") == "r1")
         self.assertEqual(started["t"], "run-started")
@@ -1355,8 +1355,8 @@ class LiveBridgeMixin:
 
     def test_any_address_of_kenobi_on_this_network_enters_with_the_code(self):
         # Le pont n'a été réglé que pour ORIGIN : les autres adresses locales de Kenobi entrent avec le jeton.
-        for origin in ("http://192.168.1.220:8192", "http://100.120.165.95:8192", "http://minix-de-tom:8192",
-                       "http://minix-de-tom.tail1234.ts.net:8192"):
+        for origin in ("http://192.168.1.20:8192", "http://100.101.102.103:8192", "http://poste-salon:8192",
+                       "http://poste-salon.tail1234.ts.net:8192"):
             with self.subTest(origin=origin):
                 client = Client(self.bridge.port, token=self.bridge.token, origin=origin)
                 self.assertEqual(client.status, 101)
@@ -1375,10 +1375,10 @@ class LiveBridgeMixin:
             connection.close()
             return result
 
-        status, headers, body = health(origin="http://192.168.1.220:8192")
+        status, headers, body = health(origin="http://192.168.1.20:8192")
         value = json.loads(body)
         self.assertEqual(status, 200)
-        self.assertEqual(headers["access-control-allow-origin"], "http://192.168.1.220:8192")
+        self.assertEqual(headers["access-control-allow-origin"], "http://192.168.1.20:8192")
         self.assertEqual((value["app"], value["protocol"], value["service"]), ("kenobi-terminal", bridge_module.PROTOCOL, True))
         self.assertNotIn(self.bridge.token, body.decode())
         for options in ({"origin": "http://evil.test"}, {"origin": ORIGIN, "host": "evil.test"}, {}):
