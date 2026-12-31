@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const { Doc } = require("./settings_dom.js");
 
 const ROOT = path.join(__dirname, "..", "..");
-const SOURCES = ["core.js", "settings.js"].map((name) => [name, fs.readFileSync(path.join(ROOT, name), "utf8")]);
+const SOURCES = ["browser/shared.js", "core.js", "settings.js"].map((name) => [name, fs.readFileSync(path.join(ROOT, name), "utf8")]);
 
 const PROVIDERS = [
   { id: "mistral", label: "Mistral", baseUrl: "https://api.mistral.ai/v1", keyUrl: "https://console.mistral.ai/api-keys", keyless: false, keyOptional: false, editableUrl: false, envKey: false },

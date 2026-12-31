@@ -1087,11 +1087,14 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
 
   // What a chosen file changes in the import: its text, or why it cannot be read.
   async function readCourseFile(file) {
-    if (file.size > 600 * 1024) return { error: "Fichier trop gros : 300 000 caractères au plus." };
+    const most = window.KenobiShared.courses.MAX_DOCUMENT; // in characters, as the import counts them: four bytes each at most
+    const tooLong = { error: `Document trop long (${most.toLocaleString("fr-FR")} caractères au plus) : découpe-le en plusieurs cours.` };
+    if (file.size > 4 * most) return tooLong;
     try {
       // Strict decoding: a Windows-1252 file would otherwise give « � » for every accented letter.
       const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
-      return text.includes("\u0000") ? { error: "Ce fichier n’est pas un document texte." } : { name: file.name, text, lines: text.split("\n").length };
+      if (text.includes("\u0000")) return { error: "Ce fichier n’est pas un document texte." };
+      return Array.from(text).length > most ? tooLong : { name: file.name, text, lines: text.split("\n").length };
     } catch (error) {
       return { error: error instanceof TypeError
         ? "Ce fichier n’est pas en UTF-8 : enregistre-le au format UTF-8, puis dépose-le de nouveau."

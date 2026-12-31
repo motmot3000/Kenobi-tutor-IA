@@ -333,6 +333,24 @@ test("a file still being read when the learner goes elsewhere does not come back
   assert.doesNotMatch(dialogHtml(doc, "import-dialog"), /a\.md/, "a new opening starts without it");
 });
 
+test("a document is measured in characters, like the server does, and a file that cannot fit is not even read", async () => {
+  const most = 300000;
+  const { doc, choose } = await openFiles();
+  const refusal = () => q(doc, "#import-dialog .is-error") && dialogHtml(doc, "import-dialog").match(/Document trop long \(300\s000 caractères au plus\)/)?.[0];
+  await choose(file("euros.md", "€".repeat(most))); // three bytes each
+  assert.match(dialogHtml(doc, "import-dialog"), /euros\.md/);
+  assert.ok(!q(doc, "#import-dialog .is-error"), "300 000 characters are accepted, whatever they weigh");
+  await choose(file("emojis.md", "😀".repeat(most)));
+  assert.match(dialogHtml(doc, "import-dialog"), /emojis\.md/, "an emoji is one character");
+  await choose(file("long.md", "a".repeat(most + 1)));
+  assert.ok(refusal(), "one more is refused before anything is sent");
+  assert.doesNotMatch(dialogHtml(doc, "import-dialog"), /long\.md/);
+  let read = false;
+  await choose({ ...file("video.md", ""), size: 2 ** 31, arrayBuffer: async () => { read = true; return new ArrayBuffer(0); } });
+  assert.ok(refusal());
+  assert.equal(read, false);
+});
+
 test("the file and the preview count one line, one lesson and one more module in the singular", async () => {
   const modules = Array.from({ length: 13 }, (_, index) => ({ title: `Module ${index + 1}`, lessons: [{ title: "Leçon" }] }));
   const { settings, doc } = mount({ routes: { "api/courses/import": () => streamOf(events(["done", { course: { ...COURSE, modules }, notice: "" }])) } });
