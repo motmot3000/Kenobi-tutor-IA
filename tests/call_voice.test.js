@@ -196,7 +196,9 @@ test("hanging up leaves nothing to run later", async () => {
   env.world.segmentSeconds = 5;
   for (const index of [0, 1, 2]) turn.stream.push(sse("segment", { index, text: `Phrase ${index}.`, ...SEGMENT_A }));
   await flushAll();
+  turn.stream.push(sse("delta", { text: "Encore un mot." })); // on its way when the learner hangs up
   env.api.hangup();
+  await flushAll();
   assert.deepEqual(env.world.timers.map((timer) => `${timer.fn}`), []);
 });
 

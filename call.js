@@ -641,9 +641,9 @@
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       const eventsOf = C.eventReader();
-      while (live(t)) {
+      for (;;) {
         const chunk = await reader.read();
-        if (chunk.done) break;
+        if (chunk.done || !live(t)) break;
         watch(t);
         for (const event of eventsOf(decoder.decode(chunk.value, { stream: true }))) if (live(t)) handleEvent(t, event);
       }
@@ -695,6 +695,7 @@
       dropLine(before.answer);
       transcript = transcript.filter((item) => item !== before.question);
     }
+    carry = question; // until it is understood: if this turn fails, it opens the next one
     sendTurn({ text: question });
   }
 

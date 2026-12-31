@@ -237,6 +237,20 @@ test("nor does a noise that keeps a whole reply from being said", async () => {
   assert.equal(element(env, "call-thread").children.length, 0, "asked again, it shows once it is understood");
 });
 
+test("a question asked again without success opens the next sentence", async () => {
+  const { env, turn } = await callWithTurn();
+  turn.stream.push(sse("delta", { text: "Une liste " }));
+  await flushAll();
+  await speak(env, 600);
+  lastTurn(env).stream.push(sse("empty", {}));
+  await flushAll();
+  lastTurn(env).stream.push(sse("error", { message: "Le modèle ne répond pas." }));
+  await flushAll();
+  assert.equal(notice(env), "Le modèle ne répond pas. L’appel continue.");
+  await speak(env);
+  assert.equal(lastTurn(env).body.carry, "Parle-moi des listes");
+});
+
 test("two noises in a row do not lose the question either", async () => {
   const { env } = await callWithTurn();
   await speak(env, 600);
