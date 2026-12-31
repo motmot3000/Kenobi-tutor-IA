@@ -506,6 +506,17 @@ test("new sessions point to the requested lesson and contain no fake answer", ()
   assert.deepEqual(session.messages, []);
 });
 
+test("sessions opened in the same millisecond, lesson or review, each have their own identifier", () => {
+  const now = new Date("2026-11-03T12:00:00Z");
+  const open = [
+    () => C.createSession(course, "functions-write", now),
+    () => C.createRecallSession(course, { id: "recall-1", number: 1, items: ["a"] }, now)
+  ];
+  const ids = Array.from({ length: 100 }, (_, index) => open[index % 2]().id);
+  assert.equal(new Set(ids).size, 100);
+  for (const id of ids) assert.match(id, /^session-[A-Za-z0-9.:-]{16,100}$/, "an identifier the tutor accepts");
+});
+
 test("resume prefers the active session attached to the current lesson", () => {
   const session = C.getResumeSession(course, "functions-write");
   assert.equal(session.id, "session-functions-1");

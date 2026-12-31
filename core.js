@@ -580,12 +580,15 @@
       || null;
   }
 
+  // Drawn at random, not read from the clock: two sessions opened in the same millisecond, here or in another page, stay two.
+  const newSessionId = () => `session-${randomHex()}`;
+
   function createSession(course, lessonId, now = new Date(), id) {
     const lesson = getLesson(course, lessonId) || getProgress(course).current;
     if (!lesson) throw new Error("Aucune leçon disponible pour cette séance.");
     const timestamp = now.toISOString();
     return {
-      id: id || `session-${now.getTime()}`,
+      id: id || newSessionId(),
       title: lesson.title,
       startedAt: timestamp,
       updatedAt: timestamp,
@@ -1190,7 +1193,7 @@
     const timestamp = now.toISOString();
     const count = pendingRecalls(course).find((item) => item.id === recall.id)?.items.length || recall.items.length;
     return {
-      id: id || `session-${now.getTime()}`,
+      id: id || newSessionId(),
       title: `Révision ${recall.number}`,
       startedAt: timestamp,
       updatedAt: timestamp,
