@@ -1265,7 +1265,8 @@
     showWait("Chargement du terminal…");
     try {
       await Promise.all(Object.keys(XTERM).map(fetchPart));
-      createTerminal();
+      // Hidden meanwhile: created when it shows again, xterm.js has to measure its characters.
+      if ($("xterm-host").clientWidth) createTerminal();
     } catch {
       term = null;
       focusWaits = false;

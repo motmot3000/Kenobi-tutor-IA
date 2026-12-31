@@ -372,6 +372,19 @@ test("the page does not carry xterm.js: it is fetched the first time the termina
   assert.equal(h.asked().length, 3);
 });
 
+test("a drawer closed while xterm.js loads gets its terminal when it shows again, without fetching anything twice", async () => {
+  const h = local();
+  await h.settle();
+  h.show();
+  h.show(0, 0);
+  await h.deliver("xterm.css", "xterm.js", "addon-fit.js");
+  assert.equal(h.term(), null, "xterm.js measures its characters: not in a hidden place");
+  h.show();
+  await h.settle();
+  assert.ok(h.term());
+  assert.equal(h.asked().length, 3);
+});
+
 test("what the shell prints before xterm.js is there is shown once it is, from a clean screen", async () => {
   const h = local();
   await h.settle();
