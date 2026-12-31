@@ -18,7 +18,9 @@
   const PREROLL_MS = 500;        // son gardé avant le début de la parole (première syllabe)
   const MIN_VOICED_MS = 300;     // plus court : un bruit, une toux, un clic ; jamais envoyé
   const BARGE_CONFIRM_MS = 450;  // parole tenue avant de couper la voix de Kenobi
-  const TARGET_RATE = 16000;
+  const TARGET_RATE = 16000;     // what the recognition engines listen to
+  const FILTER_HZ = 7200;        // low-pass before 16 kHz: whole up to 6 kHz, nothing left from 8.5 kHz
+  const FILTER_LOBES = 12;       // its half-width, in samples at 16 kHz
   const FILLER_GAP_MS = 8000;
   const BEFORE_TURN_MS = 8000;     // longest wait for the pending save: the turn then goes out anyway
   const TURN_IDLE_MS = 60000;      // a turn silent this long is given up (the server's own limit is 90 s)
@@ -36,7 +38,7 @@
   let hooks = { place: () => ({ view: "home" }), placeLabel: () => "", beforeTurn: async () => {}, toast: () => {},
     openSettings: () => {} };
   let panel, orb;
-  let call = null;               // {serial, ctx, stream, source, meter, gain, analyser, startedAt}
+  let call = null;               // {serial, ctx, stream, source, meter, gain, analyser, startedAt, rate, encode}
   let serial = 0;
   let starting = false, muted = false, suspended = false;
   let micLevel = 0, heardSpeech = false;
@@ -298,35 +300,66 @@
 
   // ── Formats audio ─────────────────────────────────────────────────────────
 
-  // Trames Float32 au rythme de capture → PCM 16 bits à 16 kHz (moyenne par fenêtre).
-  function toPcm16(frames, rate) {
-    const total = frames.reduce((size, frame) => size + frame.length, 0);
-    const all = new Float32Array(total);
-    let at = 0;
-    for (const frame of frames) { all.set(frame, at); at += frame.length; }
-    const ratio = rate > TARGET_RATE ? rate / TARGET_RATE : 1;
-    const out = new Int16Array(Math.floor(total / ratio));
-    for (let index = 0; index < out.length; index += 1) {
-      const from = Math.floor(index * ratio);
-      const to = Math.max(from + 1, Math.floor((index + 1) * ratio));
-      let sum = 0;
-      for (let cursor = from; cursor < to; cursor += 1) sum += all[cursor];
-      const value = Math.max(-1, Math.min(1, sum / (to - from)));
-      out[index] = value < 0 ? value * 0x8000 : value * 0x7fff;
-    }
-    return { samples: out, rate: ratio > 1 ? TARGET_RATE : rate };
+  const divisor = (a, b) => (b ? divisor(b, a % b) : a);
+
+  // Turns the microphone's frames, as they come, into 16-bit samples at 16 kHz (a slower microphone keeps its rate). A
+  // low-pass comes first: without it, what is heard above 8 kHz (a hiss, « s », « ch ») would fold back into the voice.
+  // It is a windowed sinc, with one set of weights for each place a sample can take between two of the microphone's (one
+  // place at 48 kHz, 160 at 44.1 kHz). The end of a frame is kept to filter the next one: a sentence has no seam, and
+  // nothing is left to compute when it ends.
+  function voiceEncoder(rate) {
+    const sample = (value) => Math.max(-1, Math.min(1, value)) * 0x7fff;
+    if (rate <= TARGET_RATE) return (frame) => Int16Array.from(frame, sample);
+    const unit = divisor(rate, TARGET_RATE);
+    const places = TARGET_RATE / unit;
+    const step = rate / unit;
+    const half = Math.ceil(FILTER_LOBES * rate / TARGET_RATE);
+    const cutoff = 2 * FILTER_HZ / rate;
+    const filters = Array.from({ length: places }, (_, place) => {
+      const weights = Array.from({ length: 2 * half }, (__, index) => {
+        const distance = index - half + 1 - place / places;
+        const sinc = distance ? Math.sin(Math.PI * cutoff * distance) / (Math.PI * distance) : cutoff;
+        return sinc * (0.54 + 0.46 * Math.cos(Math.PI * distance / half));
+      });
+      const sum = weights.reduce((total, weight) => total + weight);
+      return Float32Array.from(weights, (weight) => weight / sum);
+    });
+    let kept = new Float32Array(2 * half - 1);
+    let from = 0;
+    let place = 0;
+    return (frame) => {
+      const input = new Float32Array(kept.length + frame.length);
+      input.set(kept);
+      input.set(frame, kept.length);
+      const out = [];
+      while (from + 2 * half <= input.length) {
+        const weights = filters[place];
+        let sum = 0;
+        for (let index = 0; index < weights.length; index += 1) sum += weights[index] * input[from + index];
+        out.push(sample(sum));
+        place += step;
+        from += Math.floor(place / places);
+        place %= places;
+      }
+      from -= frame.length;
+      kept = input.slice(frame.length);
+      return Int16Array.from(out);
+    };
   }
 
   // La phrase en WAV mono 16 bits, encodée en base64 pour partir dans le corps JSON du tour.
-  function wavBase64({ samples, rate }) {
-    const buffer = new ArrayBuffer(44 + samples.length * 2);
+  function wavBase64(frames, rate) {
+    const size = 2 * frames.reduce((total, frame) => total + frame.length, 0);
+    const buffer = new ArrayBuffer(44 + size);
     const view = new DataView(buffer);
     const text = (offset, value) => [...value].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
-    text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE"); text(12, "fmt ");
+    text(0, "RIFF"); view.setUint32(4, 36 + size, true); text(8, "WAVE"); text(12, "fmt ");
     view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
     view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true);
-    view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, samples.length * 2, true);
-    new Int16Array(buffer, 44).set(samples);
+    view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, size, true);
+    const samples = new Int16Array(buffer, 44);
+    let at = 0;
+    for (const frame of frames) { samples.set(frame, at); at += frame.length; }
     const bytes = new Uint8Array(buffer);
     let binary = "";
     for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
@@ -338,17 +371,16 @@
   function onFrame({ rms, pcm }) {
     if (!call || muted || suspended) return;
     const now = performance.now();
-    const rate = call.ctx.sampleRate;
     micLevel = rms;
-    if (pcm && pcm.length) {
-      ring.push(pcm);
-      ringMs += pcm.length / rate * 1000;
-      while (ring.length > 1 && ringMs - ring[0].length / rate * 1000 >= PREROLL_MS) ringMs -= ring.shift().length / rate * 1000;
-    }
+    const sound = call.encode(pcm);
+    const ms = (frame) => frame.length / call.rate * 1000;
+    ring.push(sound);
+    ringMs += ms(sound);
+    while (ring.length > 1 && ringMs - ms(ring[0]) >= PREROLL_MS) ringMs -= ms(ring.shift());
     const speaking = player.playing();
     const event = vad.tick(rms, now, speaking);
     if (event === "start") beginUtterance(speaking);
-    else if (utt && pcm && pcm.length) utt.frames.push(pcm);
+    else if (utt) utt.frames.push(sound);
     if (utt && utt.barge && !utt.confirmed && vad.voicedMs >= BARGE_CONFIRM_MS) confirmBarge();
     if (utt?.before && vad.voicedMs >= MIN_VOICED_MS) sendBefore();
     if (event === "end") endUtterance(vad.lastVoicedMs);
@@ -358,7 +390,7 @@
   function beginUtterance(barge) {
     heardSpeech = true;
     clearNotice(QUIET_NOTICE);
-    utt = { frames: [...ring], rate: call.ctx.sampleRate, barge, confirmed: !barge };
+    utt = { frames: [...ring], barge, confirmed: !barge };
     if (barge) player.level(0.2); // sa voix baisse le temps de savoir si c'est bien une parole
     display();
   }
@@ -390,19 +422,19 @@
       return;
     }
     utt = null;
-    sendTurn({ frames: [...(spoken.before || []), ...spoken.frames], rate: spoken.rate });
+    sendTurn({ frames: [...(spoken.before || []), ...spoken.frames] });
   }
 
   // The sentence is as long as one request takes (the server refuses more than a minute): what follows is a new one, from
   // the very next frame. What was said before leaves once the voice really goes on, or with the end of its last word.
   function cutUtterance() {
-    if (utt) utt = { frames: [], rate: utt.rate, barge: false, confirmed: true, before: utt.frames };
+    if (utt) utt = { frames: [], barge: false, confirmed: true, before: utt.frames };
   }
 
   function sendBefore() {
-    const { before, rate } = utt;
+    const frames = utt.before;
     utt.before = null;
-    sendTurn({ frames: before, rate });
+    sendTurn({ frames });
   }
 
   // What was heard before the microphone closed never leaves with what is said once it opens again.
@@ -410,6 +442,7 @@
     vad?.reset();
     ring = [];
     ringMs = 0;
+    if (call) call.encode = voiceEncoder(call.ctx.sampleRate); // the filter holds the end of the last frame
   }
 
   // The learner's silence since the microphone opened, counted once Kenobi has finished speaking (its greeting can last).
@@ -573,7 +606,7 @@
     }, TURN_IDLE_MS);
   }
 
-  // `request` : {frames, rate}, la phrase dite par la personne, ou {text}, des mots déjà entendus.
+  // `request` : {frames}, la phrase dite par la personne, ou {text}, des mots déjà entendus.
   async function sendTurn(request) {
     if (!call) return;
     const t = {
@@ -592,7 +625,7 @@
       if (!live(t)) return;
       const body = {
         place: hooks.place(), history: transcript.slice(-HISTORY_SENT), today: C.localDate(),
-        ...(request.text ? { text: request.text } : { audio: wavBase64(toPcm16(request.frames, request.rate)), carry })
+        ...(request.text ? { text: request.text } : { audio: wavBase64(request.frames, call.rate), carry })
       };
       watch(t);
       const response = await fetch("api/call/turn", {
@@ -903,7 +936,10 @@
       analyser.fftSize = 512;
       gain.connect(analyser);
       analyser.connect(ctx.destination);
-      const owned = { serial: mine, ctx, stream: captured, source: null, meter: null, gain, analyser, startedAt: performance.now() };
+      const owned = {
+        serial: mine, ctx, stream: captured, source: null, meter: null, gain, analyser, startedAt: performance.now(),
+        rate: Math.min(ctx.sampleRate, TARGET_RATE), encode: voiceEncoder(ctx.sampleRate)
+      };
       call = owned;
       await connectMic(owned, captured);
       ctx.onstatechange = () => {

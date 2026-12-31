@@ -88,6 +88,7 @@ function makeWorld() {
     voice: { ready: true, label: "Voix locale", problem: "" },
     health: { agent: { configured: true } },
     segmentSeconds: 0.5,
+    sampleRate: 48000,
     decode: () => Promise.resolve({ duration: world.segmentSeconds }),
     analyserLevel: 0,
     reducedMotion: false,
@@ -222,7 +223,7 @@ function makeAudioContextClass(world) {
   return class FakeAudioContext {
     constructor() {
       this.state = "running";
-      this.sampleRate = 48000;
+      this.sampleRate = world.sampleRate;
       this.destination = {};
       this.onstatechange = null;
       this.audioWorklet = { addModule: async () => { if (world.worklet.error) throw world.worklet.error; } };
@@ -400,7 +401,7 @@ function element(env, id) {
 
 // Makes the microphone hear something: one 40 ms frame every 40 ms of simulated time (constant rms). `sound(index)`
 // gives the samples of a frame; by default they hold the rms.
-async function feed(env, rms, ms, sound = () => new Float32Array(1920).fill(rms)) {
+async function feed(env, rms, ms, sound = () => new Float32Array(env.world.sampleRate * 0.04).fill(rms)) {
   for (let index = 0; index * 40 < ms; index += 1) {
     advance(env.world, 40);
     const meter = env.world.meters[env.world.meters.length - 1];

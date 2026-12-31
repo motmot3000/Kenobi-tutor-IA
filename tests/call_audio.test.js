@@ -45,6 +45,66 @@ test("a pause does not cut an ordinary sentence, a silence ends it", () => {
 
 // ── What is recorded ────────────────────────────────────────────────────────
 
+// Two seconds of a pure tone, said to a call whose microphone runs at `rate`: the sentence it sends.
+async function record(rate, hz) {
+  const env = createEnv();
+  env.world.sampleRate = rate;
+  await startCall(env);
+  const size = rate * 0.04;
+  await feed(env, 0.2, 2000, (index) => Float32Array.from({ length: size }, (_, at) => 0.5 * Math.sin(2 * Math.PI * hz * (index * size + at) / rate)));
+  await feed(env, 0.001, 800);
+  await flushAll();
+  return recording(lastTurn(env));
+}
+
+// How a second in the middle of the sentence compares with the tone, in decibels: `kept` at that frequency, `rest` anywhere else.
+function compare({ samples, rate }, hz) {
+  const middle = samples.slice(rate / 2, rate * 1.5);
+  let [cos, sin, power] = [0, 0, 0];
+  middle.forEach((value, index) => {
+    const angle = 2 * Math.PI * hz * index / rate;
+    cos += value * Math.cos(angle);
+    sin += value * Math.sin(angle);
+    power += value * value / middle.length;
+  });
+  const kept = 2 * (cos * cos + sin * sin) / middle.length ** 2;
+  const decibels = (value) => 10 * Math.log10(Math.max(value, 1e-3) / (0.5 * 0x7fff) ** 2 * 2);
+  return { kept: decibels(kept), rest: decibels(power - kept) };
+}
+
+test("the voice is recorded as it is, without what the microphone hears above it", async () => {
+  for (const rate of [44100, 48000, 96000]) {
+    for (const hz of [200, 1000, 4000]) {
+      const sentence = await record(rate, hz);
+      assert.equal(sentence.rate, 16000);
+      const { kept, rest } = compare(sentence, hz);
+      assert.ok(Math.abs(kept) < 0.1, `${hz} Hz at ${rate}: ${kept.toFixed(2)} dB`);
+      assert.ok(rest < -50, `${hz} Hz at ${rate}: ${rest.toFixed(1)} dB of something else`);
+    }
+    for (const hz of [9000, 10000, 12000, 15000]) {
+      const { kept, rest } = compare(await record(rate, hz), 16000 - hz);
+      assert.ok(Math.max(kept, rest) < -45, `${hz} Hz at ${rate} folds back: ${kept.toFixed(1)} dB`);
+    }
+  }
+});
+
+test("a sentence keeps its length, whatever the rate of the microphone", async () => {
+  for (const rate of [44100, 48000, 96000]) {
+    const { seconds } = await record(rate, 440);
+    // The two seconds, the silence that ends them (700 ms and a frame).
+    assert.ok(Math.abs(seconds - 2.76) < 0.002, `${rate} Hz: ${seconds} s`);
+  }
+});
+
+test("a slow microphone is recorded at its own rate", async () => {
+  for (const rate of [8000, 16000]) {
+    const sentence = await record(rate, 1000);
+    assert.equal(sentence.rate, rate);
+    const { kept, rest } = compare(sentence, 1000);
+    assert.ok(Math.abs(kept) < 0.01 && rest < -60, `${rate} Hz: ${kept} dB, ${rest} dB`);
+  }
+});
+
 test("the audio thread hands its frames over, it does not copy them", () => {
   const { messages, hear } = createMeter();
   hear(new Float32Array(48000).fill(0.25));
