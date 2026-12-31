@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const VoiceActivity = require("../vad.js");
+const { flushAll, createEnv, startCall, element, feed, advance, lastTurn, recording } = require("./call_harness.js");
 
 // ── Speech detection ────────────────────────────────────────────────────────
 
@@ -38,4 +39,39 @@ test("a noise too weak to start a sentence does not keep one open past the cut",
 test("a pause does not cut an ordinary sentence, a silence ends it", () => {
   const events = listen(30, (now) => (now < 20000 && now % 4000 < 3400 ? 0.2 : 0.001));
   assert.deepEqual(events.map(([event]) => event), ["start", "end"]);
+});
+
+// ── What is recorded ────────────────────────────────────────────────────────
+
+// How long a sentence holds the level of what was heard before the microphone closed.
+const OLD = 0.009; // under the detector's gate: kept as the start of a sentence, never one by itself
+const oldSound = (turn) => {
+  const { samples, rate } = recording(turn);
+  return samples.filter((value) => Math.abs(value / 0x7fff - OLD) < 0.0005).length / rate;
+};
+
+test("what was heard before the microphone was muted never leaves with the next sentence", async () => {
+  const env = createEnv();
+  await startCall(env);
+  await feed(env, OLD, 600);
+  element(env, "call-mute").click();
+  advance(env.world, 30000);
+  element(env, "call-mute").click();
+  await feed(env, 0.2, 600);
+  await feed(env, 0.001, 800);
+  await flushAll();
+  assert.equal(oldSound(lastTurn(env)), 0);
+});
+
+test("nor does what was heard before the microphone was lost", async () => {
+  const env = createEnv();
+  await startCall(env);
+  await feed(env, OLD, 600);
+  env.world.streams[0].track.onended();
+  element(env, "call-mute").click();
+  await flushAll();
+  await feed(env, 0.2, 600);
+  await feed(env, 0.001, 800);
+  await flushAll();
+  assert.equal(oldSound(lastTurn(env)), 0);
 });

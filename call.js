@@ -405,6 +405,13 @@
     sendTurn({ frames: before, rate });
   }
 
+  // What was heard before the microphone closed never leaves with what is said once it opens again.
+  function forgetSound() {
+    vad?.reset();
+    ring = [];
+    ringMs = 0;
+  }
+
   async function connectMic(owned, captured) {
     owned.source?.disconnect?.();
     if (owned.meter) { owned.meter.port.onmessage = null; owned.meter.disconnect(); }
@@ -421,7 +428,7 @@
 
   function suspend(message) {
     suspended = true;
-    vad.reset();
+    forgetSound();
     cancelUtterance();
     notice(message);
     display();
@@ -453,7 +460,7 @@
       }
       if (call !== owned) return;
       suspended = owned.ctx.state !== "running";
-      vad.reset();
+      forgetSound();
       notice(suspended ? "Le micro attend le navigateur. Clique sur « Reprendre le micro »." : "Appel repris.", 2500);
     } catch (error) {
       if (call === owned) {
@@ -896,7 +903,7 @@
         else if (suspended) resumeMic();
       };
       starting = false; muted = false; suspended = false;
-      vad.reset(); ring = []; ringMs = 0; utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
+      forgetSound(); utt = null; turn = null; carry = ""; heardSpeech = false; micLevel = 0;
       transcript = []; thread = [];
       changeThread((box) => box.replaceChildren());
       syncPlace();
@@ -941,8 +948,8 @@
     clearTimeout(fillerTimer); clearTimeout(quietTimer); clearInterval(clockTimer);
     for (let t = turn; t; t = t.before) abandon(t);
     turn = null;
-    utt = null; ring = []; ringMs = 0; carry = "";
-    vad?.reset();
+    utt = null; carry = "";
+    forgetSound();
     player.stop();
     if (ended) {
       if (ended.meter) { ended.meter.port.onmessage = null; ended.meter.disconnect(); }
@@ -972,7 +979,7 @@
     if (suspended) { resumeMic(); return; }
     muted = !muted;
     call.stream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
-    vad.reset();
+    forgetSound();
     cancelUtterance();
     micLevel = 0;
     notice(muted ? "Micro coupé. Kenobi peut finir sa réponse." : "Micro ouvert.", 2500);
