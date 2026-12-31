@@ -21,10 +21,11 @@ Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). R
 A web page cannot run Whisper by itself, so a small program does it on your computer: the **voice bridge**,
 `kenobi-voice.py`. It installs Whisper and Piper once, then answers the page on `127.0.0.1` only.
 
-**You need** Python 3.10 or later for the first installation (`python3 --version`; on Windows install it from
-<https://www.python.org>, then use `py`), about 1.5 GB of disk, and a few minutes. With an older Python the bridge
-says so and installs nothing. Once the voice is installed, Python 3.8 is enough to start the bridge again. No
-graphics card needed.
+**You need** Python 3.10 to 3.14 for the first installation (`python3 --version`; on Windows install it from
+<https://www.python.org>, then use `py`), about 1.1 GB of disk, and a few minutes. With an older or a newer Python the
+bridge says so and installs nothing: Whisper and Piper are not published for it. Several versions can live side by side:
+start the right one with `python3.14`, or `py -3.14` on Windows. Once the voice is installed, any Python from 3.8 on
+starts the bridge again. No graphics card needed.
 
 1. In Kenobi: Réglages › Voix › **« Whisper sur ton ordinateur »** › download **`kenobi-voice.py`**. The file
    carries the address of your Kenobi page, so the bridge knows which page to trust.
@@ -37,8 +38,8 @@ graphics card needed.
 
 3. **The first time**, it tells you what it will install and where, and asks for confirmation (answer `o`):
    a separate Python environment with `faster-whisper` and `piper-tts`, the French Piper voice `fr_FR-upmc-medium`
-   and the Whisper model `small`. Nothing else on your computer is changed. Every voice and model file is checked
-   against a fixed fingerprint before it is used; a file that does not match is refused.
+   and the Whisper model `small`. Nothing else on your computer is changed. Every file it downloads (packages, voice
+   and model) is checked against a fixed fingerprint before it is used; a file that does not match is refused.
 
    | System | Installed in |
    |---|---|
@@ -46,9 +47,10 @@ graphics card needed.
    | macOS | `~/Library/Application Support/kenobi/voice` |
    | Windows | `%LOCALAPPDATA%\kenobi\voice` |
 
-4. Then the bridge starts and prints, last, a **pairing code** under « Code à coller dans Kenobi » (`8196-…`). The
-   first time it also **opens Kenobi already paired**. Otherwise paste the code in Réglages › Voix, then
-   « Enregistrer ».
+4. Then the bridge starts and prints, last, a **one-time code** under « Code à coller dans Kenobi »
+   (`8196-K7QF-2MXD`). The first time it also **opens Kenobi already paired**. Otherwise paste the code in Réglages ›
+   Voix, then « Enregistrer », with the bridge running. The code serves once: pasted in another browser, it is refused
+   and the window shows the next one.
 5. « Écouter la voix » to check, then « Appeler le tuteur ».
 
 Keep the bridge's window open while you call Kenobi; close it (Ctrl+C) when you are done. Next time, just run
@@ -62,11 +64,31 @@ python3 kenobi-voice.py [--whisper base|small|medium|large-v3-turbo] [--dossier 
                         [--nouveau-jeton]
 ```
 
-- `--whisper medium` (or `large-v3-turbo`): better transcription of code words, slower; `base`: lighter.
+- `--whisper medium` (or `large-v3-turbo`): better transcription of code words, slower, 1 GB more; `base`: lighter.
 - `--installer`: install, complete or repair the voice; `--oui`: without asking.
-- `--nouveau-jeton`: new pairing code (paste it again in Kenobi).
+- `--nouveau-jeton`: unplug every browser paired so far; each one needs a new code.
+- `--brancher`: open Kenobi to pair the default browser; `--sans-navigateur`: never open it.
 - `--kenobi ADDRESS`: trust another Kenobi page, e.g. `https://example.org/Kenobi-tutor-IA/`.
 - Port 8196 by default, or the next free one up to 8199.
+
+Environment variables, if you need another folder or start the bridge from a script:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KENOBI_VOICE_DIR` | the folder of the table above | folder of the voice, like `--dossier`; `server.py` and its installer read it too |
+| `KENOBI_VOICE_HOME` | `~/.config/kenobi-voice` (Linux), `~/Library/Application Support/kenobi-voice` (macOS), `%APPDATA%\kenobi-voice` (Windows) | folder of the bridge's settings: its token |
+| `KENOBI_VOICE_ORIGINS` | unset | other Kenobi pages that may use the bridge, separated by commas (`https://example.org`) |
+
+### How the page and the bridge know each other
+
+The bridge keeps a secret token in a private file, and only transcribes or speaks for a request that carries it
+(`/health`, which says that a bridge is there and which voice it has, needs none). It never shows this token: the code
+in its window and the one in the link that opens Kenobi serve once, the latter within two minutes, and Kenobi exchanges
+them for the token on `127.0.0.1`. After five wrong codes, those in force are dropped.
+
+A bridge downloaded before version 1.1 puts its token in the link and in its window. Kenobi still accepts both, so it
+keeps working; download `kenobi-voice.py` again to get one-time codes. The other way round, a page that finds the code
+unreadable is older than the bridge: reload it.
 
 ### Uninstall
 
@@ -104,5 +126,5 @@ It must allow your Kenobi page's origin (CORS).
 ## Self-hosted version
 
 With `server.py`, the local voice runs inside the server: `python3 scripts/installer_voix.py` (or the button in
-Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.10 or later). The voice
+Réglages › Voix) installs the same Whisper and Piper, in the same folder (here too, Python 3.10 to 3.14). The voice
 bridge is not needed.

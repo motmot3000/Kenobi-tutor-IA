@@ -1469,3 +1469,23 @@ test("the course panel follows validation across modules without past sessions o
   app.run(`course().modules[1].lessons[1].status = "done"`);
   assert.match(panel(), /Cours validé/);
 });
+
+test("the link of the voice bridge pairs the web version, and leaves the address", async () => {
+  const token = "0123456789abcdef".repeat(3);
+  const open = async (hash, backend = "browser") => {
+    const paired = [], addresses = [];
+    const location = { href: `https://example.test/kenobi/${hash}`, origin: "https://example.test", protocol: "https:", pathname: "/kenobi/", search: "", hash };
+    await bootApp({ backend, globals: {
+      location, history: { replaceState: (...args) => addresses.push(args[2]), pushState() {} },
+      KenobiSettings: { ...settingsStub(), pairVoice: async (code) => { paired.push(code); } }
+    } });
+    return { paired, addresses };
+  };
+  // A one-time code, and the token that bridges before version 1.1 put in their link.
+  for (const code of ["8196-K7QF-2MXD", `8197-${token}`]) {
+    assert.deepEqual(await open(`#voix=${code}`), { paired: [code], addresses: ["/kenobi/"] });
+  }
+  for (const [hash, backend] of [["", "browser"], ["#voix=", "browser"], ["#voix=bonjour", "browser"], ["#voix=8196-K7QF-2MXD", "server"]]) {
+    assert.deepEqual(await open(hash, backend), { paired: [], addresses: [] });
+  }
+});

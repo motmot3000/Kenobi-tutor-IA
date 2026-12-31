@@ -348,7 +348,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       <ol class="setup-steps">
         <li><strong>Télécharge le pont vocal</strong> : un seul fichier Python, qui fait tourner Whisper (il t’entend) et Piper (il te parle) sur ton ordinateur. <a class="text-button" href="api/voice/pont" download>${icon("download")}kenobi-voice.py</a></li>
         <li><strong>Lance-le</strong> dans un terminal, depuis ton dossier de téléchargements : <code>python3 kenobi-voice.py</code> (Python 3.10 ou plus pour la première installation, 3.8 ensuite ; <code>py kenobi-voice.py</code> sous Windows). La première fois, il installe Whisper et Piper : environ 1,1 Go, quelques minutes.</li>
-        <li><strong>Colle le code</strong> qu’il affiche sous « Code à coller dans Kenobi ». Il peut aussi ouvrir Kenobi déjà branché.</li>
+        <li><strong>Colle le code</strong> qu’il affiche sous « Code à coller dans Kenobi » : il sert une seule fois. Le pont peut aussi ouvrir Kenobi déjà branché.</li>
       </ol>
       ${field(`<label for="voice-local-code">Code du pont vocal</label>`, `<input id="voice-local-code" type="password" autocomplete="off" spellcheck="false" placeholder="8196-…">`)}
       <details class="voice-custom"><summary>Un autre serveur vocal compatible OpenAI</summary>
@@ -457,7 +457,8 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     const patch = { engine, swissNumbers: $("voice-swiss").checked, fillers: $("voice-fillers").checked, mistral: {}, elevenlabs: {}, local: {} };
     if ($("voice-local")) patch.local.voice = $("voice-local").value;
     for (const name of ["sttModel", "ttsModel", "ttsVoice"]) if ($(`voice-local-${name}`)) patch.local[name] = $(`voice-local-${name}`).value.trim();
-    if ($("voice-local-code")?.value.trim()) patch.local.code = $("voice-local-code").value.trim();
+    // A code left in the field while another engine is chosen must not keep that engine from being saved.
+    if (engine === "local" && $("voice-local-code")?.value.trim()) patch.local.code = $("voice-local-code").value.trim();
     else if ($("voice-local-url")?.value.trim()) {
       patch.local.url = $("voice-local-url").value.trim();
       patch.local.token = $("voice-local-token")?.value.trim() || "";
@@ -473,9 +474,21 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return patch;
   }
 
+  // The code of the voice bridge serves once: what the bridge gives for it is what is saved. It takes the place of the
+  // code in the field, for the next time the same form is saved (« Écouter la voix », then « Enregistrer »).
+  async function redeemTyped(local) {
+    if (!local.code) return;
+    const typed = local.code;
+    local.code = await window.KenobiVoice.redeemCode(typed);
+    const input = $("voice-local-code");
+    if (input?.value.trim() === typed) input.value = local.code;
+  }
+
   async function saveVoice({ quiet = false } = {}) {
     try {
-      info = await requestJson("api/settings", { voice: voicePatch() });
+      const patch = voicePatch();
+      await redeemTyped(patch.local);
+      info = await requestJson("api/settings", { voice: patch });
       voiceStatus = await requestJson("api/voice/status");
       hooks.onSaved(info);
       if (!quiet) {
@@ -1144,9 +1157,10 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     });
   }
 
-  // The voice bridge opens Kenobi with #voix=<port>-<token>: the code is saved like a pasted one.
+  // The voice bridge opens Kenobi with #voix=<port>-<one-time code>: the code is taken like a pasted one.
   async function pairVoice(code) {
-    info = await requestJson("api/settings", { voice: { engine: "local", local: { code } } });
+    const pairing = await window.KenobiVoice.redeemCode(code);
+    info = await requestJson("api/settings", { voice: { engine: "local", local: { code: pairing } } });
     hooks.onSaved(info);
     return info;
   }

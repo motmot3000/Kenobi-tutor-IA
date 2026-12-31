@@ -301,6 +301,65 @@ test("a saved voice shows what was saved, and a new opening starts from the save
   assert.equal(doc.getElementById("voice-mistral-key").value, "", "a new opening forgets what was typed");
 });
 
+// The voice tab of the web version, ready for the code of the voice bridge. `given` receives the codes exchanged.
+async function voiceBridgeTab(redeemCode, routes = {}) {
+  const app = mount({ payload: webInfo(), backend: "browser", routes: {
+    "api/settings": (method) => json(200, webInfo()), "api/voice/test": () => json(200, { mime: "audio/wav", audio: "", text: "Salut." }), ...routes
+  } });
+  app.ctx.KenobiVoice = { redeemCode };
+  await app.settings.open("voice");
+  await tick();
+  return app;
+}
+
+test("the one-time code of the voice bridge is exchanged once, and the pairing is what is saved", async () => {
+  const given = [];
+  const { doc, posted } = await voiceBridgeTab(async (code) => {
+    given.push(code);
+    return code.startsWith("8196-K7QF") ? "8196-jeton" : code;
+  });
+  doc.getElementById("voice-local-code").value = " 8196-K7QF-2MXD ";
+  q(doc, '[data-settings="test-voice"]').click();
+  await tick();
+  q(doc, '[data-settings="save-voice"]').click();
+  await tick();
+  assert.deepEqual(posted("api/settings").map((call) => call.body.voice.local.code), ["8196-jeton", "8196-jeton"]);
+  assert.deepEqual(given, ["8196-K7QF-2MXD", "8196-jeton"], "the code that has served is not given again");
+});
+
+test("a refused code of the voice bridge is told and nothing is saved; it does not keep another engine from being saved", async () => {
+  const { doc, posted } = await voiceBridgeTab(async () => { throw new Error("Ce code ne sert plus."); });
+  doc.getElementById("voice-local-code").value = "8196-K7QF-2MXD";
+  q(doc, '[data-settings="save-voice"]').click();
+  await tick();
+  assert.equal(doc.getElementById("voice-status-line").textContent, "Ce code ne sert plus.");
+  assert.equal(posted("api/settings").length, 0);
+  pick(doc, "voice-engine", "mistral");
+  q(doc, '[data-settings="save-voice"]').click();
+  await tick();
+  const [saved] = posted("api/settings");
+  assert.deepEqual([saved.body.voice.engine, "code" in saved.body.voice.local], ["mistral", false]);
+});
+
+test("a code typed while the previous one is exchanged stays in the field", async () => {
+  let release;
+  const { doc } = await voiceBridgeTab(() => new Promise((resolve) => { release = resolve; }));
+  const input = doc.getElementById("voice-local-code");
+  input.value = "8196-K7QF-2MXD";
+  q(doc, '[data-settings="test-voice"]').click();
+  await tick(3);
+  input.value = "8197-AAAA-CCCC";
+  release("8196-jeton");
+  await tick();
+  assert.equal(doc.getElementById("voice-local-code").value, "8197-AAAA-CCCC");
+});
+
+test("the code in the link of the voice bridge is exchanged, then saved with the local voice", async () => {
+  const { settings, posted } = await voiceBridgeTab(async (code) => `${code}-échangé`);
+  await settings.pairVoice("8196-K7QF-2MXD");
+  assert.deepEqual(posted("api/settings").map((call) => call.body), [{ voice: { engine: "local", local: { code: "8196-K7QF-2MXD-échangé" } } }]);
+});
+
 test("the Mistral key of the server's environment is not presented as the model's key", async () => {
   const fromEnvironment = { mistral: { hasKey: true, ownKey: false, voice: "voice_589" } };
   let app = mount({ payload: publicInfo({ voice: fromEnvironment }) });

@@ -18,7 +18,7 @@ There is no Kenobi server. The page is a set of static files; everything else ha
 | Courses, sessions, memory, settings | IndexedDB of the site, in your browser profile | Nowhere. « Exporter mes données » writes a backup file on your computer. |
 | AI API key | The vault (below) | Only to the provider you chose, in the `Authorization` (or `x-api-key`) header of its own API, directly from your browser |
 | Voice API key (Mistral, ElevenLabs) | The vault | Only to that provider |
-| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | Never sent: the page proves it knows the code to `127.0.0.1` |
+| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | The terminal's: never sent, the page proves it knows the code to `127.0.0.1`. The voice bridge's: only to that bridge, on `127.0.0.1` |
 | Your messages, code, files you attach, terminal runs Kenobi sees | Your browser, then the AI provider | The AI provider, to answer |
 | Your voice | Your browser | The voice provider if you use an API key; your own computer with the local voice bridge |
 
@@ -72,10 +72,16 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   ones, and `--kenobi <address>`. CORS answers include `Access-Control-Allow-Private-Network` for that origin only.
 - The terminal bridge never types anything by itself: Kenobi reads runs, the learner types. Obvious secrets are
   masked before a run is sent to Kenobi.
-- The voice installer (the bridge's first run, or `scripts/installer_voix.py`) downloads nothing it has not checked:
-  the Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused unless each file has
-  its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git identifier); the Python packages
-  it names are installed with `--require-hashes`. It only deletes what it created.
+- The voice bridge never shows its token. Its window and the link that opens Kenobi carry a one-time code (the link's
+  is valid two minutes), which an allowed page exchanges for the token on `127.0.0.1`; five wrong codes drop those in
+  force. The page then sends the token with each request, to this bridge only. The links and codes of bridges before
+  version 1.1, which carry the token, are still accepted by the page.
+- The voice installer (the bridge's first run, or `scripts/installer_voix.py`) uses nothing it has not checked. The
+  Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused, before anything opens
+  them, unless each file has its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git
+  identifier). The Python packages, those it names and all they need in turn, have pinned versions and SHA-256
+  (`--require-hashes`), and none is compiled (`--only-binary`). It refuses a folder that holds the Python environment
+  of another program, and only deletes what it created.
 
 ## The self-hosted version (`server.py`)
 
