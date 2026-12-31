@@ -579,10 +579,12 @@ def find_executable(name, folders=None):
 
 def detect_shell():
     explicit = os.environ.get("KENOBI_TERMINAL_SHELL")
+    if explicit and not os.path.isabs(explicit):
+        explicit = find_executable(explicit)
     if WINDOWS:
         root = os.environ.get("SystemRoot", r"C:\Windows")
         candidates = [
-            explicit if not explicit or os.path.isabs(explicit) else find_executable(explicit),
+            explicit,
             find_executable("pwsh"),
             find_executable("powershell") or os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
             os.environ.get("ComSpec") or os.path.join(root, "System32", "cmd.exe"),

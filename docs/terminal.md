@@ -67,7 +67,7 @@ terminal output you share; automatic masking only catches known patterns.
 ## Options
 
 ```text
-python3 kenobi-terminal.py [--port N] [--shell PATH] [--dossier DIR] [--kenobi ADDRESS]
+python3 kenobi-terminal.py [--port N] [--shell SHELL] [--dossier DIR] [--kenobi ADDRESS]
                            [--sans-navigateur] [--brancher] [--nouveau-jeton]
 ```
 
@@ -80,7 +80,7 @@ Environment variables, for a service above all (the example in `deploy/` sets th
 | Variable | Default | Meaning |
 |---|---|---|
 | `KENOBI_TERMINAL_PORT` | `8194` | port of the bridge; once it is set, no other port is tried |
-| `KENOBI_TERMINAL_SHELL` | your usual shell | shell to plug in, like `--shell`: its full path (on Windows, its name is enough) |
+| `KENOBI_TERMINAL_SHELL` | your usual shell | shell to plug in, like `--shell`: a name of the `PATH` (`fish`) or a full path |
 | `KENOBI_WORKSPACE` | `~/Kenobi/python` | folder of the Python course, like `--dossier`; the other courses go next to it, or inside it if its name is not `python` |
 | `KENOBI_TERMINAL_ORIGINS` | unset | addresses of Kenobi on the Internet that may use the bridge, separated by commas (`https://example.org`) |
 | `KENOBI_TERMINAL_HOME` | `~/.config/kenobi-terminal` (Linux), `~/Library/Application Support/kenobi-terminal` (macOS), `%APPDATA%\kenobi-terminal` (Windows) | folder of the bridge: pairing code, remembered addresses, shell integration |

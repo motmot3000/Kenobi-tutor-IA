@@ -425,6 +425,16 @@ class SmallFixTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_the_shell_may_be_given_by_its_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shell = Path(folder) / "monshell"
+            shell.write_text("#!/bin/sh\n", encoding="utf-8")
+            os.chmod(shell, 0o755)
+            with mock.patch.dict(os.environ, PATH=folder, SHELL="/bin/sh"):
+                for asked, found in (("monshell", str(shell)), (str(shell), str(shell)), ("absent", "/bin/sh")):
+                    with self.subTest(asked=asked), mock.patch.dict(os.environ, KENOBI_TERMINAL_SHELL=asked):
+                        self.assertEqual(bridge_module.detect_shell(), found)
+
     def test_windows_names_get_their_extension_from_pathext(self):
         with tempfile.TemporaryDirectory() as folder:
             program = Path(folder) / "pwsh.EXE"
@@ -1253,9 +1263,9 @@ class LiveBridgeMixin:
     def assert_run_replaces_what_is_being_typed(self, client, move="\x1b[D"):
         client.listen(0.3)
         client.send({"t": "input", "d": "echo pas-fini"})
-        client.listen(0.2)
-        client.send({"t": "input", "d": move})  # one character to the left: the cursor is not at the end
         client.wait_output("pas-fini")
+        client.send({"t": "input", "d": move})  # one character to the left: the cursor is not at the end
+        client.listen(0.2)
         client.send({"t": "run", "id": "r1", "lesson": "saisie", "file": "exercice.py", "code": "print('ok')\n"})
         self.assertEqual(client.wait_for(lambda event: event.get("id") == "r1")["t"], "run-started")
         done = client.wait_for(lambda event: event["t"] == "command-done")
