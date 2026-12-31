@@ -90,8 +90,9 @@ Environment variables, for a service above all (the example in `deploy/` sets th
 `server.py` reads the port, the folder and the file of the code too, to plug in the page of its own computer: give it the
 same values as the bridge.
 
-In the shell, `KENOBI_TERMINAL=1` tells your start-up files where they run. Test it before they hand the terminal over to
-another program (`tmux`, another shell): Run and the command tracking need the prompt of the shell the bridge started.
+In the shell, `KENOBI_TERMINAL=1` tells your start-up files where they run. Test it before they start `tmux` or another
+shell: only the commands of the shell the bridge started are followed, and Run is refused while another program holds the
+terminal.
 
 ## Security
 
