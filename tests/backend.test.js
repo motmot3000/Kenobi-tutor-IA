@@ -546,12 +546,12 @@ test("the analysis of a course reports as it goes, its last word included", asyn
     await new Promise((resolve) => { step = resolve; });
     yield ["delta", "x".repeat(120)]; // not a plan: the course then comes from the titles of the document
   });
+  const timers = context.mock.method(globalThis, "setTimeout");
   const reader = (await post("courses/import", { markdown: RUST })).body.getReader();
   const read = async () => new TextDecoder().decode((await reader.read()).value);
   assert.match(await read(), /^event: progress\ndata: \{"stage":"analysis","chars":/);
   const next = read();
   while (!step) await new Promise((resolve) => setTimeout(resolve, 1));
-  const timers = context.mock.method(globalThis, "setTimeout");
   step(); // the analysis reports, then ends at once
   assert.equal(await next, 'event: progress\ndata: {"stage":"analysis","received":120}\n\n');
   assert.match(await read(), /^event: done/);
