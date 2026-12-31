@@ -385,6 +385,7 @@ PACKAGES_MB = 500
 VOICE_MB = 77
 WHISPER_MB = {"base": 145, "small": 484, "medium": 1530, "large-v3-turbo": 1620}
 HEARTBEAT_SECONDS = 30
+DOWNLOAD_SECONDS = 3600  # for one file, as for each command of the installation
 
 # HTTP API (audio limits as in voice.py).
 MAX_AUDIO = 8 * 1024 * 1024
@@ -1742,21 +1743,27 @@ def _network(url, call):
 
 def _fetch(url, target, size, digest, report, label, start, end, context):
     temporary = target.with_name(target.name + ".part")
-    refused = Failure(f"Téléchargement refusé : {target.name} ne correspond pas à l’empreinte attendue.")
+    end_time = time.monotonic() + DOWNLOAD_SECONDS
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "Kenobi/1.0"})
         with _network(url, lambda: urllib.request.urlopen(request, timeout=60, context=context)) as response:
             total = _network(url, lambda: int(response.headers.get("Content-Length") or size))
             done, last = 0, time.monotonic()
             with open(temporary, "wb") as output:
+                # What has arrived, without waiting for a whole block: the time is looked at even if it comes in drops.
+                read = getattr(response, "read1", response.read)
                 while True:
-                    block = _network(url, lambda: response.read(1024 * 256))
+                    block = _network(url, lambda: read(1024 * 256))
                     if not block:
                         break
                     output.write(block)
                     done += len(block)
                     if done > size:
-                        raise refused
+                        raise Failure(f"Téléchargement refusé : {target.name} est plus gros que prévu, ce n’est pas le "
+                                      "fichier dont Kenobi connaît l’empreinte.")
+                    if time.monotonic() > end_time:
+                        raise Failure(f"Téléchargement trop lent : {target.name} n’est pas arrivé en "
+                                      f"{_duration(DOWNLOAD_SECONDS)}. Relance l’installation avec une meilleure connexion.")
                     if total and time.monotonic() - last > 5:
                         last = time.monotonic()
                         report(f"{label} ({done // 1_000_000} / {total // 1_000_000} Mo)",
@@ -1764,7 +1771,7 @@ def _fetch(url, target, size, digest, report, label, start, end, context):
         if os.path.getsize(temporary) != size:
             raise Failure("Téléchargement de la voix incomplet : relance l'installation.")
         if not _fingerprint_ok(temporary, digest):
-            raise refused
+            raise Failure(f"Téléchargement refusé : {target.name} ne correspond pas à l’empreinte attendue.")
         os.replace(temporary, target)
     finally:
         # Whatever stopped it (a failure, a full disk, Ctrl+C), no half file stays; nothing is left after the replace.
@@ -1826,9 +1833,9 @@ def verify_whisper(root, model):
 
 def download_whisper(python, root, model, report=report):
     report(f"Téléchargement du modèle de transcription « {model} » (≈ {WHISPER_MB.get(model, '?')} Mo)", 62)
-    code = ("import sys\nfrom faster_whisper import WhisperModel\n"
-            "WhisperModel(sys.argv[1], device='cpu', compute_type='int8', download_root=sys.argv[2], "
-            "revision=sys.argv[3])\n")
+    # Downloaded only: the model is not opened before its files are checked.
+    code = ("import sys\nfrom faster_whisper import download_model\n"
+            "download_model(sys.argv[1], cache_dir=sys.argv[2], revision=sys.argv[3])\n")
     run([str(python), "-c", code, model, str(root / "models" / "whisper"), WHISPER_REVISIONS[model]],
         "Téléchargement du modèle de transcription impossible.")
     verify_whisper(root, model)
@@ -1851,7 +1858,8 @@ def smoke_test(python, root, model):
         raise Failure(error.message) from None
     finally:
         worker.stop()
-        wav.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # a file that stays does not change the verdict
+            wav.unlink(missing_ok=True)
 
 
 def build_manifest(python, model, result, now=None):

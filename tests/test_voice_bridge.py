@@ -4,6 +4,7 @@ import contextlib
 import errno
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import io
 import json
@@ -1301,12 +1302,44 @@ class FetchTests(unittest.TestCase):
         self.assertIn("empreinte", str(caught.exception))
         with self.assertRaises(vb.Failure) as caught:  # more than expected: stopped before the disk fills
             self.fetch(FakeResponse([self.DATA, b"plus"]))
-        self.assertIn("empreinte", str(caught.exception))
+        self.assertIn("plus gros que prévu", str(caught.exception))
         with self.assertRaises(vb.Failure) as caught:  # less: a cut download, to retry
             self.fetch(FakeResponse([self.DATA[:-1]]))
         self.assertIn("incomplet", str(caught.exception))
         self.assertFalse(self.part.exists())
         self.assertFalse(self.target.exists())
+
+    def test_a_download_that_comes_in_drops_is_given_up(self):
+        # A byte from time to time never reaches the timeout of a read, and a whole block would take days.
+        class Drops(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2000")
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    for _ in range(400):  # 20 s
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
+
+            def log_message(self, *arguments):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drops)
+        server.daemon_threads = True
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url, installer = f"http://127.0.0.1:{server.server_port}/voix.onnx", load_installer()
+        report = argparse.Namespace(step=quiet)
+        for name, module, download in (("bridge", vb, lambda *rest: vb.download(url, self.target, *rest)),
+                                       ("installer", installer, lambda *rest: installer.download(url, self.target, *rest))):
+            with self.subTest(name), mock.patch.object(module, "DOWNLOAD_SECONDS", 0.5):
+                begin = time.monotonic()
+                with self.assertRaises(vb.Failure) as caught:
+                    download(2000, sha256_of(b"x" * 2000), report if module is installer else quiet, "Voix", 48, 60)
+                self.assertLess(time.monotonic() - begin, 10)
+                self.assertIn("trop lent", str(caught.exception))
+                self.assertFalse(self.part.exists())
 
     def test_a_checked_file_is_kept_and_any_other_is_downloaded_again(self):
         self.target.write_bytes(self.DATA)
@@ -1503,6 +1536,48 @@ class InstallationFolderTests(unittest.TestCase):
                     self.assertIn("Python 3.10 à 3.14", problem)
 
 
+READY_THEN = r'''
+import json
+import sys
+
+print(json.dumps({"ready": True, "speakers": {"pierre": 1}}), flush=True)
+for line in sys.stdin:
+    if "%s" == "dies":
+        sys.exit(3)
+    print(json.dumps({"ok": True, "text": "Bonjour", "took": 0.1}), flush=True)
+'''
+
+
+class InstallerSmokeTests(unittest.TestCase):
+    """The last step of scripts/installer_voix.py: its verdict is what is told, whatever happens while cleaning up."""
+
+    def smoke_test(self, behaviour):
+        installer, launched, real = load_installer(), [], subprocess.Popen
+
+        def launch(*arguments, **options):
+            launched.append(real(*arguments, **options))
+            return launched[0]
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "voice_worker.py").write_text(READY_THEN % behaviour, encoding="utf-8")
+            try:
+                with mock.patch.object(installer, "PROJECT_ROOT", Path(folder)), \
+                        mock.patch.object(installer.subprocess, "Popen", launch):
+                    return installer.smoke_test(Path(sys.executable), Path(folder), "small")
+            finally:
+                self.assertIsNotNone(launched[0].returncode)  # ended, and waited for
+                self.assertTrue(launched[0].stdout.closed)
+
+    def test_a_voice_that_dies_during_the_test_is_a_failure(self):
+        with self.assertRaises(vb.Failure) as caught:
+            self.smoke_test("dies")
+        self.assertIn("L'essai de la voix a échoué", str(caught.exception))
+
+    def test_a_recording_that_cannot_be_removed_does_not_fail_the_test(self):
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("in use")):
+            self.assertEqual(self.smoke_test("answers")["heard"], "Bonjour")
+
+
 class WhisperFilesTests(unittest.TestCase):
     FILES = {"config.json": b'{"a": 1}', "model.bin": b"M" * 5000, "vocabulary.txt": b"mot\n" * 50}
     REVISION = "a" * 40
@@ -1556,6 +1631,7 @@ class WhisperFilesTests(unittest.TestCase):
         arguments = calls[0]
         self.assertEqual(arguments[3:], ["small", str(self.root / "models" / "whisper"), self.REVISION])
         self.assertIn("revision=sys.argv[3]", arguments[2])
+        self.assertNotIn("WhisperModel", arguments[2])  # not opened before its files are checked
         verified.assert_called_once_with(self.root, "small")
 
 

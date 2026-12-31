@@ -33,7 +33,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 # What is installed, with its fingerprints, is written once: in the bridge, which has to hold in a single file.
 from voice_bridge import (  # noqa: E402, F401
-    LAST_PYTHON, PACKAGE_HASHES, PACKAGES, SMOKE_SENTENCE, VOICE, VOICE_FILES, VOICE_URL,
+    DOWNLOAD_SECONDS, LAST_PYTHON, PACKAGE_HASHES, PACKAGES, SMOKE_SENTENCE, VOICE, VOICE_FILES, VOICE_URL,
     WHISPER_FILES, WHISPER_MODELS, WHISPER_REVISIONS, Failure, _requirements, check_folder, installation_lock, offline,
     python_problem, write_whole)
 
@@ -167,21 +167,27 @@ def download(url, target, size, digest, report, label, start, end):
     if target.is_file() and os.path.getsize(target) == size and _fingerprint_ok(target, digest):
         return
     temporary = target.with_name(target.name + ".part")
-    refused = Failure(f"Téléchargement refusé : {target.name} ne correspond pas à l’empreinte attendue.")
+    end_time = time.monotonic() + DOWNLOAD_SECONDS
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "Kenobi/1.0"})
         with _network(url, lambda: urllib.request.urlopen(request, timeout=60)) as response:
             total = _network(url, lambda: int(response.headers.get("Content-Length") or size))
             done, last = 0, 0.0
             with open(temporary, "wb") as output:
+                # What has arrived, without waiting for a whole block: the time is looked at even if it comes in drops.
+                read = getattr(response, "read1", response.read)
                 while True:
-                    block = _network(url, lambda: response.read(1024 * 256))
+                    block = _network(url, lambda: read(1024 * 256))
                     if not block:
                         break
                     output.write(block)
                     done += len(block)
                     if done > size:
-                        raise refused
+                        raise Failure(f"Téléchargement refusé : {target.name} est plus gros que prévu, ce n’est pas le "
+                                      "fichier dont Kenobi connaît l’empreinte.")
+                    if time.monotonic() > end_time:
+                        raise Failure(f"Téléchargement trop lent : {target.name} n’est pas arrivé en "
+                                      f"{DOWNLOAD_SECONDS // 60} min. Relance l’installation avec une meilleure connexion.")
                     if total and time.monotonic() - last > 0.7:
                         last = time.monotonic()
                         report.step("voice", f"{label} ({done // 1_000_000} / {total // 1_000_000} Mo)",
@@ -189,7 +195,7 @@ def download(url, target, size, digest, report, label, start, end):
         if os.path.getsize(temporary) != size:
             raise Failure("Téléchargement de la voix incomplet : relance l'installation.")
         if not _fingerprint_ok(temporary, digest):
-            raise refused
+            raise Failure(f"Téléchargement refusé : {target.name} ne correspond pas à l’empreinte attendue.")
         os.replace(temporary, target)
     finally:
         # Whatever stopped it (a failure, a full disk, Ctrl+C), no half file stays; nothing is left after the replace.
@@ -224,9 +230,9 @@ def verify_whisper(root, model):
 
 def download_whisper(python, root, model, report):
     report.step("whisper", f"Téléchargement du modèle de transcription « {model} »", 62)
-    code = ("import sys\nfrom faster_whisper import WhisperModel\n"
-            "WhisperModel(sys.argv[1], device='cpu', compute_type='int8', download_root=sys.argv[2], "
-            "revision=sys.argv[3])\n")
+    # Downloaded only: the model is not opened before its files are checked.
+    code = ("import sys\nfrom faster_whisper import download_model\n"
+            "download_model(sys.argv[1], cache_dir=sys.argv[2], revision=sys.argv[3])\n")
     run([str(python), "-c", code, model, str(root / "models" / "whisper"), WHISPER_REVISIONS[model]],
         "Téléchargement du modèle de transcription impossible.")
     verify_whisper(root, model)
@@ -280,14 +286,20 @@ def smoke_test(python, root, model):
     except (OSError, ValueError):
         raise Failure("L'essai de la voix a échoué.") from None
     finally:
+        # Nothing here may replace the verdict above.
+        with contextlib.suppress(OSError):
+            process.stdin.close()  # the end of its input ends the process
         try:
-            process.stdin.close()
             process.wait(timeout=10)
-        except Exception:
+        except subprocess.TimeoutExpired:
             process.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=10)
         reader.join(5)
-        process.stdout.close()
-        wav.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            process.stdout.close()
+        with contextlib.suppress(OSError):
+            wav.unlink(missing_ok=True)
 
 
 def read_manifest(root):
