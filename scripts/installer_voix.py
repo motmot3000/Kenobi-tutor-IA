@@ -34,7 +34,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 # What is installed, with its fingerprints, is written once: in the bridge, which has to hold in a single file.
 from voice_bridge import (  # noqa: E402, F401
     LAST_PYTHON, PACKAGE_HASHES, PACKAGES, SMOKE_SENTENCE, VOICE, VOICE_FILES, VOICE_URL,
-    WHISPER_FILES, WHISPER_MODELS, WHISPER_REVISIONS, Failure, _requirements, offline, python_problem)
+    WHISPER_FILES, WHISPER_MODELS, WHISPER_REVISIONS, Failure, _requirements, check_folder, installation_lock, offline,
+    python_problem, write_whole)
 
 SMOKE_SECONDS = 120  # as voice_bridge.py: the longest wait for the voice to start or to answer
 
@@ -319,26 +320,28 @@ def main(argv=None):
             return 0
         if not (3, 10) <= sys.version_info[:2] <= LAST_PYTHON:
             raise Failure(f"Pour installer la voix, {python_problem()}")
-        (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
-        (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
-        python = create_venv(root, report)
-        install_packages(python, report)
-        report.step("voice", "Téléchargement de la voix française (77 Mo)", 48)
-        for name, size, digest in VOICE_FILES:
-            download(VOICE_URL + name, root / "models" / "piper" / name, size, digest, report, "Voix française", 48, 60)
-        download_whisper(python, root, args.whisper, report)
-        report.step("test", "Essai : dire une phrase et la réécouter", 94)
-        result = smoke_test(python, root, args.whisper)
-        manifest = {
-            "version": 1,
-            "installedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            "python": str(python),
-            "packages": list(PACKAGES),
-            "piper": {"voice": VOICE, "file": f"models/piper/{VOICE}.onnx", "speakers": result["speakers"]},
-            "whisper": {"model": args.whisper, "root": "models/whisper"},
-            "test": {"tts_seconds": result["tts_seconds"], "stt_seconds": result["stt_seconds"]},
-        }
-        (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with installation_lock(root):
+            check_folder(root)
+            (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
+            (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
+            python = create_venv(root, report)
+            install_packages(python, report)
+            report.step("voice", "Téléchargement de la voix française (77 Mo)", 48)
+            for name, size, digest in VOICE_FILES:
+                download(VOICE_URL + name, root / "models" / "piper" / name, size, digest, report, "Voix française", 48, 60)
+            download_whisper(python, root, args.whisper, report)
+            report.step("test", "Essai : dire une phrase et la réécouter", 94)
+            result = smoke_test(python, root, args.whisper)
+            manifest = {
+                "version": 1,
+                "installedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "python": str(python),
+                "packages": list(PACKAGES),
+                "piper": {"voice": VOICE, "file": f"models/piper/{VOICE}.onnx", "speakers": result["speakers"]},
+                "whisper": {"model": args.whisper, "root": "models/whisper"},
+                "test": {"tts_seconds": result["tts_seconds"], "stt_seconds": result["stt_seconds"]},
+            }
+            write_whole(root / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
         report.step("done", f"Voix locale prête dans {root}", 100)
         return 0
     except Failure as failure:

@@ -1050,6 +1050,16 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(ours.pop("installedAt"), stamp)
         self.assertEqual(ours, theirs)
 
+    def test_a_manifest_that_cannot_be_written_leaves_the_one_that_was_there(self):
+        before, _python = self.run_installer("base")
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(vb.os, "fsync", side_effect=full), self.assertRaises(AssertionError):
+            self.run_installer("medium")  # the installer stops with an error
+        self.assertEqual(json.loads((self.root / "manifest.json").read_text(encoding="utf-8")), before)
+        vb.write_whole(self.root / "manifest.json", "{}\n")
+        self.assertEqual((self.root / "manifest.json").read_text(encoding="utf-8"), "{}\n")
+        self.assertFalse((self.root / "manifest.json.part").exists())
+
     def test_an_installation_made_by_either_one_is_used_by_the_other(self):
         _manifest, python = self.run_installer()
         voice_file = self.root / "models" / "piper" / f"{vb.VOICE}.onnx"
@@ -1444,6 +1454,45 @@ class InstallationFolderTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name) / "voice"
+
+    def attempts(self):
+        """What each installer says when its first step fails: anything else comes from the checks made before."""
+        if sys.version_info < (3, 10):
+            self.skipTest("installing the local voice requires Python 3.10+")
+        installer, written = load_installer(), io.StringIO()
+        with mock.patch.object(installer, "create_venv", side_effect=vb.Failure("première étape")), \
+                contextlib.redirect_stdout(written):
+            self.assertEqual(installer.main(["--json", "--dir", str(self.root)]), 1)
+        with mock.patch.object(vb, "create_venv", side_effect=vb.Failure("première étape")), \
+                self.assertRaises(vb.Failure) as caught:
+            vb.install_voice(self.root, "small", quiet)
+        return [json.loads(written.getvalue().splitlines()[-1])["label"], str(caught.exception)]
+
+    def test_two_installations_do_not_share_a_folder(self):
+        with vb.installation_lock(self.root):
+            for message in self.attempts():
+                self.assertIn("Une autre installation de la voix est en cours", message)
+        self.assertEqual(self.attempts(), ["première étape"] * 2)  # freed
+
+    def test_a_file_system_without_locks_does_not_prevent_the_installation(self):
+        if WINDOWS:
+            self.skipTest("fcntl")
+        import fcntl
+
+        with mock.patch.object(fcntl, "flock", side_effect=OSError(errno.ENOLCK, "No locks available")), \
+                vb.installation_lock(self.root):
+            self.assertTrue(self.root.is_dir())
+
+    def test_the_environment_of_another_program_is_refused_untouched(self):
+        venv = self.root / "venv"
+        venv.mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        for message in self.attempts():
+            self.assertIn("n’est pas celui de la voix", message)
+        self.assertEqual([path.name for path in venv.iterdir()], ["pyvenv.cfg"])
+        self.assertFalse((self.root / "models").exists())
+        (self.root / "models" / "piper").mkdir(parents=True)  # what an interrupted installation leaves
+        self.assertEqual(self.attempts(), ["première étape"] * 2)
 
     def test_a_python_the_packages_are_not_published_for_is_said(self):
         for version, fits in (((3, 9, 25), False), ((3, 10, 0), True), ((3, 14, 7), True), ((3, 15, 1), False)):

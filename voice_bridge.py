@@ -1545,6 +1545,47 @@ class VoiceBridge:
 
 
 @contextlib.contextmanager
+def installation_lock(root):
+    """One installation at a time in a folder: two would write the same files, and pip would break the environment.
+    The system frees the lock when the program ends, however it ends."""
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / "installation.lock", "a", encoding="ascii") as handle:
+        try:
+            if WINDOWS:
+                import msvcrt  # noqa: PLC0415
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise Failure("Une autre installation de la voix est en cours dans ce dossier : attends qu’elle "
+                              "finisse.") from None
+            # Otherwise a file system without locks (some network folders): go on without.
+        yield
+
+
+def check_folder(root):
+    """Refuse a folder that holds someone else's « venv »: its packages would be changed, or itself deleted. Ours comes
+    after models/piper, even when the installation was interrupted."""
+    if (root / "venv").exists() and not (root / "models" / "piper").is_dir():
+        raise Failure(f"Le dossier {pretty_path(root)} contient déjà un « venv » qui n’est pas celui de la voix : "
+                      "choisis un autre dossier.")
+
+
+def write_whole(path, text):
+    """The file appears whole or not at all, whenever the installation is cut."""
+    temporary = path.with_name(path.name + ".part")
+    with open(temporary, "w", encoding="utf-8") as output:
+        output.write(text)
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, path)
+
+
+@contextlib.contextmanager
 def offline():
     """pip and uv started here download nothing."""
     names = ("PIP_NO_INDEX", "UV_OFFLINE")
@@ -1840,19 +1881,21 @@ def install_voice(root, model, report=report):
     problem = python_problem()
     if problem:
         raise Failure(problem)
-    (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
-    (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
-    python = create_venv(root, report)
-    install_packages(python, report)
-    report(f"Téléchargement de la voix française ({VOICE_MB} Mo)", 48)
-    for name, size, digest in VOICE_FILES:
-        download(VOICE_URL + name, root / "models" / "piper" / name, size, digest, report, "Voix française", 48, 60,
-                 python)
-    download_whisper(python, root, model, report)
-    report("Essai : dire une phrase et la réécouter", 94)
-    result = smoke_test(python, root, model)
-    manifest = build_manifest(python, model, result)
-    (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with installation_lock(root):
+        check_folder(root)
+        (root / "models" / "piper").mkdir(parents=True, exist_ok=True)
+        (root / "models" / "whisper").mkdir(parents=True, exist_ok=True)
+        python = create_venv(root, report)
+        install_packages(python, report)
+        report(f"Téléchargement de la voix française ({VOICE_MB} Mo)", 48)
+        for name, size, digest in VOICE_FILES:
+            download(VOICE_URL + name, root / "models" / "piper" / name, size, digest, report, "Voix française", 48, 60,
+                     python)
+        download_whisper(python, root, model, report)
+        report("Essai : dire une phrase et la réécouter", 94)
+        result = smoke_test(python, root, model)
+        manifest = build_manifest(python, model, result)
+        write_whole(root / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     report(f"Voix locale prête dans {pretty_path(root)} (essai entendu : « {result['heard']} »)", 100)
 
 

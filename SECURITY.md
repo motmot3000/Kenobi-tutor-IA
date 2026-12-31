@@ -78,7 +78,8 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused unless
   each file has its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git
   identifier). The Python packages, those it names and all they need in turn, have pinned versions and SHA-256
-  (`--require-hashes`), and none is compiled (`--only-binary`). It only deletes what it created.
+  (`--require-hashes`), and none is compiled (`--only-binary`). It refuses a folder that holds the Python environment
+  of another program, and only deletes what it created.
 
 ## The self-hosted version (`server.py`)
 
