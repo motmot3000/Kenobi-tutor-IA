@@ -1019,21 +1019,28 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
 
+  // Without the clipboard API (a page in plain HTTP): a field, selected then copied. It goes in the dialog, because the page
+  // behind is inert while it is open: the browser would answer yes without having copied anything.
+  function copyFromField(text) {
+    const active = document.activeElement;
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    $("import-dialog").append(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    area.remove();
+    active?.focus();
+    return copied;
+  }
+
   // The instructions given to the plugged model, ready to paste into any other AI (ChatGPT, Claude, Le Chat…).
   async function copyPrompt() {
     const prompt = `${window.KenobiShared?.courses?.AUTHOR_SYSTEM || ""}\n\nCe que je veux apprendre :\n"""\n(décris ici le sujet, ton niveau, ton but et le temps que tu as)\n"""`;
     try {
       if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(prompt);
-      else {
-        const area = document.createElement("textarea");
-        area.value = prompt;
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.append(area);
-        area.select();
-        if (!document.execCommand("copy")) throw new Error("copie refusée");
-        area.remove();
-      }
+      else if (!copyFromField(prompt)) throw new Error("copie refusée");
       setStatus("prompt-status", "Consigne copiée : colle-la dans ton IA, ajoute ce que tu veux apprendre.", "ok");
     } catch {
       // The browser refused the clipboard: the text is shown, selected, ready for Ctrl+C.
@@ -1042,6 +1049,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       if (box && !box.querySelector(".prompt-text")) {
         const area = document.createElement("textarea");
         area.className = "prompt-text course-draft";
+        area.setAttribute("aria-label", "Consigne à copier");
         area.readOnly = true;
         area.rows = 10;
         area.value = prompt;

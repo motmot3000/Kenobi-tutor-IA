@@ -352,6 +352,32 @@ test("the file and the preview count one line, one lesson and one more module in
   assert.match(html, /13 modules · 13 leçons/);
 });
 
+test("without the clipboard API, the instructions are copied from inside the dialog, and no field is left behind", async () => {
+  for (const allowed of [true, false]) {
+    const { doc, ctx } = await openFiles();
+    ctx.KenobiShared = { courses: { AUTHOR_SYSTEM: "Tu écris un cours." } };
+    let copied = "";
+    // A browser says yes even when nothing is selected: it is what is selected that counts.
+    doc.execCommand = () => { if (allowed) copied = doc.activeElement.value; return allowed; };
+    const button = q(doc, '[data-import="copy-prompt"]');
+    button.focus();
+    button.click();
+    await tick();
+    const fields = qa(doc, "textarea");
+    const status = doc.getElementById("prompt-status").textContent;
+    if (allowed) {
+      assert.match(copied, /^Tu écris un cours\./);
+      assert.match(status, /copiée/);
+      assert.equal(fields.length, 0);
+      assert.ok(doc.activeElement === button, "the button that was used keeps the focus");
+    } else {
+      assert.match(status, /refusée/);
+      assert.deepEqual(fields.map((field) => field.className), ["prompt-text course-draft"], "only the text to copy by hand is there");
+      assert.ok(doc.activeElement === fields[0]);
+    }
+  }
+});
+
 test("« Choisir un autre document » opens the file picker", async () => {
   const { settings, doc } = mount({ routes: { "api/courses/import": () => streamOf(events(["done", { course: COURSE, notice: "" }])) } });
   await settings.load();
