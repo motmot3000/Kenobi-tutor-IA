@@ -134,6 +134,12 @@ test("a field that has the focus shows it with a ring, never by hiding the outli
   assert.deepEqual(silent, [".primary-panel:focus, .primary-panel h1:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
 });
 
+test("a colour used three times has a name in :root", () => {
+  const uses = new Map();
+  for (const [selector, block] of RULES) if (selector !== ":root") for (const [color] of block.matchAll(/#[0-9a-f]{3,8}\b/gi)) uses.set(color, (uses.get(color) || 0) + 1);
+  assert.deepEqual([...uses].filter(([color, count]) => count > 2 && color !== "#fff"), []);
+});
+
 test("no text is drawn under 12 px", () => {
   // A size in em shrinks with the text around it: it needs a floor, max(…). The call writes in 14 px, its code in 12.3 px.
   const small = RULES.filter(([selector, block]) => {
