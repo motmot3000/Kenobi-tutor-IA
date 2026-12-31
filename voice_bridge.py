@@ -422,7 +422,7 @@ PCM_SUBFORMAT = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x008\x9bq"
 
 
 class VoiceBridgeError(Exception):
-    """Refused or failed request: `message` (French) goes to the page as is, `kind` is the OpenAI error type."""
+    """Refused or failed request: `message` (French) is shown by the page, `kind` is the OpenAI error type."""
 
     def __init__(self, message, status=500, kind="server_error", headers=None):
         super().__init__(message)
@@ -430,6 +430,11 @@ class VoiceBridgeError(Exception):
         self.status = status
         self.kind = kind
         self.headers = headers or {}
+
+
+def typeset(message):
+    """The French of the page: curly apostrophes, no-break spaces. The window keeps what every console can write."""
+    return re.sub(r" (?=[:;?!»])|(?<=«) ", "\u00a0", re.sub(r"(?<=\w)'(?=\w)", "’", message))
 
 
 def bad_request(message, status=400, headers=None):
@@ -1230,7 +1235,7 @@ class _Handler(BaseHTTPRequestHandler):
         token = bridge.redeem(self._json_body().get("code"))
         if not token:
             bridge.refused("token")
-            raise VoiceBridgeError("Ce code n’est pas le bon, ou ne sert plus : colle celui que la fenêtre de la voix "
+            raise VoiceBridgeError("Ce code n'est pas le bon, ou ne sert plus : colle celui que la fenêtre de la voix "
                                    "affiche maintenant.", 403, "auth")
         bridge.first_use(origin)
         self._json(200, {"token": token})
@@ -1346,7 +1351,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _fail(self, error):
         try:
             self._drain()
-            self._json(error.status, {"error": {"message": error.message, "type": error.kind}}, error.headers)
+            self._json(error.status, {"error": {"message": typeset(error.message), "type": error.kind}}, error.headers)
         except (OSError, ValueError):
             pass
 

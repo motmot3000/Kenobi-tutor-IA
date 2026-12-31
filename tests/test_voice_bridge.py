@@ -326,6 +326,12 @@ class RequestHelperTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(vb.VoiceBridgeError):
                 vb.parse_language(value)
 
+    def test_the_page_gets_the_spaces_and_apostrophes_of_its_own_texts(self):
+        self.assertEqual(vb.typeset("Il manque l'enregistrement : le champ « file »."),
+                         "Il manque l’enregistrement\u00a0: le champ «\u00a0file\u00a0».")
+        detail = "ModuleNotFoundError: No module named 'piper' (http://127.0.0.1:8196)"  # not French: left as it is
+        self.assertEqual(vb.typeset(detail), detail)
+
     def test_the_limits_are_those_of_voice_py(self):
         self.assertEqual((vb.MAX_AUDIO, vb.MAX_SECONDS, vb.MAX_TEXT, vb.IDLE_SECONDS),
                          (voice.MAX_AUDIO, voice.MAX_SECONDS, voice.MAX_SPOKEN, voice.IDLE_SECONDS))
@@ -671,7 +677,7 @@ class TranscriptionTests(BridgeCase):
                 self.assertEqual(headers["access-control-allow-origin"], ORIGIN)
                 error = json.loads(answer)["error"]
                 self.assertEqual(error["type"], "invalid_request_error")
-                self.assertIn(words, error["message"])
+                self.assertIn(vb.typeset(words), error["message"])
         self.assertEqual(self.engine.calls, [])
 
     def test_too_big_a_body_gets_an_answer_not_a_reset(self):
@@ -827,7 +833,7 @@ class SpeechTests(BridgeCase):
                 self.assertEqual(headers["content-type"], "application/json; charset=utf-8")
                 error = json.loads(data)["error"]
                 self.assertEqual(error["type"], "invalid_request_error")
-                self.assertIn(words, error["message"])
+                self.assertIn(vb.typeset(words), error["message"])
         status, _, data = self.speech(b" " * (vb.MAX_JSON + 1))
         self.assertEqual(status, 413)
         self.assertEqual(self.engine.calls, [])
@@ -836,7 +842,8 @@ class SpeechTests(BridgeCase):
         self.engine.error = vb.unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
         status, headers, data = self.speech({"input": "Salut"}, origin=ORIGIN)
         self.assertEqual((status, headers["access-control-allow-origin"]), (503, ORIGIN))
-        self.assertEqual(json.loads(data)["error"], {"message": self.engine.error.message, "type": "unavailable"})
+        self.assertEqual(json.loads(data)["error"], {
+            "message": "La voix locale s’est arrêtée\u00a0: elle redémarre à la prochaine demande.", "type": "unavailable"})
         self.engine.error = RuntimeError("détail interne")
         status, _, data = self.speech({"input": "Salut"})
         self.assertEqual(status, 500)
