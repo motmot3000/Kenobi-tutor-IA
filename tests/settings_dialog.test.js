@@ -273,6 +273,133 @@ test("a second click while a model is being saved and tested changes nothing", a
   assert.equal(posted("api/settings").length, 2, "a later click works");
 });
 
+// The settings as a server keeps them: each save is taken when it arrives, and its answer waits for its gate, if it has one.
+function savingServer(start = publicInfo()) {
+  const saved = JSON.parse(JSON.stringify(start));
+  const gates = {};
+  const route = async (method, body = {}) => {
+    if (method === "POST") for (const part of ["ai", "voice", "learner"]) Object.assign(saved[part], body[part]);
+    const answer = json(200, JSON.parse(JSON.stringify(saved)));
+    const [part] = Object.keys(method === "POST" ? body : {});
+    await gates[part]?.promise;
+    return answer;
+  };
+  return { saved, gates, routes: { "api/settings": route, "api/settings/test": () => json(200, { model: saved.ai.model, firstToken: 0.4 }) } };
+}
+
+test("what is typed while the model is being saved stays, and the status says it is not saved", async () => {
+  const server = savingServer(publicInfo({ ai: { provider: "custom", baseUrl: "https://llm.test/v1" } }));
+  const { settings, doc, posted } = mount({ routes: server.routes });
+  await settings.open("ai");
+  await tick();
+  type(doc.getElementById("ai-key"), "cle-envoyee");
+  server.gates.ai = later();
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick(5);
+  type(doc.getElementById("ai-model"), "modele-nouveau");
+  type(doc.getElementById("ai-key"), "cle-nouvelle");
+  type(doc.getElementById("ai-base"), "https://autre.test/v1");
+  server.gates.ai.release();
+  await tick();
+  assert.equal(settings.info().ai.model, "gpt-test", "the page knows what was saved");
+  assert.deepEqual(["ai-model", "ai-key", "ai-base"].map((id) => doc.getElementById(id).value), ["modele-nouveau", "cle-nouvelle", "https://autre.test/v1"]);
+  const status = doc.getElementById("ai-status").textContent;
+  assert.match(status, /^Branché : gpt-test répond/);
+  assert.match(status, /n’est pas encore enregistré/);
+  server.gates.ai = null;
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick();
+  assert.equal(posted("api/settings")[1].body.ai.apiKey, "cle-nouvelle");
+  assert.equal(doc.getElementById("ai-key").value, "", "a key that was saved is not kept in the field");
+  assert.match(doc.getElementById("ai-key").attrs.placeholder, /Clé enregistrée/);
+  assert.doesNotMatch(doc.getElementById("ai-status").textContent, /pas encore/);
+});
+
+test("a model chosen in the list while another one is being tested is told as not saved", async () => {
+  const server = savingServer();
+  const { settings, doc } = mount({ routes: { ...server.routes, "api/settings/models": () => json(200, { models: [{ id: "gpt-autre", label: "" }] }) } });
+  await settings.open("ai");
+  await tick();
+  type(doc.getElementById("ai-model"), "gpt");
+  server.gates.ai = later();
+  q(doc, '[data-settings="save-ai"]').click();
+  q(doc, '[data-settings="load-models"]').click();
+  await tick();
+  q(doc, '[data-model="gpt-autre"]').click();
+  server.gates.ai.release();
+  await tick();
+  assert.equal(doc.getElementById("ai-model").value, "gpt-autre");
+  assert.match(doc.getElementById("ai-status").textContent, /^Branché : gpt répond.*pas encore enregistré/);
+});
+
+test("what is typed while the voice or the profile is being saved stays too", async () => {
+  const server = savingServer();
+  const { settings, doc } = mount({ routes: server.routes });
+  await settings.open("voice");
+  await tick();
+  pick(doc, "voice-engine", "mistral");
+  server.gates.voice = later();
+  q(doc, '[data-settings="save-voice"]').click();
+  await tick(5);
+  pick(doc, "voice-engine", "elevenlabs");
+  type(doc.getElementById("voice-eleven-key"), "cle-factice-eleven");
+  server.gates.voice.release();
+  await tick();
+  assert.equal(q(doc, 'input[name="voice-engine"][value="elevenlabs"]').checked, true);
+  assert.equal(doc.getElementById("voice-eleven-key").value, "cle-factice-eleven");
+  assert.match(doc.getElementById("voice-status-line").textContent, /^Enregistré.*pas encore enregistré/);
+
+  tabButton(doc, "profile").click();
+  type(doc.getElementById("learner-name"), "Grace");
+  server.gates.learner = later();
+  q(doc, '[data-settings="save-profile"]').click();
+  await tick(5);
+  type(doc.getElementById("learner-about"), "Je débute.");
+  server.gates.learner.release();
+  await tick();
+  assert.equal(doc.getElementById("learner-about").value, "Je débute.");
+  assert.match(doc.getElementById("profile-status").textContent, /^Enregistré\. .*pas encore enregistré/);
+});
+
+test("a voice saved while the learner fills in another tab leaves that tab alone", async () => {
+  const server = savingServer();
+  const { settings, doc } = mount({ routes: server.routes });
+  await settings.open("voice");
+  await tick();
+  pick(doc, "voice-engine", "mistral");
+  type(doc.getElementById("voice-mistral-key"), "cle-factice");
+  server.gates.voice = later();
+  q(doc, '[data-settings="save-voice"]').click();
+  tabButton(doc, "profile").click();
+  const name = doc.getElementById("learner-name");
+  type(name, "Gra");
+  server.gates.voice.release();
+  await tick();
+  assert.ok(doc.getElementById("learner-name") === name, "the field being filled in is not drawn again");
+  tabButton(doc, "voice").click();
+  assert.equal(doc.getElementById("voice-mistral-key").value, "", "a key that was saved is not kept in the field");
+  assert.equal(q(doc, 'input[name="voice-engine"][value="mistral"]').checked, true);
+});
+
+test("two saves in a row: a slow first answer does not undo the second", async () => {
+  const server = savingServer();
+  const { settings, doc } = mount({ routes: server.routes });
+  await settings.open("ai");
+  await tick();
+  type(doc.getElementById("ai-model"), "modele-choisi");
+  server.gates.ai = later();
+  q(doc, '[data-settings="save-ai"]').click();
+  await tick(5);
+  tabButton(doc, "voice").click();
+  pick(doc, "voice-engine", "mistral");
+  q(doc, '[data-settings="save-voice"]').click();
+  await tick();
+  server.gates.ai.release();
+  await tick();
+  assert.deepEqual([server.saved.ai.model, server.saved.voice.engine], ["modele-choisi", "mistral"]);
+  assert.deepEqual([settings.info().ai.model, settings.info().voice.engine], ["modele-choisi", "mistral"]);
+});
+
 test("the message names what is missing: the address, not a key the service does not ask for", async () => {
   const custom = publicInfo({ ai: { provider: "custom", label: "Autre", baseUrl: "", model: "", hasKey: false, keySource: "", configured: false } });
   const missingAddress = { ...custom, ai: { ...custom.ai, model: "m" } };

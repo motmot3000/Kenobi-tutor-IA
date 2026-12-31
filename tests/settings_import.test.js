@@ -218,7 +218,7 @@ test("a file still being read when the learner goes elsewhere does not come back
   wish.value = "Je veux apprendre";
   slow.release();
   await tick();
-  assert.equal(doc.getElementById("course-wish"), wish, "the page being filled in is not drawn again");
+  assert.ok(doc.getElementById("course-wish") === wish, "the page being filled in is not drawn again");
   assert.equal(wish.value, "Je veux apprendre");
 
   q(doc, '[data-import-mode="file"]').click();

@@ -56,10 +56,16 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return data;
   }
 
-  async function load() {
-    info = await requestJson("api/settings");
-    return info;
+  // Each of these answers holds the settings as a whole. They are asked for one at a time: a slow answer would otherwise
+  // bring back the settings from before the next save.
+  let settingsLine = Promise.resolve();
+  function requestSettings(path, body) {
+    const answer = settingsLine.then(() => requestJson(path, body)).then((value) => (info = value));
+    settingsLine = answer.catch(() => {});
+    return answer;
   }
+
+  const load = () => requestSettings("api/settings");
 
   // The web version (everything in the browser), the self-hosted one (server.py) or the online one with accounts.
   const web = () => info?.mode === "browser";
@@ -69,13 +75,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     return (info?.providers || []).find((item) => item.id === id) || null;
   }
 
-  // A late answer never takes the place of something newer. Each subject (the file being read, the list of models…) counts
-  // what is asked and what the learner does since: an answer is used only while nothing came after its own request.
+  // A late answer never takes the place of something newer. Each subject (the file being read, the list of models, the form
+  // of a tab…) counts what is asked and what the learner does: turn() adds one, watch() only looks. Both give a function
+  // that is true while nothing came after.
   const turns = new Map();
-  function turn(subject) {
-    const number = (turns.get(subject) || 0) + 1;
-    turns.set(subject, number);
+  function watch(subject) {
+    const number = turns.get(subject);
     return () => turns.get(subject) === number;
+  }
+  function turn(subject) {
+    turns.set(subject, (turns.get(subject) || 0) + 1);
+    return watch(subject);
   }
 
   // A request in flight disables its button, so that a second click cannot send it twice (a model test is billed).
@@ -215,7 +225,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   async function vault(action, extra = {}) {
-    info = await requestJson("api/settings/vault", { action, ...extra });
+    await requestSettings("api/settings/vault", { action, ...extra });
     hooks.onSaved(info);
     return info;
   }
@@ -230,6 +240,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
       renderModels();
       return;
     }
+    const focused = focusedKey();
     const same = info.ai.provider === current.id;
     const hasKey = same && info.ai.hasKey;
     const parts = [];
@@ -249,6 +260,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
         `<input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${hasKey ? "Clé enregistrée — laisse vide pour la garder" : "Colle ta clé ici"}">`, hint.join(" · ")));
     }
     box.innerHTML = parts.join("");
+    if (focused) document.querySelector(focused)?.focus();
     models = [];
     renderModels();
   }
@@ -309,31 +321,33 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
+  // A form changed since it was sent stays as it is: the status of the save then says that the change is not in it.
+  function tellSaved(id, untouched) {
+    return (text, tone) => setStatus(id, untouched() ? text : `${text} Ce que tu as changé depuis n’est pas encore enregistré.`, tone);
+  }
+
   async function saveAi() {
     const patch = aiPatch();
     if (!patch.provider) return setStatus("ai-status", "Choisis un fournisseur.", "error");
     if (!patch.model) return setStatus("ai-status", "Choisis un modèle.", "error");
+    const untouched = watch("ai");
+    const tell = tellSaved("ai-status", untouched);
     setStatus("ai-status", "Enregistrement…");
     try {
-      info = await requestJson("api/settings", { ai: patch });
-      if ($("ai-key")) $("ai-key").value = "";
+      const { ai } = await requestSettings("api/settings", { ai: patch });
+      if (untouched()) {
+        delete drafts.ai;
+        renderProviderFields(); // the key is saved: its field is empty and says so
+      }
       hooks.onSaved(info);
-      if (!info.ai.configured) return setStatus("ai-status", `Enregistré, mais il manque ${info.ai.baseUrl ? "la clé d’API" : "l’adresse de l’API"}.`, "error");
+      if (!ai.configured) return tell(`Enregistré, mais il manque ${ai.baseUrl ? "la clé d’API" : "l’adresse de l’API"}.`, "error");
       setStatus("ai-status", "Essai du modèle…");
       const result = await requestJson("api/settings/test", {});
-      setStatus("ai-status", `Branché : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
-      renderProviderHint();
-      hooks.onSaved(info);
+      tell(`Branché : ${result.model} répond (premier mot en ${C.formatSeconds(result.firstToken) || "moins d’une seconde"}).`, "ok");
     } catch (error) {
-      setStatus("ai-status", C.userMessage(error), "error");
-      hooks.onSaved(info);
+      tell(C.userMessage(error), "error");
     }
-  }
-
-  function renderProviderHint() {
-    const typed = $("ai-model")?.value;
-    renderProviderFields();
-    if ($("ai-model")) $("ai-model").value = typed || "";
+    hooks.onSaved(info);
   }
 
   // Voix
@@ -504,15 +518,17 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   async function saveVoice({ quiet = false } = {}) {
+    const untouched = watch("voice");
     try {
       const patch = voicePatch();
       await redeemTyped(patch.local);
-      info = await requestJson("api/settings", { voice: patch });
+      await requestSettings("api/settings", { voice: patch });
       voiceStatus = await requestJson("api/voice/status");
       hooks.onSaved(info);
       if (!quiet) {
-        renderPanel({ discard: "voice" });
-        setStatus("voice-status-line", voiceStatus.ready ? "Enregistré : la voix est prête." : voiceStatus.problem, voiceStatus.ready ? "ok" : "error");
+        if (untouched() && shownTab === "voice") renderPanel({ discard: "voice" });
+        else if (untouched()) delete drafts.voice;
+        tellSaved("voice-status-line", untouched)(voiceStatus.ready ? "Enregistré : la voix est prête." : voiceStatus.problem, voiceStatus.ready ? "ok" : "error");
       }
       return true;
     } catch (error) {
@@ -597,10 +613,11 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   async function saveProfile() {
+    const untouched = watch("profile");
     try {
-      info = await requestJson("api/settings", { learner: { name: $("learner-name").value, about: $("learner-about").value } });
+      await requestSettings("api/settings", { learner: { name: $("learner-name").value, about: $("learner-about").value } });
       hooks.onSaved(info);
-      setStatus("profile-status", "Enregistré.", "ok");
+      tellSaved("profile-status", untouched)("Enregistré.", "ok");
     } catch (error) {
       setStatus("profile-status", C.userMessage(error), "error");
     }
@@ -727,6 +744,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
     const choice = event.target.closest("[data-model]");
     if (choice) {
+      turn("ai");
       $("ai-model").value = choice.dataset.model;
       renderModels();
       return;
@@ -736,7 +754,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     else if (action === "load-models") once("models", '[data-settings="load-models"]', loadModels);
     else if (action === "save-ai") once("save-ai", '[data-settings="save-ai"]', saveAi);
     else if (action === "forget-ai-key") {
-      requestJson("api/settings", { ai: { clearKey: true } }).then((value) => { info = value; hooks.onSaved(info); renderProviderHint(); }).catch((error) => setStatus("ai-status", C.userMessage(error), "error"));
+      requestSettings("api/settings", { ai: { clearKey: true } }).then(() => { hooks.onSaved(info); renderProviderFields(); }).catch((error) => setStatus("ai-status", C.userMessage(error), "error"));
     } else if (action === "save-voice") once("save-voice", '[data-settings="save-voice"]', saveVoice);
     else if (action === "test-voice") once("test-voice", '[data-settings="test-voice"]', testVoice);
     else if (action === "load-voices") once("load-voices", '[data-settings="load-voices"]', loadVoices);
@@ -744,7 +762,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     else if (action === "save-profile") once("save-profile", '[data-settings="save-profile"]', saveProfile);
     else if (action === "pick-backup") $("backup-file")?.click();
     else if (action === "voice-unpair") {
-      requestJson("api/settings", { voice: { local: { clear: true } } }).then((value) => { info = value; hooks.onSaved(info); refreshLocalVoice(); }).catch((error) => setStatus("voice-status-line", C.userMessage(error), "error"));
+      requestSettings("api/settings", { voice: { local: { clear: true } } }).then(() => { hooks.onSaved(info); refreshLocalVoice(); }).catch((error) => setStatus("voice-status-line", C.userMessage(error), "error"));
     } else if (action === "vault-unlock") {
       vault("unlock", { passphrase: $("vault-unlock-pass")?.value || "" }).then(() => renderPanel()).catch((error) => setStatus("vault-unlock-status", C.userMessage(error), "error"));
     } else if (action === "vault-save") {
@@ -765,7 +783,13 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
     }
   }
 
+  // Only the fieldset of a tab goes with its « Enregistrer »: the vault and the sounds apply their choices themselves.
+  function noteChange(event) {
+    if (event.target.closest("fieldset")) turn(shownTab);
+  }
+
   function handleSettingsChange(event) {
+    noteChange(event);
     if (event.target.id === "ai-provider") {
       forgetModels();
       $("ai-model").value = info.ai.provider === event.target.value ? info.ai.model : "";
@@ -786,6 +810,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   }
 
   function handleSettingsInput(event) {
+    noteChange(event);
     if (event.target.id === "ai-model") renderModels();
     else if (event.target.id === "ai-key" || event.target.id === "ai-base") forgetModels();
   }
@@ -1198,7 +1223,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
   // The voice bridge opens Kenobi with #voix=<port>-<one-time code>: the code is taken like a pasted one.
   async function pairVoice(code) {
     const pairing = await window.KenobiVoice.redeemCode(code);
-    info = await requestJson("api/settings", { voice: { engine: "local", local: { code: pairing } } });
+    await requestSettings("api/settings", { voice: { engine: "local", local: { code: pairing } } });
     hooks.onSaved(info);
     return info;
   }
