@@ -147,10 +147,13 @@ class HelperTests(unittest.TestCase):
 
     def test_kenobi_opens_in_firefox_when_it_is_there(self):
         with mock.patch.object(bridge_module, "_firefox_command", return_value=[sys.executable, "-c", "pass"]), \
+        started, popen = [], subprocess.Popen
                 mock.patch.object(bridge_module.webbrowser, "open") as default:
+                mock.patch.object(bridge_module.subprocess, "Popen", lambda *a, **k: started.append(popen(*a, **k))), \
             self.assertEqual(bridge_module._open_browser("http://192.168.1.20:8192/#terminal=8194-x"), "Firefox")
             default.assert_not_called()
         with mock.patch.object(bridge_module, "_firefox_command", return_value=None), \
+        self.assertEqual(started[0].wait(20), 0)
                 mock.patch.object(bridge_module.webbrowser, "open", return_value=True) as default:
             self.assertEqual(bridge_module._open_browser("http://kenobi/"), "ton navigateur")
             default.assert_called_once_with("http://kenobi/")
