@@ -56,7 +56,8 @@
   // ── Voix de Kenobi ────────────────────────────────────────────────────────
 
   const player = {
-    sources: new Set(), until: 0, chain: Promise.resolve(), gen: 0, pending: 0, lastEnd: -1e9,
+    sources: new Map(), // each sound on its way out, with the timer of its `onStart`
+    until: 0, chain: Promise.resolve(), gen: 0, pending: 0, lastEnd: -1e9,
     playing() { return this.sources.size > 0 || this.pending > 0; },
     // `wanted()` est redemandé une fois le son décodé : une réponse interrompue ne s'entend jamais.
     // `onStart()` est appelé au moment où ce morceau commence vraiment à s'entendre (sous-titre).
@@ -68,29 +69,29 @@
       try {
         const bytes = Uint8Array.from(atob(b64), (character) => character.charCodeAt(0));
         decoded = owned.ctx.decodeAudioData(bytes.buffer);
+        decoded.catch(() => {}); // a sound that cannot be read is left out when its turn comes, below
       } catch {
         return;
       }
       this.pending += 1;
-      const settle = () => { this.pending = Math.max(0, this.pending - 1); };
       this.chain = this.chain.then(() => decoded).then((buffer) => {
-        settle();
-        if (gen !== this.gen || call !== owned || (wanted && !wanted())) { display(); return; }
+        if (gen !== this.gen || call !== owned || (wanted && !wanted())) return;
         const source = owned.ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(owned.gain);
         const at = Math.max(owned.ctx.currentTime + 0.02, this.until);
         source.start(at);
         this.until = at + buffer.duration;
-        this.sources.add(source);
-        if (onStart) setTimeout(() => { if (this.sources.has(source)) onStart(); }, Math.max(0, (at - owned.ctx.currentTime) * 1000));
+        this.sources.set(source, onStart && setTimeout(onStart, Math.max(0, (at - owned.ctx.currentTime) * 1000)));
         source.onended = () => { this.sources.delete(source); this.lastEnd = performance.now(); display(); };
+      }).catch(() => {}).then(() => {
+        if (gen === this.gen) this.pending -= 1; // stop() starts a new count
         display();
-      }).catch(() => { settle(); display(); });
+      });
     },
     stop() {
       this.gen += 1;
-      for (const source of this.sources) { source.onended = null; try { source.stop(); } catch { /* déjà fini */ } }
+      for (const [source, timer] of this.sources) { clearTimeout(timer); source.onended = null; try { source.stop(); } catch { /* déjà fini */ } }
       this.sources.clear();
       this.until = 0;
       this.chain = Promise.resolve();
@@ -942,9 +943,7 @@
     turn = null;
     utt = null; ring = []; ringMs = 0; carry = "";
     vad?.reset();
-    player.gen += 1;
-    for (const source of player.sources) { source.onended = null; try { source.stop(); } catch { /* déjà fini */ } }
-    player.sources.clear(); player.until = 0; player.chain = Promise.resolve(); player.pending = 0; player.lastEnd = -1e9;
+    player.stop();
     if (ended) {
       if (ended.meter) { ended.meter.port.onmessage = null; ended.meter.disconnect(); }
       ended.source?.disconnect?.();

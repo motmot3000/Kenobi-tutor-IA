@@ -259,9 +259,9 @@ function makeAudioContextClass(world) {
         start(at) {
           this.startedAt = at;
           world.started.push(this);
-          setTimer(world, () => { if (!this.stopped) this.onended?.(); }, (at + this.buffer.duration) * 1000 - world.now);
+          this.end = setTimer(world, () => this.onended?.(), (at + this.buffer.duration) * 1000 - world.now);
         },
-        stop() { this.stopped = true; }
+        stop() { this.stopped = true; clearTimer(world, this.end); }
       };
     }
     decodeAudioData(buffer) {
