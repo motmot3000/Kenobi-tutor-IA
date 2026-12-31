@@ -17,6 +17,7 @@ _KENOBI_BLOCK = re.compile(r"```[ \t]*kenobi[-_][^\n]*\n[\s\S]*?(?:```|$)")
 _CODE_BLOCK = re.compile(r"```.*?(?:```|$)", re.S)
 _STRONG = re.compile(r"(\*\*|__|~~)(.+?)\1")
 _EMPHASIS = re.compile(r"(?<![\w*])[*_](?!\s)(.+?)(?<!\s)[*_](?![\w*])")
+_EMPHASIS_CLOSE = re.compile(r"\S[*_](?![\w*])")
 _EMPHASIS_OPEN = re.compile(r"\*\*|__|~~|(?<![\w*])[*_](?!\s)")
 _DOUBLE_MARKER = re.compile(r"\*\*|__|~~")
 _ANY_MARKER = re.compile(r"[*_~]")
@@ -46,6 +47,14 @@ def strip_interface_blocks(text):
     return _KENOBI_BLOCK.sub(" ", text or "")
 
 
+def _strip_italics(line):
+    end = 0
+    for close in _EMPHASIS_CLOSE.finditer(line):
+        end = close.end()
+    # Past the last marker that can close an italic, each one would look for its end up to the end of the line, in vain.
+    return _EMPHASIS.sub(r"\1", line[:end]) + line[end:]
+
+
 def normalize(text):
     if not isinstance(text, str):
         return ""
@@ -60,22 +69,21 @@ def normalize(text):
         line = re.sub(r"^\s{0,3}#{1,6}\s*", "", line)
         line = re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+", "", line)
         line = re.sub(r"^\s*>\s?", "", line)
-        line = _STRONG.sub(r"\2", line)
-        line = _EMPHASIS.sub(r"\1", line)
+        line = _strip_italics(_STRONG.sub(r"\2", line))
         line = re.sub(r"^\s*\|.*\|\s*$", "", line)
-        line = re.sub(r"^\s*[-=_*|:\s]{3,}$", "", line)
+        line = re.sub(r"^[-=_*|:\s]{3,}$", "", line)
         line = line.strip()
         if line:
             lines.append(line)
     # Une ligne devient une phrase (une pause), sans point ajouté à la dernière.
     text = " ".join(line if i == len(lines) - 1 or line[-1] in ".!?…:;," else line + "."
                     for i, line in enumerate(lines))
+    text = _SPACES.sub(" ", text)  # before the patterns below, which would start again from each space of a long run
     for pattern, spoken in _SYMBOLS:
         text = pattern.sub(spoken, text)
-    text = _drop_symbols(text)
-    text = re.sub(r"\s+([,.!?…;:])", r"\1", text)
-    text = re.sub(r"([.!?…])\1+", r"\1", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = _SPACES.sub(" ", _drop_symbols(text))
+    text = re.sub(r" ([,.!?…;:])", r"\1", text)
+    return re.sub(r"([.!?…])\1+", r"\1", text).strip()
 
 
 _UNITS = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit",
@@ -249,7 +257,7 @@ class StreamSegmenter:
         # The line is read again only when a marker that can change the answer has come.
         if (_CLOSING_MARKER if self.inside else _ANY_MARKER).search(lines[-1]):
             text = _STRONG.sub(r"\2", self.buffer[self.line:end])
-            self.inside = bool(_EMPHASIS_OPEN.search(_EMPHASIS.sub(r"\1", text)))
+            self.inside = bool(_EMPHASIS_OPEN.search(_strip_italics(text)))
             if not self.inside and not _DOUBLE_MARKER.search(text):
                 self.line = end  # all that was opened is closed: what follows is read on its own
         return self.inside

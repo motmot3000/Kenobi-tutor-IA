@@ -64,6 +64,19 @@ test("a block or a bold never closed is not read again at each delta", () => {
   }
 });
 
+test("a line full of asterisks or spaces is cleaned in a time that follows its length", () => {
+  const cases = [["*a ".repeat(60000), "*a ".repeat(60000).trim()], ["Un" + " ".repeat(24000) + "mot", "Un mot"],
+    [" ".repeat(60000) + "x", "x"], ["*a ".repeat(60000) + "b*", "a " + "*a ".repeat(59999) + "b"]];
+  for (const [text, said] of cases) {
+    let result = "";
+    const spent = cpuSeconds(() => { result = S.normalize(text); });
+    assert.ok(spent < 1, `${JSON.stringify(text.slice(0, 6))}: ${spent} s`);
+    assert.ok(result === said, JSON.stringify(result.slice(0, 60)));
+  }
+  assert.equal(S.normalize("Ça  coûte 5 \u00a0 €  ,\tsoit  50 \u202f %  !  A  ->  B 😀 . . "),
+    "Ça coûte 5 euros, soit 50 pour cent! A, B.");
+});
+
 test("a number with separators is read as one", () => {
   const cases = [
     ["2 500 euros", "deux mille cinq cents euros"], ["1 000 lignes", "mille lignes"],

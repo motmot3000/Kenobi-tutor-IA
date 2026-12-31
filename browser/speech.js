@@ -35,12 +35,13 @@
   const STRONG = re("(\\*\\*|__|~~)([^\\n]+?)\\1");
   const EMPHASIS = re(`(?<![${WORD}*])[*_](?![${WS}])([^\\n]+?)(?<![${WS}])[*_](?![${WORD}*])`);
   const TABLE_ROW = re(`^[${WS}]*\\|[^\\n]*\\|[${WS}]*$`);
-  const RULE = re(`^[${WS}]*[-=_*|:${WS}]{3,}$`);
+  const RULE = re(`^[-=_*|:${WS}]{3,}$`);
   const SYMBOL_CHARS = /[\p{So}\p{Sk}\p{Cs}\p{Co}\u200d\ufe0f]/gu;
-  const SPACE_BEFORE_PUNCT = re(`[${WS}]+([,.!?…;:])`);
+  const SPACE_BEFORE_PUNCT = re(" ([,.!?…;:])");
   const REPEATED_PUNCT = re("([.!?…])\\1+");
+  const SPACE = re(`[${WS}]`, "u");
   const WS_RUN = re(`[${WS}]+`);
-  const STRIP = re(`^[${WS}]+|[${WS}]+$`);
+  const EMPHASIS_CLOSE = re(`[^${WS}][*_](?![${WORD}*])`);
   const EMPHASIS_OPEN = re(`\\*\\*|__|~~|(?<![${WORD}*])[*_](?![${WS}])`, "u");
   const DOUBLE_MARKER = /\*\*|__|~~/u;
   const ANY_MARKER = /[*_~]/u;
@@ -65,8 +66,12 @@
   const TENS = { 20: "vingt", 30: "trente", 40: "quarante", 50: "cinquante", 60: "soixante",
     70: "septante", 80: "huitante", 90: "nonante" };
 
+  // Trimmed by index, as in providers.js: a pattern would start again from each space of a long run.
   function strip(text) {
-    return text.replace(STRIP, "");
+    let from = 0, to = text.length;
+    while (from < to && SPACE.test(text[from])) from += 1;
+    while (to > from && SPACE.test(text[to - 1])) to -= 1;
+    return text.slice(from, to);
   }
 
   // Length in code points, like Python's len().
@@ -86,6 +91,13 @@
     return requireString(text || "").replace(KENOBI_BLOCK, " ");
   }
 
+  function stripItalics(line) {
+    let end = 0;
+    for (const close of line.matchAll(EMPHASIS_CLOSE)) end = close.index + close[0].length;
+    // Past the last marker that can close an italic, each one would look for its end up to the end of the line, in vain.
+    return line.slice(0, end).replace(EMPHASIS, "$1") + line.slice(end);
+  }
+
   function normalize(text) {
     if (typeof text !== "string") return "";
     text = stripInterfaceBlocks(text)
@@ -96,18 +108,18 @@
       .replace(URL, "lien");
     const lines = [];
     for (let line of text.split(LINE_BREAK)) {
-      line = line.replace(HEADING, "").replace(BULLET, "").replace(QUOTE, "").replace(STRONG, "$2")
-        .replace(EMPHASIS, "$1").replace(TABLE_ROW, "").replace(RULE, "");
-      line = strip(line);
+      line = stripItalics(line.replace(HEADING, "").replace(BULLET, "").replace(QUOTE, "").replace(STRONG, "$2"));
+      line = strip(line.replace(TABLE_ROW, "").replace(RULE, ""));
       if (line) lines.push(line);
     }
     // A line becomes a sentence (a pause), without a full stop added to the last one.
     text = lines.map((line, index) =>
       index === lines.length - 1 || ".!?…:;,".includes(line[line.length - 1]) ? line : line + "."
     ).join(" ");
+    text = text.replace(WS_RUN, " ");  // before the patterns below, which would start again from each space of a long run
     for (const [pattern, spoken] of SYMBOLS) text = text.replace(pattern, spoken);
-    text = text.replace(SYMBOL_CHARS, "").replace(SPACE_BEFORE_PUNCT, "$1").replace(REPEATED_PUNCT, "$1");
-    return strip(text.replace(WS_RUN, " "));
+    text = text.replace(SYMBOL_CHARS, "").replace(WS_RUN, " ");
+    return strip(text.replace(SPACE_BEFORE_PUNCT, "$1").replace(REPEATED_PUNCT, "$1"));
   }
 
   // `final` is false when "mille" follows: "deux cent mille", but "deux cents".
@@ -304,7 +316,7 @@
       // The line is read again only when a marker that can change the answer has come.
       if ((this.inside ? CLOSING_MARKER : ANY_MARKER).test(last)) {
         const text = this.buffer.slice(this.line, end).replace(STRONG, "$2");
-        this.inside = EMPHASIS_OPEN.test(text.replace(EMPHASIS, "$1"));
+        this.inside = EMPHASIS_OPEN.test(stripItalics(text));
         // All that was opened is closed: what follows is read on its own.
         if (!this.inside && !DOUBLE_MARKER.test(text)) this.line = end;
       }

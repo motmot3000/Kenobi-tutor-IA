@@ -66,6 +66,16 @@ class SpeechFlowTests(unittest.TestCase):
                 self.assertLess(cpu_seconds(lambda: [self.assertEqual(feed(text[index:index + 8]), [])
                                                      for index in range(0, len(text), 8)]), 1)
 
+    def test_a_line_full_of_asterisks_or_spaces_is_cleaned_in_a_time_that_follows_its_length(self):
+        for text, said in (("*a " * 8000, ("*a " * 8000).strip()), ("Un" + " " * 24000 + "mot", "Un mot"),
+                           (" " * 24000 + "x", "x"), ("*a " * 8000 + "b*", ("a " + "*a " * 7999 + "b"))):
+            with self.subTest(text=text[:6]):
+                result = []
+                self.assertLess(cpu_seconds(lambda: result.append(speech_text.normalize(text))), 1)
+                self.assertEqual(result, [said])
+        self.assertEqual(speech_text.normalize("Ça  coûte 5 \u00a0 €  ,\tsoit  50 \u202f %  !  A  ->  B 😀 . . "),
+                         "Ça coûte 5 euros, soit 50 pour cent! A, B.")
+
     def test_a_number_with_separators_is_read_as_one(self):
         for text, spoken in (("2 500 euros", "deux mille cinq cents euros"), ("1 000 lignes", "mille lignes"),
                              ("999 999 grains", "neuf cent nonante-neuf mille neuf cent nonante-neuf grains"),
