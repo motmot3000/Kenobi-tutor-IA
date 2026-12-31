@@ -73,6 +73,23 @@ for (const [name, locks] of [["with the locks of the browser", true], ["in a bro
   });
 }
 
+test("hanging up before the browser gives the line does not keep it", async () => {
+  const browser = createBrowser();
+  const { request } = browser.locks;
+  let give;
+  const slow = new Promise((resolve) => { give = resolve; });
+  browser.locks.request = async (...args) => { await slow; return request(...args); };
+  const [first, second] = [createEnv({ browser }), createEnv({ browser })];
+  initCall(first);
+  first.api.open();
+  await flushAll(30);
+  element(first, "call-hangup").click();
+  give();
+  await flushAll(30);
+  assert.equal(first.world.streams.length, 0);
+  assert.equal(await startCall(second), true);
+});
+
 test("in a browser without locks, a tab that crashed does not hold the line for long", async () => {
   const browser = createBrowser({ locks: false });
   const [crashed, second] = [createEnv({ browser }), createEnv({ browser })];

@@ -73,7 +73,7 @@ function compare({ samples, rate }, hz) {
 }
 
 test("the voice is recorded as it is, without what the microphone hears above it", async () => {
-  for (const rate of [44100, 48000, 96000]) {
+  for (const rate of [24000, 44100, 48000, 96000]) { // 24 kHz: a Bluetooth headset
     for (const hz of [200, 1000, 4000]) {
       const sentence = await record(rate, hz);
       assert.equal(sentence.rate, 16000);
@@ -81,7 +81,7 @@ test("the voice is recorded as it is, without what the microphone hears above it
       assert.ok(Math.abs(kept) < 0.1, `${hz} Hz at ${rate}: ${kept.toFixed(2)} dB`);
       assert.ok(rest < -50, `${hz} Hz at ${rate}: ${rest.toFixed(1)} dB of something else`);
     }
-    for (const hz of [9000, 10000, 12000, 15000]) {
+    for (const hz of [9000, 10000, 12000, 15000].filter((tone) => tone < rate / 2)) {
       const { kept, rest } = compare(await record(rate, hz), 16000 - hz);
       assert.ok(Math.max(kept, rest) < -45, `${hz} Hz at ${rate} folds back: ${kept.toFixed(1)} dB`);
     }
@@ -122,20 +122,19 @@ test("a page that freezes while someone starts to speak loses nothing of the sen
   assert.ok(Math.abs(spoken - 1.6) < 0.01, `${spoken} s of the 1.6 s said`);
 });
 
-test("each call listens to the room afresh, though its audio clock starts again", async () => {
+test("each call listens to the room afresh: its audio clock starts again", async () => {
   const env = createEnv();
   await startCall(env);
-  await feed(env, 0.02, 6000); // a noisy room: the gate rises
+  await feed(env, 0.001, 6000);
   env.api.hangup();
   await flushAll();
   env.world.now = 0;
   element(env, "call-start").click();
   await flushAll(30);
-  await feed(env, 0.001, 400);
-  await feed(env, 0.03, 1200); // a soft voice, in a quiet one
+  await feed(env, 0.02, 2000); // a fan, louder than anything in the first call
   await feed(env, 0.001, 800);
   await flushAll();
-  assert.equal(env.world.turns.length, 1);
+  assert.equal(env.world.turns.length, 0, "a steady noise is not a sentence");
 });
 
 test("the audio thread hands its frames over, it does not copy them", () => {
