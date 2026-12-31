@@ -168,6 +168,75 @@ test("code waiting for the editor does not follow a change of file either", asyn
   assert.equal(bench.bridge.code("boucles-1/solution.py"), "print('solution')\n");
 });
 
+test("code that waited never takes the place of a text in conflict: « Garder ma version » saves what was typed", async () => {
+  const bench = await boot();
+  await bench.type(DRAFT);
+  bench.bridge.external(A, "print('modifié ailleurs')\n");
+  await bench.advance(700);
+  assert.equal(bench.$("file-conflict").hidden, false);
+  await bench.drop();
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  await bench.reconnect();
+  await bench.advance(1000);
+  assert.equal(bench.value(), DRAFT, "the typed text is still on screen");
+  assert.match(bench.toasts.join("\n"), /choisis d’abord/);
+  await bench.conflict("keep");
+  assert.equal(bench.bridge.code(A), DRAFT);
+});
+
+test("a conflict found when the bridge comes back keeps the typed text and says the code was not placed", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  bench.bridge.external(A, "print('modifié ailleurs')\n");
+  await bench.reconnect();
+  await bench.advance(1000);
+  assert.equal(bench.value(), DRAFT);
+  assert.equal(bench.$("file-conflict").hidden, false);
+  assert.match(bench.toasts.at(-1), /Le code de Kenobi n’a pas été placé/);
+  assert.equal(bench.bridge.code(A), "print('modifié ailleurs')\n");
+});
+
+test("code that waited never takes the place of a text whose save failed", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  bench.bridge.refuseSaves = "Le pont du terminal n’a pas pu traiter la demande.";
+  await bench.reconnect();
+  assert.equal(bench.value(), DRAFT);
+  assert.match(bench.toasts.at(-1), /Le code de Kenobi n’a pas été placé/);
+  bench.bridge.refuseSaves = "";
+  await bench.ctrlS();
+  assert.equal(bench.bridge.code(A), DRAFT);
+  assert.equal(bench.value(), DRAFT);
+});
+
+test("code that waited goes in once the typed text is saved, says so and leaves the focus where it was", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  const message = bench.$("message-input");
+  bench.realm.document.activeElement = message;
+  await bench.reconnect();
+  assert.equal(bench.value(), "print('reponse de Kenobi')\n");
+  assert.deepEqual(bench.of("save").map((save) => save.code), [DRAFT], "the typed text was saved first");
+  assert.match(bench.toasts.at(-1), /Ctrl\+Z/);
+  assert.equal(bench.realm.focused, message);
+});
+
+test("code asked for over a text in conflict waits for the choice", async () => {
+  const bench = await boot();
+  bench.bridge.external(A, "print('autre')\n");
+  await bench.type("print('moi')\n");
+  await bench.advance(700);
+  bench.terminal.loadCode("print('reponse')");
+  assert.equal(bench.value(), "print('moi')\n");
+  assert.match(bench.toasts.at(-1), /choisis d’abord «\sGarder ma version\s» ou «\sRecharger le fichier\s»/);
+});
+
 // ── Saving before the socket closes ────────────────────────────────────────
 
 test("leaving for a lesson without terminal saves first and closes the socket after, without a false failure", async () => {

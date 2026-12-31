@@ -21,6 +21,7 @@ class FakeBridge {
     this.files = new Map(Object.entries(files).map(([key, code]) => [key, { code, mtime: this.clock }]));
     this.captured = true;
     this.saveReplies = true;
+    this.refuseSaves = "";
   }
 
   code(key) {
@@ -41,6 +42,7 @@ class FakeBridge {
       return file ? { t: "file", exists: true, code: file.code, path, mtime: file.mtime } : { t: "file", exists: false, code: "", path };
     }
     if (message.t === "save") {
+      if (this.refuseSaves) return { t: "error", message: this.refuseSaves, for: "save" };
       if (file && (!message.mtime || message.mtime !== file.mtime)) {
         return { t: "conflict", file: message.file, mtime: file.mtime, message: "Le fichier a changé sur le disque." };
       }

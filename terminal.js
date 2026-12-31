@@ -1530,10 +1530,8 @@
   // Back from the bridge (or the drawer opened again): save what was typed in the meantime where it belongs,
   // otherwise read the file; then send the drafts of the files left behind.
   function resumeDocument() {
-    if (dirty()) {
-      if (conflictHere()) applyQueuedCode();
-      else save().then(applyQueuedCode);
-    } else loadFile();
+    if (dirty()) save().then(applyQueuedCode);
+    else loadFile();
     updateEditable();
     updateDirty();
     flushDrafts();
@@ -1547,15 +1545,18 @@
     return Promise.resolve();
   }
 
+  // Never over a text that is not saved: it would only be left in the undo history, and « Garder ma version » would
+  // then save Kenobi's code.
   function applyQueuedCode() {
-    if (!queuedCode || !loaded()) return;
-    if (queuedCode.key !== docKey()) {
-      queuedCode = null;
-      return;
-    }
-    const { text } = queuedCode;
+    if (!queuedCode || !loaded() || !connected()) return;
+    const { key, text } = queuedCode;
     queuedCode = null;
+    if (key !== docKey()) return;
+    if (dirty()) return hooks.toast("Le code de Kenobi n’a pas été placé dans l’éditeur : ton texte n’est pas encore enregistré. Quand il le sera, clique de nouveau sur « Éditeur ».");
+    const active = document.activeElement;
     editor.replaceAll(text);
+    active?.focus?.({ preventScroll: true }); // the learner may be writing to Kenobi meanwhile
+    hooks.toast("Code de Kenobi placé dans l’éditeur. Ctrl+Z pour retrouver le tien.");
   }
 
   async function keepMine() {
@@ -1771,6 +1772,7 @@
     setOpen(true);
     if (!editor) return;
     const text = String(code || "").replace(/\n?$/, "\n");
+    if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis d’abord « Garder ma version » ou « Recharger le fichier », puis clique de nouveau sur « Éditeur ».");
     if (status !== "ready" || !loaded()) {
       // Kept for the file open now, and for that one only: another lesson or file must never receive it.
       queuedCode = { key: docKey(), text };
