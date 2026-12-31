@@ -151,10 +151,6 @@
           if (closed) return;
           closed = true;
           local.abort();
-          if (error?.name === "AbortError" || error?.code === "cancelled" || error?.status === 499) {
-            try { controller.close(); } catch { /* closed */ }
-            return;
-          }
           if (!KNOWN_ERRORS.includes(error?.name)) {
             try { root.console?.error?.("Kenobi (version web) :", error); } catch { /* no console */ }
           }
@@ -715,13 +711,7 @@
   // (empty message, incomplete setting) are not counted.
   async function health() {
     const ai = await aiConfig();
-    let agent;
-    try {
-      agent = lazy.tutor().status(ai);
-    } catch {
-      agent = { connected: ai.configured, configured: ai.configured, name: "Kenobi", model: ai.model, provider: ai.label,
-        providerId: ai.provider, problem: "", detail: "" };
-    }
+    const agent = lazy.tutor().status(ai);
     if (ai.configured && (ai.locked || ai.unconfirmed)) {
       agent.problem = ai.locked ? LOCKED_TEXT : unconfirmedModel(ai.baseUrl).message;
       agent.detail = agent.problem;
@@ -765,7 +755,7 @@
     const data = await loadSettings();
     const ai = await requireAi();
     const documentText = await documentForSession(state, String(payload.sessionId || ""));
-    return json(200, await lazy.tutor().chat(state, payload, { ai, learner: learnerOf(data), documentText }));
+    return json(200, await lazy.tutor().chat(state, payload, { ai, learner: learnerOf(data), signal: request.signal, documentText }));
   }
 
   async function listModels(request) {
@@ -1192,13 +1182,18 @@
     return method === "HEAD" ? new Response(null, response) : response; // its headers alone
   }
 
+  // Ends as fetch does: a request that the page gives up is over at once, whatever its route still does.
   async function respond(method, url, input, init) {
+    const { abortable, abortError } = lazy.providers()._net;
+    let request = null;
     try {
       const route = routeOf(method, pathOf(url));
       checkSize(pathOf(url), knownSize(init?.body)); // before the page copies it into a request
-      const request = input instanceof Request && !init ? input : new Request(input, init);
-      return await route(request, url);
+      request = input instanceof Request && !init ? input : new Request(input, init);
+      if (request.signal.aborted) throw abortError();
+      return await abortable(Promise.resolve(route(request, url)), request.signal);
     } catch (error) {
+      if (request?.signal.aborted) throw abortError();
       if (!KNOWN_ERRORS.includes(error?.name)) {
         try { root.console?.error?.("Kenobi (version web) :", error); } catch { /* no console */ }
       }

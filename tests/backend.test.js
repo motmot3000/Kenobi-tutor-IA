@@ -380,6 +380,47 @@ test("half of an emoji, cut by a program, does not stay in the progress", async 
   assert.equal((await post("state", saved, { "If-Match": `"${next}"` })).status, 200);
 });
 
+test("a stream that stops by itself says so", async (context) => {
+  const Providers = require("../browser/providers.js");
+  await plugModel();
+  await openSession();
+  context.mock.method(Providers, "streamChat", async function* () {
+    yield ["delta", "Bon"];
+    throw new Providers.ProviderError(499, "Réponse interrompue.", "cancelled");
+  });
+  const list = await events(await post("chat/stream", { sessionId: "session-web-1", message: "Bonjour" }));
+  assert.deepEqual(list, [["delta", { text: "Bon" }], ["error", { message: "Réponse interrompue.", status: 499 }]]);
+});
+
+test("a request that the page gives up is over at once, and stops the model", async (context) => {
+  await plugModel();
+  await openSession();
+  let asked = null;
+  Backend._internals.setNativeFetch((input, init) => {
+    if (!String(input).includes("llm.test")) return fakeFetch(input, init);
+    asked = init.signal;
+    return new Promise(() => {}); // a model that never answers
+  });
+  context.after(() => Backend._internals.setNativeFetch(fakeFetch));
+  const controller = new AbortController();
+  const answer = api("chat", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: "session-web-1", message: "Bonjour" }) });
+  while (!asked) await new Promise((resolve) => setTimeout(resolve, 1));
+  controller.abort();
+  await assert.rejects(answer, { name: "AbortError" });
+  assert.equal(asked.aborted, true, "the provider is told to stop");
+  await assert.rejects(api("health", { signal: AbortSignal.abort() }), { name: "AbortError" });
+});
+
+test("a failure of the tutor is not taken for a model that works", async (context) => {
+  await plugModel();
+  const Tutor = require("../browser/tutor.js");
+  const logged = context.mock.method(console, "error", () => {});
+  context.mock.method(Tutor, "status", () => { throw new TypeError("bug"); });
+  assert.equal((await api("health")).status, 500);
+  assert.equal(logged.mock.callCount(), 1, "and it leaves a trace");
+});
+
 // The same refusals as server.py `_read_json_body` (tests/test_server.py): same status, same words.
 test("a body must be a JSON object, in valid UTF-8, and is limited in bytes", async () => {
   const send = (route, body) => api(route, { method: "POST", headers: { "Content-Type": "application/json" }, body });
