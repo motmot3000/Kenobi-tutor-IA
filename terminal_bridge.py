@@ -102,6 +102,13 @@ RUNNERS = {".js": "node", ".mjs": "node", ".sh": "bash", ".rb": "ruby", ".php": 
 SCRIPT_PROGRAM_RE = re.compile(r"(?:node|nodejs|bash|sh|zsh|ruby|php|java)(?:\.exe)?$", re.IGNORECASE)
 PYTHON_PROGRAM_RE = re.compile(r"(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?$", re.IGNORECASE)
 POWERSHELL_KINDS = {"pwsh", "powershell"}
+# Shells that edit the line being typed themselves: at their prompt, the terminal neither echoes nor waits for Enter.
+LINE_EDITORS = {"bash", "zsh", "fish"} | POWERSHELL_KINDS
+RUN_REFUSED = {
+    "busy": "Un programme tourne encore dans le terminal : arrête-le (Ctrl+C), puis relance.",
+    "starting": "Le terminal n’attend pas encore de commande : réponds à sa question s’il en pose une, ou patiente un "
+                "instant, puis relance.",
+}
 SHELL_LABELS = {
     "zsh": "zsh", "bash": "bash", "fish": "fish", "sh": "sh", "dash": "sh",
     "pwsh": "PowerShell 7", "powershell": "Windows PowerShell", "cmd": "Invite de commandes",
@@ -985,6 +992,20 @@ class PosixPty:
         if self.fd is not None:
             self.loop.remove_writer(self.fd)
 
+    def unready(self, kind):
+        """Without the marks of the shell, what the terminal itself says: "busy" when a program holds it (its group is in
+        the foreground), "starting" when a shell that edits its lines is not doing it (a start-up file asks or runs
+        something: bash keeps such a program in its own group), None otherwise."""
+        if self.fd is None:
+            return "starting"
+        try:
+            if os.tcgetpgrp(self.fd) != self.pid:
+                return "busy"
+            line_mode = termios.tcgetattr(self.fd)[3] & (termios.ICANON | termios.ECHO)
+        except (OSError, termios.error):
+            return None
+        return "starting" if line_mode and kind in LINE_EDITORS else None
+
     def resize(self, cols, rows):
         if self.fd is not None:
             try:
@@ -1072,6 +1093,10 @@ class WindowsPty:
     def interrupt(self):
         self.write(b"\x03")
 
+    def unready(self, kind):
+        """Windows does not say who reads the console: PowerShell sends its first mark with its first prompt, cmd none."""
+        return "starting" if kind in POWERSHELL_KINDS else None
+
     def resize(self, cols, rows):
         if self.process is not None:
             try:
@@ -1144,6 +1169,13 @@ class ShellSession:
     def write(self, data):
         if self.alive:
             self.pty.write(data)
+
+    def unready(self):
+        """Why a command typed now would not reach the prompt ("busy", "starting"), or None. The marks of the shell say
+        it; before the first one, or without them, the terminal does."""
+        if self.tracker.seen:
+            return None if self.tracker.idle else "busy"
+        return self.pty.unready(self.bridge.shell_kind)
 
     def interrupt(self):
         if self.alive:
@@ -1607,9 +1639,9 @@ class TerminalBridge:
         elif not self.file_path(lesson, name, course).is_file():
             raise BridgeError("Ce fichier n'existe pas encore : écris ton code, puis Run.")
         session = self.ensure_session()
-        if session.tracker.seen and not session.tracker.idle:
-            return {"t": "run-refused", "reason": "busy",
-                    "message": "Un programme tourne encore dans le terminal : arrête-le (Ctrl+C), puis relance."}
+        reason = session.unready()
+        if reason:
+            return {"t": "run-refused", "reason": reason, "message": RUN_REFUSED[reason]}
         command = self.run_command(lesson, name, course)
         run_id = secrets.token_hex(6)
         self.pending_run = {"runId": run_id, "command": command, "lesson": lesson, "file": name, "course": course or "",

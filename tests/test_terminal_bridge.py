@@ -652,13 +652,17 @@ def bridge_environment(root, shell=None, extra=None):
 
 
 class BridgeProcess:
-    """Pont lancé comme le service du MINIX, dans un processus à part, avec un dossier et un jeton temporaires."""
+    """Pont lancé comme un service, dans un processus à part, avec un dossier et un jeton temporaires. `startup` :
+    fichiers de démarrage du shell, {nom: texte}, posés dans son dossier personnel."""
 
-    def __init__(self, shell):
+    def __init__(self, shell, startup=None):
         self.folder = tempfile.TemporaryDirectory()
         root = Path(self.folder.name)
         self.workspace = root / "Kenobi"
         self.token_file = root / "run" / "token"
+        (root / "home").mkdir()
+        for name, text in (startup or {}).items():
+            (root / "home" / name).write_text(text, encoding="utf-8")
         env = bridge_environment(root, shell, {
             "KENOBI_TERMINAL_PORT": "0",
             "KENOBI_TERMINAL_TOKEN_FILE": str(self.token_file),
@@ -777,6 +781,18 @@ class Client:
             elif opcode == 0x8:
                 raise ConnectionError("fermeture par le pont")
         raise TimeoutError("évènement attendu absent")
+
+    def wait_output(self, text, timeout=20):
+        """Reads until the terminal has shown `text`."""
+        deadline = time.monotonic() + timeout
+        while text.encode("utf-8") not in self.output:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{text!r} absent : {bytes(self.output)!r}")
+            opcode, payload = self.frame()
+            if opcode == 0x2:
+                self.output += payload
+            elif opcode == 0x1:
+                self.events.append(json.loads(payload))
 
     def close(self):
         self.sock.close()
@@ -1005,6 +1021,84 @@ class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
 
     shell = "pwsh"
     echo = 'echo "kenobi-$(40+2)"'
+
+
+@unittest.skipIf(os.name == "nt", "groupes de processus POSIX")
+class RunWithoutMarksTests(unittest.TestCase):
+    """Run before the first mark of the shell, or with a shell that sends none: never into what waits for an answer."""
+
+    def plug(self, shell, startup=None):
+        if not shutil.which(shell):
+            self.skipTest(f"{shell} absent")
+        self.bridge = BridgeProcess(shutil.which(shell), startup)
+        self.addCleanup(self.bridge.stop)
+        client = Client(self.bridge.port, token=self.bridge.token)
+        self.addCleanup(client.close)
+        client.wait_for(lambda event: event["t"] == "ready")
+        return client
+
+    def run_file(self, client, number, code="print('fait', 6 * 7)\n"):
+        lesson = f"lecon-{number}"
+        folder = self.bridge.workspace / lesson
+        folder.mkdir(exist_ok=True)
+        (folder / "exercice.py").write_text(code, encoding="utf-8")
+        client.send({"t": "run", "id": f"run{number}", "lesson": lesson, "file": "exercice.py"})
+        return client.wait_for(lambda event: event.get("id") == f"run{number}")
+
+    # The text to wait for is not in the command: the terminal shows the command too.
+    QUESTION = "python3 -c \"print('repon' + 'se =', repr(input('Ton nom' + ' ? ')))\""
+
+    def assert_refused_until_answered(self, client, number, reasons):
+        refused = self.run_file(client, number)
+        self.assertEqual(refused["t"], "run-refused")
+        self.assertIn(refused["reason"], reasons)
+        self.assertTrue(refused["message"])
+        client.send({"t": "input", "d": "Lea\r"})
+        client.wait_output("reponse = 'Lea'")  # the program got the answer typed, and nothing else
+
+    def test_run_waits_for_a_program_of_a_shell_without_marks(self):
+        client = self.plug("sh")
+        client.send({"t": "input", "d": self.QUESTION + "\r"})
+        client.wait_output("Ton nom ? ")
+        self.assert_refused_until_answered(client, 1, ("busy",))
+        deadline = time.monotonic() + 10  # nothing tells when the program is quite gone
+        started = self.run_file(client, 2)
+        while started["t"] == "run-refused" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            started = self.run_file(client, 2)
+        self.assertEqual((started["t"], started.get("captured")), ("run-started", False))
+        client.wait_output("fait 42")
+
+    def test_run_waits_for_a_question_of_the_startup_files(self):
+        # bash runs them without job control: the program shares the group of the shell, only the terminal tells.
+        for shell, name in (("bash", ".bashrc"), ("zsh", ".zshrc")):
+            if not shutil.which(shell):
+                continue
+            with self.subTest(shell=shell):
+                client = self.plug(shell, {name: self.QUESTION + "\n"})
+                client.wait_output("Ton nom ? ")
+                self.assert_refused_until_answered(client, 1, ("busy", "starting"))
+                client.wait_for(lambda event: event["t"] == "state" and event.get("integration"))
+                self.assertEqual(self.run_file(client, 2)["t"], "run-started")
+                done = client.wait_for(lambda event: event["t"] == "command-done")
+                self.assertEqual((done["source"], done["output"]), ("run", "fait 42"))
+
+    def test_run_waits_for_a_one_key_question_of_zsh(self):
+        # What compinit asks about its folders: the shell itself reads one key, and echoes it.
+        client = self.plug("zsh", {".zshrc": "read -q 'reponse?Conti''nuer ? '; print; print -r -- \"repo\"\"nse=$reponse\"\n"})
+        client.wait_output("Continuer ? ")
+        self.assertEqual(self.run_file(client, 1)["reason"], "starting")
+        client.send({"t": "input", "d": "y"})
+        client.wait_output("reponse=y")
+
+    def test_run_still_works_in_a_shell_that_took_the_place_of_the_first_one(self):
+        client = self.plug("bash", {".bashrc": "exec env PS1='pret> ' bash --norc --noprofile -i\n"})
+        client.wait_output("pret> ")
+        self.assertEqual(self.run_file(client, 1)["t"], "run-started")
+        client.wait_output("fait 42")
+        client.send({"t": "input", "d": self.QUESTION + "\r"})
+        client.wait_output("Ton nom ? ")
+        self.assert_refused_until_answered(client, 2, ("busy",))
 
 
 class RobustnessTests(unittest.TestCase):
