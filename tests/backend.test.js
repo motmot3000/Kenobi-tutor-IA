@@ -604,8 +604,10 @@ test("a call knows the learner's first name and the date of their day", async (c
 // ── Links to the routes ─────────────────────────────────────────────────────
 
 test("a link to a route is answered in the page, opened with the wheel too, and its copies do not pile up", async (context) => {
-  const { document, fetch, open } = globalThis;
-  context.after(() => Object.assign(globalThis, { document, fetch, open }));
+  const { document, fetch, open, setTimeout } = globalThis;
+  context.after(() => Object.assign(globalThis, { document, fetch, open, setTimeout }));
+  // The copy of a downloaded document is released after 30 seconds: the test does not wait for it to end.
+  globalThis.setTimeout = (action, delay) => (delay < 1000 ? setTimeout(action, delay) : setTimeout(action, delay).unref());
   const listeners = {};
   const saved = [];
   globalThis.document = {
