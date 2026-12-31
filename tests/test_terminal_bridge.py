@@ -443,6 +443,88 @@ class TrackerTests(unittest.TestCase):
         self.assertIn("[...]", events[0]["output"])
 
 
+class Recorder:
+    """The socket of a page, as far as `_dispatch` needs one."""
+
+    def __init__(self):
+        self.sent = []
+
+    def send_json(self, value):
+        self.sent.append(value)
+
+
+class MessageTests(unittest.TestCase):
+    """Whatever a page sends, it gets an answer and keeps its connection."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.bridge = TerminalBridge(port=0, workspace=self.folder.name, origins=ORIGIN,
+                                     token_file=Path(self.folder.name) / "token")
+
+    def test_only_text_is_typed_into_the_shell(self):
+        self.bridge.session = mock.Mock(alive=True)
+        client = Recorder()
+        for typed in ({"a": 1}, ["rm"], 12, True, None, "\ud800"):
+            with self.subTest(typed=typed):
+                self.bridge._dispatch({"t": "input", "d": typed}, client)
+                self.assertEqual((client.sent[-1]["t"], client.sent[-1]["for"]), ("error", "input"))
+        self.bridge._dispatch({"t": "input"}, client)
+        self.bridge.session.write.assert_not_called()
+        self.bridge._dispatch({"t": "input", "d": "é\r"}, client)
+        self.bridge.session.write.assert_called_once_with("é\r".encode("utf-8"))
+
+    def test_a_size_that_is_no_size_is_refused_and_the_connection_stays(self):
+        self.bridge.session = bridge_module.ShellSession(self.bridge)
+        client = Recorder()
+        for cols in ("1e309", "-1e309", "NaN", "null", "[]", '"large"'):
+            with self.subTest(cols=cols):
+                self.bridge._dispatch(json.loads('{"t": "resize", "rows": 30, "cols": %s}' % cols), client)
+                self.assertEqual((client.sent.pop()["for"], client.sent), ("resize", []))
+        self.bridge._dispatch({"t": "resize", "cols": 1e6, "rows": 0}, client)
+        self.assertEqual((client.sent, self.bridge.session.cols, self.bridge.session.rows), ([], 500, 3))
+
+    def serve_page(self, *frames, meanwhile=lambda: None):
+        """What a page connected to the bridge has it do, with `meanwhile` run once its frames are there but not read."""
+        done = []
+
+        async def scenario():
+            reader = asyncio.StreamReader()
+            page = bridge_module.WebSocket(reader, mock.Mock(is_closing=lambda: False, transport=None))
+            with mock.patch.object(self.bridge, "ensure_session", return_value=mock.Mock(replay=b"")), \
+                    mock.patch.object(self.bridge, "_dispatch", lambda message, _: done.append(message["n"])):
+                serving = asyncio.ensure_future(self.bridge._serve(page))
+                await asyncio.sleep(0)
+                for frame in frames:
+                    reader.feed_data(encode_frame(0x1, frame, mask=b"abcd"))
+                meanwhile()
+                reader.feed_eof()
+                await asyncio.wait_for(serving, 5)
+
+        asyncio.run(scenario())
+        return done
+
+    def test_a_message_that_cannot_be_read_is_skipped(self):
+        self.assertEqual(self.serve_page(b'{"n": 1}', b"[" * 200_000, b"\xff", b"{", b"[1]", b'{"n": 2}'), [1, 2])
+
+    def test_a_page_that_was_replaced_does_nothing_more(self):
+        def another_page_comes():
+            self.bridge.client = mock.Mock()
+
+        self.assertEqual(self.serve_page(b'{"n": 1}', b'{"n": 2}'), [1, 2])
+        self.assertEqual(self.serve_page(b'{"n": 1}', b'{"n": 2}', meanwhile=another_page_comes), [])
+
+    def test_the_reason_of_a_closing_is_never_cut_inside_a_character(self):
+        for reason in ("é" * 100, "a" + "é" * 100, "€" * 60, "Pont arrêté", ""):
+            with self.subTest(reason=reason):
+                writer = mock.Mock(is_closing=lambda: False, transport=None)
+                bridge_module.WebSocket(None, writer).close(4000, reason)
+                frame = writer.write.call_args[0][0]
+                self.assertLessEqual(frame[1], 125)
+                self.assertTrue(reason.startswith(frame[4:].decode("utf-8")))
+                self.assertGreater(len(frame), min(len(reason.encode("utf-8")), 120))
+
+
 class FileTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -561,13 +643,6 @@ class FileTests(unittest.TestCase):
         self.assertEqual(sorted(item.name for item in folder.iterdir()), sorted(names[1:] + ("exercice.py",)))
 
     def test_the_save_message_answers_saved_or_conflict(self):
-        class Recorder:
-            def __init__(self):
-                self.sent = []
-
-            def send_json(self, value):
-                self.sent.append(value)
-
         client = Recorder()
         message = {"t": "save", "id": "s1", "lesson": "mimo", "file": "exercice.py", "code": "print(1)\n", "mtime": 0}
         self.bridge._dispatch(dict(message), client)
@@ -1597,6 +1672,10 @@ class HandshakeTests(unittest.TestCase):
                 event, closed = client.denial()
                 self.assertEqual((event["t"], closed), ("denied", 4401))
                 client.close()
+        client = Client(self.bridge.port)
+        client.sock.sendall(encode_frame(0x1, b"[" * 200_000, mask=b"abcd"))  # deeper than Python can read
+        self.assertEqual(client.denial()[1], 4401)
+        client.close()
         # Not even the code itself, which the pages from before the proof put in the handshake of the WebSocket.
         client = Client(self.bridge.port, protocol=f"kenobi-terminal.v1, token.{self.bridge.token}")
         client.send({"t": "ping", "id": "p1"})

@@ -882,7 +882,7 @@ class WebSocket:
         self.writer.write(encode_frame(opcode, payload))
 
     def send_json(self, value):
-        self.send_frame(0x1, json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        self.send_frame(0x1, json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))
 
     def send_binary(self, data):
         if data:
@@ -896,7 +896,9 @@ class WebSocket:
         if self.closed:
             return
         try:
-            self.send_frame(0x8, struct.pack("!H", code) + reason.encode("utf-8")[:120])
+            # 123 bytes at most, and whole characters: a browser takes anything else for a broken connection.
+            text = reason.encode("utf-8")[:123].decode("utf-8", "ignore")
+            self.send_frame(0x8, struct.pack("!H", code) + text.encode("utf-8"))
         except Exception:
             pass
         self.closed = True
@@ -1896,8 +1898,8 @@ class TerminalBridge:
             opcode, payload = await asyncio.wait_for(socket_.receive(), timeout=AUTH_TIMEOUT)
             answer = json.loads(payload.decode("utf-8")) if opcode == 0x1 else None
             proof = answer.get("proof") if isinstance(answer, dict) and answer.get("t") == "auth" else None
-        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ProtocolError, UnicodeDecodeError,
-                ValueError):
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ProtocolError, ValueError,
+                RecursionError):
             return None
         if not isinstance(proof, str):
             return None
@@ -1978,7 +1980,7 @@ class TerminalBridge:
         try:
             while True:
                 opcode, payload = await socket_.receive()
-                if opcode == 0x8:
+                if opcode == 0x8 or self.client is not socket_:  # what a replaced page had already sent is not done
                     break
                 if opcode == 0x2:
                     try:
@@ -1989,7 +1991,7 @@ class TerminalBridge:
                     continue
                 try:
                     message = json.loads(payload.decode("utf-8"))
-                except (UnicodeDecodeError, ValueError):
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(message, dict):
                     self._dispatch(message, socket_)
@@ -2012,9 +2014,12 @@ class TerminalBridge:
 
         try:
             if kind == "input":
+                typed = message.get("d")
+                if not isinstance(typed, str):
+                    raise BridgeError("Saisie refusée : le terminal n’attend que du texte.")
                 session = self.session
                 if session and session.alive:
-                    session.write(str(message.get("d", "")).encode("utf-8"))
+                    session.write(typed.encode("utf-8"))
             elif kind == "resize":
                 session = self.session
                 if session:
@@ -2051,8 +2056,8 @@ class TerminalBridge:
             reply({"t": "conflict", "file": message.get("file"), "message": str(conflict), "mtime": conflict.mtime})
         except BridgeError as error:
             reply({"t": "error", "message": str(error), "for": kind})
-        except (OSError, ValueError, TypeError):
-            reply({"t": "error", "message": "Le pont du terminal n'a pas pu traiter la demande.", "for": kind})
+        except (OSError, ValueError, TypeError, OverflowError):  # OverflowError: a size of 1e309 is infinite
+            reply({"t": "error", "message": "Le pont du terminal n’a pas pu traiter la demande.", "for": kind})
 
 
 def _parse_request(head):
