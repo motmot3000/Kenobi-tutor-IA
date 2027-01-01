@@ -49,16 +49,11 @@ Kenobi is plain HTML, CSS and JavaScript, with no framework and no build step. T
 One is a Python server that you can host yourself. The online site runs on it too, with an account layer that is not in
 this repository. The other lives inside the page, for the version without an account.
 
-```mermaid
-flowchart LR
-  ui["<b>Interface</b><br>HTML, CSS, JavaScript"]
-  web["<b>browser/</b><br>the API, inside the page"]
-  server["<b>server.py</b><br>the same API, in Python"]
-  model["<b>AI model</b><br>your key, or a local one"]
-  terminal["<b>terminal_bridge.py</b><br>your own shell"]
-  ui --> web --> model
-  ui --> server --> model
-  ui <--> terminal
+```text
+Interface (HTML, CSS, JavaScript)
+ ├─ server.py            the API, in Python          → AI model
+ ├─ browser/             the same API, in the page   → AI model
+ └─ terminal_bridge.py   your own shell
 ```
 
 - Both backends must behave the same. The tutor's instructions are written once, in Python, and copied to the browser
