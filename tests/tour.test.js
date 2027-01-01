@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const { createRealm } = require("./support/tree_dom.js");
 
 const DONE_KEY = "kenobi.tour.v1";
-const later = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+// Twenty turns of the timers rather than twenty milliseconds: on a busy machine, a chain of timers moves one link per turn.
+const later = async (turns = 20) => { for (let turn = 0; turn < turns; turn += 1) await new Promise((resolve) => setTimeout(resolve, 1)); };
 
 function setup({ connected = true, ...options } = {}) {
   const realm = createRealm(options);
