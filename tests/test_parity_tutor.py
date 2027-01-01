@@ -393,7 +393,7 @@ def context_cases():
     # The built-in Python course with its plan: modules found by their module-N id, long sections cut.
     real = copy.deepcopy(DEFAULT)
     course = real["courses"][0]
-    picks = [(0, 0), (0, 3), (1, 0), (2, 1), (9, 0), (10, 0), (12, 0), (13, -1), (0, -2), (3, -2), (12, -2)]
+    picks = [(0, 0), (0, 3), (1, 0), (2, 1), (5, 0), (7, 0), (9, 0), (9, -1), (0, -2), (3, -2), (9, -2)]
     course["sessions"] = [session(f"session-{module}-{position}", course["modules"][module]["lessons"][position]["id"],
                                   [ask("On commence ?")]) for module, position in picks]
     course["sessions"][-1]["contract"] = CONTRACT

@@ -320,15 +320,30 @@ class BuiltInPlanTests(unittest.TestCase):
 
     def test_the_tutor_receives_each_python_module_whole_with_its_lessons(self):
         course = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"][0]
-        for number, module in enumerate(course["modules"]):
+        for module in course["modules"]:
             excerpt = tutor.plan_excerpt(course, module, data_dir=DATA)
             rows = re.findall(r"^\| (\d+) \| (.+?) \|", excerpt, re.M)
             lessons = [lesson["title"] for lesson in module["lessons"] if lesson.get("kind") != "recap"]
             with self.subTest(module=module["id"]):
                 self.assertNotIn("passage coupé", excerpt)
                 self.assertEqual([int(row[0]) for row in rows], list(range(1, len(lessons) + 1)))
-                if number:  # the document shortens the titles of module 0
-                    self.assertEqual([row[1].replace("`", "") for row in rows], lessons)
+                self.assertEqual([row[1].replace("`", "") for row in rows], lessons)
+
+    def test_every_ifage_topic_points_to_lessons_of_the_python_course(self):
+        course = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"][0]
+        numbers = set()
+        for index, module in enumerate(course["modules"]):
+            lessons = [lesson for lesson in module["lessons"] if lesson.get("kind") != "recap"]
+            numbers |= {f"{index}.{position}" for position in range(1, len(lessons) + 1)}
+        document = (DATA / "plan-formation-python.md").read_text(encoding="utf-8")
+        section = document.split("\n## 3. Où se trouve chaque point des programmes IFAGE\n", 1)[1].split("\n## ", 1)[0]
+        topics = re.findall(r"^\| (?!Niveau|-)(.+?) \| (.+?) \|$", section, re.M)
+        self.assertEqual(len(topics), 18 + 16)
+        for topic, places in topics:
+            with self.subTest(topic=topic):
+                found = re.findall(r"\d+\.\d+", places)
+                self.assertTrue(found)
+                self.assertLessEqual(set(found), numbers)
 
     def test_the_documents_are_read_back_with_the_titles_of_the_plan(self):
         default = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))

@@ -86,8 +86,8 @@ class ContextTests(unittest.TestCase):
         for expected in (
             "dimanche 8 novembre 2026",
             "Apprenant : Camille — Débute en programmation.",
-            "0 leçon(s) validée(s) sur 129",
-            "Leçon en cours : « Premiers pas : afficher, variables, lancer un script » (1/17 du module)",
+            "0 leçon(s) validée(s) sur 100",
+            "Leçon en cours : « Premiers pas : afficher, variables, lancer un script » (1/12 du module)",
             "Ce que la leçon doit lui apprendre :",
             "afficher du texte et des valeurs avec print()",
             "Durée prévue : environ 20 min, cours compris",
@@ -216,9 +216,7 @@ class ContextTests(unittest.TestCase):
     def test_the_tutor_judges_the_final_python_project_on_its_whole_grid(self):
         course = json.loads((DATA / "default-state.json").read_text(encoding="utf-8"))["courses"][0]
         excerpt = tutor.plan_excerpt(course, course["modules"][-1], data_dir=DATA)
-        self.assertEqual([lesson["title"] for lesson in course["modules"][-1]["lessons"]],
-                         re.findall(r"^\| \d \| (.+?) \|", excerpt, re.M))
-        for criterion in ("Utilité et fonctionnement", "Autonomie", "Architecture", "Qualité", "Données", "Documentation", "Réflexion"):
+        for criterion in ("Utile", "Compris", "Solide", "Partageable"):
             self.assertIn(f"| {criterion} | ", excerpt)
 
     def test_a_section_over_the_limit_keeps_its_end_and_says_it_is_cut(self):
@@ -373,9 +371,7 @@ class HistoryTests(unittest.TestCase):
                     low, high = shortest, longest
                     if item.get("kind") == "recap":
                         continue  # its length follows the number of lessons it takes up
-                    if module["id"] == "module-13-portfolio":
-                        high = project_longest  # the steps of the final project
-                    elif re.match(r"(Mini-)?projet\b", item["title"], re.I):
+                    if re.match(r"(Mini-)?projet\b", item["title"], re.I):
                         low, high = project_shortest, project_longest
                     with self.subTest(lesson=item["id"]):
                         self.assertTrue(low <= item["duration"] <= high, item["duration"])
@@ -477,6 +473,22 @@ class HistoryTests(unittest.TestCase):
         # Séance d'avant les verdicts : un lancement réussi rendait l'exercice.
         legacy = {"messages": [tutor_says(block), {"role": "user", "content": "…", "run": {"status": "ok"}, "reason": "exercise"}]}
         self.assertFalse(tutor.has_open_task(legacy))
+
+    def test_an_unclear_instruction_is_changed_and_a_lesson_can_be_skipped(self):
+        system = " ".join(tutor.build_system(real_state(), "session-a", learner=LEARNER, data_dir=DATA, terminal="open").split())
+        for rule in ("Jamais deux tâches sans rapport", "**Un seul concept**", "jamais les lignes à taper", "c'est ta consigne qui est en cause, jamais lui",
+                     "**S'il demande à passer la leçon**", "Seule exception : il demande lui-même à passer la leçon"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, system)
+        session = {"contract": {"objective": "Lire", "criteria": []},
+                   "messages": [{"role": "tutor", "content": "**Écris une boucle**.\n\n" + BLOCK}]}
+        working = tutor.turn_note(session, "Je comprends pas la consigne", TOOLS)
+        self.assertIn(tutor.UNCLEAR_TASK, working)
+        self.assertIn(tutor.SKIP_LESSON, working)
+        session["messages"] = []
+        free = tutor.turn_note(session, "Je veux avancer", TOOLS)
+        self.assertNotIn(tutor.UNCLEAR_TASK, free)
+        self.assertIn(tutor.SKIP_LESSON, free)
 
     def test_the_context_reads_no_review_even_in_a_memory_saved_before_the_profile(self):
         state = real_state()
@@ -586,8 +598,8 @@ class CallTests(unittest.TestCase):
             "CONTEXTE DE L'APPEL",
             "Apprenant : Camille — Débute en programmation.",
             "Où il est dans l'application : la leçon « Types et comparaisons » du cours « Parcours Python",
-            "(1/129 leçons validées, prochaine leçon : « Types et comparaisons »)",
-            "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/17.",
+            "(1/100 leçons validées, prochaine leçon : « Types et comparaisons »)",
+            "Leçon à l'écran : « Types et comparaisons » — module « Module 0 — Les bases de Python », leçon 2/12.",
             "Objectif annoncé dans la discussion : Comparer deux valeurs",
             "Dans le plan : avant, « Premiers pas : afficher, variables, lancer un script » ; ensuite,",
             "Cours fait au début de la leçon, celui qu'il a lu",
@@ -1111,7 +1123,7 @@ def recap_state(contract=True):
     """Python, with the recap of module 0 open (module 0 finished but for its recap and its project)."""
     state = real_state()
     course = state["courses"][0]
-    for lesson in course["modules"][0]["lessons"][:15]:
+    for lesson in course["modules"][0]["lessons"][:10]:
         lesson["status"] = "done"
     session = course["sessions"][0]
     session.update(lessonId="m0-recap", title="Récapitulatif : les bases de Python", messages=[])
@@ -1124,7 +1136,7 @@ class RecapLessonTests(unittest.TestCase):
     def test_the_recap_knows_the_lessons_it_takes_up_and_how_to_run_them(self):
         state = recap_state(contract=False)
         context = tutor.build_context(state, "session-a", learner=LEARNER, data_dir=DATA, today=date(2026, 12, 19))
-        self.assertIn("Leçon en cours : « Récapitulatif : les bases de Python » (16/17 du module)", context)
+        self.assertIn("Leçon en cours : « Récapitulatif : les bases de Python » (11/12 du module)", context)
         self.assertIn("Récapitulatif du module : il ne fait rien apprendre de nouveau, il remet en place les leçons ci-dessous",
                       context)
         listed = context.split("Leçons du module à reprendre :\n")[1].split("\nContrat de la leçon")[0]
@@ -1215,7 +1227,7 @@ class MemoryUpdateTests(unittest.TestCase):
         for expected in ("NIVEAUX D'UNE NOTION", "competence: <notion> | <solide, acquis, fragile ou difficulte>",
                          "```kenobi-memoire", "Date : samedi 19 décembre 2026.", "Apprenant : Camille — Débute en programmation.",
                          "Module : Module 0 — Les bases de Python.", "Leçon validée : « Premiers pas : afficher, variables, "
-                         "lancer un script » (1/17 du module).", "afficher du texte et des valeurs avec print()",
+                         "lancer un script » (1/12 du module).", "afficher du texte et des valeurs avec print()",
                          "- Profil de l'apprenant", "La syntaxe lui coûte plus que la logique.", "- Notions en difficulté :\n  - indentation",
                          "- Leçons déjà faites, les plus récentes d'abord : 2026-11-07 « Types et comparaisons » : Réussi seul, "
                          "deux essais sur la comparaison."):
