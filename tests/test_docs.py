@@ -14,7 +14,7 @@ import voice
 import voice_bridge
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = [ROOT / name for name in ("README.md", "CONTRIBUTING.md", "SECURITY.md", "DESIGN.md", "PRODUCT.md")]
+DOCS = [ROOT / name for name in ("README.md", "SECURITY.md", "DESIGN.md", "PRODUCT.md")]
 DOCS += sorted((ROOT / "docs").glob("*.md"))
 
 

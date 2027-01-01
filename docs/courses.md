@@ -116,7 +116,4 @@ A built-in course shipped after the learner started (Linux and Git on 2026-12-04
 state once, as `data/default-state.json` gives it. The state lists the built-in courses it has received in
 `builtinCourses`: a course the learner removed does not come back, and an imported course with the same id stays theirs.
 
-## Share a course
-
-The official course library is coming. Until then, [`courses/`](../courses/) collects courses ready to import.
-Add yours with a pull request: see [CONTRIBUTING.md](../CONTRIBUTING.md#courses).
+[`courses/`](../courses/) holds one more, ready to import.
