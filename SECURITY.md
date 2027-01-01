@@ -8,7 +8,18 @@ data goes, what protects it, and how to report a problem.
 Please **do not open a public issue**. Use GitHub's private reporting: the repository's **Security** tab ›
 **Report a vulnerability**. Describe the problem, how to reproduce it and its impact.
 
-## The web version (static site)
+## The online site (kenobi.lecagibi.ch)
+
+The online site runs the server of this repository with an account layer that is not published here. Its
+[privacy page](https://kenobi.lecagibi.ch/confidentialite) (in French) says what an account keeps, for how long, and what
+the administrator sees. In short:
+
+- passwords are kept as scrypt hashes;
+- API keys are encrypted (AES-256-GCM) with a key kept apart from the data, and never sent back to the browser;
+- your messages go to the AI provider you chose, with your key; in a voice call, your voice goes to Mistral or ElevenLabs;
+- the code you write and run stays on your computer: only what you show Kenobi joins the session.
+
+## The web version (static site, no account)
 
 There is no Kenobi server. The page is a set of static files; everything else happens in your browser.
 
@@ -123,4 +134,4 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
 
 ## Supported versions
 
-Only the latest release (the `main` branch and the published site) receives security fixes.
+Only the latest release (the `main` branch and the published sites) receives security fixes.

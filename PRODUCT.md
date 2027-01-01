@@ -31,9 +31,12 @@ course stay readable between sessions and exportable as Markdown.
 
 ## Operating context
 
-- Web version: a public static site; data in the browser (IndexedDB), keys encrypted in the browser, AI and voice
-  providers called directly from the page. Local helpers (terminal bridge, voice bridge) run on the learner's computer
-  on request.
+- Online site (https://kenobi.lecagibi.ch): the self-hosted server with accounts on top, a layer that is not in this
+  repository. Progress follows the learner from one computer to another; keys are encrypted on the server. A server cannot
+  reach the learner's computer, so neither local models nor the local voice.
+- Web version: a public static site without an account; data in the browser (IndexedDB), keys encrypted in the browser,
+  AI and voice providers called directly from the page. Local helpers (terminal bridge, voice bridge) run on the
+  learner's computer on request.
 - Self-hosted version: `server.py` on the learner's computer or home server; keys in a private file; usable from the
   local network.
 
@@ -47,7 +50,7 @@ course stay readable between sessions and exportable as Markdown.
 - The domain is computer science and code: Python, JavaScript, command line, other languages, or theory without
   terminal. Full Python, Linux, Git, JavaScript and C++ courses ship with the application.
 - Model plugged with an API key (Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Groq, Ollama, any
-  OpenAI-compatible service). No account. Keys are never shown back.
+  OpenAI-compatible service). Only the online site has accounts. Keys are never shown back.
 - The plugged model stays visible in the top bar; without a model, the interface says so and leads to the settings,
   without simulating answers.
 - One active conversation at a time, organised in sessions within the course.

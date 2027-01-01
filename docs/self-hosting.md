@@ -2,8 +2,9 @@
 
 Two ways to run your own Kenobi:
 
-- **The web version, from your own static hosting** — the same files as the public site. Everything runs in each
-  visitor's browser; you host nothing else. Any static server works:
+- **The web version, from your own static hosting** — the same files as the
+  [version without an account](https://lecagibi.ch/Kenobi-tutor-IA/). Everything runs in each visitor's browser; you
+  host nothing else. Any static server works:
 
   ```bash
   python3 -m http.server 8000            # http://localhost:8000
@@ -124,7 +125,7 @@ things that browsers reserve for secure pages: the **microphone** (voice call) a
 connection to a terminal bridge from a plain-HTTP page. Solutions:
 
 - serve Kenobi over HTTPS with a reverse proxy (Caddy, nginx) or `tailscale serve` on a tailnet;
-- or use the public web version on those devices.
+- or use the version without an account on those devices.
 
 Other computers plug their own terminal with the downloaded bridge ([terminal.md](terminal.md)).
 

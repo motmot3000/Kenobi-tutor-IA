@@ -9,7 +9,7 @@ To try it without spending anything, plug in a local model (Ollama, LM Studio…
 ## Two versions, one behaviour
 
 The interface talks to an API (`api/…`) with two implementations: `server.py` and its Python modules for the self-hosted
-version, `browser/*.js` for the online one. They must behave the same.
+version, `browser/*.js` for the one that lives inside the page. They must behave the same.
 
 1. **Texts and constants have one source**, the Python modules. After changing a prompt in `tutor.py`, a provider in
    `settings.py`, a voice in `voice.py` or a limit in `courses.py`, run `python3 scripts/build_browser.py`: it writes
