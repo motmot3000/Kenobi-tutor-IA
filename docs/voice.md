@@ -8,6 +8,7 @@ speaking; if an answer takes time, it says so (« Voyons voir. »). What is said
 included: it is shown, not read aloud.
 
 Kenobi needs **ears** (speech recognition) and **a voice** (speech synthesis). Réglages › **Voix** offers two ways.
+The online site (<https://kenobi.lecagibi.ch>) only has the second: its server cannot reach your computer.
 
 | | Whisper on your computer | A voice API key |
 |---|---|---|
@@ -117,7 +118,7 @@ It must allow your Kenobi page's origin (CORS).
 
 - Options in the voice tab: numbers said the Swiss way (septante, huitante, nonante); a short filler when the answer
   takes time.
-- The microphone opens only during a call, and only on a secure page: the public site (HTTPS), `localhost`, or
+- The microphone opens only during a call, and only on a secure page: a site in HTTPS, `localhost`, or
   `127.0.0.1`. A self-hosted Kenobi opened over plain HTTP from another computer cannot use the microphone.
 - Chrome asks once for permission to reach apps on your device (the voice bridge): accept it.
 - One call at a time: a second tab says that a call is already going on.
