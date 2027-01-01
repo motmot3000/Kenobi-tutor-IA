@@ -1027,7 +1027,8 @@
       }
       notes.push("termine par les blocs ```kenobi-lecon puis ```kenobi-pret");
     } else if (awaitsStart(session)) {
-      const first = terminal ? "le premier exercice, terminé par son bloc ```kenobi-exercice"
+      const first = terminal
+        ? "le premier exercice, terminé par son bloc ```kenobi-exercice s'il se fait dans l'éditeur ou le terminal"
         : "le premier exercice, dans la discussion (question ouverte ou QCM)";
       notes.push(`tu viens de lui demander s'il est prêt : s'il l'est (« C'est parti ! », « oui »…), donne tout ` +
         `de suite ${first}, sans réexpliquer le cours ; s'il pose une question, réponds-y, puis termine ` +
@@ -1039,9 +1040,10 @@
         "seulement s'il le demande explicitement ; ne répète pas le bloc de cette consigne");
       notes.push("une consigne différente se termine par un nouveau bloc ```kenobi-exercice ; une question " +
         "fermée, par le bloc ```kenobi-boutons");
+      notes.push(T.UNCLEAR_TASK, T.SKIP_LESSON);
     } else {
       if (terminal) {
-        notes.push("si tu lui demandes d'écrire ou de lancer quelque chose, termine par le bloc " +
+        notes.push("si tu lui demandes d'écrire ou de lancer du code, termine par le bloc " +
           "```kenobi-exercice");
       }
       if (quizDue) {
@@ -1051,6 +1053,7 @@
       notes.push(T.CLICK_RULE);
       notes.push("une explication terminée ou sa question répondue : des boutons pour la suite (bloc " +
         "```kenobi-boutons)");
+      notes.push(T.SKIP_LESSON);
     }
     if (truthy(moduleRecap) && started) {
       notes.push("récapitulatif : une question vive à la fois (QCM, question courte ou mini-programme), au moins " +

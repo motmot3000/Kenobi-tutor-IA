@@ -94,9 +94,9 @@ Good practice:
 reads for each module (the titles of the modules are the same in the plan and in the document); they are not meant
 to be imported, nothing needs to be:
 
-- **Python** (14 modules, 129 lessons, 13 of them recaps) — `data/plan-formation-python.md`; for each lesson of
-  modules 1 to 12, its table gives an example for the opening course and a typical exercise, kept for the practice: it
-  sets the level Kenobi aims at;
+- **Python** (10 modules, 100 lessons, 10 of them recaps) — `data/plan-formation-python.md`; one concept per lesson, 5 to
+  10 lessons per module. For each lesson, its table gives the concept, an example for the opening course and a typical
+  exercise, kept for the practice: it sets the level Kenobi aims at;
 - **Linux** (9 modules, 61 lessons, 9 of them recaps) — `data/plan-formation-linux.md`;
 - **Git** (8 modules, 51 lessons, 8 of them recaps) — `data/plan-formation-git.md`;
 - **JavaScript** (11 modules, 77 lessons, 11 of them recaps) — `data/plan-formation-javascript.md`;
@@ -105,7 +105,6 @@ to be imported, nothing needs to be:
   See [running C++](terminal.md#c) for the local compiler requirements.
 
 The plans mark recaps with `"kind": "recap"`. The C++ document also gives each recap its own objectives.
-The final module of Python, the portfolio, has none.
 
 The plan of each built-in course present in the learner's state follows these files: on load and save, titles,
 durations, goals and order are aligned, while progress and sessions are kept. A renamed lesson keeps its progress
