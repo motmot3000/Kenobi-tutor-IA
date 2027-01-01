@@ -77,7 +77,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 | `kenobi-boutons` | one-click answers |
 | `kenobi-exercice` | an open instruction: file and expected result |
 | `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |
-| `kenobi-bilan` | the recap: proof, skills acquired (`acquis`), fragile ones (`a_revoir`), next step |
+| `kenobi-bilan` | the recap: proof, skills acquired (`acquis`), fragile ones (`a_revoir`), next step; its status is `a-consolider` when the learner asked to skip the lesson |
 | `kenobi-memoire` | a fact to remember (`retenir`, `oublier`) and what gave trouble during an exercise (`difficulte: notion \| what happened`); after a validated lesson, Kenobi's reading of it: notions with their level (`competence: notion \| level \| what showed it`), the profile (`profil`, the whole list again), a line for the journal (`journal`), the next step |
 | `kenobi-revision` | spaced reviews of the sessions from before the module recaps: still read and hidden, filed nowhere |
 | `kenobi-rappel` | the end of an on-demand review (see below): `resultat` (`reussie` or `a-refaire`), one `revu: notion \| ok` or `\| a-revoir` line per notion, `resume` |

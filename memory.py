@@ -39,10 +39,9 @@ FORMER_LESSON_IDS = {
     "mimo-modules": "m0-modules",
     "mimo-errors": "m0-exceptions",
     "mimo-diagnostic": "m0-projet-nombre",
-    "m8-api-rest": "m10-api-web",
-    "m2-parcours": "m2-deballage",
-    "m5-tests": "m3-pytest",
     "m5-venv": "m3-venv",
+    # Another project since 2027-01-02: whoever finished the former module 1 is not sent back to the new one.
+    "m1-projet-duel": "m1-projet-frais",
 }
 PLAN_COURSE_FIELDS = ("title", "shortTitle", "description", "level", "goals")
 PLAN_MODULE_FIELDS = ("id", "title", "description", "brief", "source")

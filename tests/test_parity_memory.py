@@ -477,7 +477,7 @@ class SyncParityTests(unittest.TestCase):
 
     def test_fixtures_and_renamed_lessons(self):
         cases = [(former_python_state(), DEFAULT), (copy.deepcopy(DEFAULT), DEFAULT), (sample_state(), DEFAULT),
-                 *((state_before_the_rework(DEFAULT, last), DEFAULT) for last in ("m1-erreurs", "m3-projet-quiz")),
+                 *((state_before_the_rework(DEFAULT, last), DEFAULT) for last in ("m1-probleme", "m1-projet-duel", "m3-projet-quiz")),
                  (copy.deepcopy(DEMO), DEFAULT), ({"version": 1, "activeCourseId": "", "courses": []}, DEFAULT)]
         self.check(cases)
         self.assertTrue(py_sync(former_python_state(), DEFAULT)["changed"])

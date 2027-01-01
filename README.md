@@ -20,7 +20,7 @@ Ask a chatbot for help with an exercise and it usually writes the answer for you
 tutor. It explains one idea, gives you something small to write, then reads your code and its output and tells you what
 works and what to look at again. The solution comes only when you ask for it.
 
-Five courses are included: Python, Linux, Git, JavaScript and C++, 441 lessons in all. You can import your own from a
+Five courses are included: Python, Linux, Git, JavaScript and C++, 412 lessons in all. You can import your own from a
 Markdown document, or describe what you want to learn and let your model write the course.
 
 <p align="center">

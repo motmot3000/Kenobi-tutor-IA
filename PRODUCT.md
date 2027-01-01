@@ -59,6 +59,8 @@ course stay readable between sessions and exportable as Markdown.
   est juste, mais ce n'est pas encore la consigne » (orange: the output is right, the instruction is not quite
   followed; the right sound), or « Pas encore réussi » (red: what is wrong and a lead to fix it). A QCM answer sounds
   right or wrong too. No corrected line, no solution or big hint without an explicit request.
+- An instruction the learner does not understand is replaced by a clearer one, never defended. A learner who asks to skip
+  a lesson may: the bilan « À consolider » lets them validate it, and what was not practised is noted as fragile.
 - One-click answers (multiple-choice questions, buttons) whenever possible.
 - « Théorie » reopens the lesson's opening course in a sheet over the interface: read it, close it, answer from memory.
 - Real voice call, apart from the conversation: it opens wherever the learner is, Kenobi greets according to the
@@ -73,8 +75,7 @@ course stay readable between sessions and exportable as Markdown.
   exercise is noted at once.
 - A recap (« Récapitulatif ») at the end of each module, just before its project: a condensed sheet of the module, then quick
   questions on every lesson (QCM, short questions, small programs), starting with what the memory notes as fragile.
-  The portfolio that ends the Python course has none, nor an imported module of fewer than three lessons. No review ever
-  interrupts a lesson.
+  An imported module of fewer than three lessons has none. No review ever interrupts a lesson.
 - On-demand reviews (« Révisions »), never compulsory: once three notions of a course are fragile or in difficulty,
   they make a review of 5 to 10 minutes, listed with its modules and notions. Quick questions only (QCM, short
   questions, tiny programs); about 80 % right closes it and the notions come back as acquired, otherwise it stays as it

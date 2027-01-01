@@ -550,26 +550,28 @@ def former_python_state():
     }
 
 
-# Les modules du parcours Python refaits le 2026-12-30, tels qu'ils étaient avant.
+# The first modules of the Python course as they were before the shorter plan of 2027-01-02.
 FORMER_MODULES = {
-    "module-1-penser": ("m1-decomposer", "m1-etat", "m1-conditions-boucles", "m1-erreurs", "m1-environnement", "m1-assert",
-                        "m1-recap", "m1-projet-duel"),
-    "module-2-algorithmes": ("m2-sequences", "m2-dictionnaires", "m2-mutation", "m2-parcours", "m2-complexite", "m2-recap",
-                             "m2-projet-exploration"),
-    "module-3-fonctions": ("m3-definir", "m3-retour", "m3-portee", "m3-decomposer", "m3-recursivite", "m3-recap",
-                           "m3-projet-quiz"),
-    "module-5-modules-tests": ("m5-modules", "m5-venv", "m5-tests", "m5-git", "m5-refactor", "m5-recap", "m5-projet-refactor"),
+    "module-0-bases": ("m0-premiers-pas", "m0-types", "m0-conditions", "m0-boucles", "m0-listes", "m0-listes-operations",
+                       "m0-saisie", "m0-chaines", "m0-fonctions", "m0-collections", "m0-comprehensions", "m0-classes",
+                       "m0-heritage", "m0-modules", "m0-exceptions", "m0-recap", "m0-projet-nombre"),
+    "module-1-penser": ("m1-probleme", "m1-nombres", "m1-boucles", "m1-motifs", "m1-verifier", "m1-debogage",
+                        "m1-dichotomie", "m1-recap", "m1-projet-duel"),
+    "module-2-algorithmes": ("m2-grilles", "m2-mutation", "m2-deballage", "m2-dictionnaires", "m2-ensembles", "m2-tri",
+                             "m2-complexite", "m2-piles-files", "m2-match", "m2-recap", "m2-projet-exploration"),
+    "module-3-fonctions": ("m3-definir", "m3-portee", "m3-annotations", "m3-decomposer", "m3-venv", "m3-pytest",
+                           "m3-fonctions-valeurs", "m3-recursivite", "m3-recap", "m3-projet-quiz"),
+    "module-4-fichiers": ("m4-lire-ecrire", "m4-exceptions"),
 }
 
 
 def state_before_the_rework(default, last_done):
-    """L'état d'un apprenant du plan d'avant le 2026-12-30, qui a validé toutes les leçons jusqu'à `last_done`."""
+    """The state of a learner of the plan before 2027-01-02, who validated every lesson up to `last_done`."""
     state = copy.deepcopy(default)
     python = state["courses"][0]
-    for module in python["modules"]:
-        if module["id"] in FORMER_MODULES:
-            module["lessons"] = [{"id": lesson_id, "title": lesson_id, "duration": 20, "status": "todo"}
-                                 for lesson_id in FORMER_MODULES[module["id"]]]
+    python["modules"] = [{"id": module_id, "title": module_id, "description": "", "lessons": [
+        {"id": lesson_id, "title": lesson_id, "duration": 20, "status": "todo"} for lesson_id in lesson_ids]}
+        for module_id, lesson_ids in FORMER_MODULES.items()]
     lessons = [lesson for module in python["modules"] for lesson in module["lessons"]]
     done = [lesson["id"] for lesson in lessons].index(last_done) + 1
     for position, lesson in enumerate(lessons):
@@ -584,34 +586,39 @@ class BuiltinPlanTests(unittest.TestCase):
     def statuses(self, state):
         return {lesson["id"]: lesson["status"] for module in state["courses"][0]["modules"] for lesson in module["lessons"]}
 
-    def test_a_reworked_module_starts_again_and_the_session_of_a_removed_lesson_ends(self):
-        state = state_before_the_rework(self.default, "m1-erreurs")
+    def test_the_shorter_plan_keeps_the_progress_and_ends_the_session_of_a_removed_lesson(self):
+        # Module 0 and the first lesson of the former module 1 finished, « Nombres à virgule » begun.
+        state = state_before_the_rework(self.default, "m1-probleme")
         python = state["courses"][0]
         entry = lambda id, lesson_id, status, **extra: {
-            "id": id, "title": id, "startedAt": "2026-12-23T17:00:00Z", "updatedAt": "2026-12-23T17:34:00Z", "duration": 0,
+            "id": id, "title": id, "startedAt": "2027-01-01T20:04:00Z", "updatedAt": "2027-01-01T20:05:00Z", "duration": 0,
             "status": status, "lessonId": lesson_id, "summary": "", "messages": [], **extra}
-        python["sessions"] = [entry("s-gone", "m1-environnement", "active"), entry("s-kept", "m1-projet-duel", "active"),
+        python["sessions"] = [entry("s-gone", "m1-nombres", "active"), entry("s-kept", "m1-verifier", "active"),
                               entry("s-recall", "", "active", recallId="recall-1")]
         self.assertTrue(sync_builtin_plan(state, self.default))
         validate_state(state)
         statuses = self.statuses(state)
         self.assertEqual({statuses[lesson["id"]] for lesson in python["modules"][0]["lessons"]}, {"done"})
-        self.assertEqual([statuses[lesson["id"]] for lesson in python["modules"][1]["lessons"]],
-                         ["current"] + ["todo"] * (len(python["modules"][1]["lessons"]) - 1))
+        moved = ("m0-listes-operations", "m0-collections", "m0-comprehensions", "m0-classes", "m0-heritage")
+        self.assertEqual([statuses[lesson_id] for lesson_id in moved], ["done"] * len(moved))
+        self.assertEqual([lesson_id for lesson_id, status in statuses.items() if status == "current"], ["m1-fiches"])
         self.assertEqual({item["id"]: item["status"] for item in python["sessions"]},
                          {"s-gone": "completed", "s-kept": "active", "s-recall": "active"})
         self.assertFalse(sync_builtin_plan(state, self.default))
 
-    def test_a_lesson_added_to_a_finished_module_is_behind_but_a_moved_one_is_still_to_do(self):
-        # Modules 1 to 3 finished: their new lessons send nobody back. pytest and venv, which were ahead, in module 5, are
-        # now in module 3: they are still to do.
-        state = state_before_the_rework(self.default, "m3-projet-quiz")
-        self.assertTrue(sync_builtin_plan(state, self.default))
-        validate_state(state)
-        behind = [lesson for module in state["courses"][0]["modules"][:4] for lesson in module["lessons"]]
-        self.assertEqual([(lesson["id"], lesson["status"]) for lesson in behind if lesson["status"] != "done"],
-                         [("m3-venv", "current"), ("m3-pytest", "todo")])
-        self.assertFalse(sync_builtin_plan(state, self.default))
+    def test_a_finished_module_sends_nobody_back_and_a_lesson_that_was_ahead_is_still_to_do(self):
+        for last_done, behind, current in (("m1-projet-duel", 2, "m1-commentaires"), ("m3-projet-quiz", 3, "m4-lire-ecrire")):
+            with self.subTest(last_done=last_done):
+                state = state_before_the_rework(self.default, last_done)
+                self.assertTrue(sync_builtin_plan(state, self.default))
+                validate_state(state)
+                statuses = self.statuses(state)
+                finished = [lesson["id"] for module in state["courses"][0]["modules"][:behind] for lesson in module["lessons"]]
+                self.assertEqual({statuses[lesson_id] for lesson_id in finished}, {"done"})
+                self.assertEqual([lesson_id for lesson_id, status in statuses.items() if status == "current"], [current])
+                # venv has moved to module 6: done only for the learner who had reached it.
+                self.assertEqual(statuses["m3-venv"], "done" if last_done == "m3-projet-quiz" else "todo")
+                self.assertFalse(sync_builtin_plan(state, self.default))
 
     def test_the_former_plan_takes_the_new_one_and_keeps_the_progress(self):
         state = former_python_state()
@@ -623,7 +630,7 @@ class BuiltinPlanTests(unittest.TestCase):
         self.assertEqual([module["id"] for module in course["modules"]], [module["id"] for module in reference["modules"]])
         lessons = [lesson for module in course["modules"] for lesson in module["lessons"]]
         self.assertEqual([lesson["id"] for lesson in lessons][:7], ["m0-premiers-pas", "m0-types", "m0-conditions", "m0-boucles",
-                                                                    "m0-listes", "m0-listes-operations", "m0-saisie"])
+                                                                    "m0-listes", "m0-saisie", "m0-chaines"])
         self.assertEqual([lesson["status"] for lesson in lessons][:7], ["done"] * 5 + ["current", "todo"])
         self.assertEqual(sum(lesson["status"] == "current" for lesson in lessons), 1)
         self.assertEqual((lessons[0]["duration"], lessons[0]["objectives"][0]), (20, "afficher du texte et des valeurs avec print()"))
@@ -670,7 +677,7 @@ class BuiltinPlanTests(unittest.TestCase):
             for module_id, lesson in lessons:
                 with self.subTest(course=course_id, lesson=lesson["id"]):
                     self.assertTrue(2 <= len(lesson["objectives"]) <= 3)
-                    project = "projet" in lesson["id"] or module_id == "module-13-portfolio"
+                    project = "projet" in lesson["id"]
                     recap = lesson.get("kind") == "recap"
                     self.assertTrue(15 <= lesson["duration"] <= (90 if project else 40 if recap else 35))
                     if module_id == "module-0-bases" and not project and not recap:
@@ -686,17 +693,16 @@ class BuiltinPlanTests(unittest.TestCase):
             for module in course["modules"]:
                 lessons = module["lessons"]
                 with self.subTest(course=course["id"], module=module["id"]):
-                    if module["id"] == "module-13-portfolio":
-                        self.assertEqual([lesson.get("kind") for lesson in lessons], [None] * len(lessons))  # the module is the project
-                        continue
                     self.assertIn("projet", lessons[-1]["id"])
                     self.assertEqual(lessons[-2].get("kind"), "recap")
                     self.assertEqual(sum(lesson.get("kind") == "recap" for lesson in lessons), 1)
                     self.assertTrue(lessons[-2]["id"].endswith("-recap"))
                     self.assertTrue(lessons[-2]["title"].startswith("Récapitulatif : "))
-                    self.assertGreaterEqual(len(lessons), 5 if module["id"] == "module-12-distribution" else 4)
+                    self.assertGreaterEqual(len(lessons), 4)
+                    if course["id"] == "python":  # short on purpose: 5 to 10 lessons, then the recap and the project
+                        self.assertTrue(5 <= len(lessons) - 2 <= 10)
                     recaps += 1
-        self.assertEqual(recaps, 13 + 9 + 8 + 11 + 21)
+        self.assertEqual(recaps, 10 + 9 + 8 + 11 + 21)
 
     def test_a_recap_arrived_after_its_project_is_already_behind(self):
         # A learner who began before the recaps existed: modules 0 and 1 finished, module 2 begun.
@@ -712,9 +718,9 @@ class BuiltinPlanTests(unittest.TestCase):
         self.assertTrue(sync_builtin_plan(state, self.default))
         validate_state(state)
         lessons = {lesson["id"]: lesson for module in python["modules"] for lesson in module["lessons"]}
-        self.assertEqual((lessons["m0-recap"]["status"], lessons["m1-recap"]["status"]), ("done", "done"))
+        self.assertEqual((lessons["m0-recap"]["status"], lessons["m1-donnees-recap"]["status"]), ("done", "done"))
         self.assertEqual(lessons["m0-recap"]["kind"], "recap")
-        self.assertEqual(lessons["m2-recap"]["status"], "todo")  # module 2 is not finished: its recap is still ahead
+        self.assertEqual(lessons["m2-solide-recap"]["status"], "todo")  # module 2 is not finished: its recap is still ahead
         current = [lesson["id"] for lesson in lessons.values() if lesson["status"] == "current"]
         self.assertEqual(current, [python["modules"][2]["lessons"][1]["id"]])  # nobody is sent back to module 0
         self.assertFalse(sync_builtin_plan(state, self.default))
