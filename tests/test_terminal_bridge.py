@@ -741,8 +741,8 @@ class FileTests(unittest.TestCase):
         path = Path(self.folder.name) / "mimo" / "exercice.py"
         replace = os.replace
 
-        def then_another_editor_writes(source, target):
-            replace(source, target)
+        def then_another_editor_writes(source, target, **folders):
+            replace(source, target, **folders)
             path.write_text("print('ailleurs')\n", encoding="utf-8")
             os.utime(path, (2_000_000_000, 2_000_000_000))
 
@@ -762,9 +762,9 @@ class FileTests(unittest.TestCase):
             steps.append("folder" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "text")
             fsync(descriptor)
 
-        def recorded_replace(source, target):
+        def recorded_replace(source, target, **folders):
             steps.append("rename")
-            replace(source, target)
+            replace(source, target, **folders)
 
         with mock.patch.object(bridge_module.os, "fsync", recorded_fsync), \
                 mock.patch.object(bridge_module.os, "replace", recorded_replace):
@@ -881,6 +881,25 @@ class FileTests(unittest.TestCase):
                 self.assertEqual((real / "boucles" / "exercice.py").read_text(encoding="utf-8"), "print('ok')\n")
                 self.assertEqual(bridge.open_file("boucles", "exercice.py")["code"], "print('ok')\n")
                 self.assertEqual([item["name"] for item in bridge.list_files("boucles")["files"]], ["exercice.py"])
+
+    @unittest.skipIf(os.name == "nt", "Windows cannot work from an open folder")
+    def test_a_save_ends_in_the_folder_that_was_checked(self):
+        root = Path(self.folder.name)
+        lesson, away, link, outside = root / "lecon", root / "ecarte", root / "lien", root / "ailleurs"
+        outside.mkdir()
+        self.linked(link, outside)
+        self.bridge.save_file("lecon", "exercice.py", "print('ok')\n")
+        replace = os.replace
+
+        def the_name_changes_hands_first(source, target, **folders):
+            os.rename(lesson, away)
+            os.rename(link, lesson)
+            replace(source, target, **folders)
+
+        with mock.patch.object(bridge_module.os, "replace", the_name_changes_hands_first):
+            self.bridge.save_file("lecon", "copie.py", "TEXTE = 1\n")
+        self.assertEqual(sorted(item.name for item in away.iterdir()), ["copie.py", "exercice.py"])
+        self.assertEqual(list(outside.iterdir()), [])
 
     @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "the system does not say where an open file is")
     def test_a_folder_that_becomes_a_link_at_the_wrong_moment_leads_nowhere(self):
