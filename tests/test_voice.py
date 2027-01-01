@@ -664,12 +664,12 @@ class LocalWorkerTests(unittest.TestCase):
                 errors.append(error.status)
 
         threads = [threading.Thread(target=ask, args=(text,)) for text in ("lent", "deux")]
-        for thread in threads:
+        for waiting, thread in enumerate(threads, 1):  # the second one finds the worker busy with the first
             thread.start()
-        deadline = time.monotonic() + 5
-        while len(local.folders) < 2 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertEqual(len(local.folders), 2)
+            deadline = time.monotonic() + 10
+            while not (len(local.folders) == waiting and local.lock.locked()) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(local.folders), waiting)
         with mock.patch.object(voice.subprocess, "Popen", lambda *args, **options: started.append(args)):
             local.close()
             self.assertEqual(local.folders & set(map(str, Path(tempfile.gettempdir()).glob("kenobi-voix-*"))), set())
