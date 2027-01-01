@@ -1354,6 +1354,7 @@ class LiveBridgeMixin:
     def connect(self):
         client = Client(self.bridge.port, token=self.bridge.token)
         self.assertEqual(client.status, 101)
+        self.client = client
         ready = client.wait_for(lambda event: event["t"] == "ready")
         self.assertEqual(ready["shell"], self.shell)
         client.wait_for(lambda event: event["t"] == "state" and event.get("integration"), timeout=30)
@@ -1599,6 +1600,20 @@ class PwshBridgeTests(LiveBridgeMixin, unittest.TestCase):
 
     shell = "pwsh"
     echo = 'echo "kenobi-$(40+2)"'
+
+    def test_busy_terminal_refuses_run_and_reconnection_replays(self):
+        # Once in a few hundred times, PowerShell 7.6 itself crashes on the Ctrl+C that ends a program
+        # (https://github.com/PowerShell/PowerShell/issues/28299): only then, the question goes to another one.
+        for _ in range(3):
+            try:
+                return super().test_busy_terminal_refuses_run_and_reconnection_replays()
+            except (socket.timeout, TimeoutError):
+                if b"The PowerShell process will exit" not in self.client.output:
+                    raise
+                self.client.close()
+                self.bridge.stop()
+                self.bridge = BridgeProcess(shutil.which(self.shell))
+        self.fail("PowerShell crashed three times in a row")
 
     def test_run_replaces_what_is_being_typed_in_every_editing_mode(self):
         # Windows is the default mode there, Emacs elsewhere; the profile of the learner may choose another one.
