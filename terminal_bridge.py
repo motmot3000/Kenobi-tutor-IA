@@ -29,15 +29,18 @@ import ipaddress
 import json
 import os
 import platform
+import queue
 import re
 import secrets
 import shlex
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -53,12 +56,11 @@ if not WINDOWS:
     import pwd
     import termios
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 # 2 : un refus est expliqué dans la WebSocket (code faux, adresse refusée) ; toute page locale entre avec le jeton.
 # 3 : le jeton ne circule plus. Page et pont se prouvent l'un à l'autre qu'ils le connaissent (message `hello`, puis
 #     `challenge`, puis `auth`) ; le lien qui ouvre Kenobi porte un code d'ouverture à usage unique, que le pont
-#     échange contre le jeton (message `paired`). Une page qui présente encore le jeton en sous-protocole (« token.… »)
-#     entre comme avant.
+#     échange contre le jeton (message `paired`). Les pages d'avant, qui envoyaient le jeton, n'entrent plus.
 PROTOCOL = 3
 # Remplie par Kenobi au téléchargement (Terminal › Brancher) : l'adresse de la page qui l'a téléchargé.
 EMBEDDED_KENOBI_URL = ""
@@ -68,14 +70,12 @@ SPARE_PORTS = range(8195, 8200)
 DEFAULT_ORIGINS = ("http://127.0.0.1:8192", "http://localhost:8192")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SUBPROTOCOL = "kenobi-terminal.v1"
-TOKEN_PREFIX = "token."
 TOKEN_RE = re.compile(r"[0-9a-f]{48}")
 ORIGIN_RE = re.compile(r"https?://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?", re.IGNORECASE)
 # Adresses qui ne sont pas sur Internet : réseau local, tailnet (100.64.0.0/10, *.ts.net), noms sans domaine.
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
 LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
 CLOSE_BAD_CODE = 4401
-CLOSE_BAD_ORIGIN = 4403
 AUTH_TIMEOUT = 10
 OPEN_CODE_TTL = 120
 PROOF_LABEL = "kenobi-terminal.v3"
@@ -89,23 +89,61 @@ CAPTURE_HEAD = 64 * 1024
 CAPTURE_TAIL = 64 * 1024
 HIGH_WATER = 1024 * 1024
 MAX_UNTERMINATED_MARK = 16 * 1024
+DRAIN_TIMEOUT = 30
+FIRST_MARK_DELAY = 20
+LEFTOVER_AGE = 60
+# Seconds between two looks at a running shell, and those left to a shell whose terminal is closed.
+END_CHECK = 1.0
+KILL_DELAY = 5
 LESSON_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 TEXT_SUFFIXES = {
     ".py", ".txt", ".csv", ".json", ".md", ".toml", ".cfg", ".ini", ".xml",
     ".html", ".css", ".js", ".sql", ".yaml", ".yml",
-    ".sh", ".mjs", ".ts", ".c", ".h", ".cpp", ".java", ".rs", ".go", ".rb", ".php",
+    ".sh", ".mjs", ".ts", ".c", ".h", ".hpp", ".cpp", ".java", ".rs", ".go", ".rb", ".php",
 }
 # Ce que Run sait lancer d'un clic : un interpréteur par extension. Le reste se tape dans le terminal.
 RUNNERS = {".js": "node", ".mjs": "node", ".sh": "bash", ".rb": "ruby", ".php": "php", ".go": "go run", ".java": "java"}
 SCRIPT_PROGRAM_RE = re.compile(r"(?:node|nodejs|bash|sh|zsh|ruby|php|java)(?:\.exe)?$", re.IGNORECASE)
 PYTHON_PROGRAM_RE = re.compile(r"(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?$", re.IGNORECASE)
+CPP_PROGRAM_RE = re.compile(r"(?:g\+\+|clang\+\+|c\+\+)(?:\.exe)?$", re.IGNORECASE)
 POWERSHELL_KINDS = {"pwsh", "powershell"}
+# Shells that edit the line being typed themselves: at their prompt, the terminal neither echoes nor waits for Enter.
+LINE_EDITORS = {"bash", "zsh", "fish"} | POWERSHELL_KINDS
+RUN_REFUSED = {
+    "busy": "Un programme tourne encore dans le terminal : arrête-le (Ctrl+C), puis relance.",
+    "starting": "Le terminal n’attend pas encore de commande : réponds à sa question s’il en pose une, ou patiente un "
+                "instant, puis relance.",
+}
 SHELL_LABELS = {
     "zsh": "zsh", "bash": "bash", "fish": "fish", "sh": "sh", "dash": "sh",
     "pwsh": "PowerShell 7", "powershell": "Windows PowerShell", "cmd": "Invite de commandes",
 }
 OS_LABELS = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}
+# pywinpty, for a real Windows console: the last version with a ready-made file for each Python, from the newest, and the
+# SHA-256 PyPI gives for these files (Intel and ARM). pip refuses any other file, and compiles nothing.
+WINPTY = (
+    ((3, 10), "3.1.2", (
+        "197cb43a5a1c6ed5836907fdcb3f008883386bcdaa05ae0cfdf4848b3624e237",
+        "6b351d5853e0899179f1e82a53c5ebd0d6ea8dca023f1b7f7082f2837002018a",
+        "a58997fa8519694725dca4a297aa7bebada3675263742cfb12fbc5eb09d466e7",
+        "0cd10bc1a08dbb92c8d951f042c93510394862e08a7d1e5d5a3514f798cfdb0e",
+        "220e30a8cccd7f0be3356d4e3e56fdcda2ae45edc1de526b440c4031fe9308da",
+        "50e6504a1d616542036221e3ae38363600b6839f958142c1950a661c938b3a1e",
+        "d968dc4300b497f048318387781ed9931dc0038815f25b4f642a1749448769cb",
+        "804e90d912ba17a246972209c6ae0358ef7c9fe958c2e5388183521113e9131e",
+        "fe0abcffd095642c78ba7c6abf4cc8129dce9568e97a1c9194eea23383d0de29",
+        "30235f396856fbc03c9bb181b4e27bf50f7b355e432e5731729063d920a09867",
+        "980af688956fe78c87882682732e6eea45aa0b8d10a9628812e95878264d5204",
+        "81d83678211cc6f8cd2954e98a8a18d8e5de1e0666900a1df8da70f33572d34d",
+        "ed5c5ca288001590fbf1d5a52c6389f0f6ae7e4751bdc8b2f8f9c7249f266f9b",
+        "0a40537712279ed74d5884b1af9037add1ed4b2e2339e9152268b582abad3a57",
+        "b8c47556fbf19595898dd75f45763072ff1160b080eefabeae8cc43c5acbd720",
+        "7af19f25e769f0c70f5920ce0964c508abdfe01e676cf05d5ed935848d8c782e",
+    )),
+    ((3, 9), "3.0.3", ("0f10e81d52d7f2c4d927f645f247028e64eaf205a3ed9e64dbd998122108a218",)),
+    ((3, 8), "2.0.13", ("61d420c2116c0212808d31625611b51caf621fe67f8a6377e2e8b617ea1c1f7d",)),
+)
 
 _ANSI_RE = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"          # CSI : couleurs, curseur
@@ -129,7 +167,7 @@ class FileConflict(BridgeError):
     """The page wants to replace a version of the file that is no longer the one on disk."""
 
     def __init__(self, mtime):
-        super().__init__("Le fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.")
+        super().__init__("Le fichier a changé sur le disque depuis que tu l’as ouvert : ta version n’est pas enregistrée.")
         self.mtime = mtime
 
 
@@ -292,6 +330,10 @@ if (-not $Global:__KenobiTerminal) {
       }
       return $line
     }
+    # Outside Windows, Run empties the line being typed with Ctrl+E, Ctrl+U (clearing_keys): this mode has no Ctrl+U.
+    if ($PSVersionTable['Platform'] -eq 'Unix' -and (Get-PSReadLineOption).EditMode -eq 'Windows') {
+      Set-PSReadLineKeyHandler -Chord 'Ctrl+u' -Function RevertLine
+    }
   }
 }
 """
@@ -346,33 +388,58 @@ def read_token(path=None):
 
 
 def write_private(path, text):
+    """Writes a file only its owner can read (0600). A folder that was already there keeps its rights."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Always a new file: a link that someone left there is never followed.
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
-    temporary = path.with_name(f".{path.name}.{os.getpid()}")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        if hasattr(os, "fchmod"):
-            os.fchmod(descriptor, 0o600)
-        os.write(descriptor, text.encode("utf-8"))
-    finally:
-        os.close(descriptor)
-    os.replace(temporary, path)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 def write_token(path, token):
     write_private(path, token)
 
 
+def fsync_folder(folder):
+    """Makes the new name of a file survive a power cut. Windows has no such call, and some file systems refuse it."""
+    if WINDOWS:
+        return
+    try:
+        descriptor = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def load_settings():
+    """Addresses of Kenobi the bridge remembers. Only what has the right shape is kept of a file edited by hand or
+    damaged: it must not keep the bridge from starting."""
     try:
         value = json.loads((config_dir() / "settings.json").read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    except (OSError, ValueError, RecursionError):
+        value = None
+    settings = value if isinstance(value, dict) else {}
+    origins, pages = settings.get("origins"), settings.get("pages")
+    origins = origins if isinstance(origins, list) else []
+    pages = pages if isinstance(pages, dict) else {}
+    settings["origins"] = [item for item in origins if isinstance(item, str) and normalize_origin(item)]
+    settings["pages"] = {origin: page for origin, page in pages.items()
+                         if isinstance(page, str) and kenobi_page(page)[0] == origin}
+    return settings
 
 
 def save_settings(settings):
@@ -469,9 +536,25 @@ def powershell_path(path, home=None):
     return "'" + re.sub("['\u2018\u2019\u201a\u201b]", lambda match: match.group(0) * 2, text) + "'"
 
 
+def descriptor_path(descriptor):
+    """Real place of an open file, links resolved, or None where the system does not say (Linux does, in /proc)."""
+    try:
+        return os.readlink(f"/proc/self/fd/{descriptor}")
+    except OSError:
+        return None
+
+
 def shell_kind(path):
     name = Path(str(path)).name.lower()
     return name[:-4] if name.endswith(".exe") else name
+
+
+def clearing_keys(kind):
+    """Keys that empty the line being typed at the prompt, or Run would add its command to it."""
+    if kind == "cmd" or (WINDOWS and kind in POWERSHELL_KINDS):
+        # Ctrl+End, Ctrl+Home. Escape would do too, but the console reads it as Alt when a letter follows at once.
+        return b"\x1b[1;5F\x1b[1;5H"
+    return b"\x05\x15"  # Ctrl+E, Ctrl+U
 
 
 def find_executable(name, folders=None):
@@ -498,10 +581,12 @@ def find_executable(name, folders=None):
 
 def detect_shell():
     explicit = os.environ.get("KENOBI_TERMINAL_SHELL")
+    if explicit and not os.path.isabs(explicit):
+        explicit = find_executable(explicit)
     if WINDOWS:
         root = os.environ.get("SystemRoot", r"C:\Windows")
         candidates = [
-            explicit if not explicit or os.path.isabs(explicit) else find_executable(explicit),
+            explicit,
             find_executable("pwsh"),
             find_executable("powershell") or os.path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
             os.environ.get("ComSpec") or os.path.join(root, "System32", "cmd.exe"),
@@ -834,7 +919,7 @@ class WebSocket:
         self.writer.write(encode_frame(opcode, payload))
 
     def send_json(self, value):
-        self.send_frame(0x1, json.dumps(value, ensure_ascii=False).encode("utf-8"))
+        self.send_frame(0x1, json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))
 
     def send_binary(self, data):
         if data:
@@ -848,7 +933,9 @@ class WebSocket:
         if self.closed:
             return
         try:
-            self.send_frame(0x8, struct.pack("!H", code) + reason.encode("utf-8")[:120])
+            # 123 bytes at most, and whole characters: a browser takes anything else for a broken connection.
+            text = reason.encode("utf-8")[:123].decode("utf-8", "ignore")
+            self.send_frame(0x8, struct.pack("!H", code) + text.encode("utf-8"))
         except Exception:
             pass
         self.closed = True
@@ -871,17 +958,25 @@ class WebSocket:
 # ── Pseudo-terminaux ────────────────────────────────────────────────────────
 
 
+def check_room(waiting, size):
+    """Refuses a keyboard input that would make what the terminal has not read yet grow without end."""
+    if size > MAX_PENDING_WRITE:
+        raise BridgeError("Saisie trop longue pour le terminal : envoie-la en plusieurs fois.")
+    if waiting + size > MAX_PENDING_WRITE:
+        raise BridgeError("Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).")
+
+
 class PosixPty:
     """Linux et macOS : pty.fork, lecture sans blocage dans la boucle asyncio."""
 
-    can_pause = True
-
     def __init__(self, loop, on_data, on_exit):
         self.loop, self.on_data, self.on_exit = loop, on_data, on_exit
-        self.pid = None
+        self.pid = None  # until the shell has been waited for: its number may then be another program's
         self.fd = None
+        self.closed_at = None
         self.reading = False
         self.write_buffer = bytearray()
+        self.timer = None
 
     def spawn(self, argv, env, cwd, cols, rows):
         pid, fd = pty.fork()
@@ -900,6 +995,7 @@ class PosixPty:
         os.set_blocking(fd, False)
         self.resize(cols, rows)
         self.resume()
+        self.timer = self.loop.call_later(END_CHECK, self._check_end)
 
     def resume(self):
         if self.fd is not None and not self.reading:
@@ -922,24 +1018,50 @@ class PosixPty:
             self.on_data(data)
             return
         self._close_fd()
-        code = None
+        self._check_end()
+
+    def _check_end(self):
+        """Tells the end of the shell with its exit code, once there is one to read. The terminal does not say it: it
+        closes a little before, and a program left in the background may hold it open long after."""
+        self.timer.cancel()
+        if self.pid is None:
+            return
         try:
             pid, status = os.waitpid(self.pid, os.WNOHANG)
-            if pid:
-                code = exit_code(status)
-            else:
-                self.loop.call_later(1.0, self._reap)
-        except ChildProcessError:
-            pass
-        self.on_exit(code)
+        except ChildProcessError:  # waited for by someone else
+            pid, status = self.pid, None
+        if pid:
+            self.pid = None
+            self._read_last_words()
+            self._close_fd()
+            self.on_exit(None if status is None else exit_code(status))
+            return
+        delay = END_CHECK
+        if self.fd is None:
+            closed = self.loop.time() - self.closed_at
+            if closed > KILL_DELAY:
+                try:
+                    os.killpg(self.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            elif closed < END_CHECK:
+                delay = 0.02
+        self.timer = self.loop.call_later(delay, self._check_end)
+
+    def _read_last_words(self):
+        for _ in range(16):  # a program left in the background may write for ever
+            try:
+                data = os.read(self.fd, 65536) if self.fd is not None else b""
+            except OSError:
+                return
+            if not data:
+                return
+            self.on_data(data)
 
     def write(self, data):
         if self.fd is None or not data:
             return
-        if len(data) > MAX_PENDING_WRITE:
-            raise BridgeError("Saisie trop longue pour le terminal : envoie-la en plusieurs fois.")
-        if len(self.write_buffer) + len(data) > MAX_PENDING_WRITE:
-            raise BridgeError("Le terminal ne lit plus son entrée : arrête le programme (Ctrl+C).")
+        check_room(len(self.write_buffer), len(data))
         self.write_buffer += data
         self._flush()
 
@@ -956,9 +1078,9 @@ class PosixPty:
         try:
             group = os.tcgetpgrp(self.fd)
         except OSError:
-            group = self.pid
+            group = 0
         try:
-            os.killpg(group, signal.SIGINT)
+            os.killpg(group or self.pid, signal.SIGINT)  # 0, no group in front: killpg would take the bridge's own
         except OSError:
             pass
 
@@ -975,6 +1097,20 @@ class PosixPty:
             del self.write_buffer[:written]
         if self.fd is not None:
             self.loop.remove_writer(self.fd)
+
+    def unready(self, kind):
+        """Without the marks of the shell, what the terminal itself says: "busy" when a program holds it (its group is in
+        the foreground), "starting" when a shell that edits its lines is not doing it (a start-up file asks or runs
+        something: bash keeps such a program in its own group), None otherwise."""
+        if self.fd is None:
+            return "starting"
+        try:
+            if os.tcgetpgrp(self.fd) != self.pid:
+                return "busy"
+            line_mode = termios.tcgetattr(self.fd)[3] & (termios.ICANON | termios.ECHO)
+        except (OSError, termios.error):
+            return None
+        return "starting" if line_mode and kind in LINE_EDITORS else None
 
     def resize(self, cols, rows):
         if self.fd is not None:
@@ -993,21 +1129,7 @@ class PosixPty:
         except OSError:
             pass
         self.fd = None
-
-    def _reap(self, attempts=10):
-        try:
-            pid, _ = os.waitpid(self.pid, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if pid:
-            return
-        if attempts <= 5:
-            try:
-                os.killpg(self.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        if attempts > 0:
-            self.loop.call_later(1.0, self._reap, attempts - 1)
+        self.closed_at = self.loop.time()
 
     def terminate(self):
         self._close_fd()
@@ -1016,52 +1138,94 @@ class PosixPty:
                 os.killpg(self.pid, signal.SIGHUP)
             except OSError:
                 pass
-            self.loop.call_later(0.2, self._reap)
+            self._check_end()
 
 
 class WindowsPty:
-    """Windows : ConPTY par pywinpty, lu dans un fil d'exécution qui renvoie vers la boucle asyncio."""
-
-    can_pause = False
+    """Windows : ConPTY par pywinpty, dont la lecture et l'écriture attendent. Chacune a son fil d'exécution, qui rend
+    compte à la boucle asyncio : elle n'attend jamais la console."""
 
     def __init__(self, loop, on_data, on_exit):
         self.loop, self.on_data, self.on_exit = loop, on_data, on_exit
         self.process = None
+        self.started = 0.0
         self.stopped = False
+        self.reading = threading.Event()  # cleared while the browser is late
+        self.reading.set()
+        self.typed = queue.Queue()
+        self.waiting = 0  # bytes typed that the console has not taken yet
 
     def spawn(self, argv, env, cwd, cols, rows):
         from winpty import PtyProcess  # noqa: PLC0415 - module propre à Windows
 
         self.process = PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
+        self.started = time.monotonic()
         threading.Thread(target=self._read, name="kenobi-pty", daemon=True).start()
+        threading.Thread(target=self._type, name="kenobi-keys", daemon=True).start()
+
+    def _tell(self, callback, value):
+        try:
+            self.loop.call_soon_threadsafe(callback, value)
+        except RuntimeError:  # the bridge has stopped
+            self.stopped = True
 
     def _read(self):
         while not self.stopped:
+            self.reading.wait()
             try:
                 data = self.process.read(65536)
-            except (EOFError, OSError, ValueError):
+            except Exception:  # EOFError when it closes; whatever else it says, there is nothing more to read
                 break
             if data:
-                self.loop.call_soon_threadsafe(self.on_data, data.encode("utf-8", "replace"))
+                self._tell(self.on_data, data.encode("utf-8", "replace"))
         code = None
-        try:
-            if not self.process.isalive():
-                code = self.process.exitstatus
-        except Exception:
-            pass
+        for _ in range(100):  # the console may close a little before the process ends
+            try:
+                if not self.process.isalive():
+                    code = self.process.exitstatus
+                    break
+            except Exception:
+                break
+            time.sleep(0.02)
         if not self.stopped:
-            self.loop.call_soon_threadsafe(self.on_exit, code)
+            self._tell(self.on_exit, code)
+
+    def _type(self):
+        while True:
+            data = self.typed.get()
+            if self.stopped:
+                return
+            try:
+                self.process.write(data.decode("utf-8", "replace"))
+            except Exception:  # closed: the reading thread tells the end
+                pass
+            self._tell(self._taken, len(data))
+
+    def _taken(self, size):
+        self.waiting -= size
+
+    def _send(self, data):
+        self.waiting += len(data)
+        self.typed.put(data)
 
     def write(self, data):
-        if self.process is None or not data:
-            return
-        try:
-            self.process.write(data.decode("utf-8", "replace"))
-        except (EOFError, OSError):
-            pass
+        if self.process is not None and data:
+            check_room(self.waiting, len(data))
+            self._send(data)
 
     def interrupt(self):
-        self.write(b"\x03")
+        """Ctrl+C. What the console has not taken yet is dropped, as a terminal does, and holds it back no more."""
+        try:
+            while True:
+                self.waiting -= len(self.typed.get_nowait())
+        except queue.Empty:
+            self._send(b"\x03")
+
+    def unready(self, kind):
+        """Windows does not say who reads the console. PowerShell sends its first mark with its first prompt, but an old
+        Windows may not pass it on: Run waits for it a while only. cmd sends none."""
+        recent = time.monotonic() - self.started < FIRST_MARK_DELAY
+        return "starting" if recent and kind in POWERSHELL_KINDS else None
 
     def resize(self, cols, rows):
         if self.process is not None:
@@ -1071,13 +1235,15 @@ class WindowsPty:
                 pass
 
     def pause(self):
-        pass
+        self.reading.clear()
 
     def resume(self):
-        pass
+        self.reading.set()
 
     def terminate(self):
         self.stopped = True
+        self.reading.set()
+        self.typed.put(b"")
         if self.process is not None:
             try:
                 self.process.terminate(force=True)
@@ -1104,14 +1270,14 @@ class ShellSession:
             workspace.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             _log(f"Dossier de travail inutilisable ({workspace}) : {error}")
-            raise BridgeError("Impossible de lancer le terminal : le dossier de travail est introuvable ou "
+            raise BridgeError("Impossible de lancer le terminal : le dossier de travail est introuvable ou "
                               "inaccessible.") from error
         try:
             argv, env = self.bridge.shell_command(self.mark_key)
             self.pty.spawn(argv, env, str(workspace), self.cols, self.rows)
         except Exception as error:
             _log(f"Terminal non lancé ({self.bridge.shell}) : {error}")
-            raise BridgeError("Impossible de lancer le terminal : le shell ne démarre pas. Le détail est dans le "
+            raise BridgeError("Impossible de lancer le terminal : le shell ne démarre pas. Le détail est dans le "
                               "journal du pont.") from error
         self.alive = True
 
@@ -1135,6 +1301,13 @@ class ShellSession:
     def write(self, data):
         if self.alive:
             self.pty.write(data)
+
+    def unready(self):
+        """Why a command typed now would not reach the prompt ("busy", "starting"), or None. The marks of the shell say
+        it; before the first one, or without them, the terminal does."""
+        if self.tracker.seen:
+            return "busy" if self.tracker.capturing else None  # between the end of a command and the prompt, it may come
+        return self.pty.unready(self.bridge.shell_kind)
 
     def interrupt(self):
         if self.alive:
@@ -1311,6 +1484,8 @@ class TerminalBridge:
                      "KENOBI_MARK_KEY"):
             env.pop(name, None)
         env.update(COLORTERM="truecolor", TERM_PROGRAM="kenobi", KENOBI_TERMINAL="1")
+        if not WINDOWS:
+            env["TERM"] = "xterm-256color"
         kind = self.shell_kind
         if kind in POWERSHELL_KINDS:
             if mark_key:
@@ -1319,7 +1494,6 @@ class TerminalBridge:
             return [self.shell, "-NoLogo", "-NoExit", "-EncodedCommand", encoded], env
         if WINDOWS:
             return [self.shell], env
-        env["TERM"] = "xterm-256color"
         if kind == "zsh":
             folder = self.integration_dir()
             env["KENOBI_USER_ZDOTDIR"] = env.get("ZDOTDIR") or env.get("HOME") or self.home
@@ -1355,7 +1529,7 @@ class TerminalBridge:
         client = self.client
         if client and visible:
             client.send_binary(visible)
-            if session.pty.can_pause and client.buffered() > HIGH_WATER and self._paused is None:
+            if client.buffered() > HIGH_WATER and self._paused is None:
                 session.pause_reading()
                 self._paused = (client, session)
                 self.loop.create_task(self._drain(client, session))
@@ -1366,8 +1540,21 @@ class TerminalBridge:
                 client.send_json(event)
 
     async def _drain(self, client, session):
+        """Holds the shell until the browser has read. One that reads nothing at all (a page stuck or stopped) is let go
+        after a while: the program goes on, and the page finds the end of its output when it comes back."""
         try:
-            await client.writer.drain()
+            before = client.buffered()
+            while True:
+                try:
+                    await asyncio.wait_for(client.writer.drain(), timeout=DRAIN_TIMEOUT)
+                    break
+                except asyncio.TimeoutError:
+                    left = client.buffered()
+                    if left >= before:
+                        self._say("Kenobi ne lit plus le terminal : sa connexion est coupée, la page se rebranchera seule.")
+                        client.abort()
+                        break
+                    before = left
         except Exception:
             pass
         finally:
@@ -1419,6 +1606,8 @@ class TerminalBridge:
                 continue
             if PYTHON_PROGRAM_RE.fullmatch(program):
                 suffixes = (".py",)
+            elif CPP_PROGRAM_RE.fullmatch(program):
+                suffixes = (".cpp",)
             elif SCRIPT_PROGRAM_RE.fullmatch(program):
                 suffixes = tuple(RUNNERS)
             else:
@@ -1450,16 +1639,39 @@ class TerminalBridge:
         except (OSError, ValueError):
             return False
 
+    def _check_place(self, path, descriptor=None):
+        """Refuses a folder or a file that a link takes out of the work folders. With its `descriptor`, an open file is
+        judged on where it is, not on what its path has become since."""
+        real = descriptor_path(descriptor) if descriptor is not None else None
+        if not self._inside_root(real or path):
+            raise BridgeError("Le dossier de cette leçon est un lien qui sort de ton dossier de travail : "
+                              "utilise ses fichiers dans le terminal.")
+
+    def _read_text(self, path, limit):
+        """Text and date of a file of the work folders, both taken from the file once open: a version put in its place
+        meanwhile never lends its date to the text of the one before."""
+        self._check_place(path)
+        # O_NONBLOCK: a named pipe is refused below, not waited for.
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            self._check_place(path, descriptor)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise BridgeError("Ce nom ne désigne pas un fichier ordinaire.")
+            if info.st_size > limit:
+                raise BridgeError(f"Fichier trop grand pour l’éditeur ({limit // 1024} Kio au plus).")
+            with open(descriptor, encoding="utf-8", closefd=False) as stream:
+                return stream.read(), info.st_mtime
+        finally:
+            os.close(descriptor)
+
     def _read_script(self, script, cwd):
         path = Path(os.path.expanduser(script))
         if not path.is_absolute():
             path = Path(cwd) / path
         try:
-            if path.is_symlink() or not path.is_file() or not self._inside_root(path) \
-                    or path.stat().st_size > MAX_SCRIPT:
-                return None
-            return path.name, path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            return path.name, self._read_text(path, MAX_SCRIPT)[0]
+        except (BridgeError, OSError, ValueError):
             return None
 
     # Fichiers de la leçon
@@ -1474,58 +1686,78 @@ class TerminalBridge:
     def lesson_dir(self, lesson, course=None):
         if not isinstance(lesson, str) or not LESSON_RE.fullmatch(lesson):
             raise BridgeError("Leçon inconnue pour le dossier de travail.")
-        return self.course_dir(course) / lesson
+        folder = self.course_dir(course) / lesson
+        self._check_place(folder)
+        return folder
 
     def file_path(self, lesson, name, course=None):
         if not isinstance(name, str) or not FILE_RE.fullmatch(name):
-            raise BridgeError("Nom de fichier refusé : lettres sans accent, chiffres, point, tiret ou souligné.")
+            raise BridgeError("Nom de fichier refusé : lettres sans accent, chiffres, point, tiret ou souligné.")
         if Path(name).suffix.lower() not in TEXT_SUFFIXES:
-            raise BridgeError("L'éditeur ouvre les fichiers texte : .py, .js, .sh, .txt, .csv, .json, .md…")
+            raise BridgeError("L'éditeur ouvre les fichiers texte : .py, .js, .cpp, .h, .sh, .txt, .csv, .json, .md…")
         path = self.lesson_dir(lesson, course) / name
         if path.is_symlink():
-            raise BridgeError("Ce fichier est un lien : ouvre-le dans le terminal.")
+            raise BridgeError("Ce fichier est un lien : ouvre-le dans le terminal.")
         return path
 
     def open_file(self, lesson, name, course=None):
         path = self.file_path(lesson, name, course)
-        if not path.exists():
-            return {"exists": False, "code": "", "path": pretty_path(path, self.home)}
-        if not path.is_file():
+        if path.is_dir():
             raise BridgeError("Ce nom désigne un dossier, pas un fichier.")
-        if path.stat().st_size > MAX_FILE:
-            raise BridgeError("Fichier trop grand pour l'éditeur (512 Kio au plus).")
         try:
-            code = path.read_text(encoding="utf-8")
+            code, mtime = self._read_text(path, MAX_FILE)
+        except (FileNotFoundError, NotADirectoryError):
+            return {"exists": False, "code": "", "path": pretty_path(path, self.home)}
         except UnicodeDecodeError:
-            raise BridgeError("Ce fichier n'est pas du texte UTF-8.") from None
-        return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": path.stat().st_mtime}
+            raise BridgeError("Ce fichier n’est pas du texte UTF-8.") from None
+        return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": mtime}
 
     def save_file(self, lesson, name, code, course=None, mtime=None):
-        """Write the file; `mtime` is the modification date the page last saw (0: it saw no file).
+        """Write the file, whole or not at all; `mtime` is the date of the version the page holds (0: it saw no file).
 
-        Without `mtime` (a page from before the check, Run) the file is replaced as it always was.
+        A version the page does not say it holds is never replaced: FileConflict tells the page, which asks the learner.
         """
         if not isinstance(code, str):
             raise BridgeError("Contenu de fichier invalide.")
         data = code.encode("utf-8")
         if len(data) > MAX_FILE:
-            raise BridgeError("Fichier trop grand pour l'éditeur (512 Kio au plus).")
+            raise BridgeError(f"Fichier trop grand pour l’éditeur ({MAX_FILE // 1024} Kio au plus).")
         path = self.file_path(lesson, name, course)
-        try:
-            existing = path.stat()
-        except OSError:
-            existing = None
-        if isinstance(mtime, (int, float)) and not isinstance(mtime, bool) and existing is not None:
-            # A file deleted since is simply written again: nothing of anyone's is lost.
-            if mtime == 0 or existing.st_mtime != mtime:
-                raise FileConflict(existing.st_mtime)
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.kenobi-{os.getpid()}")
-        temporary.write_bytes(data)
-        # The mode of the file stays (chmod +x, a private 0600); 0644 only for a file that did not exist.
-        os.chmod(temporary, existing.st_mode & 0o7777 if existing is not None else 0o644)
-        os.replace(temporary, path)
-        return {"path": pretty_path(path, self.home), "mtime": path.stat().st_mtime}
+        for leftover in path.parent.glob(f".{name}.kenobi-*"):
+            try:  # the copy of a bridge that was killed in the middle of a save, not of one that is saving now
+                if time.time() - leftover.lstat().st_mtime > LEFTOVER_AGE:
+                    leftover.unlink()
+            except OSError:
+                pass
+        # Private from the start: the mode of the file it replaces is given back at the end, a new file stays 0600.
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{name}.kenobi-", dir=str(path.parent))
+        try:
+            with open(descriptor, "wb") as stream:
+                self._check_place(path, descriptor)
+                stream.write(data)
+                stream.flush()
+                os.fsync(descriptor)
+            # Looked at last: a version written while this one was prepared counts too.
+            try:
+                existing = path.lstat()
+            except FileNotFoundError:
+                existing = None  # deleted since: written again, nothing of anyone's is lost
+            if existing is not None:
+                if not mtime or mtime != existing.st_mtime:
+                    raise FileConflict(existing.st_mtime)
+                if not WINDOWS:
+                    os.chmod(temporary, stat.S_IMODE(existing.st_mode))
+            saved = os.stat(temporary).st_mtime  # the date of this very text, whoever writes the file next
+            os.replace(temporary, path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        fsync_folder(path.parent)
+        return {"path": pretty_path(path, self.home), "mtime": saved}
 
     def list_files(self, lesson, course=None):
         folder = self.lesson_dir(lesson, course)
@@ -1542,19 +1774,37 @@ class TerminalBridge:
                     break
         return {"files": files, "path": pretty_path(folder, self.home)}
 
+    def _cpp_command(self, target, name):
+        compiler = next((tool for tool in ("g++", "clang++") if find_executable(tool)), None)
+        if not compiler:
+            raise BridgeError("Compilateur C++20 introuvable : installe g++ ou clang++, puis relance le pont du terminal.")
+        binary = ".kenobi-run.exe" if WINDOWS else ".kenobi-run"
+        output = target / binary
+        if output.is_symlink() or (output.exists() and (not output.is_file() or output.stat().st_nlink > 1)):
+            raise BridgeError(f"Compilation refusée : {binary} est un lien ou un fichier spécial.")
+        threads = "" if WINDOWS else " -pthread"
+        build = f"{compiler} -std=c++20 -Wall -Wextra -Wpedantic{threads} {name} -o {binary}"
+        # Never launch the previous binary after a compiler error. Windows PowerShell 5 has no &&.
+        if self.shell_kind in POWERSHELL_KINDS:
+            return f"{build}; if ($?) {{ ./{binary} }}"
+        run = f".\\{binary}" if self.shell_kind == "cmd" else f"./{binary}"
+        return f"{build} && {run}"
+
     def run_command(self, lesson, name, course=None):
         """La vraie commande à taper : se placer dans le dossier de la leçon si besoin, puis lancer le fichier."""
         target = self.lesson_dir(lesson, course).resolve()
         kind = self.shell_kind
-        suffix = Path(name).suffix.lower()
-        if suffix == ".py":
+        suffix = self.file_path(lesson, name, course).suffix.lower()
+        if suffix == ".cpp":
+            command = self._cpp_command(target, name)
+        elif suffix == ".py":
             runner = self.python_cmd or ("python" if WINDOWS else "python3")
+            command = f"{runner} {name}"
         elif suffix in RUNNERS:
-            runner = RUNNERS[suffix]
+            command = f"{RUNNERS[suffix]} {name}"
         else:
-            raise BridgeError("Run lance les fichiers .py, .js, .sh, .rb, .php, .go et .java : pour les autres, "
+            raise BridgeError("Run lance les fichiers .py, .js, .cpp, .sh, .rb, .php, .go et .java : pour les autres, "
                               "tape la commande dans le terminal.")
-        command = f"{runner} {name}"
         cwd = self.session.tracker.cwd if self.session else None
         try:
             here = Path(cwd).resolve() if cwd else None
@@ -1563,32 +1813,28 @@ class TerminalBridge:
         if here == target:
             return command
         if kind in POWERSHELL_KINDS:
+            if suffix == ".cpp":
+                return f"cd {powershell_path(target, self.home)}; if ($?) {{ {command} }}"
             return f"cd {powershell_path(target, self.home)}; {command}"
         if kind == "cmd":
             return f'cd /d "{target}" && {command}'
         return f"cd {shell_path(target, self.home)} && {command}"
 
-    def start_run(self, lesson, name, code, course=None):
-        command = self.run_command(lesson, name, course)
+    def start_run(self, lesson, name, code, course=None, mtime=None):
+        self.run_command(lesson, name, course)  # what Run cannot launch is refused before anything is written
         if code is not None:
-            self.save_file(lesson, name, code, course)
+            self.save_file(lesson, name, code, course, mtime)
         elif not self.file_path(lesson, name, course).is_file():
-            raise BridgeError("Ce fichier n'existe pas encore : écris ton code, puis Run.")
+            raise BridgeError("Ce fichier n’existe pas encore : écris ton code, puis Run.")
         session = self.ensure_session()
-        if session.tracker.seen and not session.tracker.idle:
-            return {"t": "run-refused", "reason": "busy",
-                    "message": "Un programme tourne encore dans le terminal : arrête-le (Ctrl+C), puis relance."}
+        reason = session.unready()
+        if reason:
+            return {"t": "run-refused", "reason": reason, "message": RUN_REFUSED[reason]}
         command = self.run_command(lesson, name, course)
         run_id = secrets.token_hex(6)
         self.pending_run = {"runId": run_id, "command": command, "lesson": lesson, "file": name, "course": course or "",
                             "code": code if code is not None else self.open_file(lesson, name, course)["code"]}
-        if self.shell_kind in POWERSHELL_KINDS:
-            prefix = b""
-        elif self.shell_kind == "cmd":
-            prefix = b"\x1b"  # Échap efface la saisie en cours.
-        else:
-            prefix = b"\x05\x15"  # Ctrl+E puis Ctrl+U : efface une saisie en cours.
-        session.write(prefix + command.encode("utf-8") + b"\r")
+        session.write(clearing_keys(self.shell_kind) + command.encode("utf-8") + b"\r")
         return {"t": "run-started", "runId": run_id, "command": command, "captured": session.tracker.seen}
 
     # Connexions
@@ -1657,11 +1903,10 @@ class TerminalBridge:
                 self._refusal("request", f"Connexion refusée : {refusal}.", always=True)
                 _respond(writer, 403, "Forbidden", b'{"error":"Connexion refusee."}')
                 return
-            token_ok = self._token_ok(headers)
-            origin_ok = self.origin_allowed(origin)
-            if not token_ok and not origin_ok:
-                # Une page d'Internet sans le code : rien à lui expliquer.
-                self._refusal("page", f"Connexion refusée : page {origin or 'sans origine'}, sans le bon code.", always=True)
+            if not self.origin_allowed(origin):
+                # A page of the Internet gets no explanation. Kenobi's own page knows: it could not read /health.
+                self._refusal("page", f"Connexion refusée : page {origin or 'sans origine'}, hors de ce réseau. "
+                              "Une adresse d'Internet s'autorise avec --kenobi.", always=True)
                 _respond(writer, 403, "Forbidden", b'{"error":"Connexion refusee."}')
                 return
             writer.write((
@@ -1670,23 +1915,12 @@ class TerminalBridge:
                 f"Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
             ).encode("ascii"))
             socket_ = WebSocket(reader, writer)
-            granted = "token" if token_ok else None
-            if not token_ok and not any(item.startswith(TOKEN_PREFIX) for item in self._offered(headers)):
-                granted = await self._authenticate(socket_)
+            granted = await self._authenticate(socket_)
             if not granted:
-                await self._deny(socket_, "token", CLOSE_BAD_CODE,
-                                 "Ce code n'est pas celui du pont : colle celui qu'affiche sa fenêtre.")
+                await self._deny(socket_)
                 self._refusal("token", "Refusé : ce navigateur a un ancien code. Colle dans Kenobi le code ci-dessous :",
                               f"  {self.pairing_code}")
                 return
-            if not origin_ok:
-                await self._deny(socket_, "origin", CLOSE_BAD_ORIGIN,
-                                 f"Ce pont n'accepte pas l'adresse {origin}. Relance-le avec : --kenobi {origin}")
-                self._refusal("origin", f"Refusé : la page {origin} n'est pas sur ce réseau. Si c'est bien ton Kenobi, "
-                              f"relance le pont avec --kenobi {origin}", always=True)
-                return
-            if granted == "code":
-                self._open_code = None  # à usage unique
             await self._serve(socket_, origin, paired=granted == "code")
         finally:
             if not writer.is_closing():
@@ -1700,18 +1934,9 @@ class TerminalBridge:
             return "version WebSocket non prise en charge"
         if not self._allowed_host(headers.get("host")):
             return f"hôte inattendu ({headers.get('host') or 'absent'})"
-        if SUBPROTOCOL not in self._offered(headers):
+        if SUBPROTOCOL not in [item.strip() for item in headers.get("sec-websocket-protocol", "").split(",")]:
             return "client qui n'est pas Kenobi"
         return None
-
-    @staticmethod
-    def _offered(headers):
-        return [item.strip() for item in headers.get("sec-websocket-protocol", "").split(",")]
-
-    def _token_ok(self, headers):
-        token = next((item[len(TOKEN_PREFIX):] for item in self._offered(headers) if item.startswith(TOKEN_PREFIX)), "")
-        expected = self.current_token() or ""
-        return bool(expected) and hmac.compare_digest(token.encode(), expected.encode())
 
     async def _authenticate(self, socket_):
         """Preuve mutuelle, sans que le jeton circule : la page envoie un nonce (`hello`), le pont répond par le sien et
@@ -1736,22 +1961,26 @@ class TerminalBridge:
             opcode, payload = await asyncio.wait_for(socket_.receive(), timeout=AUTH_TIMEOUT)
             answer = json.loads(payload.decode("utf-8")) if opcode == 0x1 else None
             proof = answer.get("proof") if isinstance(answer, dict) and answer.get("t") == "auth" else None
-        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ProtocolError, UnicodeDecodeError,
-                ValueError):
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, ProtocolError, ValueError,
+                RecursionError):
             return None
         if not isinstance(proof, str):
             return None
         for kind, secret in known:
-            if secret and hmac.compare_digest(proof.encode("utf-8"), auth_proof("page", secret, self.port, page_nonce,
-                                                                                bridge_nonce).encode("utf-8")):
+            expected = auth_proof("page", secret, self.port, page_nonce, bridge_nonce)
+            if secret and hmac.compare_digest(proof.encode("utf-8", "replace"), expected.encode("utf-8")):
+                if kind == "code":
+                    if self._live_open_code() != secret:  # another page used it, or its time ran out, since the challenge
+                        return None
+                    self._open_code = None  # à usage unique
                 return kind
         return None
 
-    async def _deny(self, socket_, reason, code, message):
-        """Refus expliqué à la page : elle sait alors s'il faut un nouveau code ou une autre adresse."""
-        socket_.send_json({"t": "denied", "reason": reason, "message": message, "version": VERSION,
-                           "protocol": PROTOCOL})
-        socket_.send_frame(0x8, struct.pack("!H", code) + (b"Code faux" if reason == "token" else b"Adresse refusee"))
+    async def _deny(self, socket_):
+        """Refus expliqué à la page : elle sait alors qu'il lui faut le nouveau code."""
+        socket_.send_json({"t": "denied", "reason": "token", "version": VERSION, "protocol": PROTOCOL,
+                           "message": "Ce code n’est pas celui du pont : colle celui qu’affiche sa fenêtre."})
+        socket_.send_frame(0x8, struct.pack("!H", CLOSE_BAD_CODE) + b"Code faux")
 
         async def closing_reply():
             while (await socket_.receive())[0] != 0x8:
@@ -1814,7 +2043,7 @@ class TerminalBridge:
         try:
             while True:
                 opcode, payload = await socket_.receive()
-                if opcode == 0x8:
+                if opcode == 0x8 or self.client is not socket_:  # what a replaced page had already sent is not done
                     break
                 if opcode == 0x2:
                     try:
@@ -1825,7 +2054,7 @@ class TerminalBridge:
                     continue
                 try:
                     message = json.loads(payload.decode("utf-8"))
-                except (UnicodeDecodeError, ValueError):
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(message, dict):
                     self._dispatch(message, socket_)
@@ -1834,7 +2063,7 @@ class TerminalBridge:
         finally:
             if self.client is socket_:
                 self.client = None
-                self._say("Kenobi s'est débranché (terminal fermé dans la page). Le shell attend la prochaine ouverture.")
+                self._say("Kenobi s'est débranché. Le shell attend la prochaine ouverture.")
             socket_.close()
 
     def _dispatch(self, message, socket_):
@@ -1848,9 +2077,12 @@ class TerminalBridge:
 
         try:
             if kind == "input":
+                typed = message.get("d")
+                if not isinstance(typed, str):
+                    raise BridgeError("Saisie refusée : le terminal n’attend que du texte.")
                 session = self.session
                 if session and session.alive:
-                    session.write(str(message.get("d", "")).encode("utf-8"))
+                    session.write(typed.encode("utf-8"))
             elif kind == "resize":
                 session = self.session
                 if session:
@@ -1879,16 +2111,16 @@ class TerminalBridge:
                 reply({"t": "files", **self.list_files(message.get("lesson"), message.get("course"))})
             elif kind == "run":
                 code = message.get("code")
-                reply(self.start_run(message.get("lesson"), message.get("file"),
-                                     code if isinstance(code, str) else None, message.get("course")))
+                reply(self.start_run(message.get("lesson"), message.get("file"), code if isinstance(code, str) else None,
+                                     message.get("course"), message.get("mtime")))
             elif kind == "ping":
                 reply({"t": "pong"})
         except FileConflict as conflict:
             reply({"t": "conflict", "file": message.get("file"), "message": str(conflict), "mtime": conflict.mtime})
         except BridgeError as error:
             reply({"t": "error", "message": str(error), "for": kind})
-        except (OSError, ValueError, TypeError):
-            reply({"t": "error", "message": "Le pont du terminal n'a pas pu traiter la demande.", "for": kind})
+        except (OSError, ValueError, TypeError, OverflowError):  # OverflowError: a size of 1e309 is infinite
+            reply({"t": "error", "message": "Le pont du terminal n’a pas pu traiter la demande.", "for": kind})
 
 
 def _parse_request(head):
@@ -1928,6 +2160,12 @@ def _log(message):
 # ── Lancement ───────────────────────────────────────────────────────────────
 
 
+def winpty_requirement(python=sys.version_info):
+    """(pinned version of pywinpty for this Python, the hashes pip has to find)."""
+    version, hashes = next(item[1:] for item in WINPTY if tuple(python[:2]) >= item[0])
+    return f"pywinpty=={version}", "".join(f" --hash=sha256:{item}" for item in hashes)
+
+
 def _ensure_windows_pty():
     """Sous Windows, le vrai terminal passe par pywinpty : on propose de l'installer s'il manque."""
     try:
@@ -1936,17 +2174,24 @@ def _ensure_windows_pty():
         return True
     except ImportError:
         pass
+    requirement, hashes = winpty_requirement()
     print("Pour brancher un vrai terminal sous Windows, le pont a besoin du module pywinpty")
-    print("(PyPI, licence MIT, environ 1 Mo).")
+    print("(PyPI, licence MIT, environ 2 Mo).")
     if not sys.stdin or not sys.stdin.isatty():
-        print(f"Installe-le avec : {sys.executable} -m pip install --user pywinpty")
+        print(f"Installe-le avec : {sys.executable} -m pip install --user {requirement}")
         return False
     answer = input("L'installer maintenant pour ton compte ? [O/n] ").strip().lower()
     if answer not in ("", "o", "oui", "y", "yes"):
         return False
-    result = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "pywinpty"])
+    with tempfile.TemporaryDirectory() as folder:
+        # pip reads hashes in a file only.
+        requirements = Path(folder) / "requirements.txt"
+        requirements.write_text(f"{requirement}{hashes}\n", encoding="ascii")
+        result = subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--only-binary=:all:",
+                                 "--require-hashes", "-r", str(requirements)])
     if result.returncode != 0:
         print("L'installation a échoué. Vérifie ta connexion, puis relance le pont.")
+        print("Il faut un Python 64 bits, de la version 3.8 à la version 3.15.")
         return False
     import importlib  # noqa: PLC0415
     import site  # noqa: PLC0415
@@ -2074,7 +2319,7 @@ def main(argv=None):
 
     settings = {} if args.service else load_settings()
     origins = list(DEFAULT_ORIGINS) + os.environ.get("KENOBI_TERMINAL_ORIGINS", "").split(",")
-    remembered = [origin for origin in settings.get("origins", []) if normalize_origin(origin)]
+    remembered = settings.get("origins", [])
     kenobi, page = kenobi_page(args.kenobi) if args.kenobi else kenobi_page(EMBEDDED_KENOBI_URL)
     if args.kenobi and not kenobi:
         print(f"Adresse de Kenobi illisible : {args.kenobi}")
@@ -2115,11 +2360,6 @@ def main(argv=None):
 
     async def run():
         await bridge.start()
-        if args.service:
-            print(f"Pont du terminal Kenobi {VERSION} prêt sur {bridge.host}:{bridge.port} · shell {bridge.shell} · "
-                  f"dossier {pretty_path(bridge.workspace, bridge.home)}", flush=True)
-        else:
-            _announce(bridge, kenobi, args, open_browser=bridge.token_created or new_origin or args.brancher, page=page)
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for signum in (signal.SIGTERM, signal.SIGINT):
@@ -2127,6 +2367,11 @@ def main(argv=None):
                 loop.add_signal_handler(signum, stop.set)
             except (NotImplementedError, RuntimeError):
                 pass
+        if args.service:
+            print(f"Pont du terminal Kenobi {VERSION} prêt sur {bridge.host}:{bridge.port} · shell {bridge.shell} · "
+                  f"dossier {pretty_path(bridge.workspace, bridge.home)}", flush=True)
+        else:
+            _announce(bridge, kenobi, args, open_browser=bridge.token_created or new_origin or args.brancher, page=page)
         try:
             await stop.wait()
         finally:

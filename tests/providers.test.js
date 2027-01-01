@@ -1,6 +1,7 @@
 // browser/providers.js against a mocked fetch: no network, no real key.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const net = require("node:net");
 const P = require("../browser/providers.js");
 
 const encoder = new TextEncoder();
@@ -265,6 +266,54 @@ test("after four refused attempts the request is given up and nothing stays lear
   assert.equal(P._quirks.size, 0);
 });
 
+test("a call that fails neither misleads nor erases what another one learns", async () => {
+  reset();
+  let retried, learnt;
+  const waiting = new Promise((resolve) => { retried = resolve; });
+  const over = new Promise((resolve) => { learnt = resolve; });
+  const sent = [];
+  const fetchImpl = async (_url, init) => {
+    const { model, stream: _stream, messages, ...settings } = JSON.parse(init.body);
+    if (messages[0].content === "Trop long") {
+      if (!("temperature" in settings)) {  // tried again without its optional settings: the other call runs meanwhile
+        retried();
+        await over;
+      }
+      return fail(400, "This model's maximum context length is 8192 tokens.")();
+    }
+    sent.push(settings);
+    return "max_tokens" in settings ? fail(400, "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.")()
+      : openai([model])({ init, log: {} });
+  };
+  const other = failure(P.complete(config(), "", user("Trop long"), { fetchImpl }));
+  await waiting;
+  await P.complete(config(), "", user("a"), { fetchImpl, maxTokens: 50 });
+  learnt();
+  assert.equal((await other).code, "bad_request");
+  assert.deepEqual(sent, [{ max_tokens: 50, temperature: 0.4, reasoning_effort: "none" },
+    { max_completion_tokens: 50, temperature: 0.4, reasoning_effort: "none" }]);
+  assert.deepEqual([...P._quirks.values()], [{ max_key: "max_completion_tokens" }]);
+});
+
+test("what is learnt of the models is bounded, and the oldest goes first", async () => {
+  reset();
+  let requests = 0;
+  const fetchImpl = async (_url, init) => {
+    requests += 1;
+    return "temperature" in JSON.parse(init.body) ? fail(400, "temperature is not supported")() : openai(["ok"])({ init, log: {} });
+  };
+  const refusals = async (model) => {
+    const before = requests;
+    await P.complete(config("openai", { model }), "", user("a"), { fetchImpl });
+    return requests - before - 1;
+  };
+  for (let index = 0; index < 100; index += 1) assert.equal(await refusals(`m${index}`), 1);
+  assert.deepEqual([await refusals("m0"), await refusals("m99")], [0, 0], "learnt");
+  assert.equal(await refusals("another"), 1);
+  assert.equal(P._quirks.size, 100);
+  assert.deepEqual([await refusals("m1"), await refusals("another"), await refusals("m0")], [0, 0, 1]);
+});
+
 test("Anthropic learns a lower max_tokens cap", async () => {
   reset();
   const { fetchImpl, calls } = server(fail(400, "max_tokens: 20000 > 8192, which is the maximum allowed"), anthropic(["ok"]));
@@ -482,7 +531,7 @@ test("a JSON error answered with status 200 gives the provider's sentence, not a
 
 test("a 403 that is not about the key tells its reason; the key problems stay key problems", async () => {
   const cases = [
-    ["Requests from referer <https://lecagibi.ch/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://lecagibi.ch/> are blocked."],
+    ["Requests from referer <https://kenobi.example.org/> are blocked.", "forbidden", "Accès refusé par Stub : Requests from referer <https://kenobi.example.org/> are blocked."],
     ["The API key is invalid.", "auth", "Clé refusée par Stub : vérifie-la dans les réglages."],
     ["", "forbidden", "Accès refusé par Stub (erreur 403) : vérifie ta clé, ses droits et le modèle choisi."],
   ];
@@ -500,10 +549,10 @@ test("a request the browser blocks says so and gives the remedy; other failures 
   assert.deepEqual([error.status, error.code], [503, "unreachable"]);
   assert.equal(error.message, "Stub est injoignable : il est arrêté, ou le navigateur refuse que cette page l’appelle. "
     + "Pour Ollama, règle OLLAMA_ORIGINS sur l’adresse de cette page.");
-  globalThis.location = { origin: "https://lecagibi.ch" };
+  globalThis.location = { origin: "https://kenobi.example.org" };
   try {
     error = await ask("http://localhost:11434/v1");
-    assert.match(error.message, /Pour Ollama, lance-le avec OLLAMA_ORIGINS=https:\/\/lecagibi\.ch ollama serve\.$/u);
+    assert.match(error.message, /Pour Ollama, lance-le avec OLLAMA_ORIGINS=https:\/\/kenobi\.example\.org ollama serve\.$/u);
     error = await ask("https://[::1]:8443/v1");
     assert.match(error.message, /OLLAMA_ORIGINS/u);
   } finally {
@@ -530,12 +579,27 @@ test("network causes are told in French, without the raw technical text", async 
     const error = await failure(P.complete(config(), "", user("a"), { fetchImpl: offline.fetchImpl }));
     assert.equal(error.message, `Stub est injoignable (${reason}).`);
   }
-  // A connection cut while the models are read.
-  const cut = server(() => new Response(new ReadableStream({
-    start(controller) { controller.error(Object.assign(new TypeError("terminated"), { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) })); },
-  })));
-  const error = await failure(P.listModels(config(), { fetchImpl: cut.fetchImpl }));
-  assert.deepEqual([error.status, error.code, error.message], [503, "unreachable", "Stub est injoignable (connexion coupée)."]);
+});
+
+test("a list of models cut on its way is never taken for a whole one, and the message says so", async () => {
+  // The real fetch on a real socket: the network stack compares what came with what was announced, the page cannot
+  // (the size announced for a compressed body is not the one it reads).
+  const answers = [["Content-Length: 1000", '{"data": [', "end"], ["Content-Length: 1000", '{"data": []}', "end"],
+    ["Transfer-Encoding: chunked", '100\r\n{"data": [', "end"], ["Content-Length: 1000", '{"data": [', "destroy"]];
+  for (const [header, body, leave] of answers) {
+    const provider = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => socket.write(`HTTP/1.1 200 OK\r\n${header}\r\n\r\n${body}`, () => setTimeout(() => socket[leave](), 20)));
+    });
+    await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
+    try {
+      const error = await failure(P.listModels(config("openai", { baseUrl: `http://127.0.0.1:${provider.address().port}/v1` })));
+      assert.deepEqual([error.status, error.code, error.message],
+        [502, "upstream", "La liste des modèles est arrivée incomplète : réessaie dans un instant."]);
+    } finally {
+      provider.close();
+    }
+  }
 });
 
 test("a key with a character a header cannot carry is a key problem, before any request", async () => {
@@ -617,6 +681,48 @@ test("an event and a stream have a size limit", async () => {
   const keepalive = `: ${"k".repeat(1000000)}\n`;
   error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(finish(...Array(35).fill(keepalive))).fetchImpl }));
   assert.equal(error.code, "too_long");
+});
+
+test("a byte order mark before the stream hides nothing", async () => {
+  reset();
+  const read = async (kind, ...parts) => (await P.complete(config(kind), "", user("a"), { fetchImpl: server(finish(...parts)).fetchImpl }))[0];
+  assert.equal(await read("openai", "\ufeff" + delta("un"), delta(" deux")), "un deux");
+  const mark = encoder.encode("\ufeff");
+  assert.equal(await read("openai", mark.subarray(0, 1), mark.subarray(1), delta("en morceaux")), "en morceaux");
+  assert.equal(await read("anthropic", "\ufeff" + claudeDelta("un"), claudeDelta(" deux")), "un deux");
+  const error = await failure(read("openai", "\ufeff" + JSON.stringify({ error: { message: "Overloaded" } })));
+  assert.equal(error.message, "Le modèle a signalé une erreur : Overloaded");
+});
+
+test("a line is read whole up to the size of an event, and refused with a message past it", async () => {
+  reset();
+  const long = (size) => delta("dans la longue ligne", { note: "x".repeat(size) });
+  const events = await collect(P.streamChat(config(), "", user("a"), { fetchImpl: server(finish(long(1100000), delta(" et après"), "data: [DONE]\n\n")).fetchImpl }));
+  assert.deepEqual(deltas(events), ["dans la longue ligne", " et après"]);
+  assert.equal(events[events.length - 1][1].truncated, false);
+  for (const line of [long(4200000), `: ${"k".repeat(4200000)}\n`, "z".repeat(4200000)]) {
+    const error = await failure(P.complete(config(), "", user("a"), { fetchImpl: server(finish(delta("a"), line, delta("b"))).fetchImpl }));
+    assert.deepEqual([error.status, error.code, error.message], [502, "too_long", "Réponse du modèle trop longue."]);
+  }
+});
+
+test("a long line costs its size, however small the pieces it comes in", async () => {
+  reset();
+  const bytes = encoder.encode(delta("ok", { note: "x".repeat(1000000) }) + "data: [DONE]\n\n");
+  const pieces = [];
+  for (let at = 0; at < bytes.length; at += 1000) pieces.push(bytes.slice(at, at + 1000));
+  // The bytes searched and copied are counted, not timed: a busy computer must not fail this test.
+  const { indexOf, set } = Uint8Array.prototype;
+  let work = 0;
+  Uint8Array.prototype.indexOf = function (value, from = 0) { work += this.length - from; return indexOf.call(this, value, from); };
+  Uint8Array.prototype.set = function (source, offset) { work += source.length; return set.call(this, source, offset); };
+  try {
+    assert.equal((await P.complete(config(), "", user("a"), { fetchImpl: server(finish(...pieces)).fetchImpl }))[0], "ok");
+  } finally {
+    delete Uint8Array.prototype.indexOf;  // both are inherited: the copies above hid them
+    delete Uint8Array.prototype.set;
+  }
+  assert.ok(work < 4 * bytes.length, `${work} bytes for a line of ${bytes.length}`);
 });
 
 test("trimming is linear: a long run of spaces does not freeze the page", async () => {

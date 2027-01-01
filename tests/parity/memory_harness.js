@@ -12,12 +12,13 @@ function syncPlan(state, defaultState) {
   }
 }
 
-// What server.py does before writing the state (serialize_state, _write_locked): validate, sync, file the old memory
-// lists, validate, MEMORY.md.
+// What server.py does before writing the state (serialize_state, _write_locked): validate, align on the shipped plan,
+// file the old memory lists, MEMORY.md. The second validation is the test's: the server counts on a state that stays valid.
 function pipeline(state, defaultState) {
   try {
     Memory.validateState(state);
     const changed = Memory.syncBuiltinPlan(state, defaultState);
+    Memory.offerBuiltinCourses(state, defaultState);
     Memory.migrateMemory(state);
     Memory.validateState(state);
     return { changed, state, memories: state.courses.map((course) => Memory.renderCourseMemory(state, course)) };

@@ -103,6 +103,26 @@ test("local trials never send, and only the latest matching Run can be shared", 
   assert.equal(bench.shares.length, 1);
 });
 
+test("a C++ lesson opens the editor and shares the matching compiler diagnostic only on request", async () => {
+  const lesson = { ...LESSON, id: "cpp0-compiler", course: "cpp", session: "s1", language: "cpp", file: "exercice.cpp" };
+  const bench = await boot({ lesson, files: {} });
+  assert.equal(bench.$("editor-pane").hidden, false);
+  const code = "int main() { return 0 }";
+  await bench.type(code);
+  await bench.ctrlEnter();
+  const request = bench.of("run").at(-1);
+  assert.equal(request.file, lesson.file);
+  assert.equal(request.course, "cpp");
+  const cmd = "g++ -std=c++20 exercice.cpp -o demo && ./demo";
+  await bench.emit({ t: "command-start", cmd });
+  await bench.emit(done(`run${request.id}`, { cmd, code, course: "cpp", lesson: lesson.id, file: lesson.file,
+    exit: 1, output: "exercice.cpp:1:22: error: expected ';'" }));
+  assert.equal(bench.shares.length, 0);
+  await bench.action("show");
+  assert.equal(bench.shares[0].run.code, code);
+  assert.match(bench.shares[0].run.output, /expected ';'/);
+});
+
 test("no capture warning when the shell starts reporting right after Run", async () => {
   const bench = await boot({ ready: { integration: false } });
   bench.bridge.captured = false;
@@ -210,12 +230,119 @@ test("the arrow keys keep the handle between the same bounds as the mouse", asyn
   const handle = bench.$("terminal-resize");
   const press = (key) => handle.dispatchEvent({ type: "keydown", key });
   press("ArrowDown");
-  assert.equal(stored(bench).height, 650, "an inflated value comes back to the shell height minus 150");
+  assert.equal(stored(bench).height, 586, "one step below what shows: styles.css stops at the shell height minus 190");
   for (let index = 0; index < 30; index += 1) press("ArrowUp");
-  assert.equal(stored(bench).height, 650);
-  assert.equal(height(bench), "650px");
+  assert.equal(stored(bench).height, 610);
+  assert.equal(height(bench), "610px");
   for (let index = 0; index < 40; index += 1) press("ArrowDown");
   assert.equal(stored(bench).height, 190);
   press("ArrowUp");
   assert.equal(stored(bench).height, 214);
+});
+
+// ── What a screen reader is told of the two separators ─────────────────────
+
+const range = (bench, id) => ["min", "now", "max"].map((name) => Number(bench.$(id).getAttribute(`aria-value${name}`)));
+
+test("both separators tell where they stand, at first and after each move of the keys or the mouse", async () => {
+  const bench = await boot({ settings: { height: 360, split: 0.52 } });
+  const handle = bench.$("terminal-resize");
+  const splitter = bench.$("pane-splitter");
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 360, 610]);
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 52, 72]);
+  assert.equal(handle.getAttribute("aria-valuetext"), "360 pixels");
+  assert.match(splitter.getAttribute("aria-valuetext"), /^52\s%$/);
+  handle.dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  splitter.dispatchEvent({ type: "keydown", key: "ArrowLeft" });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 384, 610]);
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 48, 72]);
+  handle.dispatchEvent({ type: "pointerdown", clientY: 500 });
+  pointer(bench, "pointermove", 600);
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 200, 610]);
+  pointer(bench, "pointerup");
+  bench.$("terminal-body").rect = { left: 0, width: 1000 };
+  splitter.dispatchEvent({ type: "pointerdown", clientX: 480 });
+  bench.realm.sandbox.dispatchEvent({ type: "pointermove", clientX: 610 });
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 61, 72]);
+});
+
+test("the announced range is the one the window allows, and follows it", async () => {
+  const bench = await boot({ settings: { height: 600, split: 0.3 } });
+  bench.$("terminal-drawer").parentElement = { getBoundingClientRect: () => ({ height: 700 }) };
+  bench.$("terminal-body").clientWidth = 675; // the editor keeps 270 px: 40 % of it
+  bench.realm.sandbox.dispatchEvent({ type: "resize" });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 510, 510]);
+  assert.deepEqual(range(bench, "pane-splitter"), [40, 40, 72]);
+  bench.$("pane-splitter").dispatchEvent({ type: "keydown", key: "ArrowRight" });
+  assert.deepEqual(range(bench, "pane-splitter"), [40, 44, 72], "a key moves from what shows");
+});
+
+test("a drawer grown to the window stands at the top of its range; the keys start from there", async () => {
+  const bench = await boot({ settings: { height: 360 } });
+  bench.$("terminal-maximize").dispatchEvent({ type: "click" });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 610, 610]);
+  bench.$("terminal-resize").dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  assert.equal(stored(bench).maximized, true, "it cannot grow");
+  bench.$("terminal-resize").dispatchEvent({ type: "keydown", key: "ArrowDown" });
+  assert.equal(stored(bench).maximized, false);
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 586, 610]);
+});
+
+// ── Two tabs, one set of settings ──────────────────────────────────────────
+
+test("a setting changed in another tab is followed, and the next change made here does not undo it", async () => {
+  const here = await boot({ settings: { height: 300 } });
+  const there = await boot({ browser: here.realm.storage, bridge: here.bridge });
+  await there.action("theme");
+  there.$("terminal-resize").dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  const told = (bench) => bench.realm.sandbox.dispatchEvent({ type: "storage", key: "kenobi.terminal.v1" });
+  told(here);
+  assert.equal(here.$("terminal-drawer").dataset.theme, "konsole");
+  assert.equal(height(here), "324px");
+  assert.deepEqual(range(here, "terminal-resize"), [190, 324, 610]);
+  await here.action("font-up");
+  assert.deepEqual([stored(here).theme, stored(here).height, stored(here).fontSize], ["konsole", 324, 14]);
+});
+
+test("a drawer closed or opened in another tab stays as it is here: the bridge takes one tab at a time", async () => {
+  const here = await boot();
+  const there = await boot({ browser: here.realm.storage, bridge: here.bridge });
+  there.$("terminal-toggle").dispatchEvent({ type: "click" });
+  assert.equal(stored(here).open, false);
+  here.realm.sandbox.dispatchEvent({ type: "storage", key: "kenobi.terminal.v1" });
+  await here.settle();
+  assert.equal(here.$("terminal-drawer").dataset.state, "open");
+  assert.equal(here.last().closed, false);
+});
+
+test("settings damaged in the browser give way to the usual ones", async () => {
+  const bench = await boot({ settings: { height: "haut", split: null, fontSize: {}, theme: 3 } });
+  assert.deepEqual(range(bench, "terminal-resize"), [190, 360, 610]);
+  assert.deepEqual(range(bench, "pane-splitter"), [25, 52, 72]);
+  assert.equal(bench.$("terminal-drawer").dataset.theme, "kenobi");
+});
+
+// ── Which lesson a typed command belongs to ────────────────────────────────
+
+test("the error of a typed command shows in the editor of its lesson only, not of another course's lesson of the same name", async () => {
+  const failed = (cwd) => done("x", { source: "shell", lesson: undefined, runId: undefined, cwd, exit: 1, output: 'File "exercice.py", line 1\nNameError: x', code: "print('a')\n" });
+  const marked = (bench) => bench.$("code-editor").querySelector(".editor-gutter-lines").children[0].classList.contains("is-error");
+  for (const [cwd, expected] of [["/tmp/kenobi-ws/boucles-1", true], ["/tmp/kenobi-ws/javascript/boucles-1", false], ["/tmp/boucles-1", false]]) {
+    const bench = await boot();
+    await bench.emit({ t: "command-start", cmd: COMMAND });
+    await bench.emit(failed(cwd));
+    assert.equal(marked(bench), expected, cwd);
+  }
+});
+
+// ── What a closed drawer leaves behind ─────────────────────────────────────
+
+test("closing the drawer right after a Run leaves no timer behind", async () => {
+  const bench = await boot({ ready: { integration: false } });
+  bench.bridge.captured = false;
+  await bench.ctrlEnter();
+  assert.ok(bench.waiting() > 0);
+  bench.$("terminal-toggle").dispatchEvent({ type: "click" });
+  await bench.settle();
+  assert.equal(bench.waiting(), 0);
 });

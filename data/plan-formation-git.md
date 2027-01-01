@@ -45,12 +45,12 @@ Un module est acquis lorsque l'apprenant peut, sur **un dépôt nouveau et sans 
 | Étape | Module | Compétence centrale | Réalisation principale |
 |---|---|---|---|
 | 0 | **Premiers pas avec Git** | Trois zones, commits, historique, `.gitignore`, retours simples | Historique propre de cinq commits |
-| 1 | **Commits propres et historique lisible** | Commits atomiques, `add -p`, messages clairs, `stash` | Découpage de changements mêlés |
+| 1 | **Des commits propres et un historique lisible** | Commits atomiques, `add -p`, messages clairs, `stash` | Découpage de changements mêlés |
 | 2 | **Branches, fusions et conflits** | Pointeurs, `switch`, `merge`, résolution de conflits, tags | Deux branches fusionnées avec conflit |
 | 3 | **Dépôts distants et collaboration** | `remote`, `fetch`/`pull`/`push`, PR, stratégies de branches | Cycle complet entre deux clones |
-| 4 | **Réécrire, annuler et sauver un dépôt** | `reset`, `revert`, `rebase`, `rebase -i`, `reflog`, `--force-with-lease` | Sauvetage d'un dépôt cassé |
+| 4 | **Réécrire l'historique, annuler et sauver un dépôt** | `reset`, `revert`, `rebase`, `rebase -i`, `reflog`, `--force-with-lease` | Sauvetage d'un dépôt cassé |
 | 5 | **Enquêter dans l'historique et outils avancés** | `log -S`, `blame`, `bisect`, `worktree`, hooks et config | Traque d'une régression cachée |
-| 6 | **Hygiène, sécurité et gestion des secrets** | Prévention des fuites, remédiation, binaires, signatures | Audit d'un dépôt avant publication |
+| 6 | **Hygiène, sécurité et gestion des secrets dans Git** | Prévention des fuites, remédiation, binaires, signatures | Audit d'un dépôt avant publication |
 | 7 | **Git à l'ère de l'IA** | Délégation raisonnée, filet de sécurité, revue de diffs IA | Pilotage multi-branches et revue tiers |
 
 ---

@@ -6,7 +6,8 @@
 
 DIR is emptied before the copy, so the script only replaces a folder that it built itself (it holds the marker file
 .kenobi-site), or an empty one; --force also replaces another non-empty folder. It never erases the repository, a
-folder that contains it, or the data folder (KENOBI_DATA_DIR), and inside the repository it only writes _site/.
+folder that contains it, the data folder (KENOBI_DATA_DIR) or anything in it, and inside the repository it only writes
+_site/.
 
 Used by the GitHub Pages workflow. The site holds the interface, the in-browser backend (browser/), the assets, the
 built-in course, and the two bridges that the page offers for download (terminal and local voice). Nothing else:
@@ -25,7 +26,8 @@ FILES = ("index.html", "config.js", "styles.css", "core.js", "editor.js", "termi
 FOLDERS = ("assets", "browser")
 MARKER = ".kenobi-site"
 DATA = ("data/default-state.json", "data/plan-formation-python.md", "data/plan-formation-linux.md",
-        "data/plan-formation-git.md", "account/account.js", "account/account.css")  # « Mon compte » : inactif dans la version web
+        "data/plan-formation-git.md", "data/plan-formation-javascript.md", "data/plan-formation-cpp.md",
+        "account/account.js", "account/account.css")  # « Mon compte » : inactif dans la version web
 
 
 def check_target(out, force=False):
@@ -35,8 +37,12 @@ def check_target(out, force=False):
         if out == folder or out in folder.parents:
             raise SystemExit(f"{out} is, or contains, {folder}: this script never erases it. Choose another --out.")
     site = ROOT / "_site"
-    if ROOT in out.parents and out != site and site not in out.parents:
+    in_site = out == site or site in out.parents
+    if ROOT in out.parents and not in_site:
         raise SystemExit(f"{out} is inside the repository: only _site/ may be built there. Choose another --out.")
+    if data_dir in out.parents and not (in_site and data_dir in site.parents):  # it may hold the repository itself
+        raise SystemExit(f"{out} is inside the data folder, {data_dir}: this script never erases anything there. "
+                         "Choose another --out.")
     if out.exists() and not out.is_dir():
         raise SystemExit(f"{out} is a file, not a folder.")
     if out.is_dir() and any(out.iterdir()) and not (out / MARKER).is_file() and not force:

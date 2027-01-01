@@ -13,10 +13,11 @@ const lesson = (id, status = "todo") => ({ id, title: `Leçon ${id}`, duration: 
 const session = (id, lessonId, status, updatedAt) => ({ id, title: `Leçon ${lessonId}`, lessonId, status, startedAt: updatedAt, updatedAt, summary: "", messages: [] });
 
 test("the emblem of a course is the prompt of its language, a drawn mark, or its monogram", () => {
-  const [python, linux, git] = shipped.courses;
+  const [python, linux, git, javascript] = shipped.courses;
   assert.deepEqual(C.courseEmblem(python), { kind: "text", value: ">>>" });
   assert.deepEqual(C.courseEmblem(linux), { kind: "text", value: "$_" });
   assert.deepEqual(C.courseEmblem(git), { kind: "icon", value: "branch" });
+  assert.deepEqual(C.courseEmblem(javascript), { kind: "text", value: "JS" });
   assert.deepEqual(C.courseEmblem({ id: "web", title: "JavaScript moderne", tools: { terminal: true, language: "javascript" } }), { kind: "text", value: "JS" });
   assert.deepEqual(C.courseEmblem({ id: "rust", title: "Rust", tools: { terminal: true, language: "autre" } }), { kind: "text", value: "Ru" });
   assert.deepEqual(C.courseEmblem({ id: "reseaux", title: "Réseaux", tools: { terminal: false, language: "" } }), { kind: "icon", value: "book" });
@@ -97,7 +98,7 @@ test("the page opens on the home page: a greeting, the lesson to take up, every 
   assert.equal(app.run("currentView"), "home");
   assert.equal(app.node("main-content").dataset.screen, "home");
   const html = app.html();
-  assert.match(html, /<h1 id="home-title">Bon(jour|soir)<\/h1>/);
+  assert.match(html, /<h1 id="home-title">Bon(jour|soir), voici où tu en es<\/h1>/, "without a first name, the title still says what the page is");
   assert.match(html, /Tu en es à « Écrire une fonction », leçon 7 sur 18 du cours Python\. Dernière séance le 2 nov\./);
   assert.doesNotMatch(html, /\.\.<\/p>/, "an abbreviated month ends the sentence once");
   assert.match(html, /<h2 id="home-resume-title">Écrire une fonction<\/h2>/);
@@ -138,6 +139,58 @@ test("« Reprendre » on the home page opens the session, in its course", async 
   assert.equal(app.run("state.activeCourseId"), "python");
 });
 
+test("a card names the lesson its button opens, the session in progress wherever it is in the plan", async () => {
+  // The learner opened a later lesson from the plan: the first one not validated is still « Écrire une fonction ».
+  const server = createServer();
+  const [python] = server.state.courses;
+  python.sessions[0].status = "completed";
+  python.sessions.push({ ...clone(python.sessions[0]), id: "session-later", lessonId: "lists", title: "Listes", status: "active", updatedAt: "2026-12-01T10:00:00.000Z" });
+  const app = await bootApp({ server, landing: "home" });
+  const title = app.json("C.getLesson(course(), 'lists').title");
+  const home = app.html();
+  assert.match(home, new RegExp(`<h2 id="home-resume-title">${title}</h2>`));
+  const card = home.slice(home.indexOf('<article class="home-course">'));
+  assert.match(card, new RegExp(`<dt>En cours</dt><dd>${title}</dd>`));
+  assert.match(card, /data-action="resume-course" data-course-id="python">Reprendre</);
+  app.run("setView('overview')");
+  assert.match(app.html(), new RegExp(`<h2 id="next-lesson-title">${title}</h2>`), "the plan says the same");
+
+  for (const data of ["{ action: 'resume-course', courseId: 'python' }", "{ action: 'resume-course' }"]) {
+    app.run(`setView('home'); handleAction({ dataset: ${data} })`);
+    assert.equal(app.run("activeSessionId"), "session-later");
+  }
+
+  // Without a session in progress, the next lesson of the plan, on the cards and behind the buttons.
+  app.run("course().sessions.at(-1).status = 'completed'; setView('home')");
+  assert.match(app.html(), /<dt>À suivre<\/dt><dd>Écrire une fonction<\/dd>/);
+  app.run("setView('overview')");
+  assert.match(app.html(), /<h2 id="next-lesson-title">Écrire une fonction<\/h2>/);
+  app.run("handleAction({ dataset: { action: 'resume-course' } })");
+  assert.equal(app.json("activeSession().lessonId"), "functions-write");
+});
+
+test("of two sessions in progress in a course, every « Reprendre » opens the one touched last", async () => {
+  // Two tabs can each have opened one.
+  const server = createServer();
+  server.state.courses[0].sessions.push({ ...clone(server.state.courses[0].sessions[0]), id: "session-latest", lessonId: "lists", title: "Listes", updatedAt: "2026-12-01T10:00:00.000Z" });
+  const app = await bootApp({ server, landing: "home" });
+  assert.equal(app.json("C.resumePoint(state).session.id"), "session-latest");
+  app.run("handleAction({ dataset: { action: 'resume-course', courseId: 'python' } })");
+  assert.equal(app.run("activeSessionId"), "session-latest");
+});
+
+test("a session whose lesson has left the plan is still resumed under its own title", async () => {
+  const server = createServer();
+  Object.assign(server.state.courses[0].sessions[0], { lessonId: "lecon-retiree", title: "Leçon retirée" });
+  const app = await bootApp({ server, landing: "home" });
+  assert.match(app.html(), /<dt>En cours<\/dt><dd>Leçon retirée<\/dd>/);
+  app.run("setView('overview')");
+  assert.match(app.html(), /<h2 id="next-lesson-title">Leçon retirée<\/h2>/);
+  assert.doesNotMatch(app.html(), /undefined/);
+  app.run("handleAction({ dataset: { action: 'resume-course' } })");
+  assert.equal(app.run("activeSessionId"), "session-functions-1");
+});
+
 test("a course never started offers « Commencer », a finished one only its plan", async () => {
   const server = createServer();
   addCourse(server, "neuf", { modules: [{ id: "m1", title: "Module un", description: "", lessons: [
@@ -159,6 +212,7 @@ test("a learner who has not started reads that everything is ready", async () =>
   for (const module of state.courses[0].modules) for (const item of module.lessons) item.status = "todo";
   state.courses[0].modules[0].lessons[0].status = "current";
   const app = await bootApp({ server: createServer(state), landing: "home" });
+  assert.match(app.html(), /<h1 id="home-title">Bon(jour|soir), bienvenue dans Kenobi<\/h1>/);
   assert.match(app.html(), /Tout est prêt pour ta première leçon/);
   assert.match(app.html(), /data-action="resume-course" data-course-id="python">Commencer la leçon/);
 });
@@ -180,6 +234,16 @@ test("the guided tour leaves the home page for the plan it describes", async () 
   hooks.beforeStart();
   assert.equal(app.run("currentView"), "overview");
   assert.match(app.html(), /id="course-title"/);
+});
+
+test("the rail counts the sessions of a course once there is one", async () => {
+  const app = await bootApp({ landing: "home" });
+  const count = app.node("session-count");
+  assert.deepEqual([count.textContent, count.hidden], ["2", false]);
+  app.run("course().sessions = []; render()");
+  assert.equal(count.hidden, true, "like the reviews: nothing to count, no number");
+  const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  for (const id of ["session-count", "recall-count"]) assert.match(html, new RegExp(`<span class="nav-count" id="${id}" hidden>`));
 });
 
 test("the home page is reached from the brand and from the rail, and the rail marks it", () => {

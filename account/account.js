@@ -39,12 +39,26 @@
   let account = null;
   let unread = 0;
   let tab = "account";
+  let shown = ""; // the tab whose content is in the panel, "" while it loads or after a failure
   let messages = [];
+  const letter = { subject: "", body: "" }; // what is being written to the team
   // Actions in flight: a second click on the same one must not send it twice.
   const busy = new Set();
+  // A late answer never takes the place of something newer. Each subject (the panel, the account) counts what is asked and
+  // what is done: turn() adds one, watch() only looks. Both give a function that is true while nothing came after.
+  const turns = {};
+  const watch = (subject) => {
+    const number = turns[subject];
+    return () => turns[subject] === number;
+  };
+  const turn = (subject) => {
+    turns[subject] = (turns[subject] || 0) + 1;
+    return watch(subject);
+  };
   const TAB_SELECTOR = "#account-dialog [role=tab]";
   const tabButtons = () => [...document.querySelectorAll(TAB_SELECTOR)];
 
+  const MAX_BACKUP = 24 * 1024 * 1024; // bytes, the limit of the server for an account
   const NO_ANSWER = "Pas de réponse : vérifie ta connexion, puis réessaie.";
   const HTTP_PROBLEM = "Le serveur n’a pas répondu correctement : réessaie dans un instant.";
   const UNEXPECTED = "Quelque chose n’a pas marché : réessaie dans un instant.";
@@ -111,10 +125,10 @@
   // ── Onglets ───────────────────────────────────────────────────────────────
 
   function renderAccount() {
-    const methods = [account.hasPassword ? "mot de passe" : "", account.google ? "Google" : ""].filter(Boolean).join(" et ");
+    const methods = [account.hasPassword ? "avec un mot de passe" : "", account.google ? "avec Google" : ""].filter(Boolean).join(" ou ");
     const passwordTitle = account.hasPassword ? "Changer de mot de passe" : "Choisir un mot de passe";
     return `
-      <p class="sheet-intro">Tu te connectes avec ${e(methods || "ton adresse e-mail")}. Ton parcours, la mémoire de Kenobi et tes réglages sont enregistrés sur ce compte.</p>
+      <p class="sheet-intro">Tu te connectes ${e(methods || "avec ton adresse e-mail")}. Ton parcours, la mémoire de Kenobi et tes réglages sont enregistrés sur ce compte.</p>
       <div class="account-facts">
         <div><span>Adresse e-mail</span><strong>${e(account.email)}</strong></div>
         <div><span>Compte créé le</span><strong>${e(formatDate(account.createdAt, false))}</strong></div>
@@ -140,16 +154,22 @@
       </section>`;
   }
 
-  function renderMessages() {
-    const thread = messages.length ? messages.map((item) => `
+  function drawThread() {
+    const list = $("account-thread");
+    if (!list) return;
+    list.innerHTML = messages.length ? messages.map((item) => `
       <li class="account-message ${item.from === "team" ? "from-team" : "from-me"}">
         <div class="account-message-head"><strong>${item.from === "team" ? "L’équipe Kenobi" : "Toi"}</strong><time datetime="${e(item.at)}">${e(formatDate(item.at))}</time></div>
         ${item.subject ? `<p class="account-message-subject">${e(item.subject)}</p>` : ""}
         <p class="account-message-body">${e(item.body)}</p>
       </li>`).join("") : `<li class="field-hint">Aucun message pour l’instant. Une question, un bug, une idée ? Écris-nous ci-dessous.</li>`;
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function renderMessages() {
     return `
       <p class="sheet-intro">Tes échanges avec l’équipe de Kenobi. Elle te répond ici, ou par e-mail à ${e(account.email)}.</p>
-      <ol class="account-thread" id="account-thread">${thread}</ol>
+      <ol class="account-thread" id="account-thread"></ol>
       <section class="account-section" aria-labelledby="account-write-title">
         <h3 id="account-write-title">Écrire à l’équipe</h3>
         <div class="field"><label class="field-label" for="account-subject">Objet <span class="field-hint">(facultatif)</span></label><input id="account-subject" type="text" maxlength="120"></div>
@@ -197,47 +217,70 @@
     if (body) body.innerHTML = `<p class="sheet-warning is-error">${icon("info")}<span>${e(reason(error))}</span></p>`;
   }
 
-  function selectTab(name, { focus = false } = {}) {
+  // Shows a tab once what it needs has arrived. Another tab may have been chosen meanwhile, and a form begun in it: the
+  // answer that comes late is then left out.
+  async function show(name, { opening = false } = {}) {
+    const last = turn("panel");
     tab = name;
+    shown = "";
     syncTabs();
-    if (focus) tabButtons().find((button) => button.dataset.tab === name)?.focus();
-    if (name === "messages") {
-      request("api/account/messages").then((data) => { messages = data.messages; renderPanel(); }).catch(showPanelError);
-    } else renderPanel();
+    try {
+      if (opening || name === "messages") $("account-body-panel").innerHTML = `<p class="field-hint" role="status">Chargement…</p>`;
+      if (opening || !account) await refresh();
+      const thread = name === "messages" ? await request("api/account/messages") : { messages };
+      if (!last() || !$("account-dialog").open) return;
+      messages = thread.messages;
+      renderPanel();
+    } catch (error) {
+      if (last()) showPanelError(error);
+    }
   }
 
-  async function renderPanel() {
+  function selectTab(name, { focus = false } = {}) {
+    if (name !== shown) show(name);
+    if (focus) tabButtons().find((button) => button.dataset.tab === name)?.focus();
+  }
+
+  function renderPanel() {
     const body = $("account-body-panel");
-    if (!body) return;
-    syncTabs();
     if (tab === "messages") {
       body.innerHTML = renderMessages();
-      const list = $("account-thread");
-      if (list) list.scrollTop = list.scrollHeight;
-      if (unread) {
-        request("api/account/messages/read", {}).then(() => { unread = 0; updateButton(); }).catch(() => {});
-      }
+      drawThread();
+      $("account-subject").value = letter.subject;
+      $("account-body").value = letter.body;
+      markRead();
     } else if (tab === "data") {
       body.innerHTML = renderData();
     } else {
       body.innerHTML = renderAccount();
       loadDevices();
     }
+    shown = tab;
+  }
+
+  // Told once the messages are on screen. A failure is silent: the count stays, and the next visit to the tab tries again.
+  function markRead() {
+    if (!unread || busy.has("read")) return;
+    busy.add("read");
+    request("api/account/messages/read", {})
+      .then(() => { turn("account"); unread = 0; updateButton(); })
+      .catch(() => {})
+      .finally(() => busy.delete("read"));
   }
 
   async function loadDevices() {
     const list = $("account-devices");
+    const last = turn("devices");
     try {
       const { sessions } = await request("api/account/sessions");
-      if (!list) return;
+      if (!list || !last()) return;
       list.innerHTML = sessions.map((item) => `<li><span class="account-device-name">${e(item.agent || "Navigateur")}${item.current ? ` <em>cet appareil</em>` : ""}</span><span class="field-hint">${item.method === "google" ? "Google · " : ""}vu le ${e(formatDate(item.lastSeenAt))}</span></li>`).join("");
     } catch (error) {
-      if (list) list.innerHTML = `<li class="field-hint">${e(reason(error))}</li>`;
+      if (list && last()) list.innerHTML = `<li class="field-hint">${e(reason(error))}</li>`;
     }
   }
 
-  async function open(wanted) {
-    tab = ["account", "messages", "data"].includes(wanted) ? wanted : "account";
+  function open(wanted) {
     let dialog = $("account-dialog");
     if (!dialog) {
       dialog = document.createElement("dialog");
@@ -254,23 +297,30 @@
         <button type="button" role="tab" id="account-tab-data" data-tab="data" aria-controls="account-body-panel">${icon("download")}Mes données</button>
       </div>
       <div class="sheet-body" id="account-body-panel" role="tabpanel" tabindex="-1"></div>`;
-    syncTabs();
     if (!dialog.open) dialog.showModal();
-    try {
-      await refresh();
-      if (tab === "messages") messages = (await request("api/account/messages")).messages;
-      renderPanel();
-    } catch (error) {
-      showPanelError(error);
-    }
+    return show(["account", "messages", "data"].includes(wanted) ? wanted : "account", { opening: true });
   }
 
   async function refresh() {
+    const last = watch("account");
     const data = await request("api/account");
+    if (!last()) return data; // the name, the password or the count of messages changed since it was asked
     account = data.account;
     unread = data.unread || 0;
     updateButton();
     return data;
+  }
+
+  function takeAccount(value) {
+    turn("account");
+    account = value;
+    updateButton();
+  }
+
+  // The control that was used lost the focus, turned off or drawn again: `id` takes it, unless the learner is elsewhere.
+  function focusField(id) {
+    const now = document.activeElement;
+    if (!now || now === document.body || now.disabled) $(id)?.focus();
   }
 
   // ── Actions ───────────────────────────────────────────────────────────────
@@ -296,8 +346,7 @@
     if (action === "save-name") {
       try {
         const data = await request("api/account/profile", { name: $("account-name").value });
-        account = data.account;
-        updateButton();
+        takeAccount(data.account);
         setStatus("account-name-status", "Enregistré.", "ok");
         window.dispatchEvent(new CustomEvent("kenobi:profile", { detail: account }));
       } catch (error) { setStatus("account-name-status", reason(error), "error"); }
@@ -306,11 +355,13 @@
       if (next.length < 8) return setStatus("account-password-status", "Le mot de passe doit faire au moins 8 caractères.", "error");
       try {
         const data = await request("api/account/password", { current: $("account-current")?.value || "", password: next });
-        account = data.account;
+        takeAccount(data.account);
+        if (shown !== "account") return;
+        const name = $("account-name").value; // typed, and not saved yet
         renderPanel();
+        $("account-name").value = name;
         setStatus("account-password-status", "Mot de passe enregistré. Tes autres appareils ont été déconnectés.", "ok");
-        // The panel was redrawn: the focus goes back to the field that was just emptied.
-        $("account-new")?.focus();
+        focusField("account-new");
       } catch (error) { setStatus("account-password-status", reason(error), "error"); }
     } else if (action === "logout-others") {
       try {
@@ -329,18 +380,26 @@
       leaving = true;
       window.location.replace("./?au-revoir=1");
     } else if (action === "send-message") {
-      const body = $("account-body").value.trim();
-      if (!body) return setStatus("account-message-status", "Écris d’abord ton message.", "error");
+      const sent = { subject: $("account-subject").value.trim(), body: $("account-body").value.trim() };
+      if (!sent.body) return setStatus("account-message-status", "Écris d’abord ton message.", "error");
       try {
-        const data = await request("api/account/messages", { subject: $("account-subject").value.trim(), body });
-        messages.push(data.message);
-        renderPanel();
+        const data = await request("api/account/messages", sent);
+        if (!messages.some((item) => item.id === data.message.id)) messages.push(data.message);
+        if (tab === "messages" && shown !== tab) show(tab); // its list is being read again, maybe without this message
+        drawThread();
+        // What was sent leaves its field; what was typed since stays.
+        for (const part of ["subject", "body"]) {
+          const field = $(`account-${part}`);
+          if (field?.value.trim() === sent[part]) field.value = "";
+          if (letter[part].trim() === sent[part]) letter[part] = "";
+        }
         setStatus("account-message-status", "Message envoyé. L’équipe te répond ici ou par e-mail.", "ok");
-        $("account-body")?.focus();
+        focusField("account-body");
       } catch (error) { setStatus("account-message-status", reason(error), "error"); }
     } else if (action === "import") {
       const file = $("account-import-file").files?.[0];
       if (!file) return setStatus("account-import-status", "Choisis d’abord le fichier de sauvegarde.", "error");
+      if (file.size > MAX_BACKUP) return setStatus("account-import-status", "Cette sauvegarde est trop lourde pour un compte : 24 Mio au plus.", "error");
       try {
         const text = await file.text();
         JSON.parse(text);
@@ -372,6 +431,12 @@
     }
     const tabButton = event.target.closest(TAB_SELECTOR);
     if (tabButton) selectTab(tabButton.dataset.tab);
+  });
+
+  // A message being written survives a look at another tab, or the dialog closed by mistake.
+  document.addEventListener("input", (event) => {
+    if (event.target.id === "account-subject") letter.subject = event.target.value;
+    else if (event.target.id === "account-body") letter.body = event.target.value;
   });
 
   // Arrow keys, Home and End move between the tabs and select the one reached.

@@ -9,7 +9,7 @@ function makeEditor(options = {}) {
   loadScript(realm, "editor.js");
   const host = realm.document.createElement("div");
   const editor = realm.sandbox.KenobiEditor.create(host, options);
-  return { editor, input: editor.element };
+  return { editor, input: editor.element, host, realm };
 }
 
 // Types text into a fresh editor, the cursor (and selection) at the given offsets.
@@ -130,4 +130,101 @@ test("Ctrl+Enter held down runs once: the repeats are not a second Run", () => {
   editor.setReadOnly(true);
   press(input, "Enter", { ctrlKey: true, repeat: true });
   assert.deepEqual(calls, ["run"]);
+});
+
+// ── Colouring ──────────────────────────────────────────────────────────────
+
+const coloured = ({ host }) => host.querySelector(".editor-highlight code");
+const gutter = ({ host }) => host.querySelector(".editor-gutter-lines");
+const numbers = (made) => gutter(made).children.map((line) => Number(line.textContent));
+const overlay = ({ host }, name) => host.querySelector(".editor-surface").children.find((node) => node.className === name);
+// What the whole text gives when it is coloured in one go: the reference, whatever was typed before.
+const whole = ({ realm }, text, language = "python") => `${realm.sandbox.KenobiCore.highlightCode(text, language)}\n`;
+
+function typeOver(made, text, caret = text.length) {
+  made.input.value = text;
+  made.input.setSelectionRange(caret, caret);
+  made.input.dispatchEvent({ type: "input" });
+}
+
+test("line by line, the colours are those of the whole text, whatever is typed, strings on several lines included", () => {
+  const pieces = ['"""', "'''", '"', "'", "#", "\n", "\n", "\\", " ", "def f():", "x = 1", 'f"', "return 4.5", "<b>&", "\t", "é", "for i in range(3):", "or", "str", "bar", "0b"];
+  let seed = 11;
+  const random = (count) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % count;
+  };
+  const made = makeEditor();
+  let text = "";
+  for (let step = 0; step < 3000; step += 1) {
+    const from = random(text.length + 1);
+    const to = random(3) ? from : Math.min(text.length, from + random(12));
+    text = text.slice(0, from) + (random(4) ? pieces[random(pieces.length)] : "") + text.slice(to);
+    if (step % 150 === 149) text = "";
+    typeOver(made, text, Math.min(from, text.length));
+    assert.equal(coloured(made).innerHTML, whole(made, text), JSON.stringify(text));
+    assert.deepEqual(numbers(made), Array.from(text.split("\n"), (_, index) => index + 1));
+  }
+});
+
+test("a key repaints its line only, and Enter adds one, in a file of 2,000 lines", () => {
+  const made = makeEditor();
+  const lines = Array.from({ length: 2000 }, (_, index) => `valeur_${index} = ${index}  # ligne`);
+  made.editor.setValue(lines.join("\n"));
+  let created = 0;
+  const { createElement } = made.realm.document;
+  made.realm.document.createElement = (tag) => {
+    created += 1;
+    return createElement(tag);
+  };
+  lines[1000] += "!";
+  typeOver(made, lines.join("\n"));
+  assert.equal(created, 1);
+  lines.splice(1000, 0, "print(1)");
+  typeOver(made, lines.join("\n"));
+  assert.equal(created, 3, "the new line and its number");
+  assert.equal(coloured(made).innerHTML, whole(made, lines.join("\n")));
+  assert.equal(numbers(made).length, 2001);
+  const { value } = made.input;
+  Object.defineProperty(made.input, "value", { configurable: true, get() { throw new Error("read again"); } });
+  made.editor.refresh();
+  made.editor.setLanguage("python");
+  Object.defineProperty(made.input, "value", { configurable: true, writable: true, value });
+  assert.equal(created, 3, "another size, the same text: nothing is read nor painted");
+  made.editor.setLanguage("text");
+  assert.equal(coloured(made).innerHTML, whole(made, lines.join("\n"), "text"));
+});
+
+test("scrolling moves the colours, the numbers and the error without measuring the page again", () => {
+  const made = makeEditor();
+  made.editor.setValue("a\nprint(inconnu)\nb\n");
+  made.editor.setDiagnostic({ line: 2, text: "NameError" });
+  let measured = 0;
+  const { getComputedStyle } = made.realm.sandbox;
+  made.realm.sandbox.getComputedStyle = (node) => {
+    measured += 1;
+    return getComputedStyle(node);
+  };
+  made.input.scrollTop = 30;
+  made.input.scrollLeft = 12;
+  made.input.dispatchEvent({ type: "scroll" });
+  assert.equal(coloured(made).style.transform, "translate(-12px, -30px)");
+  assert.equal(gutter(made).style.transform, "translateY(-30px)");
+  assert.equal(overlay(made, "editor-error-band").hidden, false);
+  assert.match(overlay(made, "editor-error-band").style.transform, /^translateY\(-?[\d.]+px\)$/);
+  assert.equal(measured, 0);
+});
+
+test("the error leaves its line at the next key, with the words that explained it", () => {
+  const made = makeEditor();
+  made.editor.setValue("a\nprint(inconnu)\n");
+  made.editor.setDiagnostic({ line: 2, text: "NameError" });
+  const line = gutter(made).children[1];
+  assert.equal(line.classList.contains("is-error"), true);
+  assert.equal(line.title, "NameError");
+  typeOver(made, "a\nprint(1)\n");
+  assert.equal(line.classList.contains("is-error"), false);
+  assert.equal(line.title, "");
+  made.editor.setDiagnostic({ line: 9, text: "Hors du fichier" });
+  assert.equal(overlay(made, "editor-error-note").hidden, true);
 });

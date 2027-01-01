@@ -117,8 +117,59 @@ test("a turn changes neither the state nor the saved messages", async () => {
   const value = state();
   const copy = JSON.parse(JSON.stringify(value));
   const providers = { async *streamChat() { yield ["done", {}]; } };
-  await drain(Tutor.streamReply(value, { sessionId: "session-1", message: "Encore" }, { ai: AI, providers, voice: true, learner: { name: "Léa" } }));
+  await drain(Tutor.streamReply(value, { sessionId: "session-1", message: "Encore" }, { ai: AI, providers, phone: true, learner: { name: "Léa" } }));
   assert.deepEqual(value, copy);
+});
+
+test("a turn reads each old reply once, however long the session is", async () => {
+  const value = state();
+  const session = value.courses[0].sessions[0];
+  let reads = 0;
+  session.contract = { objective: "Lire", criteria: [] };
+  session.messages = Array.from({ length: 300 }, (_, index) => (index % 2
+    ? { id: `u${index}`, role: "user", content: `Une question ${index}` }
+    : { id: `t${index}`, role: "tutor", get content() { if (index < 200) reads += 1; return `Fais-le.\n\n\`\`\`kenobi-exercice\nattendu: ${index}\n\`\`\``; } }));
+  const sent = [];
+  const providers = { async *streamChat(config, system, messages) { sent.push([system, messages]); yield ["done", {}]; } };
+  await drain(Tutor.streamReply(value, { sessionId: "session-1", message: "Je bloque" }, { ai: AI, providers }));
+  assert.equal(reads, 100); // the replies before the history window: only the search of the instruction in progress reads them
+  assert.match(sent[0][0], /- Attendu : 298/);
+  assert.match(sent[0][1].at(-1).content, /une consigne est en cours/);
+});
+
+test("the notions of a recall are found in one pass over the memory", () => {
+  const value = state();
+  let reads = 0;
+  value.courses[0].memory.skills = Array.from({ length: 200 }, (_, index) => ({
+    level: "fragile", get name() { reads += 1; return `Notion ${index}`; } }));
+  value.courses[0].memory.recalls = [{ id: "recall-1", items: Array.from({ length: 40 }, (_, index) => `notion ${index * 5}`) }];
+  Object.assign(value.courses[0].sessions[0], { recallId: "recall-1", lessonId: "" });
+  const context = Tutor.buildContext(value, "session-1", { today: "2026-12-31" });
+  assert.match(context, /  - Notion 0 \(fragile\)\n  - Notion 5 \(fragile\)/);
+  assert.ok(reads < 200 * 6, `${reads} reads of 200 names`);
+});
+
+test("the badge shows the last error of the model plugged now, and a passing one fades", async () => {
+  const failing = (code) => ({ ProviderError, async complete() { throw new ProviderError(502, `Erreur ${code}.`, code); } });
+  const refuse = (ai, code) => assert.rejects(Tutor.testConnection(ai, { providers: failing(code) }));
+  const other = { ...AI, model: "autre" };
+  await refuse(AI, "auth");
+  assert.equal(Tutor.status(AI).problem, "Erreur auth.");
+  assert.equal(Tutor.status(other).problem, "");
+  assert.equal(Tutor.status({ ...AI, apiKey: "autre" }).problem, "");
+  await Tutor.testConnection(other, { providers: { ProviderError, async complete() { return ["ok", {}]; } } });
+  assert.equal(Tutor.status(AI).problem, "Erreur auth.", "the success of another model says nothing of this one");
+  await refuse(other, "rate");
+  const now = Date.now;
+  try {
+    Date.now = () => now() + 3600 * 1000;
+    assert.equal(Tutor.status(other).problem, "", "a limit reached an hour ago");
+    assert.equal(Tutor.status(AI).problem, "Erreur auth.", "a refused key stays refused");
+  } finally {
+    Date.now = now;
+  }
+  await Tutor.testConnection(AI, { providers: { ProviderError, async complete() { return ["ok", {}]; } } });
+  assert.equal(Tutor.status(AI).problem, "");
 });
 
 test("today is an ISO date, a Date, or the local date", () => {

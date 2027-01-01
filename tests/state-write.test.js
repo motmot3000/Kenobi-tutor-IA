@@ -4,7 +4,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { Backend, Store, api, post, currentTag, ifMatch, sleep, withLatency } = require("./web-fixture.js");
+const { Backend, Store, idb, api, post, currentTag, ifMatch, sleep, withLatency } = require("./web-fixture.js");
 
 test("two saves on the same version: one wins, the other is told to reload", async () => {
   const state = await (await api("state")).json();
@@ -44,18 +44,8 @@ test("a state that cannot be written leaves the removed course, its document and
   const before = await Store.get("state");
 
   state.courses = state.courses.filter((course) => course.id !== "cours-test");
-  const original = Store.set;
-  Store.set = async (key, value) => {
-    if (key === "state") throw new Error("QuotaExceededError");
-    return original(key, value);
-  };
-  let failed;
-  try {
-    failed = await post("state", state, ifMatch(before.tag));
-  } finally {
-    Store.set = original;
-  }
-  assert.equal(failed.status, 500);
+  idb.fail((operation) => operation.type === "put" && operation.key === "state", new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+  assert.equal((await post("state", state, ifMatch(before.tag))).status, 507);
   assert.equal(await Store.get("doc:cours-test"), "# Document du cours");
   assert.deepEqual(await Store.get("state"), before);
   assert.deepEqual((await Store.get("trash")) || [], []);
@@ -65,4 +55,24 @@ test("a state that cannot be written leaves the removed course, its document and
   const [entry] = await Store.get("trash");
   assert.equal(entry.course.id, "cours-test");
   assert.equal(entry.document, "# Document du cours");
+});
+
+test("two tabs of the web version on the same browser: neither undoes what the other validated", async () => {
+  const { bootApp } = require("./support/app_harness.js");
+  const open = () => bootApp({ backend: "browser", answer: (url, init) => (url.startsWith("api/state") ? api(url.slice(4), init) : null) });
+  const tabA = await open();
+  const tabB = await open();
+  const lesson = (state) => state.courses.find((course) => course.id === "python").modules[0].lessons[0];
+  const { id } = lesson(await (await api("state")).json());
+
+  tabB.run(`state.activeCourseId = "python"; toggleLesson(${JSON.stringify(id)}); course().memory.profile = ["Depuis B."]`);
+  await tabB.run("persist()");
+  tabA.run("state.activeCourseId = 'python'; course().memory.nextFocus = 'Depuis A.'");
+  assert.equal(await tabA.run("persist()"), true, "refused once, merged, then saved");
+  const saved = await (await api("state")).json();
+  assert.equal(lesson(saved).status, "done");
+  const { memory } = saved.courses.find((course) => course.id === "python");
+  assert.deepEqual([memory.profile, memory.nextFocus], [["Depuis B."], "Depuis A."]);
+  await tabB.run("checkRemoteState()");
+  assert.equal(tabB.json("course().memory.nextFocus"), "Depuis A.");
 });

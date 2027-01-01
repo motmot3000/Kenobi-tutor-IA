@@ -17,7 +17,16 @@ _KENOBI_BLOCK = re.compile(r"```[ \t]*kenobi[-_][^\n]*\n[\s\S]*?(?:```|$)")
 _CODE_BLOCK = re.compile(r"```.*?(?:```|$)", re.S)
 _STRONG = re.compile(r"(\*\*|__|~~)(.+?)\1")
 _EMPHASIS = re.compile(r"(?<![\w*])[*_](?!\s)(.+?)(?<!\s)[*_](?![\w*])")
+_EMPHASIS_CLOSE = re.compile(r"\S[*_](?![\w*])")
 _EMPHASIS_OPEN = re.compile(r"\*\*|__|~~|(?<![\w*])[*_](?!\s)")
+_DOUBLE_MARKER = re.compile(r"\*\*|__|~~")
+_ANY_MARKER = re.compile(r"[*_~]")
+_CLOSING_MARKER = re.compile(r"\*\*|__|~~|\S[*_](?![\w*])")
+# What StreamSegmenter stops at: a ``` (a block opens or closes) and a sentence end; then the start of one of them at
+# the very end of the text, which the next delta may complete.
+_STOP = re.compile(r"```|[.!?…][\"»)\]]*\s+")
+_STOP_BEGUN = re.compile(r"(?:`{1,2}|[.!?…][\"»)\]]*\s*)\Z")
+_SPACES = re.compile(r"\s+")
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 _SYMBOLS = [
     (re.compile(r"\s*%"), " pour cent"), (re.compile(r"\s*€"), " euros"),
@@ -38,6 +47,14 @@ def strip_interface_blocks(text):
     return _KENOBI_BLOCK.sub(" ", text or "")
 
 
+def _strip_italics(line):
+    end = 0
+    for close in _EMPHASIS_CLOSE.finditer(line):
+        end = close.end()
+    # Past the last marker that can close an italic, each one would look for its end up to the end of the line, in vain.
+    return _EMPHASIS.sub(r"\1", line[:end]) + line[end:]
+
+
 def normalize(text):
     if not isinstance(text, str):
         return ""
@@ -52,22 +69,21 @@ def normalize(text):
         line = re.sub(r"^\s{0,3}#{1,6}\s*", "", line)
         line = re.sub(r"^\s*(?:[-*+•]|\d+[.)])\s+", "", line)
         line = re.sub(r"^\s*>\s?", "", line)
-        line = _STRONG.sub(r"\2", line)
-        line = _EMPHASIS.sub(r"\1", line)
+        line = _strip_italics(_STRONG.sub(r"\2", line))
         line = re.sub(r"^\s*\|.*\|\s*$", "", line)
-        line = re.sub(r"^\s*[-=_*|:\s]{3,}$", "", line)
+        line = re.sub(r"^[-=_*|:\s]{3,}$", "", line)
         line = line.strip()
         if line:
             lines.append(line)
     # Une ligne devient une phrase (une pause), sans point ajouté à la dernière.
     text = " ".join(line if i == len(lines) - 1 or line[-1] in ".!?…:;," else line + "."
                     for i, line in enumerate(lines))
+    text = _SPACES.sub(" ", text)  # before the patterns below, which would start again from each space of a long run
     for pattern, spoken in _SYMBOLS:
         text = pattern.sub(spoken, text)
-    text = _drop_symbols(text)
-    text = re.sub(r"\s+([,.!?…;:])", r"\1", text)
-    text = re.sub(r"([.!?…])\1+", r"\1", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = _SPACES.sub(" ", _drop_symbols(text))
+    text = re.sub(r" ([,.!?…;:])", r"\1", text)
+    return re.sub(r"([.!?…])\1+", r"\1", text).strip()
 
 
 _UNITS = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit",
@@ -158,10 +174,10 @@ def sentences(text):
 
 def _pieces(sentence):
     """The words of a sentence; an hour ("10 h 30") stays in one piece: cut, it would no longer read as an hour."""
-    spans = [match.span() for match in _HOUR.finditer(sentence)]
+    inside = {hour.start() + space.start() for hour in _HOUR.finditer(sentence) for space in _SPACES.finditer(hour[0])}
     pieces, start = [], 0
-    for space in re.finditer(r"\s+", sentence):
-        if any(begin < space.start() and space.end() < end for begin, end in spans):
+    for space in _SPACES.finditer(sentence):
+        if space.start() in inside:
             continue
         pieces.append(sentence[start:space.start()])
         start = space.end()
@@ -202,27 +218,49 @@ def split_segments(text, first_max=FIRST_MAX, segment_max=SEGMENT_MAX):
     return segments
 
 
-def _inside_emphasis(text):
-    """True if the last line of `text` opens a bold or an italic and does not close it (it closes on its line)."""
-    line = _LINE_BREAK.split(text)[-1]
-    return bool(_EMPHASIS_OPEN.search(_EMPHASIS.sub(r"\1", _STRONG.sub(r"\2", line))))
-
-
 class StreamSegmenter:
     """Libère des morceaux à dire depuis le flux du modèle, phrase par phrase."""
 
     def __init__(self):
-        self.buffer, self.released = "", 0
+        self.released = 0
+        self._hold("")
+
+    def _hold(self, text):
+        """What is still to release. It is read once, left to right: each feed() goes on where the last one stopped."""
+        self.buffer, self.read, self.in_block = text, 0, False
+        self.line, self.seen, self.inside = 0, 0, False  # the current line: its start, its end so far, _inside_emphasis
 
     def _ready(self):
         # The last sentence end outside a code or interface block (an even number of ``` before it) and outside an
         # open bold or italic: normalize() strips the Markdown piece by piece, a cut asterisk would leak.
-        for match in reversed(list(_SENTENCE_END.finditer(self.buffer))):
-            before = self.buffer[:match.end()]
-            if before.count("```") % 2 == 0 and not _inside_emphasis(before):
-                ready, self.buffer = before, self.buffer[match.end():]
-                return self._emit(ready)
-        return []
+        cut, read = 0, self.read
+        for stop in _STOP.finditer(self.buffer, self.read):
+            if stop[0] == "```":
+                self.in_block, read = not self.in_block, stop.end()
+                continue
+            read = stop.start()
+            if not self.in_block and not self._inside_emphasis(stop.end()):
+                cut = stop.end()
+        begun = _STOP_BEGUN.search(self.buffer, read)
+        self.read = begun.start() if begun else len(self.buffer)
+        if not cut:
+            return []
+        ready = self.buffer[:cut]
+        self._hold(self.buffer[cut:])
+        return self._emit(ready)
+
+    def _inside_emphasis(self, end):
+        """True if the last line of buffer[:end] opens a bold or an italic and does not close it (it closes there)."""
+        lines, self.seen = _LINE_BREAK.split(self.buffer[self.seen:end]), end
+        if len(lines) > 1:
+            self.line, self.inside = end - len(lines[-1]), False
+        # The line is read again only when a marker that can change the answer has come.
+        if (_CLOSING_MARKER if self.inside else _ANY_MARKER).search(lines[-1]):
+            text = _STRONG.sub(r"\2", self.buffer[self.line:end])
+            self.inside = bool(_EMPHASIS_OPEN.search(_strip_italics(text)))
+            if not self.inside and not _DOUBLE_MARKER.search(text):
+                self.line = end  # all that was opened is closed: what follows is read on its own
+        return self.inside
 
     def _emit(self, raw):
         text = normalize(raw)

@@ -5,9 +5,11 @@
   "use strict";
 
   const DONE_KEY = "kenobi.tour.v1";
-  const REPOSITORY = "https://github.com/motmot3000/Kenobi-tutor-IA";
   let hooks = { mode: () => "browser", connected: () => false, openSettings: () => {}, beforeStart: () => {} };
-  let client = null;
+  // The tour on screen: { client, opener, asleep, finished }.
+  let tour = null;
+  // The welcome screen opened by itself, on a first visit.
+  let greeting = false;
 
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const mascot = '<img class="tour-mascot" src="assets/kenobi-mascotte.svg" alt="" width="96" height="96">';
@@ -35,7 +37,7 @@
       },
       {
         title: "Tes cours",
-        content: "<p>Ici, tes cours. Les parcours <strong>Python</strong>, <strong>Linux</strong> et <strong>Git</strong> sont déjà là pour partir de zéro.</p><p>Tu peux <strong>en ajouter un toi-même</strong> (« Ajouter un cours ») : un document Markdown, ou un cours que ton IA écrit à partir de ce que tu veux apprendre. La bibliothèque officielle des cours de Kenobi arrive bientôt.</p>",
+        content: "<p>Ici, tes cours. Les parcours <strong>Python</strong>, <strong>Linux</strong>, <strong>Git</strong>, <strong>JavaScript</strong> et <strong>C++</strong> sont déjà là pour partir de zéro.</p><p>Tu peux <strong>en ajouter un toi-même</strong> (« Ajouter un cours ») : un document Markdown, ou un cours que ton IA écrit à partir de ce que tu veux apprendre. La bibliothèque officielle des cours de Kenobi arrive bientôt.</p>",
         target: first(".learning-section", "#course-list", ".menu-button")
       },
       {
@@ -59,7 +61,7 @@
       },
       {
         title: "Ici, le terminal",
-        content: "<p>En Python, écris à gauche et teste avec <strong>Run local</strong>. Le résultat s’affiche à droite. Tu peux recommencer autant que tu veux.</p><p><strong>Montrer à Kenobi</strong> envoie le fichier et le résultat du dernier essai. En Linux et Git, tu tapes directement dans le terminal et tu envoies ta sélection ou tes commandes récentes avec leurs sorties.</p>",
+        content: "<p>En Python, en JavaScript et en C++, écris à gauche et teste avec <strong>Run local</strong>. Le résultat s’affiche à droite. Tu peux recommencer autant que tu veux.</p><p><strong>Montrer à Kenobi</strong> envoie le fichier et le résultat du dernier essai. En Linux et Git, tu tapes directement dans le terminal et tu envoies ta sélection ou tes commandes récentes avec leurs sorties.</p>",
         target: first("#terminal-toggle", "#terminal-drawer")
       },
       {
@@ -84,50 +86,142 @@
     }
   }
 
+  // TourGuide draws a plain <div> and leaves the keyboard on the page behind it. This makes it the modal dialog it looks
+  // like: a name, a real close button, the focus inside, and the rest of the page out of reach until it closes.
+  function openAsDialog({ client: { dialog, backdrop }, asleep }) {
+    const [title, body, cross, landmarks] = ["title", "body", "close-btn", "footer-sup"].map((part) => dialog.querySelector(`.tg-dialog-${part}`));
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = cross.className;
+    close.innerHTML = cross.innerHTML;
+    close.setAttribute("aria-label", "Fermer la visite");
+    close.addEventListener("click", leave);
+    cross.replaceWith(close);
+    const describe = (node, attributes) => { for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value); };
+    describe(dialog, { role: "dialog", "aria-modal": "true", "aria-labelledby": title.id, "aria-describedby": body.id, tabindex: "-1" });
+    // The focus stays on « Suivant » from one step to the next: what changes above it is said.
+    describe(title, { role: "heading", "aria-level": "2", "aria-live": "polite" });
+    describe(body, { "aria-live": "polite" });
+    describe(landmarks, { "aria-hidden": "true" }); // the dots and « 2/6 »: the title says it in words
+    // The toast only speaks: it keeps its voice.
+    asleep.push(...[...document.body.children].filter((node) => node !== dialog && node !== backdrop && node.id !== "toast" && !node.inert));
+    for (const node of asleep) node.inert = true;
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", measureAgain);
+  }
+
+  const leave = () => tour.client.exit();
+
+  // Escape closes, Tab goes round the buttons of the card. The arrows are TourGuide's.
+  function onKey(event) {
+    if (event.key !== "Tab" && event.key !== "Escape") return;
+    event.preventDefault();
+    if (event.key === "Escape") return leave();
+    const buttons = [...tour.client.dialog.querySelectorAll("button")].filter((button) => !button.disabled);
+    const at = buttons.indexOf(document.activeElement);
+    buttons[event.shiftKey ? (at > 0 ? at : buttons.length) - 1 : (at + 1) % buttons.length].focus();
+  }
+
+  // A step has just been drawn. TourGuide looks for room around its target and may find some outside the window (a phone,
+  // a page zoomed in): the card comes back in, without its arrow, which would point at nothing. The focus stays in the
+  // card, even when « Retour », which goes off on the first step, held it.
+  function settle({ client: { dialog } }) {
+    const inside = (start, size, room) => Math.max(Math.min(start, room - size - 8), 8);
+    const left = parseFloat(dialog.style.left);
+    const top = parseFloat(dialog.style.top);
+    const x = inside(left, dialog.offsetWidth, window.innerWidth);
+    const y = inside(top, dialog.offsetHeight, window.innerHeight);
+    if (x !== left || y !== top) {
+      Object.assign(dialog.style, { left: `${x}px`, top: `${y}px` });
+      dialog.querySelector(".tg-arrow").style.display = "none";
+    }
+    const held = document.activeElement;
+    if (!dialog.contains(held) || held.disabled) dialog.querySelector("#tg-dialog-next-btn").focus({ preventScroll: true });
+  }
+
+  // The target may have moved: another window size, or labels filled in by the health check after the first measure.
+  const measureAgain = () => { if (tour) tour.client.updatePositions(); };
+
+  // However the tour ends: last button, close button, Escape, another tour.
+  function closed(current) {
+    if (tour !== current) return;
+    tour = null;
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", measureAgain);
+    for (const node of current.asleep) node.inert = false;
+    // TourGuide finds its elements by id and leaves them in the page: the next tour would fill in this one's card.
+    current.client.dialog.remove();
+    current.client.backdrop.remove();
+    markDone();
+    if (current.opener.isConnected) current.opener.focus({ preventScroll: true });
+    if (document.activeElement === document.body) document.getElementById("main-content")?.focus({ preventScroll: true });
+    // Last: closing the settings then gives the focus back to the page too.
+    if (current.finished && !hooks.connected()) hooks.openSettings("ai");
+  }
+
   // The tour; from the welcome screen it skips its own welcome step.
   async function start({ fromWelcome = false } = {}) {
     const Tour = window.tourguide && window.tourguide.TourGuideClient;
     if (!Tour) return false;
-    hooks.beforeStart();
-    if (client) {
-      try { await client.exit(); } catch { /* not running */ }
+    if (tour) {
+      const previous = tour;
+      try { await previous.client.exit(); } catch { /* not running */ }
+      closed(previous);
     }
-    const connected = hooks.connected();
-    client = new Tour({
-      steps: fromWelcome ? steps().slice(1) : steps(),
+    hooks.beforeStart();
+    const shown = fromWelcome ? steps().slice(1) : steps();
+    const client = new Tour({
+      steps: shown.map((step, index) => ({ ...step, title: `${step.title} <span class="sr-only">(étape ${index + 1} sur ${shown.length})</span>` })),
       nextLabel: "Suivant",
       prevLabel: "Retour",
-      finishLabel: connected ? "C’est parti" : "Brancher mon IA",
+      finishLabel: hooks.connected() ? "C’est parti" : "Brancher mon IA",
       closeButton: true,
       dialogClass: "kenobi-tour",
       backdropColor: "rgba(23, 28, 46, 0.62)",
       targetPadding: 6,
-      dialogMaxWidth: Math.min(380, window.innerWidth - 24),
+      dialogMaxWidth: 0, // styles.css sets the width
       dialogZ: 1000,
       exitOnClickOutside: false,
+      exitOnEscape: false,
       keyboardControls: true,
       showStepDots: true,
       showStepProgress: true,
       completeOnFinish: false,
       rememberStep: false,
       autoScroll: true,
-      autoScrollSmooth: false
+      autoScrollSmooth: false,
+      debug: false
     });
-    // The top bar may still move after the first measure (labels filled in by the health check): measure again.
-    client.onAfterStepChange(() => setTimeout(() => client && client.updatePositions && client.updatePositions(), 60));
-    client.onFinish(() => {
-      markDone();
-      if (!hooks.connected()) hooks.openSettings("ai");
+    const current = { client, opener: document.activeElement || document.body, asleep: [], finished: false };
+    tour = current;
+    // TourGuide waits 300 ms for its animation before it listens to anything: here the card answers as soon as it shows.
+    const place = client.updatePositions;
+    client.updatePositions = () => new Promise((resolve) => {
+      place.call(client);
+      setTimeout(() => {
+        if (tour === current) {
+          if (!client.dialog.hasAttribute("role")) openAsDialog(current);
+          settle(current);
+        }
+        resolve(true);
+      });
     });
-    client.onAfterExit(() => markDone());
+    client.onAfterStepChange(() => { setTimeout(measureAgain, 350); });
+    client.onFinish(() => { current.finished = true; });
+    client.onAfterExit(() => closed(current));
     await client.start();
-    setTimeout(() => client && client.updatePositions && client.updatePositions(), 120);
+    if (tour !== current) { // another tour took its place meanwhile
+      client.destroyListeners();
+      return false;
+    }
+    setTimeout(measureAgain, 350);
     return true;
   }
 
-  function welcome() {
+  function welcome({ asked = true } = {}) {
     const dialog = document.getElementById("welcome-dialog");
     if (!dialog) return start();
+    greeting = !asked;
     const data = web()
       ? "Pas de compte, pas de serveur Kenobi : tes cours, ta progression et ta clé restent dans ce navigateur."
       : cloud()
@@ -144,10 +238,10 @@
           </div>
         </header>
         <figure class="welcome-shot">
-          <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : le plan du cours à gauche, l’objectif de la leçon et l’exercice au centre, le contrat de la leçon à droite" width="960" height="600" loading="lazy">
+          <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : les cours à gauche, le cours du jour et son exemple au centre, l’avancement à droite" width="960" height="600" loading="lazy">
         </figure>
         <ul class="welcome-points">
-          <li>${icon("book")}<span><strong>Trois vrais parcours inclus.</strong> Python, Linux et Git sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
+          <li>${icon("book")}<span><strong>Cinq vrais parcours inclus.</strong> Python, Linux, Git, JavaScript et C++ sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
           <li>${icon("terminal")}<span><strong>Il te fait pratiquer.</strong> Réponds aux QCM en un clic. Dans le terminal intégré, teste librement puis montre ton travail à Kenobi quand tu veux son avis.</span></li>
           <li>${icon("phone")}<span><strong>Tu peux lui parler.</strong> ${cloud() ? "Un appel vocal, avec une clé vocale (Mistral, ElevenLabs)." : "Un appel vocal, avec Whisper sur ton ordinateur ou une clé vocale (Mistral, ElevenLabs)."}</span></li>
           <li>${icon("lock")}<span><strong>Ton IA, tes données.</strong> Tu branches ta propre clé d’API (Mistral, OpenAI, Anthropic, Google, OpenRouter…). ${data}</span></li>
@@ -155,11 +249,10 @@
         <h3 class="welcome-subtitle">Pour commencer</h3>
         <ol class="welcome-steps">
           <li><strong>Branche ton IA</strong> : un fournisseur, ta clé d’API, un modèle rapide.</li>
-          <li><strong>Ouvre ta première leçon</strong> (Python, Linux ou Git) : « Reprendre le cours ».</li>
+          <li><strong>Ouvre ta première leçon</strong> (Python, Linux, Git, JavaScript ou C++) : « Commencer la leçon ».</li>
           <li><strong>Apprends</strong> : écris, lance ton code, pose tes questions, à l’écrit ou à voix haute.</li>
         </ol>
         <div class="sheet-actions welcome-actions">
-          <a class="text-button" href="${REPOSITORY}" target="_blank" rel="noopener noreferrer">${icon("code")}Le code sur GitHub</a>
           <button class="button ghost" type="button" data-welcome="close">Plus tard</button>
           <button class="button primary" type="button" data-welcome="tour">C’est parti${icon("arrow")}</button>
         </div>
@@ -172,6 +265,7 @@
       if (action === "tour") start({ fromWelcome: true });
       else markDone();
     };
+    // Escape is the keyboard's « Plus tard »: seen, whichever way it closes. « Comment ça marche » brings it back.
     dialog.onclose = () => { if (!seen()) markDone(); };
     return true;
   }
@@ -180,8 +274,14 @@
   function maybeStart() {
     if (seen()) return;
     if (!web() && !cloud() && hooks.connected()) return;
-    setTimeout(welcome, 400);
+    setTimeout(() => { if (!seen()) welcome({ asked: false }); }, 400);
   }
+
+  // Answered in another tab: nothing left to ask here.
+  window.addEventListener("storage", ({ key }) => {
+    const dialog = document.getElementById("welcome-dialog");
+    if (key === DONE_KEY && greeting && dialog?.open && seen()) dialog.close();
+  });
 
   function init(options = {}) {
     hooks = { ...hooks, ...options };

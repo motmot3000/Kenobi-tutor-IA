@@ -33,20 +33,24 @@ Every route exists on both sides with the same contract: `api/state` (with a ver
 3. The backend rebuilds the context from the **saved state** (`tutor.py` / `browser/tutor.js`):
    - a **system prompt**, stable during a session (good for prompt caching): Kenobi's persona and method
      (`PERSONA`), the session context (date, learner, course, module, lesson and its goals, lesson contract, terminal,
-     memory of the course — profile, notions by level, lessons done —, last sessions, excerpt of the course document
-     for the module), and the protocol of the interface blocks (`PROTOCOL_*`). A module's recap (`"kind": "recap"`,
-     « Récapitulatif » on screen) adds its rules (`RECAP_RULES`) and the lessons of the module to take up. Texts that
-     are only data (the excerpt, the lesson read, the statement of the open instruction) sit between two lines of
-     quotes longer than any run of quotes they hold, so they cannot close their frame. A list cut at its limit says
-     how many entries are left. The date is the learner's (`today`, sent by the page), not the server's;
+     memory of the course — profile, notions by level, lessons done —, last sessions, the module's section of the
+     course document), and the protocol of the interface blocks (`PROTOCOL_*`). A module's recap (`"kind": "recap"`,
+     « Récapitulatif » on screen) adds its rules (`RECAP_RULES`) and the lessons of the module to take up. The section
+     goes whole up to `PLAN_EXCERPT_LIMIT` characters, as every built-in module does; a longer one loses its middle and
+     says so. Texts that are only data (the section, the lesson read, the statement of the open instruction) sit between
+     two lines of quotes longer than any run of quotes they hold, so they cannot close their frame; the other texts of
+     the course and the memory (titles, goals, notes) each hold on one line. A list cut at its limit shows the notions
+     of the lesson, then of its module, first, and says how many entries are left. The date is the learner's (`today`,
+     sent by the page), not the server's;
    - while an instruction is open, its statement, file and expected result are in this context too, outside the history
      window like the contract (the reminder forbids repeating its block);
    - the **history** of the session, bounded (60 messages, 90 000 characters; the new message counts for at most half
      of the budget, so a very big attached file never empties the history);
    - the **message**, followed by a reminder for this turn only (`turn_note`): open the lesson with a course (a short
-     one when the lesson is already validated; a condensed sheet of the module for a recap, then one quick
-     question at a time), judge an attempt without correcting it — with or without a lesson contract —, ask a
-     multiple-choice question after two replies without one, etc.
+     one when the lesson is already validated, or when the learner says they know it: the first exercise then checks
+     it; a condensed sheet of the module for a recap, then one quick question at a time), judge an attempt without
+     correcting it — with or without a lesson contract —, ask a multiple-choice question after two replies without
+     one, etc.
 4. The provider client (`providers.py` / `browser/providers.js`) streams the answer (OpenAI-compatible
    `/chat/completions` or Anthropic `/messages`), and learns which optional parameters a model refuses
    (`reasoning_effort`, `temperature`, `max_tokens`) to stop sending them, and which `max_tokens` ceiling it announces
@@ -66,7 +70,7 @@ Kenobi ends some answers with fenced blocks that the interface turns into cards 
 |---|---|
 | `kenobi-lecon` | the lesson contract: goal and success criteria |
 | `kenobi-pret` | « C'est parti ! » / « J'ai une question » after the opening course |
-| `kenobi-qcm` | a three-choice question, judged on click, with the explanation |
+| `kenobi-qcm` | a three-choice question, judged on click, with the explanation. One per reply, with two different choices at least: the question and the lines of any other stay in the text, to be answered in words |
 | `kenobi-boutons` | one-click answers |
 | `kenobi-exercice` | an open instruction: file and expected result |
 | `kenobi-verdict` | `reussi`, `sortie-juste` (right output, instruction not quite followed) or `pas-encore`, written first in the answer to an attempt: a card « Bravo, c'est réussi ! », « La sortie est juste, mais… » or « Pas encore réussi », and a sound |
@@ -103,6 +107,12 @@ is cancelled; the wait for the pending save before a turn is capped at 8 s. The 
 click that starts the call, before any request, because some browsers only allow audio during that gesture. Engines:
 local (Piper + Whisper), Mistral Voxtral, ElevenLabs. See [voice.md](voice.md).
 
+A sentence longer than 35 s is cut at the first short pause (43 s at most) and goes on as a new one. A sentence said while
+the one before is still being transcribed waits for its words, and opens with them. A noise that cuts a question off has
+it asked again, as text. The filler comes back every eight seconds until the reply. A screen reader is told only what had
+no sound, once nobody speaks (`#call-unsaid`); the thread is a silent log to read back. One call at a time per browser
+(Web Locks, `kenobi.call`).
+
 ## The terminal
 
 `terminal_bridge.py` starts the computer's default shell in a pseudo-terminal and serves it over a WebSocket on
@@ -118,15 +128,21 @@ each course's memory: the learner's profile (`profile`, eight lines at most), th
 lessons (`journal`), facts, next focus. A bilan moves a notion one way only (« acquis » never lowers it, « à revoir »
 never raises it); Kenobi's reading of a validated lesson sets the level it sees. Memories saved before the profile (lists of acquired skills and
 points to review, spaced reviews J+N) are filed into notions when the state is read (`migrate_memory`).
-`memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git) with
+`memory.py` / `browser/memory.js` validate it, align the built-in courses (Python, Linux, Git, JavaScript, C++) with
 `data/default-state.json` (titles, durations, goals; renamed lessons keep their progress) and render the course memory
 as Markdown (the session times are written in UTC, « 2026-12-04 18:42 UTC »: the server does not know the learner's time
 zone; the percentage rounds halves up like the course list). A refused state is told in a sentence without field names
 (`StateValidationError`, whose `detail` keeps the technical path).
 
 Several pages can share a state (two tabs, or a call through the voice gateway): each save carries the version it
-started from; a page that saved on an old version gets a conflict, merges the messages it did not have, and saves
-again.
+started from. A page that saves on an old version gets a conflict: it reads the saved state, merges both sides' changes
+against the version they share (`mergeStates` in `core.js`: what only one side changed is kept, a lesson keeps its
+furthest status, a notion the level seen last), and saves again. A page left open looks for a newer state every five
+seconds and when it comes back to the front, and takes it in the same way.
+
+A save that fails is tried again after 5, 10, 20, then every 30 seconds, and at once when the page comes back online or
+to the front; until it goes through, the browser asks before closing the page. The turn that updates the memory after a
+validated lesson gives way to a message sent meanwhile, then starts again.
 
 ## The home page and the on-demand reviews
 
@@ -139,14 +155,16 @@ The on-demand reviews (« Révisions », `recalls` view) are short optional sess
 (`skills` of level `difficulte` or `fragile`). In each course's memory, `recalls` keeps packs
 `{id, number, items, attempts, status: todo | done, madeAt, triedAt, doneAt}`: `syncRecalls` (`core.js`) packs the weak
 notions in no pack yet once three of them wait (four at most, the ones in difficulty first, three packs waiting at
-most), drops a pack whose notions all got better, and runs when the page opens, after each reply and after the memory
-update of a validated lesson. A review is a session with `recallId` and no lesson (`lessonId: ""`); it never becomes the
-course to resume, and the voice gateway answers in lesson sessions only. The tutor gets `RECALL_RULES` and
-`RECALL_PROTOCOL` instead of the lesson's course and contract, the notions of the pack with what the memory says of them
-(`session_recall`, `_recall_lines`), and `recall_note` instead of `turn_note`: one quick question at a time, then the
-`kenobi-rappel` block, asked for after `min(8, 2 × notions + 1)` replies. `applyRecall` closes the session once: about
-80 % of the notions back (or Kenobi's `reussie`) marks the pack done and raises the notions that came back to `acquis`
-(`upsertSkill`, never lowering one); otherwise the pack stays as it is, to be tried again another day.
+most), takes a notion that got better off its pack, drops a pack left empty, and runs when the page opens, after each
+reply and after the memory update of a validated lesson. A review is a session with `recallId` and no lesson
+(`lessonId: ""`); it never becomes the course to resume, and the voice gateway answers in lesson sessions only. The tutor
+gets `RECALL_RULES` and `RECALL_PROTOCOL` instead of the lesson's course and contract, the notions of the pack with what
+the memory says of them (`session_recall`, `_recall_lines`), and `recall_note` instead of `turn_note`: one quick question
+at a time, then the `kenobi-rappel` block, asked for after `min(8, 2 × notions + 1)` replies. `applyRecall` closes the
+session once. Kenobi's `resultat` decides; when it cannot be read, about 80 % of the whole pack back does (three notions
+out of four, a notion without a `revu` line not being back). A review passed marks the pack done and raises the notions
+that came back to `acquis` (`upsertSkill`, never lowering one); otherwise the pack stays as it is, to be tried again
+another day.
 
 ## Keeping the two versions identical
 
@@ -160,4 +178,5 @@ course to resume, and the voice gateway answers in lesson sessions only. The tut
 `gateway.py` lets an outside voice-call application on the same computer (a phone line, for example) talk to Kenobi
 through an OpenAI-compatible endpoint, `POST /v1/chat/completions` (model `kenobi`, streaming, bearer token from a
 0600 file). Kenobi answers in the latest session of the active course, with phone rules (no screen: no blocks, no
-code read aloud), and the turns join the session's discussion. See [self-hosting.md](self-hosting.md#voice-gateway).
+code read aloud), and the turns join the session's discussion, one at a time and in order. A session full of calls goes
+on in a new one of the same lesson (`continues` names the full one). See [self-hosting.md](self-hosting.md#voice-gateway).

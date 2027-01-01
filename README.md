@@ -22,7 +22,7 @@ mais… »** in orange when the output is right but the instruction is not quite
 red, with what is wrong and a lead to fix it, never the corrected code. Hints and solutions come only when you ask.
 After each validated lesson it reads the lesson again and updates what it knows of you: how you learn, and every notion
 marked solid, acquired, fragile or in difficulty. Each module ends with a recap, quick questions on the whole module,
-just before its project.
+just before its project (the portfolio that ends the Python course has none).
 
 You bring the AI: paste an API key from Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek or Groq, or use a
 model running on your own computer (Ollama, LM Studio…). There is no Kenobi account and no Kenobi server: your key
@@ -33,14 +33,16 @@ and your progress stay in your browser.
 
 ## What you get
 
-- **Three full built-in courses to start from zero**: **Python** (14 modules, 99 lessons), **Linux** (9 modules, 61
-  lessons — terminal, servers, security, Docker, AI era) and **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
-  bisect, secrets, AI era). Add your own courses from a Markdown document, or describe what you want to learn and let
-  your AI write the course for you.
+- **Five full built-in courses to start from zero**: **Python** (14 modules, 129 lessons), **Linux** (9 modules, 61
+  lessons — terminal, servers, security, Docker, AI era), **Git** (8 modules, 51 lessons — workflow, rebase, reflog,
+  bisect, secrets, AI era), **JavaScript** (11 modules, 77 lessons — mental models, modern ES, DOM, async, APIs,
+  Canvas, Node.js, tests, AI era) and **C++** (21 modules, 123 lessons — from the first compilation to a tested
+  prediction tool and the review of AI-generated code). Add your own courses from a Markdown document, or describe what
+  you want to learn and let your AI write the course for you.
 - **A tutor with a method**: a short lesson to open each topic, one-click answers (multiple-choice questions and
   answer buttons), feedback on submitted work, hints only on request, a lesson contract with clear success criteria,
   and a recap when you have proven the skill on a new task.
-- **An integrated terminal**: run Python and JavaScript locally as often as you like. « Montrer à Kenobi » sends
+- **An integrated terminal**: run Python, JavaScript and C++ locally as often as you like. « Montrer à Kenobi » sends
   the latest run's code and output for feedback. In Linux and Git, share selected text or recent commands and results.
 - **A voice call**: call Kenobi from anywhere in the app to ask questions; it knows where you are (the plan, a
   lesson) and what you have learned, explains the notions and leaves the lesson itself to the conversation. An
@@ -90,9 +92,9 @@ Tip: create a **dedicated key with a spending limit** for Kenobi. You can revoke
 Réglages › Voix offers two ways to give Kenobi ears and a voice:
 
 - **Whisper on your computer — free and private.** Download the small voice bridge `kenobi-voice.py` from the
-  settings, run `python3 kenobi-voice.py` (Python 3.10+ for the first installation, 3.8+ to start it again). The
-  first run installs Whisper (speech recognition) and Piper (speech synthesis), about 1.1 GB, then prints a pairing
-  code: paste it in Kenobi. Your voice never leaves your computer. Details: [docs/voice.md](docs/voice.md).
+  settings, run `python3 kenobi-voice.py` (Python 3.10 to 3.14 for the first installation, 3.8+ to start it again).
+  The first run installs Whisper (speech recognition) and Piper (speech synthesis), about 1.1 GB, then prints a
+  one-time code: paste it in Kenobi. Your voice never leaves your computer. Details: [docs/voice.md](docs/voice.md).
 - **A voice API key** — Mistral (Voxtral) or ElevenLabs: paste the key, pick a voice, done.
 
 ### Plug your terminal (optional)
@@ -146,8 +148,9 @@ python3 server.py                # http://127.0.0.1:8192 — Python 3.8+, standa
 ```
 
 Then optionally `python3 terminal_bridge.py --service` for the terminal, and `python3 scripts/installer_voix.py`
-for the local voice (Python 3.10+). Settings can only be changed from the computer that runs the server. Environment variables,
-services, HTTPS and the voice gateway for outside call apps: [docs/self-hosting.md](docs/self-hosting.md).
+for the local voice (Python 3.10 to 3.14). Settings can only be changed from the computer that runs the server.
+Environment variables, services, HTTPS and the voice gateway for outside call apps:
+[docs/self-hosting.md](docs/self-hosting.md).
 
 ## Add a course
 
@@ -186,13 +189,22 @@ Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
 
 | Path | What it is |
 |---|---|
-| `index.html`, `styles.css`, `app.js`, `core.js`, `settings.js`, `call.js`, `terminal.js`, `editor.js`, `tour.js` | The interface |
+| `index.html`, `styles.css`, `config.js` | The page, its styles, and which version runs |
+| `app.js`, `core.js`, `settings.js`, `tour.js`, `sounds.js` | The interface: screens, logic without the page, dialogs, guided tour, sounds |
+| `call.js`, `vad.js`, `vad-worklet.js` | The voice call and its speech detection |
+| `terminal.js`, `editor.js` | The terminal and the code editor |
 | `browser/` | The web version's backend: API routes in the page, storage, vault, tutor, providers, voice |
-| `server.py`, `tutor.py`, `providers.py`, `courses.py`, `memory.py`, `settings.py`, `voice.py`, `gateway.py` | The self-hosted server (Python standard library) |
+| `server.py`, `state_store.py`, `memory.py`, `settings.py` | The self-hosted server (Python standard library): routes, saved state, course memory, settings |
+| `tutor.py`, `courses.py`, `providers.py` | The tutor, the course import, the AI providers |
+| `voice.py`, `voice_worker.py`, `speech_text.py`, `gateway.py` | The voice, the local voice process, what is said aloud, the gateway for outside call apps |
 | `terminal_bridge.py` | The terminal bridge (downloaded as `kenobi-terminal.py`) |
 | `voice_bridge.py` | The local voice bridge (downloaded as `kenobi-voice.py`) |
-| `data/` | The built-in courses: Python, Linux and Git (`default-state.json`, `plan-formation-*.md`) |
+| `account/` | « Mon compte », for a hosted version with accounts only: inactive in both versions above |
+| `data/` | The built-in courses: Python, Linux, Git, JavaScript and C++ (`default-state.json`, `plan-formation-*.md`) |
 | `courses/` | Community course library |
+| `assets/` | Pictures, fonts, xterm.js and TourGuide JS |
+| `scripts/` | `build_browser.py` (shared texts and constants), `build_site.py` (static site), `installer_voix.py` (local voice) |
+| `deploy/` | systemd units for the server and the terminal bridge |
 | `docs/` | Documentation |
 | `tests/` | Python and Node tests, including the parity tests between both versions |
 

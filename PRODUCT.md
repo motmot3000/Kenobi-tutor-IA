@@ -45,7 +45,7 @@ course stay readable between sessions and exportable as Markdown.
 - Several courses, each with its plan, sessions and memory. A course is added from a Markdown document: the plugged
   model extracts modules, lessons, goals and tools; without a model, the headings are enough.
 - The domain is computer science and code: Python, JavaScript, command line, other languages, or theory without
-  terminal. Full Python, Linux and Git courses ship with the application.
+  terminal. Full Python, Linux, Git, JavaScript and C++ courses ship with the application.
 - Model plugged with an API key (Mistral, OpenAI, Anthropic, Google, OpenRouter, DeepSeek, Groq, Ollama, any
   OpenAI-compatible service). No account. Keys are never shown back.
 - The plugged model stays visible in the top bar; without a model, the interface says so and leads to the settings,
@@ -70,7 +70,8 @@ course stay readable between sessions and exportable as Markdown.
   exercise is noted at once.
 - A recap (« Récapitulatif ») at the end of each module, just before its project: a condensed sheet of the module, then quick
   questions on every lesson (QCM, short questions, small programs), starting with what the memory notes as fragile.
-  No review ever interrupts a lesson.
+  The portfolio that ends the Python course has none, nor an imported module of fewer than three lessons. No review ever
+  interrupts a lesson.
 - On-demand reviews (« Révisions »), never compulsory: once three notions of a course are fragile or in difficulty,
   they make a review of 5 to 10 minutes, listed with its modules and notions. Quick questions only (QCM, short
   questions, tiny programs); about 80 % right closes it and the notions come back as acquired, otherwise it stays as it
@@ -98,5 +99,5 @@ typefaces Sora and Inter, JetBrains Mono for code.
 
 ## Accessibility and inclusion
 
-Keyboard navigation, readable contrasts, explicit labels, comfortable touch targets, no text under 12 px, and
-reduced motion respected.
+Keyboard navigation, readable contrasts, explicit labels, comfortable touch targets (44 px under a finger), no text
+under 12 px, and reduced motion respected.

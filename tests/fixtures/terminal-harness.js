@@ -1,6 +1,6 @@
 // Runs the real core.js and terminal.js in a node vm, with a minimal fake DOM, a fake WebSocket that the test
-// drives, a fake fetch and a virtual clock (a 15 s heartbeat takes no real time). Anything not simulated is
-// absent (undefined), so a missing piece shows at once instead of being hidden.
+// drives, a fake fetch, a virtual clock (a 15 s heartbeat takes no real time) and a fake xterm.js that arrives when the
+// test says so. Anything not simulated is absent (undefined), so a missing piece shows at once instead of being hidden.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -137,30 +137,77 @@ class FakeSocket {
 
 Object.assign(FakeSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3, all: [] });
 
+// What terminal.js uses of xterm.js. `screen` is what the learner sees: the text of the lines, the cursor on the last one.
+class FakeTerminal {
+  constructor(options) {
+    this.options = options;
+    this.cols = 80;
+    this.rows = 24;
+    this.screen = "";
+    this.focused = 0;
+    this.selection = "";
+    FakeTerminal.all.push(this);
+  }
+
+  get buffer() {
+    const lines = this.screen.split("\n");
+    const line = (row) => (lines[row] === undefined ? undefined : { translateToString: () => lines[row] });
+    return { active: { baseY: 0, viewportY: 0, cursorY: lines.length - 1, cursorX: lines[lines.length - 1].length, getLine: line } };
+  }
+
+  loadAddon() {}
+  open(host) { this.host = host; }
+  onData(fn) { this.types = fn; }
+  onBinary() {}
+  onResize(fn) { this.resized = fn; }
+  attachCustomKeyEventHandler() {}
+  write(data) { this.screen += typeof data === "string" ? data : new TextDecoder().decode(data); }
+  reset() { this.screen = ""; }
+  clear() { this.screen = this.screen.split("\n").pop(); }
+  focus() { this.focused += 1; }
+  hasSelection() { return Boolean(this.selection); }
+  getSelection() { return this.selection; }
+  clearSelection() { this.selection = ""; }
+  paste(text) { this.types(text); }
+}
+
 const fakeEditor = () => {
   let value = "";
   return {
+    focused: 0,
     getValue: () => value, setValue: (text) => { value = text; }, replaceAll: (text) => { value = text; },
-    setReadOnly() {}, setDiagnostic() {}, setLanguage() {}, refresh() {}, focus() {}, goToLine() {}
+    setReadOnly() {}, setDiagnostic() {}, setLanguage() {}, refresh() {}, focus() { this.focused += 1; }, goToLine() {}
   };
 };
 
-// routes: { terminal: <body of api/terminal or a function>, health: { [port]: <body> | null | "hang" } }
-function boot({ backend = "server", routes = {}, hash = "", stored = {}, session = {}, vault = null } = {}) {
+// routes: { terminal: <body of api/terminal, a function, or "hold": answered by h.answer>, health: { [port]: <body> | null | "hang" } }
+function boot({ backend = "server", routes = {}, hash = "", stored = {}, session = {}, vault = null, narrow = false } = {}) {
   FakeSocket.all = [];
+  FakeTerminal.all = [];
   const registry = new Map();
   const nodes = new Map();
   const clock = makeClock();
   const toasts = [];
   const fetches = [];
+  const held = [];
   const documentNode = makeNode(registry);
   documentNode.getElementById = (id) => {
     if (!nodes.has(id)) nodes.set(id, makeNode(registry));
     return nodes.get(id);
   };
+  // The drawer sits in a shell 800 px high.
+  documentNode.getElementById("terminal-drawer").parentElement = { getBoundingClientRect: () => ({ height: 800 }) };
   documentNode.visibilityState = "visible";
   documentNode.body = makeNode(registry);
-  documentNode.activeElement = null;
+  documentNode.activeElement = documentNode.body;
+  // The scripts and style sheets the page adds: the test delivers them, or makes them fail.
+  const asked = [];
+  documentNode.createElement = (tag) => Object.assign(makeNode(registry), { tag, remove() {} });
+  documentNode.head = { insertBefore: (node) => asked.push(node) };
+  const nameOf = (node) => String(node.src || node.href).split("/").pop();
+  const observers = [];
+  const editors = [];
+  const width = { matches: narrow, listeners: [], addEventListener: (_, fn) => width.listeners.push(fn) };
   const local = new Map(Object.entries({ "kenobi.terminal.v1": JSON.stringify({ open: true, editor: false }), ...stored }));
   const tab = new Map(Object.entries(session));
   const storage = (map) => ({
@@ -183,10 +230,12 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     if (url === "api/terminal") {
       const body = typeof routes.terminal === "function" ? routes.terminal() : routes.terminal;
       if (body === "hang") return;
+      if (body === "hold") return held.push({ answer, abort });
       return answer(body || { available: false, reason: "remote" });
     }
     reject(new TypeError(`fetch inattendu : ${url}`));
   });
+  const windowNode = makeNode(registry);
   const sandbox = {
     console, AbortController, TextEncoder, TextDecoder, URL, URLSearchParams, Promise, JSON, Date, Math, Uint8Array,
     crypto: require("node:crypto").webcrypto,
@@ -200,14 +249,16 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     navigator: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/150.0", platform: "Linux x86_64" },
     isSecureContext: true,
     KENOBI_BACKEND: backend,
-    KenobiEditor: { create: () => fakeEditor() },
+    KenobiEditor: { create: () => { editors.push(fakeEditor()); return editors[editors.length - 1]; } },
     KenobiVault: vault || undefined,
-    ResizeObserver: class { observe() {} },
+    matchMedia: () => width,
+    ResizeObserver: class { constructor(fn) { observers.push(fn); } observe() {} },
     requestAnimationFrame: (fn) => clock.setTimeout(fn, 0),
     cancelAnimationFrame: (id) => clock.clearTimeout(id),
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval, clearInterval: clock.clearInterval,
-    addEventListener() {}
+    addEventListener: (type, fn) => windowNode.addEventListener(type, fn),
+    removeEventListener() {}
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -215,9 +266,67 @@ function boot({ backend = "server", routes = {}, hash = "", stored = {}, session
     vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), sandbox, { filename: file });
   }
   const terminal = sandbox.KenobiTerminal;
+  const toBytes = (text) => new TextEncoder().encode(text).buffer;
+  FakeSocket.prototype.prints = function (text) { this.emit("message", { data: toBytes(text) }); };
   terminal.init({ lesson: { id: "boucles-1", course: "python", title: "Boucles", language: "python", file: "exercice.py", terminal: true }, toast: (text) => toasts.push(text) });
   return {
     terminal, clock, toasts, fetches, local, tab, core: sandbox.KenobiCore,
+    // The terminal's place on screen: nothing while the drawer is closed or hidden (a phone, the home page).
+    show(width = 640, height = 300) {
+      Object.assign(documentNode.getElementById("xterm-host"), { clientWidth: width, clientHeight: height });
+      for (const fn of observers) fn();
+    },
+    // The window gets wider, or narrower than what the drawer needs.
+    resize(small) {
+      width.matches = small;
+      for (const fn of width.listeners) fn();
+    },
+    // The oldest request held gets its answer, or none at all.
+    async answer(body) {
+      const request = held.shift();
+      if (body) request.answer(body);
+      else request.abort();
+      for (let i = 0; i < 6; i += 1) await clock.settle();
+    },
+    held: () => held.length,
+    // The tab goes behind another one, or comes back in front.
+    see(visible) {
+      documentNode.visibilityState = visible ? "visible" : "hidden";
+      documentNode.dispatchEvent({ type: "visibilitychange" });
+    },
+    editorFocused: () => editors.reduce((sum, editor) => sum + editor.focused, 0),
+    // Another tab of the same browser wrote this key.
+    tellStorage: (key) => windowNode.dispatchEvent({ type: "storage", key }),
+    asked: () => asked.map(nameOf),
+    async deliver(...names) {
+      for (const node of asked.filter((item) => names.includes(nameOf(item)) && !item.done)) {
+        node.done = true;
+        if (nameOf(node) === "xterm.js") sandbox.Terminal = FakeTerminal;
+        if (nameOf(node) === "addon-fit.js") sandbox.FitAddon = { FitAddon: class { fit() {} } };
+        node.dispatchEvent({ type: "load" });
+      }
+      await clock.settle();
+    },
+    // The file is not what it should be (the page of a Wi-Fi portal): the browser says « load » all the same.
+    arrivesEmpty(name) {
+      const node = asked.filter((item) => nameOf(item) === name && !item.done).pop();
+      node.done = true;
+      node.dispatchEvent({ type: "load" });
+    },
+    async refuse(name) {
+      const node = asked.filter((item) => nameOf(item) === name && !item.done).pop();
+      node.done = true;
+      node.dispatchEvent({ type: "error" });
+      await clock.settle();
+    },
+    // The terminal on screen, xterm.js there.
+    async shown() {
+      this.show();
+      await this.deliver("xterm.css", "xterm.js", "addon-fit.js");
+      return this.term();
+    },
+    term: () => FakeTerminal.all[FakeTerminal.all.length - 1] || null,
+    document: documentNode,
     sockets: () => FakeSocket.all,
     last: () => FakeSocket.all[FakeSocket.all.length - 1],
     el: (id) => documentNode.getElementById(id),

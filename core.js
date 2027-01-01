@@ -9,7 +9,7 @@
   const PYTHON_BUILTINS = new Set("print len range str int float bool list dict set tuple input open sum min max enumerate zip type isinstance sorted abs round".split(" "));
   const TUTOR_ROLES = new Set(["tutor", "assistant", "kenobi"]);
   const LANGUAGE_LABELS = {
-    python: "Python", py: "Python", python3: "Python",
+    python: "Python", py: "Python", python3: "Python", cpp: "C++", "c++": "C++",
     text: "Sortie", txt: "Sortie", output: "Sortie", sortie: "Sortie", console: "Console", pycon: "Console",
     bash: "Terminal", sh: "Terminal", shell: "Terminal", zsh: "Terminal",
     json: "JSON", csv: "CSV", sql: "SQL", html: "HTML", css: "CSS", javascript: "JavaScript", js: "JavaScript",
@@ -117,13 +117,14 @@
   }
 
   // Inline Markdown on escaped text: code spans and safe links are set aside first (emphasis must never edit an
-  // address, so only the text of a link gets emphasis), then emphasis, then everything is put back.
+  // address, so only the text of a link gets emphasis), then emphasis, then everything is put back. The text of a link
+  // stops at the next « [ » and its address at the next « ]( »: a line full of openings is not read again from each.
   function inlineMarkdown(value) {
     const spans = [];
     const keep = (html) => `\u0000${spans.push(html) - 1}\u0000`;
     let html = escapeHtml(value)
       .replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${code}</code>`))
-      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+      .replace(/\[([^[\]\n]+)\]\((https?:\/\/(?:[^\s)\]]|\](?!\())+)\)/g, (_, label, url) =>
         `${keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">`)}${label}${keep("</a>")}`);
     html = html
       .replace(/\*\*([^*\n](?:[^*\n]|\*(?!\*))*?)\*\*/g, "<strong>$1</strong>")
@@ -150,86 +151,105 @@
     return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
   }
 
-  function isTableStart(lines, index) {
-    if (index + 1 >= lines.length) return false;
-    return /\|/.test(lines[index]) && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[index + 1]);
+  const TABLE_RULE = /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$/;
+  const LIST_ITEM = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(\S.*|)$/;
+  // Each quote narrows its text, and a browser gives up on very deep pages: past this depth, quotes no longer nest.
+  const QUOTE_DEPTH = 6;
+
+  // Takes the quote marks off the start of a line, `most` at most: [how many came off, what they quote].
+  function unquote(line, most = Infinity) {
+    const mark = /\s*>\s?/y;
+    let depth = 0;
+    let from = 0;
+    while (depth < most && mark.test(line)) {
+      depth += 1;
+      from = mark.lastIndex;
+    }
+    return [depth, line.slice(from)];
   }
 
-  // Small, safe Markdown renderer for tutor messages (escape first, never trust HTML).
+  // Small, safe Markdown renderer for tutor messages (escape first, never trust HTML). One pass over the lines: a quote
+  // inside a quote is a greater depth, not another call.
   function renderMarkdown(source, options = {}) {
     const renderCode = options.code || defaultCodeRenderer;
     const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
     const out = [];
+    let depth = 0;
     let paragraph = [];
     const flush = () => {
       if (!paragraph.length) return;
       out.push(`<p>${inlineMarkdown(paragraph.join("\n")).replace(/\n/g, "<br>")}</p>`);
       paragraph = [];
     };
+    const quoteTo = (wanted) => {
+      if (wanted === depth) return;
+      flush();
+      const steps = Math.min(wanted, QUOTE_DEPTH) - Math.min(depth, QUOTE_DEPTH);
+      out.push((steps > 0 ? "<blockquote>" : "</blockquote>").repeat(Math.abs(steps)));
+      depth = wanted;
+    };
+    // A line as the quotes now open read it; null past the end, or where one of them stops.
+    const quoted = (at) => {
+      const [found, text] = at < lines.length ? unquote(lines[at], depth) : [];
+      return found === depth ? text : null;
+    };
     let index = 0;
+    let next;
     while (index < lines.length) {
-      const line = lines[index];
+      const [marks, line] = unquote(lines[index]);
+      quoteTo(marks);
       const fence = line.match(/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)[^\n]*$/);
       if (fence) {
         flush();
         const marker = fence[1];
         const body = [];
         index += 1;
-        while (index < lines.length && !lines[index].trim().startsWith(marker)) {
-          body.push(lines[index]);
+        while ((next = quoted(index)) !== null && !next.trim().startsWith(marker)) {
+          body.push(next);
           index += 1;
         }
-        index += 1;
-        out.push(renderCode(body.join("\n").replace(/^\n+|\n+$/g, ""), fence[2] || ""));
+        if (next !== null) index += 1;
+        while (body.length && !body[body.length - 1]) body.pop();
+        out.push(renderCode(body.slice(body.findIndex(Boolean)).join("\n"), fence[2] || ""));
         continue;
       }
       if (!line.trim()) { flush(); index += 1; continue; }
-      const heading = line.match(/^\s*(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
+      const heading = line.match(/^\s*(#{1,6})\s+(\S.*)$/);
       if (heading) {
         flush();
         const level = heading[1].length <= 2 ? 3 : 4;
-        out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+        out.push(`<h${level}>${inlineMarkdown(heading[2].trimEnd().replace(/^(.*\S)\s+#+$/, "$1"))}</h${level}>`);
         index += 1;
         continue;
       }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); out.push("<hr>"); index += 1; continue; }
-      if (/^\s*>/.test(line)) {
+      if (line.includes("|") && TABLE_RULE.test((quoted(index + 1) || "").trim())) {
         flush();
-        const quote = [];
-        while (index < lines.length && /^\s*>/.test(lines[index])) {
-          quote.push(lines[index].replace(/^\s*>\s?/, ""));
-          index += 1;
-        }
-        out.push(`<blockquote>${renderMarkdown(quote.join("\n"), options)}</blockquote>`);
-        continue;
-      }
-      if (isTableStart(lines, index)) {
-        flush();
-        const head = splitTableRow(lines[index]);
+        const head = splitTableRow(line);
         index += 2;
         const rows = [];
-        while (index < lines.length && /\|/.test(lines[index]) && lines[index].trim()) {
-          rows.push(splitTableRow(lines[index]));
+        while ((next = quoted(index)) !== null && next.includes("|")) {
+          rows.push(splitTableRow(next));
           index += 1;
         }
-        out.push(`<div class="table-wrap"><table><thead><tr>${head.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${head.map((_, column) => `<td>${inlineMarkdown(row[column] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+        // One empty cell stands for all those a short row does not have.
+        const cells = (row) => row.slice(0, head.length).map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join("")
+          + (row.length < head.length ? `<td colspan="${head.length - row.length}"></td>` : "");
+        out.push(`<div class="table-wrap"><table><thead><tr>${head.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${cells(row)}</tr>`).join("")}</tbody></table></div>`);
         continue;
       }
-      const item = line.match(/^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/);
+      const item = line.match(LIST_ITEM);
       if (item) {
         flush();
         const ordered = /\d/.test(item[2]);
         const start = ordered ? parseInt(item[2], 10) : 1;
         const items = [];
-        while (index < lines.length) {
-          const current = lines[index].match(/^(\s*)([-*+•]|\d{1,3}[.)])\s+(.*)$/);
-          if (current && /\d/.test(current[2]) === ordered) {
-            items.push([current[3]]);
-            index += 1;
-          } else if (items.length && lines[index].trim() && /^\s{2,}\S/.test(lines[index]) && !/^\s*(`{3,}|~{3,})/.test(lines[index])) {
-            items[items.length - 1].push(lines[index].trim());
-            index += 1;
-          } else break;
+        while ((next = quoted(index)) !== null) {
+          const current = next.match(LIST_ITEM);
+          if (current && /\d/.test(current[2]) === ordered) items.push([current[3]]);
+          else if (items.length && /^\s{2,}\S/.test(next) && !/^\s*(`{3,}|~{3,})/.test(next)) items[items.length - 1].push(next.trim());
+          else break;
+          index += 1;
         }
         const tag = ordered ? "ol" : "ul";
         const startAttribute = ordered && start !== 1 ? ` start="${start}"` : "";
@@ -240,6 +260,7 @@
       index += 1;
     }
     flush();
+    quoteTo(0);
     return out.join("");
   }
 
@@ -305,6 +326,22 @@
     return fields;
   }
 
+  // A QCM without two different choices has nothing to click, and a click answers one QCM per reply, the first: the
+  // question and the lines of the others stay in the text, to be answered in words, but not their answer nor explanation.
+  function plainQuiz(body) {
+    const lines = [];
+    let hidden = false;
+    for (const line of body.split("\n")) {
+      const [key, value] = Object.entries(parseBlockFields(line))[0] || [];
+      if (KNOWN_FIELDS.has(key)) hidden = key === "explication"; // it may go on over several lines
+      if (hidden || key === "reponse") continue;
+      if (key === "question") lines.push(value);
+      else if (key === "choix") lines.push(...value.map((choice) => `- ${choice}`));
+      else lines.push(line.trim());
+    }
+    return lines.join("\n");
+  }
+
   // Interface blocks emitted by Kenobi at the end of a reply (```kenobi-lecon, -pret, -qcm, -boutons, -exercice,
   // -verdict, -bilan, -revision, -memoire). Only a closed block is a block. A closed block of an unknown kind stays in
   // the text, and the text after it with it; only a block that is never closed is « pending » (still being written, or
@@ -319,7 +356,9 @@
       const lower = kind.toLowerCase();
       const type = hasOwn(BLOCK_KINDS, plain) ? BLOCK_KINDS[plain] : hasOwn(BLOCK_KINDS, lower) ? BLOCK_KINDS[lower] : null;
       if (!type) return whole;
-      blocks.push({ type, fields: parseBlockFields(body) });
+      const fields = parseBlockFields(body);
+      if (type === "qcm" && (new Set(fields.choix).size < 2 || blocks.some((block) => block.type === "qcm"))) return plainQuiz(body);
+      blocks.push({ type, fields });
       return "";
     });
     const open = clean.search(/```[ \t]*kenobi[-_](?![\s\S]*?```)/);
@@ -378,7 +417,7 @@
   // noted (`lessonId`; a day or a lesson not given keeps the previous one). `keep` « stronger » never lowers a
   // skill and « weaker » never raises one (a bilan says « acquis » or « à revoir » without knowing better); without it the
   // level is the one given (Kenobi's reading of a validated lesson). The newest skill comes first, and when the list is
-  // over its limit the oldest acquired or solid ones go first.
+  // over its limit the oldest acquired or solid ones go first, then the oldest fragile ones.
   function upsertSkill(memory, { name, level, note = "" }, { today = "", keep = null, lessonId = "" } = {}) {
     const label = clip(String(name ?? "").replace(/\s+/g, " ").trim(), 160);
     if (!label || !SKILL_LEVELS.includes(level)) return null;
@@ -401,14 +440,8 @@
     if (lesson) entry.lessonId = lesson;
     skills.unshift(entry);
     while (skills.length > SKILL_LIMIT) {
-      let oldest = skills.length - 1;
-      for (let index = skills.length - 1; index >= 0; index -= 1) {
-        if (levelRank(skills[index].level) >= 2) {
-          oldest = index;
-          break;
-        }
-      }
-      skills.splice(oldest, 1);
+      const strength = skills.map((skill) => Math.min(levelRank(skill.level), levelRank("acquis")));
+      skills.splice(strength.lastIndexOf(Math.max(...strength)), 1);
     }
     memory.skills = skills;
     return entry;
@@ -559,12 +592,15 @@
       || null;
   }
 
+  // Drawn at random, not read from the clock: two sessions opened in the same millisecond, here or in another page, stay two.
+  const newSessionId = () => `session-${randomHex()}`;
+
   function createSession(course, lessonId, now = new Date(), id) {
     const lesson = getLesson(course, lessonId) || getProgress(course).current;
     if (!lesson) throw new Error("Aucune leçon disponible pour cette séance.");
     const timestamp = now.toISOString();
     return {
-      id: id || `session-${now.getTime()}`,
+      id: id || newSessionId(),
       title: lesson.title,
       startedAt: timestamp,
       updatedAt: timestamp,
@@ -634,11 +670,12 @@
   function firstParagraph(text) {
     const lines = String(text ?? "").split("\n");
     let fenced = false;
+    let started = false;
     for (let index = 0; index < lines.length; index += 1) {
+      const blank = !lines[index].trim();
       if (/^\s*```/.test(lines[index])) fenced = !fenced;
-      else if (!fenced && !lines[index].trim() && index > 0 && lines.slice(0, index).some((line) => line.trim())) {
-        return [lines.slice(0, index).join("\n").trim(), lines.slice(index + 1).join("\n").trim()];
-      }
+      else if (blank && started && !fenced) return [lines.slice(0, index).join("\n").trim(), lines.slice(index + 1).join("\n").trim()];
+      if (!blank) started = true;
     }
     return [String(text ?? "").trim(), ""];
   }
@@ -794,7 +831,7 @@
     const quiz = messageQuiz(message);
     if (!quiz) return "";
     if (quiz.question) return quiz.question;
-    const lines = extractKenobiBlocks(message.content).text.split("\n").map((line) => line.trim());
+    const lines = extractKenobiBlocks(message.content).text.replace(CODE_FENCES, "\n").split("\n").map((line) => line.trim());
     return lines.reverse().find((line) => line.endsWith("?")) || "";
   }
 
@@ -805,14 +842,14 @@
     const messages = Array.isArray(session?.messages) ? session.messages : [];
     const learner = messages.filter((message) => normalizeRole(message.role) === "user");
     const lines = [`[Interface — la leçon « ${lesson ? lesson.title : session?.title || ""} » vient d'être validée. Voici ce que l'interface a compté pendant la séance.]`];
-    const tasks = sessionTasks(session);
+    const reading = readSession(session);
+    const tasks = [...reading.tasks.values()];
     if (tasks.length) {
       lines.push(`- Consignes : ${tasks.length}, réussies : ${tasks.filter((task) => task.done).length}. Tentatives par consigne : ${tasks.map((task) => task.attempts).join(", ")}.`);
     }
     const verdicts = { reussi: 0, "sortie-juste": 0, "pas-encore": 0 };
     for (const message of messages) {
-      if (normalizeRole(message.role) !== "tutor" || !answersAttempt(session, message.id)) continue;
-      const verdict = replyVerdict(message.content);
+      const verdict = !message.error && reading.answering.has(message.id) ? replyVerdict(message.content) : null;
       if (verdict && hasOwn(verdicts, verdict)) verdicts[verdict] += 1;
     }
     if (verdicts.reussi + verdicts["sortie-juste"] + verdicts["pas-encore"]) {
@@ -868,35 +905,51 @@
     if (!raw) return -1;
     const number = raw.match(/^(?:n°\s*)?(\d)\s*(?:[).:]\s*)?(?:$|[-—–]\s)/);
     if (number && Number(number[1]) >= 1 && Number(number[1]) <= options.length) return Number(number[1]) - 1;
-    const wanted = plainOption(raw);
-    const named = options.findIndex((option) => plainOption(option) === wanted);
-    if (named !== -1) return named;
-    const letter = raw.match(/^([a-d])\s*(?:[).:]\s*)?(?:$|[-—–]\s)/i);
+    // The option written the same way first: `True` and `true` are two options, `12` and `"12"` too.
+    for (const read of [(text) => text.replace(/`/g, ""), plainOption]) {
+      const named = options.findIndex((option) => read(option) === read(raw));
+      if (named !== -1) return named;
+    }
+    const letter = raw.match(/^([a-h])\s*(?:[).:]\s*)?(?:$|[-—–]\s)/i);
     const position = letter ? letter[1].toLowerCase().charCodeAt(0) - 97 : -1;
     return position < options.length ? position : -1;
   }
 
   // A QCM ready to show: options in a stable mixed order (models tend to put the right answer at the same place),
-  // each one knowing whether it is the right one. `judged` is false when Kenobi gave no usable answer.
+  // each one knowing whether it is the right one. A choice written twice is one option: the answer is kept by its text.
+  // `judged` is false when Kenobi gave no usable answer.
   function quizOf(fields, seed) {
-    const options = (fields?.choix || []).map((item) => String(item).trim()).filter(Boolean).slice(0, 4);
+    const choices = (fields?.choix || []).map((item) => String(item).trim()).filter(Boolean).slice(0, 8);
+    const options = [...new Set(choices)];
     if (options.length < 2) return null;
-    const answer = quizAnswerIndex(fields.reponse, options);
+    const right = choices[quizAnswerIndex(fields.reponse, choices)];
     return {
       question: String(fields.question || "").trim(),
       explanation: String(fields.explication || "").trim(),
-      options: shuffledIndexes(options.length, seed).map((index) => ({ text: options[index], correct: index === answer })),
-      judged: answer !== -1
+      options: shuffledIndexes(options.length, seed).map((index) => ({ text: options[index], correct: options[index] === right })),
+      judged: right !== undefined
     };
   }
 
-  // The question the QCM card shows: the block's, unless the text above already asks it. With a question nowhere,
-  // a plain one, so the options never stand alone.
+  // What tells a question from another: its words, without those that change when it is said again (« la sortie de ce
+  // code », « la sortie du programme »). A code span counts as it is written.
+  const SMALL_WORDS = /\b(?:[dl]'|(?:une?|l[ae]s?|d[ue]|des|ce[st]?|cette|ci-dess(?:us|ous)|suivante?|code|programme|script|extrait)\b)/g;
+  function questionWords(text) {
+    const parts = String(text ?? "").replace(/[‘’]/g, "'").split(/`([^`\n]*)`/)
+      .map((part, index) => (index % 2 ? part : stripAccents(part).toLowerCase().replace(/[*«»]/g, " ").replace(SMALL_WORDS, " ")));
+    return ` ${(parts.join(" ").match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) || []).join(" ")} `;
+  }
+
+  // The question the QCM card shows: the block's, unless the text above already asks it. With a question nowhere, a
+  // plain one, so the options never stand alone: neither a « ? » in the code nor « On continue ? » is their question.
   function quizPrompt(quiz, text) {
     const question = quiz?.question || "";
-    const plain = (value) => plainOption(value).replace(/[‘’]/g, "'");
-    if (question) return plain(text).includes(plain(question)) ? "" : question;
-    return String(text ?? "").includes("?") ? "" : "Quelle est la bonne réponse ?";
+    if (question) {
+      const words = questionWords(question);
+      return /[\p{L}\p{N}]/u.test(words) && questionWords(text).includes(words) ? "" : question;
+    }
+    const asked = proseOf(text).split("?").slice(0, -1).map((before) => `${before.split(/[.!…\n]/).pop()}?`);
+    return asked.some((sentence) => !closedQuestion(sentence)) ? "" : "Quelle est la bonne réponse ?";
   }
 
   // The QCM a message carries, or null.
@@ -944,15 +997,14 @@
     return (labels.length ? labels : fallback).slice(0, 3);
   }
 
-  // The question a reply ends on, if it ends on one: its last sentence, code and emphasis set aside.
+  // A text with its code and its emphasis set aside.
+  const CODE_FENCES = /```[\s\S]*?(?:```|$)/g;
+  const proseOf = (text) => String(text || "").replace(CODE_FENCES, " ").replace(/`[^`\n]*`/g, "x").replace(/[*_]+/g, "").trim();
+
+  // The question a reply ends on, if it ends on one: its last sentence.
   function closingQuestion(text) {
-    const plain = String(text || "")
-      .replace(/```[\s\S]*?(?:```|$)/g, " ")
-      .replace(/`[^`\n]*`/g, "x")
-      .replace(/[*_]+/g, "")
-      .trim();
-    const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).pop() || "";
-    const match = last.match(/([^.!?…]*\?)[\s»"’)]*$/);
+    const last = proseOf(text).split("\n").map((line) => line.trim()).filter(Boolean).pop() || "";
+    const match = last.match(/(?:^|[.!?…])([^.!?…]*\?)[\s»"’)]*$/);
     return match ? match[1].trim() : "";
   }
 
@@ -985,6 +1037,7 @@
   const COURSE_LANGUAGES = {
     python: { label: "Python", file: "exercice.py", runs: true },
     javascript: { label: "JavaScript", file: "exercice.js", runs: true },
+    cpp: { label: "C++", file: "exercice.cpp", runs: true },
     shell: { label: "Ligne de commande", file: "exercice.sh", runs: false },
     autre: { label: "Code", file: "exercice.txt", runs: false }
   };
@@ -1023,6 +1076,7 @@
     if (!tools.terminal) return { kind: "icon", value: "book" };
     if (tools.language === "python") return { kind: "text", value: ">>>" };
     if (tools.language === "javascript") return { kind: "text", value: "JS" };
+    if (tools.language === "cpp") return { kind: "text", value: "C++" };
     if (tools.language === "shell") {
       const git = /\bgit\b/.test(stripAccents(`${course?.id || ""} ${courseShort(course)}`).toLowerCase());
       return git ? { kind: "icon", value: "branch" } : { kind: "text", value: "$_" };
@@ -1099,7 +1153,7 @@
   const RECALL_SIZE = 4; // notions in a pack, at most
   const RECALL_OPEN = 3; // packs waiting in a course, at most: the rest waits in the memory
   const RECALL_KEPT = 40; // packs a course remembers, the ones done included
-  const RECALL_PASS = 0.8;
+  const RECALL_PASS = 0.75; // « about 80 % » of a pack of four: three notions, not all of them
   const RECALL_OK = /^(?:ok|oui|reussi|juste|acquis|bien|solide|valide)/;
   const RECALL_MISSED = /^(?:a revoir|a refaire|refaire|rate|ko|non|faux|echec|pas|insuffisant|fragile)/;
   const recallWord = (value) => stripAccents(String(value ?? "")).toLowerCase().replace(/[\s_-]+/g, " ").trim();
@@ -1117,16 +1171,17 @@
       .filter((recall) => recall.items.length);
   }
 
-  // Makes the packs the memory calls for. A pack with nothing left to review goes; the weak notions that are in no
-  // pack are packed, RECALL_MIN at least and RECALL_SIZE at most, the ones in difficulty first, while fewer than
-  // RECALL_OPEN packs wait. Returns the packs just made.
+  // Makes the packs the memory calls for. The notions that got better leave their pack for good, and a pack with nothing
+  // left to review goes; the weak notions that are in no pack are packed, RECALL_MIN at least and RECALL_SIZE at most, the
+  // ones in difficulty first, while fewer than RECALL_OPEN packs wait. Returns the packs just made.
   function syncRecalls(course, { now = new Date() } = {}) {
     const memory = course?.memory;
     if (!memory || typeof memory !== "object") return [];
     const weak = weakSkills(memory, Infinity);
     const isWeak = (name) => weak.some((skill) => sameItem(skill.name, name));
     const before = recallList(memory);
-    const kept = before.filter((recall) => recall.status === "done" || recall.items.some(isWeak));
+    for (const recall of before) if (recall.status !== "done") recall.items = recall.items.filter(isWeak);
+    const kept = before.filter((recall) => recall.status === "done" || recall.items.length);
     const open = () => kept.filter((recall) => recall.status !== "done");
     const waiting = weak.filter((skill) => !open().some((recall) => recall.items.some((name) => sameItem(name, skill.name))));
     const made = [];
@@ -1168,7 +1223,7 @@
     const timestamp = now.toISOString();
     const count = pendingRecalls(course).find((item) => item.id === recall.id)?.items.length || recall.items.length;
     return {
-      id: id || `session-${now.getTime()}`,
+      id: id || newSessionId(),
       title: `Révision ${recall.number}`,
       startedAt: timestamp,
       updatedAt: timestamp,
@@ -1181,9 +1236,9 @@
     };
   }
 
-  // What Kenobi says at the end of a recall (kenobi-rappel): the result as a whole and notion by notion. Without a
-  // readable result, the notions decide: about 80 % of them right is a pass. A model that closes with a bilan instead
-  // is read the same way.
+  // What Kenobi says at the end of a recall (kenobi-rappel): the result as a whole and notion by notion. His result
+  // decides. Without a readable one, the notions of the pack do: about 80 % of them back is a pass, one he says nothing of
+  // not being one that came back. A model that closes with a bilan instead is read the same way.
   function recallFields(block) {
     if (block?.type === "rappel") return block.fields;
     if (block?.type !== "bilan") return null;
@@ -1205,11 +1260,10 @@
       const line = lines.find((entry) => sameItem(entry.name, name));
       return { name, ok: line ? line.ok : null };
     });
-    const judged = items.filter((item) => item.ok !== null);
     const word = recallWord(fields?.resultat);
     const passed = RECALL_MISSED.test(word) ? false
       : RECALL_OK.test(word) ? true
-      : judged.length > 0 && judged.filter((item) => item.ok).length / judged.length >= RECALL_PASS;
+      : items.length > 0 && items.filter((item) => item.ok).length / items.length >= RECALL_PASS;
     return { passed, items };
   }
 
@@ -1256,12 +1310,19 @@
     /\bAIza[0-9A-Za-z_-]{35}\b/g,
     /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g
   ];
-  // A long value under a secret name is masked even without a digit, on the same line. Code is not a secret: a call
-  // (`secrets.token_hex(16)`) or an unquoted attribute path (`self.bridge.token`) stays readable.
-  const SECRET_ASSIGNMENT = /((?:api[_-]?key|secret|token|passw(?:or)?d|mot[_ -]?de[_ -]?passe|authorization)[A-Za-z0-9_]*["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=]{16,})(?![A-Za-z0-9_\-./+=(])/gi;
+  // What a name receives, on its line: `"token": "…"`, `token: str = "…"`, « Mot de passe : … ». Code is not a secret: a
+  // call (`secrets.token_hex(16)`) or an unquoted attribute path (`self.bridge.token`) stays readable.
+  const SIGN = String.raw`["']?(?:[ \t]*:[ \t]*[A-Za-z][\w.|[\] \t]{0,30})?[ \t]*[:=][ \t]*`;
+  const VALUE_END = String.raw`(?![A-Za-z0-9_\-./+=(])`;
+  const PASSWORD_NAMES = "passw(?:or)?d|passphrase|mot[_ -]?de[_ -]?passe";
+  const SECRET_ASSIGNMENT = new RegExp(`((?:api[_-]?key|secret|token(?!i[sz])|${PASSWORD_NAMES}|authorization)[A-Za-z0-9_]{0,60}${SIGN}["']?)([A-Za-z0-9_\\-./+=]{8,})${VALUE_END}`, "gi");
+  const KEY_ASSIGNMENT = new RegExp(`((?:key|(?:^|[^A-Za-zÀ-ÿ])cl[eé]f?(?: api)?)[A-Za-z0-9_]{0,60}${SIGN}["']?)([A-Za-z0-9_\\-./+=]{16,})${VALUE_END}`, "gi");
+  const PHRASE_ASSIGNMENT = new RegExp(`((?:${PASSWORD_NAMES})\\d?${SIGN}(["']))([^"'\\n()[\\]{}<>\\\\|^]{16,200})(?=\\2)`, "gi");
+  const BEARER = /((?:authorization["']?[ \t]*[:=][ \t]*["']?(?:bearer|basic)|\bbearer)\s+)([A-Za-z0-9._~+/-]{12,}=*)/gi;
   const ATTRIBUTE_PATH = /^[A-Za-z_]+(?:\.[A-Za-z_]+)+$/;
-  const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
-  const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
+  // A message for the user (`errors.password = "Mot de passe trop court"`), not a passphrase.
+  const SENTENCE = /^[A-ZÀ-Ý]\D*$|[:?!.…]\s*$|[Mm]ot de passe|[Pp]assword/;
+  const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]*:)[^\s@/]+(?=@)/gi;
   // On a command line nothing is an exercise value: what a secret-looking variable or flag receives is a secret.
   const COMMAND_VARIABLE = /(\b[A-Za-z0-9_]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|mot_de_passe)[A-Za-z0-9_]*=)(?!=|\$|["']?\[masqué\])("[^"]*"|'[^']*'|[^\s"';&|]+)/gi;
   // PowerShell allows spaces around the sign: `$env:API_TOKEN = "…"`.
@@ -1274,6 +1335,7 @@
     manual: "exécution envoyée par lui depuis le terminal."
   };
   const NODE_TOOL = /^(?:node|nodejs|npm|npx|pnpm|yarn|deno|bun|tsx|ts-node)(?:\.exe|\.cmd)?$/i;
+  const CPP_TOOL = /^(?:g\+\+|clang\+\+|c\+\+|cmake|ctest)(?:\.exe)?$/i;
 
   function commandSegments(command) {
     return String(command || "").split(/&&|\|\||;|\|/).map((part) => part.trim()).filter(Boolean);
@@ -1306,6 +1368,7 @@
   // Which commands get a local status in the terminal bar.
   function isCourseCommand(command, language) {
     if (language === "python") return isPythonCommand(command);
+    if (language === "cpp") return commandSegments(command).some((part) => CPP_TOOL.test(programName(segmentWords(part)[0])));
     if (language === "javascript") {
       return commandSegments(command).some((segment) => {
         const words = segmentWords(segment);
@@ -1377,9 +1440,11 @@
     return `Erreur · code ${exit ?? "?"}`;
   }
 
-  // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut.
+  // What the conversation keeps of a run: enough for the card, never the whole output, secrets masked before the cut. Its
+  // identifier leads back to the terminal bar, when the run is sent again.
   function runRecord(run) {
     return {
+      id: run.id || "",
       cmd: clip(maskCommand(run.cmd), 300),
       exit: Number.isInteger(run.exit) ? run.exit : null,
       file: run.file || "",
@@ -1390,18 +1455,39 @@
     };
   }
 
+  // How many times a letter follows a digit: a random value has some, a word or a numbered name (`python3`,
+  // `layoutVersion2`) has none.
+  const randomness = (value) => (value.match(/\d[A-Za-z]/g) || []).length;
+  const isQuoted = (prefix) => /["']$/.test(prefix);
+
+  // Under a secret name, a long value is a secret even without a digit. A short one may be what the exercise is about
+  // (`mot_de_passe = "python3"`): only a random one is, printed on a screen or given to a token or an API key.
+  function isSecret(prefix, value) {
+    if (value.length >= 16) return isQuoted(prefix) || !ATTRIBUTE_PATH.test(value);
+    return randomness(value) > 0 && (isQuoted(prefix) ? /^(?:api|token)/i : /:[ \t]*$/).test(prefix);
+  }
+
+  // « key » and « clé » name many other things: only a long random value is a secret, and without quotes it can be the
+  // name of a variable (`key = sha256OfTheFile`).
+  const isRandomKey = (prefix, value) => randomness(value) >= (isQuoted(prefix) ? 1 : 2);
+  // « Bearer authentication » is a phrase, unless it follows « Authorization: ».
+  const isBearer = (prefix, value) => /^authorization/i.test(prefix) || !/^[a-z]+$/.test(value);
+
   // The generic masking pass. When `found` is an array, it also receives each secret taken out, as written.
   function redactSecrets(text, found) {
     const hide = (secret) => {
       if (found) found.push(secret);
       return "[masqué]";
     };
+    const hideIf = (test) => (whole, prefix, secret) => (test(prefix, secret) ? prefix + hide(secret) : whole);
     let value = String(text ?? "");
     for (const pattern of SECRET_PATTERNS) value = value.replace(pattern, hide);
     return value
-      .replace(BEARER, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
+      .replace(BEARER, hideIf(isBearer))
       .replace(URL_PASSWORD, (whole, prefix) => prefix + hide(whole.slice(prefix.length)))
-      .replace(SECRET_ASSIGNMENT, (whole, prefix, secret) => (ATTRIBUTE_PATH.test(secret) && !/["']$/.test(prefix) ? whole : prefix + hide(secret)));
+      .replace(PHRASE_ASSIGNMENT, (whole, prefix, quote, phrase) => (SENTENCE.test(phrase) ? whole : prefix + hide(phrase)))
+      .replace(SECRET_ASSIGNMENT, hideIf(isSecret))
+      .replace(KEY_ASSIGNMENT, hideIf(isRandomKey));
   }
 
   function maskSecrets(text) {
@@ -1472,6 +1558,7 @@
   function fileLanguage(file) {
     const name = String(file || "");
     if (/\.py$/i.test(name)) return "python";
+    if (/\.(?:cpp|hpp|h)$/i.test(name)) return "cpp";
     if (/\.(?:js|mjs|cjs)$/i.test(name)) return "javascript";
     if (/\.sh$/i.test(name)) return "bash";
     return "text";
@@ -1542,7 +1629,8 @@
 
   const ATTACH_LIMITS = { files: 5, fileChars: 60000, totalChars: 100000, bytes: 512 * 1024 };
   const ATTACH_LANGUAGES = {
-    py: "python", pyw: "python", pyi: "python", json: "json", csv: "csv", tsv: "csv", sql: "sql", html: "html",
+    py: "python", pyw: "python", pyi: "python", cpp: "cpp", hpp: "cpp", h: "cpp",
+    json: "json", csv: "csv", tsv: "csv", sql: "sql", html: "html",
     htm: "html", css: "css", js: "javascript", mjs: "javascript", ts: "typescript", sh: "bash", ps1: "powershell",
     md: "markdown", yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", cfg: "ini", conf: "ini", xml: "xml",
     txt: "texte", log: "texte", rst: "texte"
@@ -1708,14 +1796,15 @@
   }
 
   // The command runs the newest copy in the downloads folder: a browser names the next download
-  // « kenobi-terminal(1).py », and an older copy may have been set for another address of Kenobi. On Linux the
-  // folder has the name of the system language (Téléchargements, Downloads…): xdg-user-dir gives it.
+  // « kenobi-terminal(1).py », and an older copy may have been set for another address of Kenobi. The system says where
+  // that folder is: on Linux it has the name of its language (Téléchargements…), on Windows it can be moved to another
+  // drive. Where it cannot say, browsers save in Downloads. `sh` because zsh refuses a pattern that finds nothing.
   const BRIDGE_GLOB = BRIDGE_FILE.replace(".py", "*.py");
 
   function bridgeLaunch(os) {
     if (os === "windows") {
       return {
-        command: `py "$((ls $HOME\\Downloads\\${BRIDGE_GLOB} | sort LastWriteTime | select -Last 1).FullName)"`,
+        command: `py "$((ls "$((New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path)\\${BRIDGE_GLOB}","$HOME\\Downloads\\${BRIDGE_GLOB}" -ea 0 | sort LastWriteTime | select -Last 1).FullName)"`,
         where: "Dans PowerShell",
         note: "Elle lance la dernière copie téléchargée. Ou double-clique sur le fichier. Il faut Python 3 : python.org, ou « winget install Python.Python.3.13 »."
       };
@@ -1728,9 +1817,306 @@
       };
     }
     return {
-      command: `python3 "$(ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} | head -n 1)"`,
+      command: `python3 "$(sh -c 'ls -t "$(xdg-user-dir DOWNLOAD)"/${BRIDGE_GLOB} ~/Downloads/${BRIDGE_GLOB}' 2>/dev/null | head -n 1)"`,
       where: "Dans ton terminal",
       note: "Elle trouve ton dossier de téléchargements (Téléchargements, Downloads…) et lance la dernière copie. Enregistré ailleurs : tape python3 et une espace, glisse le fichier dans le terminal, puis Entrée."
+    };
+  }
+
+  // ── A whole session at once ────────────────────────────────────────────────
+
+  // What drawing a session asks message after message (taskState, answersAttempt, quizAnswer, latestQuiz), read in one
+  // pass: each of them reads the whole session again. A settled message whose instruction is not in `tasks` only says
+  // again the one already open (repeatsOpenTask).
+  function readSession(session) {
+    const reading = {
+      tasks: new Map(sessionTasks(session).map((task) => [task.messageId, task])),
+      answering: new Set(),
+      quizAnswers: new Map(),
+      latestQuiz: latestQuiz(session)
+    };
+    let asked = null;
+    for (const message of Array.isArray(session?.messages) ? session.messages : []) {
+      if (normalizeRole(message.role) === "user") {
+        asked = message;
+        const quiz = message.qcm?.messageId;
+        if (quiz && !reading.quizAnswers.has(quiz)) reading.quizAnswers.set(quiz, message);
+      } else if (carriesAttempt(asked)) reading.answering.add(message.id);
+    }
+    return reading;
+  }
+
+  // ── Server-sent events ─────────────────────────────────────────────────────
+
+  // Reads a stream of events piece by piece: each call returns the events that end with this piece, { type, data }, their
+  // data read as JSON (an event whose data is not JSON is dropped). A line ends with \n, \r\n or \r, and a piece can
+  // stop anywhere, between the two characters of a \r\n included.
+  function eventReader() {
+    let buffer = "";
+    let halfEnd = false;
+    return (text) => {
+      const piece = String(text ?? "");
+      if (!piece) return [];
+      buffer += (halfEnd && piece.startsWith("\n") ? piece.slice(1) : piece).replace(/\r\n?/g, "\n");
+      halfEnd = piece.endsWith("\r");
+      const events = [];
+      let end;
+      while ((end = buffer.indexOf("\n\n")) !== -1) {
+        const event = parseEvent(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+        if (event) events.push(event);
+      }
+      return events;
+    };
+  }
+
+  function parseEvent(raw) {
+    let type = "message";
+    const data = [];
+    for (const line of raw.split("\n")) {
+      if (line.startsWith("event:")) type = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    try {
+      return data.length ? { type, data: JSON.parse(data.join("\n")) } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ── Several pages, one saved state ─────────────────────────────────────────
+  // Two tabs, a phone or a call through the voice gateway can save while a page holds changes of its own. Both started
+  // from the same saved state, the common ancestor: each side's changes are read against it, and the saved ones join
+  // the page's state in place (the page holds its sessions and messages, the reply being written among them).
+  // What only one side changed is kept. Lists of objects are merged entry by entry: what each side added stays, what
+  // one side removed goes unless the other changed it. What both changed stays as the page has it, except where the
+  // other version knows more: the furthest status of a lesson or a recall, the latest date, the notion seen last.
+
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const entryId = (entry) => String(entry?.id ?? "");
+  const skillId = (skill) => stripAccents(skill?.name).toLowerCase().replace(/\s+/g, " ").trim();
+  // Written by looking at a course, not by working in it: no reason to bring back one deleted on the other side, nor to
+  // draw the page again.
+  const VISIT_FIELDS = new Set(["updatedAt", "lastSessionId"]);
+  const LESSON_PROGRESS = ["todo", "current", "review", "done"];
+
+  function moment(value) {
+    const time = Date.parse(value ?? "");
+    return Number.isNaN(time) ? -Infinity : time;
+  }
+
+  // The same JSON data: neither the order of the keys nor a key without a value makes a difference.
+  function sameData(a, b, ignored = null) {
+    if (a === b) return true;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((item, index) => sameData(item, b[index], ignored));
+    if (!isObject(a) || !isObject(b)) return false;
+    const keys = (value) => Object.keys(value).filter((key) => value[key] !== undefined && !ignored?.has(key));
+    const left = keys(a);
+    return left.length === keys(b).length && left.every((key) => hasOwn(b, key) && sameData(a[key], b[key], ignored));
+  }
+
+  // One field. `settle(page, saved)` picks the value when both sides changed it, the page's by default.
+  function mergeField(base, page, saved, key, settle = (own) => own) {
+    const [before, own, other] = [base?.[key], page[key], saved[key]];
+    if (sameData(own, other) || sameData(before, other)) return false;
+    const value = sameData(before, own) || own === undefined ? other : other === undefined ? own : settle(own, other);
+    if (sameData(value, own)) return false;
+    if (value === undefined) delete page[key];
+    else page[key] = value;
+    return true;
+  }
+
+  // Every field but those of `skip`, merged by their own rule. True when what the page shows changed.
+  function mergeFields(base, page, saved, settle = {}, skip = []) {
+    let changed = false;
+    for (const key of new Set([...Object.keys(page), ...Object.keys(saved)])) {
+      if (skip.includes(key) || key === "__proto__") continue;
+      if (mergeField(base, page, saved, key, hasOwn(settle, key) ? settle[key] : undefined) && !VISIT_FIELDS.has(key)) changed = true;
+    }
+    return changed;
+  }
+
+  // Entries by key. Two entries that share one (an old collision of identifiers) are told apart by their rank.
+  function keyed(list, keyOf) {
+    const seen = new Map();
+    return (Array.isArray(list) ? list : []).map((entry) => {
+      const key = keyOf(entry);
+      const rank = seen.get(key) || 0;
+      seen.set(key, rank + 1);
+      return [rank ? `${key}\u0000${rank}` : key, entry];
+    });
+  }
+
+  // The saved entries the page did not have, each after the one it follows there.
+  function insertEntries(kept, theirs, fresh) {
+    const ours = new Set(kept.map(([key]) => key));
+    const followers = new Map([[null, []]]);
+    let anchor = null;
+    for (const [key, entry] of theirs) {
+      if (fresh.has(entry)) followers.get(anchor).push(entry);
+      else if (ours.has(key)) followers.set((anchor = key), []);
+    }
+    return [...followers.get(null), ...kept.flatMap(([key, entry]) => [entry, ...(followers.get(key) || [])])];
+  }
+
+  // The same for messages, one exchange (a question and what answers it) at a time: in time order with the exchanges
+  // the page added at the same place, and never in the middle of one. A verdict is read on the answer that comes right
+  // after an attempt.
+  function insertExchanges(kept, theirs, fresh) {
+    const list = kept.map(([, message]) => message);
+    const ours = new Map(kept);
+    const shared = new Set(theirs.map(([key]) => ours.get(key)));
+    const asks = (message) => normalizeRole(message?.role) === "user";
+    const nextQuestion = (from) => {
+      let at = from;
+      while (at < list.length && !asks(list[at])) at += 1;
+      return at;
+    };
+    let previous = null;
+    for (let index = 0; index < theirs.length; index += 1) {
+      const [key, message] = theirs[index];
+      if (!fresh.has(message)) {
+        previous = ours.get(key) || previous;
+        continue;
+      }
+      const exchange = [message];
+      while (index + 1 < theirs.length && fresh.has(theirs[index + 1][1]) && !asks(theirs[index + 1][1])) {
+        index += 1;
+        exchange.push(theirs[index][1]);
+      }
+      let at = previous ? list.indexOf(previous) + 1 : 0;
+      if (asks(message)) {
+        at = nextQuestion(at);
+        while (at < list.length && !shared.has(list[at]) && moment(list[at].createdAt) <= moment(message.createdAt)) at = nextQuestion(at + 1);
+      }
+      list.splice(at, 0, ...exchange);
+      previous = exchange[exchange.length - 1];
+    }
+    return list;
+  }
+
+  // Merges a list of objects in place. `mergeEntry(base, page, saved)` merges an entry both sides have and tells whether
+  // the page's changed; `insert` places the entries only the saved list has. A list that only the other side changed is
+  // taken in its order.
+  function mergeList(base, page, saved, { keyOf = entryId, mergeEntry = mergeFields, ignored = null, insert = insertEntries } = {}) {
+    const news = { changed: false, added: [], removed: [] };
+    if (sameData(base, saved)) return news;
+    const untouched = sameData(base, page);
+    const before = new Map(keyed(base, keyOf));
+    const theirs = keyed(saved, keyOf);
+    const others = new Map(theirs);
+    const unchanged = (key, entry) => before.has(key) && sameData(before.get(key), entry, ignored);
+    const kept = keyed(page, keyOf).filter(([key, entry]) => {
+      if (others.has(key)) {
+        if (mergeEntry(before.get(key), entry, others.get(key))) news.changed = true;
+        return true;
+      }
+      if (!unchanged(key, entry)) return true;
+      news.removed.push(entry);
+      return false;
+    });
+    const ours = new Map(kept);
+    news.added = theirs.filter(([key, entry]) => !ours.has(key) && !unchanged(key, entry)).map(([, entry]) => entry);
+    const fresh = new Set(news.added);
+    const merged = untouched ? theirs.map(([key, entry]) => ours.get(key) || entry) : insert(kept, theirs, fresh);
+    if (merged.length !== page.length || merged.some((entry, index) => entry !== page[index])) {
+      page.length = 0;
+      for (const entry of merged) page.push(entry);
+      news.changed = true;
+    }
+    return news;
+  }
+
+  // A list inside an object: merged by its entries when both sides have one, like any other field otherwise.
+  function mergeListOf(base, page, saved, key, options) {
+    if (!Array.isArray(page[key]) || !Array.isArray(saved[key])) return mergeField(base, page, saved, key);
+    return mergeList(base?.[key], page[key], saved[key], options).changed;
+  }
+
+  // An entry that only makes sense as a whole (a level with the note that goes with it): one version or the other.
+  function mergeWhole(prefersSaved) {
+    return (base, page, saved) => {
+      if (sameData(page, saved) || sameData(base, saved)) return false;
+      if (!sameData(base, page) && !prefersSaved(page, saved)) return false;
+      for (const key of Object.keys(page)) delete page[key];
+      Object.assign(page, saved);
+      return true;
+    };
+  }
+
+  // The facts of the memory, newest first.
+  function mergeFacts(base, page, saved) {
+    const has = (list, text) => (Array.isArray(list) ? list : []).some((item) => sameItem(item, text));
+    if (sameData(base, saved) || sameData(page, saved)) return false;
+    const merged = sameData(base, page) ? [...saved]
+      : [...saved.filter((text) => !has(page, text) && !has(base, text)), ...page.filter((text) => has(saved, text) || !has(base, text))];
+    if (sameData(merged, page)) return false;
+    page.splice(0, page.length, ...merged);
+    return true;
+  }
+
+  const latest = (own, other) => (moment(other) > moment(own) ? other : own);
+  const furthest = (steps) => (own, other) => (steps.indexOf(other) > steps.indexOf(own) ? other : own);
+  const RECALL_SETTLE = { status: furthest(["todo", "done"]), attempts: (own, other) => Math.max(Number(own) || 0, Number(other) || 0), triedAt: latest, doneAt: latest };
+  const LESSON_SETTLE = { status: furthest(LESSON_PROGRESS) };
+
+  function mergeMemory(base, page, saved) {
+    const parts = [
+      mergeListOf(base, page, saved, "skills", { keyOf: skillId, mergeEntry: mergeWhole((own, other) => moment(other.updatedAt) > moment(own.updatedAt)) }),
+      mergeListOf(base, page, saved, "journal", { mergeEntry: mergeWhole((own, other) => moment(other.date) > moment(own.date)) }),
+      mergeListOf(base, page, saved, "recalls", { mergeEntry: (before, own, other) => mergeFields(before, own, other, RECALL_SETTLE) }),
+      Array.isArray(page.facts) && Array.isArray(saved.facts) ? mergeFacts(base?.facts, page.facts, saved.facts) : mergeField(base, page, saved, "facts"),
+      mergeFields(base, page, saved, {}, ["skills", "journal", "recalls", "facts"])
+    ];
+    return parts.some(Boolean);
+  }
+
+  function mergeSession(base, page, saved) {
+    const messages = mergeListOf(base, page, saved, "messages", { insert: insertExchanges });
+    return mergeFields(base, page, saved, { updatedAt: latest }, ["messages"]) || messages;
+  }
+
+  function mergeModule(base, page, saved) {
+    const lessons = mergeListOf(base, page, saved, "lessons", { mergeEntry: (before, own, other) => mergeFields(before, own, other, LESSON_SETTLE) });
+    return mergeFields(base, page, saved, {}, ["lessons"]) || lessons;
+  }
+
+  // Two pages that open on the same memory each pack its weak notions: the pack already saved is the one kept, unless
+  // the learner has started the other.
+  function dropTwinRecalls(base, course, saved) {
+    const known = new Set(recallList(base?.memory).map(entryId));
+    const theirs = recallList(saved.memory);
+    const news = theirs.filter((recall) => !known.has(entryId(recall)));
+    const twin = (recall) => news.some((other) => other.items.length === recall.items.length && other.items.every((name) => recall.items.some((item) => sameItem(item, name))));
+    const extra = recallList(course.memory).filter((recall) => !known.has(entryId(recall)) && !theirs.some((other) => entryId(other) === entryId(recall))
+      && twin(recall) && !(course.sessions || []).some((session) => session.recallId === recall.id));
+    if (extra.length) course.memory.recalls = course.memory.recalls.filter((recall) => !extra.includes(recall));
+  }
+
+  function mergeCourse(base, page, saved) {
+    const modules = mergeListOf(base, page, saved, "modules", { mergeEntry: mergeModule });
+    const sessions = mergeListOf(base, page, saved, "sessions", { mergeEntry: mergeSession });
+    const memory = isObject(page.memory) && isObject(saved.memory) ? mergeMemory(base?.memory, page.memory, saved.memory) : mergeField(base, page, saved, "memory");
+    const fields = mergeFields(base, page, saved, { updatedAt: latest }, ["modules", "sessions", "memory"]);
+    // One lesson in progress, the first that is not validated, whatever each side had.
+    if (modules) normalizeCourseProgress(page);
+    if (memory) dropTwinRecalls(base, page, saved);
+    return modules || sessions || memory || fields;
+  }
+
+  // Merges the saved state into the page's, `base` being the one both started from. The course on screen stays the
+  // page's own. Returns what came in: `changed`, the number of messages, the identifiers of the courses that joined or
+  // left.
+  function mergeStates(base, page, saved) {
+    const messageIds = () => page.courses.flatMap((course) => (course.sessions || []).flatMap((session) => (session.messages || []).map(entryId)));
+    const known = new Set(messageIds());
+    const courses = mergeList(base?.courses, page.courses, saved.courses, { mergeEntry: mergeCourse, ignored: VISIT_FIELDS });
+    const fields = mergeFields(base, page, saved, { updatedAt: latest }, ["courses", "activeCourseId"]);
+    return {
+      changed: courses.changed || fields,
+      messages: messageIds().filter((id) => !known.has(id)).length,
+      added: courses.added.map(entryId),
+      removed: courses.removed.map(entryId)
     };
   }
 
@@ -1855,6 +2241,9 @@
     hmacSha256Hex,
     BRIDGE_PROTOCOL_MIN,
     clientOs,
-    bridgeLaunch
+    bridgeLaunch,
+    readSession,
+    eventReader,
+    mergeStates
   };
 });

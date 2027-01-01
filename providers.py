@@ -18,8 +18,7 @@ from urllib.parse import urlsplit
 
 CONNECT_TIMEOUT = 30
 READ_TIMEOUT = 90
-MAX_LINE = 1024 * 1024
-MAX_EVENT = 4 * 1024 * 1024
+MAX_LINE = MAX_EVENT = 4 * 1024 * 1024  # one line may hold a whole event
 MAX_STREAM = 32 * 1024 * 1024
 MAX_REPLY = 200_000
 ANTHROPIC_VERSION = "2023-06-01"
@@ -32,6 +31,7 @@ _NUMBER = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+")
 # Ce qu'un couple (adresse, modèle) a déjà refusé : on ne le lui renvoie pas à chaque message.
 _quirks = {}
 _quirks_lock = threading.Lock()
+QUIRKS_KEPT = 100  # models; one that is forgotten costs a refused request, then is learnt again
 
 
 class ProviderError(Exception):
@@ -190,8 +190,15 @@ def _is_local(url):
     return (urlsplit(url).hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
 
 
+def _at_home(url):
+    """On this computer or its owner's network: plain HTTP goes nowhere else (settings.py)."""
+    return _is_local(url) or urlsplit(url).scheme == "http"
+
+
 def _opener(url):
-    return _LOCAL_OPENER if _is_local(url) else _OPENER
+    """At home, straight there: a proxy of the environment would read the key on the way, and does not reach that
+    network. HTTPS follows it, the key in the tunnel."""
+    return _LOCAL_OPENER if _at_home(url) else _OPENER
 
 
 def _abort(response):
@@ -291,15 +298,15 @@ def _http_error(config, error, body=b""):
 
 
 def _open(config, path, payload=None, *, stream=True, timeout=None, call=None):
-    """La réponse dès l'arrivée de ses en-têtes. `timeout` borne la connexion et l'attente des en-têtes ; un modèle
-    local, qui peut charger avant de répondre, n'est borné que par l'échéance totale de `call`."""
+    """La réponse dès l'arrivée de ses en-têtes. `timeout` borne la connexion et l'attente des en-têtes ; un modèle de la
+    maison (_at_home), qui peut charger avant de répondre, n'est borné que par l'échéance totale de `call`."""
     label = config.get("label") or "Le fournisseur"
     headers = _headers(config, stream and payload is not None)
     _check(call)
     connect = CONNECT_TIMEOUT if timeout is None else timeout
     url = config["baseUrl"].rstrip("/") + path
     wait = connect
-    if stream and call is not None and _is_local(url):
+    if stream and call is not None and _at_home(url):
         wait = max(call.deadline - time.monotonic(), 0) + 1
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     try:
@@ -358,18 +365,14 @@ def _get_quirks(config):
         return dict(_quirks.get(_quirk_key(config), {}))
 
 
-def _learn(config, **facts):
+def _learn(config, facts):
+    """Keeps what a call learnt once the model accepted it, along with what other calls learnt meanwhile. A call that ends
+    up refused teaches nothing: the setting it dropped was not the cause."""
+    key = _quirk_key(config)
     with _quirks_lock:
-        _quirks.setdefault(_quirk_key(config), {}).update(facts)
-
-
-def _restore(config, facts):
-    """Oublie ce qui a été appris pendant un appel qui a fini par échouer : le réglage retiré n'était pas la cause."""
-    with _quirks_lock:
-        if facts:
-            _quirks[_quirk_key(config)] = dict(facts)
-        else:
-            _quirks.pop(_quirk_key(config), None)
+        _quirks[key] = {**_quirks.pop(key, {}), **facts}
+        if len(_quirks) > QUIRKS_KEPT:
+            del _quirks[next(iter(_quirks))]
 
 
 def _openai_payload(config, system, messages, max_tokens, temperature, quirks):
@@ -396,42 +399,34 @@ def _lower_cap(text, sent):
 
 
 def _adapt(config, failure, payload):
-    """Un réglage facultatif refusé (400/422) : on apprend lequel et on renvoie sans lui. Rien n'a été produit."""
+    """What the refusal of an optional setting (400/422) teaches, to send again without it; None if no setting is at
+    stake. Nothing was produced."""
     if failure.error.code not in (400, 422):
-        return False
+        return None
     text = failure.body.decode("utf-8", "replace").lower()
     if _KEY_PROBLEM.search(text):
-        return False  # une clé fausse dite en 400 : aucun réglage à retirer, et rien à apprendre de travers
+        return None  # une clé fausse dite en 400 : aucun réglage à retirer, et rien à apprendre de travers
     if config["kind"] == "anthropic":
         if "max_tokens" in text and payload.get("max_tokens", 0) > 4096:
-            _learn(config, max_cap=8192 if payload["max_tokens"] > 8192 else 4096)
-            return True
+            return {"max_cap": 8192 if payload["max_tokens"] > 8192 else 4096}
         if "temperature" in text and "temperature" in payload:
-            _learn(config, no_temperature=True)
-            return True
-        return False
+            return {"no_temperature": True}
+        return None
     if "max_completion_tokens" in text and "max_tokens" in payload:
-        _learn(config, max_key="max_completion_tokens")
-        return True
+        return {"max_key": "max_completion_tokens"}
     if "reasoning" in text and "reasoning_effort" in payload:
-        _learn(config, no_reasoning=True)
-        return True
+        return {"no_reasoning": True}
     if "temperature" in text and "temperature" in payload:
-        _learn(config, no_temperature=True)
-        return True
+        return {"no_temperature": True}
     if ("max_tokens" in text or "max_completion_tokens" in text) and (
             "max_tokens" in payload or "max_completion_tokens" in payload):
         if _UNSUPPORTED.search(text):
-            _learn(config, max_key="")
-        else:  # une valeur trop grande, non un paramètre refusé : on garde le plafond, abaissé
-            _learn(config, max_cap=_lower_cap(text, payload.get("max_tokens") or payload.get("max_completion_tokens")))
-        return True
-    optional = [name for name in ("reasoning_effort", "temperature", "max_tokens", "max_completion_tokens")
-                if name in payload]
-    if optional:
-        _learn(config, no_reasoning=True, no_temperature=True, max_key="")
-        return True
-    return False
+            return {"max_key": ""}
+        # une valeur trop grande, non un paramètre refusé : on garde le plafond, abaissé
+        return {"max_cap": _lower_cap(text, payload.get("max_tokens") or payload.get("max_completion_tokens"))}
+    if any(name in payload for name in ("reasoning_effort", "temperature", "max_tokens", "max_completion_tokens")):
+        return {"no_reasoning": True, "no_temperature": True, "max_key": ""}
+    return None
 
 
 def _error_in_body(body):
@@ -463,8 +458,10 @@ def _sse(response, call):
             elif not seen:
                 _error_in_body(stray)
             return
+        if not total and line.startswith(b"\xef\xbb\xbf"):
+            line = line[3:]  # a byte order mark, allowed before the first line only: it would hide the first event
         total += len(line)
-        if total > MAX_STREAM:
+        if total > MAX_STREAM or len(line) > MAX_LINE:  # a line cut there would lose its end in silence
             raise ProviderError(502, "Réponse du modèle trop longue.", "too_long")
         text = line.decode("utf-8", "replace").rstrip("\r\n")
         if not text:
@@ -562,10 +559,9 @@ def stream_chat(config, system, messages, *, max_tokens=4000, temperature=0.4, t
     start = time.monotonic()
     call = _Call(cancel, start + timeout)
     try:
-        response = None
-        known = _get_quirks(config)
+        response, learnt = None, {}
         for _attempt in range(4):
-            quirks = _get_quirks(config)
+            quirks = {**_get_quirks(config), **learnt}
             if config["kind"] == "anthropic":
                 payload = {
                     "model": config["model"], "stream": True, "messages": messages,
@@ -583,13 +579,14 @@ def stream_chat(config, system, messages, *, max_tokens=4000, temperature=0.4, t
                 response = _open(config, path, payload, call=call)
                 break
             except _HttpFailure as failure:
-                if _adapt(config, failure, payload):
-                    continue
-                _restore(config, known)
-                raise _http_error(config, failure.error, failure.body) from None
+                facts = _adapt(config, failure, payload)
+                if facts is None:
+                    raise _http_error(config, failure.error, failure.body) from None
+                learnt.update(facts)
         if response is None:
-            _restore(config, known)
             raise ProviderError(502, f"{config.get('label') or 'Le fournisseur'} refuse les réglages de la demande.", "bad_request")
+        if learnt:
+            _learn(config, learnt)
 
         try:
             response.fp.raw._sock.settimeout(READ_TIMEOUT)
@@ -648,9 +645,12 @@ def list_models(config):
                 raise http.client.IncompleteRead(raw)  # le corps annoncé n'est pas arrivé en entier
     except _HttpFailure as failure:
         raise _http_error({**config, "model": ""}, failure.error, failure.body) from None
-    except (OSError, http.client.HTTPException) as error:
+    except (socket.timeout, TimeoutError) as error:
         label = config.get("label") or "Le fournisseur"
         raise ProviderError(503, f"{label} est injoignable ({_reason(error)}).", "unreachable") from None
+    except (OSError, http.client.HTTPException):
+        # The provider did answer: calling it unreachable would send the learner looking for a wrong address.
+        raise ProviderError(502, "La liste des modèles est arrivée incomplète : réessaie dans un instant.", "upstream") from None
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:

@@ -6,17 +6,27 @@ import random
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_memory
+    from tests import hermetic  # noqa: F401
+
 import memory
-from parity_helper import NODE, JsError, cpython_message, js_many
-from test_memory import former_python_state, sample_state
+
+try:
+    from parity_helper import NODE, JsError, cpython_message, js_many
+    from test_memory import former_python_state, sample_state, state_before_the_rework, written_by_the_application
+except ImportError:  # run as tests.test_parity_memory
+    from tests.parity_helper import NODE, JsError, cpython_message, js_many
+    from tests.test_memory import former_python_state, sample_state, state_before_the_rework, written_by_the_application
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT = json.loads((ROOT / "data" / "default-state.json").read_text(encoding="utf-8"))
 DEMO = json.loads((ROOT / "tests" / "fixtures" / "demo-state.json").read_text(encoding="utf-8"))
 DELETE = object()
 # Values put in place of every node of a state; "\x1c" and "\x85" are spaces for Python, "\ufeff" is not.
-REPLACEMENTS = (None, True, False, 0, 1, 2.5, -3, "", " ", "\x1c", "\x85", "\u00a0", "\ufeff", "x", "done", "Python",
-                [], ["x"], [1], [None], {}, {"a": 1})
+REPLACEMENTS = (None, True, False, 0, 1, 2.5, -3, 1e300, "", " ", "\x1c", "\x85", "\u00a0", "\ufeff", "x", "done", "Python",
+                "../x", '<b title="', [], ["x"], [1], [None], {}, {"a": 1})
 
 
 def rich_state():
@@ -91,6 +101,10 @@ def targeted_states():
             course["id"] = course_id
             state["activeCourseId"] = course_id if isinstance(course_id, str) else "python"
         states.append(with_course(change))
+    for item_id in ("m0-boucles", "s1", "leçon 1", "x" * 200, "x" * 201, "\U0001F600" * 200, "\U0001F600" * 201, "a\nb", "a\n", "a\x7f",
+                    "a\u2028b", ".", "..", "a..b", "a/b", "a\\b", "a'b", "a`b", "a&b", "a<b", "a>b", 'a"b', "a.b:c_d-e", "\x85a"):
+        for path in (("modules", 0), ("modules", 0, "lessons", 1), ("sessions", 1), ("sessions", 1, "messages", 0), ("memory", "journal", 0)):
+            states.append(mutated(sample_state(), ("courses", 0, *path, "id"), item_id))
     for version in (1, 2, "1", True, 2.5, None, 0, DELETE, 1.0, 1e0, False, 1.5):
         states.append(mutated(sample_state(), ("version",), version))
     duplicate = sample_state()
@@ -101,7 +115,7 @@ def targeted_states():
         states.append({"version": 1, "activeCourseId": active, "courses": []})
     for status in ("done", "current", "todo", "review", "finished", "Done", " done", "", None):
         states.append(mutated(sample_state(), ("courses", 0, "modules", 1, "lessons", 1, "status"), status))
-    for value in (20, 2.5, -1, "20 min", "", True, False, None, [], {}, DELETE):
+    for value in (20, 2.5, -1, 2 ** 53, 2 ** 53 + 2, -2 ** 60, 1e300, "20 min", "", True, False, None, [], {}, DELETE):
         states.append(mutated(sample_state(), ("courses", 0, "modules", 0, "lessons", 1, "duration"), value))
         states.append(mutated(sample_state(), ("courses", 0, "sessions", 1, "duration"), value))
     for value in (DELETE, None, "session-new", "", 1, [], True):
@@ -188,6 +202,7 @@ def py_pipeline(state, default):
     try:
         memory.validate_state(state)
         changed = memory.sync_builtin_plan(state, copy.deepcopy(default))
+        memory.offer_builtin_courses(state, copy.deepcopy(default))
         memory.migrate_memory(state)
         memory.validate_state(state)
         return {"changed": changed, "state": state,
@@ -394,6 +409,19 @@ def render_states():
             ("2026-11-02T09:00:00Z\n", "K"), ("2026-11-02 09:00:00Z", "L"), ("2026-11-02T09:00:00.Z", "M"),
             ("٢٠٢٦-11-02T09:00:00Z", "N"), ("2026-11-02T09:00:00z", "O")])]
     cases.append((sessions, 0))
+    for count in (memory.RECENT_SESSIONS, memory.RECENT_SESSIONS + 1, 3 * memory.RECENT_SESSIONS):
+        many = state()
+        many["courses"][0]["sessions"] = [dict(base_session, id=f"s{index}", title=f"Séance {index}", updatedAt=f"2026-11-02T09:{index:02d}:00Z")
+                                          for index in range(count)]
+        cases.append((many, 0))
+    for broken in ("a\nb", "a\r\nb", "\na\r\r b \n", "a \t\n\t b", "\n", "\r\n \n", "a\n\x85\nb", "a\u2028b", "a\n\ufeff\nb"):
+        value = state({"title": broken, "goals": [broken], "updatedAt": broken})
+        course = value["courses"][0]
+        course["modules"][0]["lessons"][1]["title"] = broken
+        course["memory"].update(profile=[broken], facts=[broken], nextFocus=broken, notes=broken, skills=[skill(broken, "acquis", note=broken)],
+                                journal=[entry("a", broken, title=broken, note=broken)])
+        course["sessions"][0].update(title=broken, updatedAt=broken, summary=broken)
+        cases.append((value, 0))
     no_sessions = state()
     no_sessions["courses"][0]["sessions"] = []
     cases.append((no_sessions, 0))
@@ -449,6 +477,7 @@ class SyncParityTests(unittest.TestCase):
 
     def test_fixtures_and_renamed_lessons(self):
         cases = [(former_python_state(), DEFAULT), (copy.deepcopy(DEFAULT), DEFAULT), (sample_state(), DEFAULT),
+                 *((state_before_the_rework(DEFAULT, last), DEFAULT) for last in ("m1-erreurs", "m3-projet-quiz")),
                  (copy.deepcopy(DEMO), DEFAULT), ({"version": 1, "activeCourseId": "", "courses": []}, DEFAULT)]
         self.check(cases)
         self.assertTrue(py_sync(former_python_state(), DEFAULT)["changed"])
@@ -464,14 +493,16 @@ class SyncParityTests(unittest.TestCase):
         rng = random.Random(20261124)
         self.check([(fuzz_state(rng), DEFAULT) for _ in range(150)])
 
-    def test_server_pipeline_validate_sync_validate_render(self):
+    def test_the_server_pipeline_is_the_same_and_keeps_a_valid_state_valid(self):
         rng = random.Random(14)
-        states = [fuzz_state(rng) for _ in range(60)] + [former_python_state(), copy.deepcopy(DEMO), rich_state()]
+        states = [fuzz_state(rng) for _ in range(60)] + [former_python_state(), copy.deepcopy(DEMO), rich_state(), written_by_the_application()]
         answers = js_many([("test:memory_harness", "pipeline", [state, DEFAULT]) for state in states], timeout=300)
         for state, answer in zip(states, answers):
             with self.subTest(state=json.dumps(state, ensure_ascii=False)[:200]):
                 self.assertEqual(answer, py_pipeline(state, DEFAULT))
-        self.assertGreater(sum("memories" in py_pipeline(state, DEFAULT) for state in states), 40)
+        for state in states:
+            memory.validate_state(copy.deepcopy(state))
+            self.assertIn("memories", py_pipeline(state, DEFAULT))  # still valid once aligned and repaired
 
 
 def py_offer(state, default):
@@ -488,6 +519,7 @@ def offer_cases():
     cases = [(begun, DEFAULT), (copy.deepcopy(DEFAULT), DEFAULT), ({"version": 1, "activeCourseId": "", "courses": []}, DEFAULT),
              (dict(begun, builtinCourses=["python", 3, None, "linux"]), DEFAULT), (dict(begun, builtinCourses="python"), DEFAULT),
              (dict(begun, builtinCourses=None), DEFAULT), (dict(begun, builtinCourses=[]), DEFAULT),
+             (dict(begun, builtinCourses=["python", "linux", "git", "javascript"]), DEFAULT),
              (dict(begun, builtinCourses=["python", "linux", "git"]), DEFAULT), (dict(begun, courses=[*begun["courses"], imported]), DEFAULT),
              (dict(begun, activeCourseId=""), DEFAULT), ({"courses": "abc"}, DEFAULT),
              ({"courses": [None, 3, {"id": ["x"]}, {"id": 5}, {"id": "git"}]}, DEFAULT), ({}, DEFAULT), (None, DEFAULT), ([], DEFAULT),
@@ -556,6 +588,13 @@ def migrate_cases():
         course["memory"].update(acquired=[f"acquis {rng.randint(0, 4)}" for _ in range(rng.randint(0, 4))],
                                 toReview=[f"Acquis {rng.randint(0, 4)} " for _ in range(rng.randint(0, 3))])
         cases.append(state)
+    # Every value of a session, its messages, the tools, a lesson and a recall, replaced by each odd one.
+    base = written_by_the_application()
+    course = base["courses"][0]
+    course["memory"] = {"recalls": [{"id": "r", "items": [], "number": 1, "attempts": 0}]}
+    course["modules"] = course["modules"][:1]
+    odd = REPLACEMENTS + (DELETE, "active", "completed", "Tutor", "USER", "x.py\ny", "20 min", "x" * 40, "x" * 41, "\U0001F600" * 41, "a" * 65)
+    cases += [mutated(base, path, value) for path in paths(base) for value in odd if len(path) > 2 and "later" not in path]
     return cases
 
 
