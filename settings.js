@@ -7,8 +7,6 @@
   const $ = (id) => document.getElementById(id);
   const e = (value) => C.escapeHtml(value);
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-  // Course library: the official site is coming; until then, the courses/ folder of the repository.
-  const LIBRARY_URL = "https://github.com/motmot3000/Kenobi-tutor-IA/tree/main/courses";
   const FORMAT_SAMPLE = `# Titre du cours
 Une ou deux phrases : pour qui, pour apprendre quoi.
 **Niveau :** débutant
@@ -951,7 +949,7 @@ Une ou deux phrases : pour qui, pour apprendre quoi.
           <p>Tu peux l’écrire toi-même à partir du modèle de document, le faire écrire par ton IA dans l’onglet « Écrire avec mon IA », ou par une autre IA (ChatGPT, Claude, Le Chat…) : copie la consigne ci-dessous, colle-la dans la conversation, ajoute ce que tu veux apprendre, et enregistre sa réponse dans un fichier <code>.md</code>.</p>
           <div class="sheet-actions format-actions"><button class="button secondary" type="button" data-import="copy-prompt">${icon("copy")}Copier la consigne pour une IA</button><span class="sheet-status" id="prompt-status" role="status"></span></div>
         </details>
-        <p class="sheet-note">${icon("book")}<span>Pas de cours sous la main ? La bibliothèque officielle des cours de Kenobi arrive bientôt. En attendant, des cours prêts à importer t’attendent dans la <a href="${LIBRARY_URL}" target="_blank" rel="noopener noreferrer">bibliothèque du projet</a>.</span></p>
+        <p class="sheet-note">${icon("book")}<span>Pas de cours sous la main ? La bibliothèque officielle des cours de Kenobi arrive bientôt. En attendant, ton IA peut en écrire un : onglet « Écrire avec mon IA ».</span></p>
         <div class="sheet-actions"><a class="text-button" href="api/courses/template" download>${icon("download")}Modèle de document</a><button class="button primary" type="button" data-import="run" ${state.text && !state.running ? "" : "disabled"}>${icon("spark")}${state.running ? "Analyse en cours…" : "Analyser et créer le cours"}</button></div>`;
     }
     // While the model works, the other tab cannot be chosen: what it is writing or analysing stays on screen.

@@ -5,7 +5,6 @@
   "use strict";
 
   const DONE_KEY = "kenobi.tour.v1";
-  const REPOSITORY = "https://github.com/motmot3000/Kenobi-tutor-IA";
   let hooks = { mode: () => "browser", connected: () => false, openSettings: () => {}, beforeStart: () => {} };
   // The tour on screen: { client, opener, asleep, finished }.
   let tour = null;
@@ -254,7 +253,6 @@
           <li><strong>Apprends</strong> : écris, lance ton code, pose tes questions, à l’écrit ou à voix haute.</li>
         </ol>
         <div class="sheet-actions welcome-actions">
-          <a class="text-button" href="${REPOSITORY}" target="_blank" rel="noopener noreferrer">${icon("code")}Le code sur GitHub</a>
           <button class="button ghost" type="button" data-welcome="close">Plus tard</button>
           <button class="button primary" type="button" data-welcome="tour">C’est parti${icon("arrow")}</button>
         </div>
