@@ -20,6 +20,9 @@ The interface (`index.html`, `styles.css`, `app.js`, `core.js`, `settings.js`, `
 | Local voice | `kenobi-voice.py` bridge (Whisper + Piper) | `voice_worker.py`, installed by `scripts/installer_voix.py` |
 | Terminal | `kenobi-terminal.py` bridge, paired by code | same bridge, as a service on the server's computer |
 
+The online site, <https://kenobi.lecagibi.ch>, runs the self-hosted backend with accounts on top. That layer is not in this
+repository; the « Mon compte » panel is, in `account/`, and only wakes up when `config.js` answers `"cloud"`.
+
 Every route exists on both sides with the same contract: `api/state` (with a version tag, `ETag` / `If-Match`),
 `api/chat/stream` (server-sent events), `api/settings…`, `api/courses/import`, `api/voice/…`, `api/call/turn`,
 `api/terminal…`, `api/memory`. The web version adds `api/backup` (export and import of everything it keeps) and
