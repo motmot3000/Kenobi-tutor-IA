@@ -238,7 +238,7 @@
           </div>
         </header>
         <figure class="welcome-shot">
-          <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : le plan du cours à gauche, l’objectif de la leçon et l’exercice au centre, le contrat de la leçon à droite" width="960" height="600" loading="lazy">
+          <img src="assets/welcome-lesson.webp" alt="Une leçon de Kenobi : les cours à gauche, le cours du jour et son exemple au centre, l’avancement à droite" width="960" height="600" loading="lazy">
         </figure>
         <ul class="welcome-points">
           <li>${icon("book")}<span><strong>Cinq vrais parcours inclus.</strong> Python, Linux, Git, JavaScript et C++ sont prêts dès le départ, du débutant à l’autonomie. Ajoute tes propres cours en Markdown, ou fais-en écrire un par ton IA.</span></li>
