@@ -6,8 +6,7 @@ data goes, what protects it, and how to report a problem.
 ## Reporting a vulnerability
 
 Please **do not open a public issue**. Use GitHub's private reporting: the repository's **Security** tab ›
-**Report a vulnerability**. Describe the problem, how to reproduce it and its impact. You will get an answer within
-a week; a fix and a credit (if you want one) follow as soon as possible.
+**Report a vulnerability**. Describe the problem, how to reproduce it and its impact.
 
 ## The web version (static site)
 

@@ -50,7 +50,7 @@ jobs:
       - run: python -m unittest tests.test_terminal_bridge tests.test_voice_bridge
 
   server-old-python:
-    # README, CONTRIBUTING and docs/self-hosting.md announce Python 3.8 or later for server.py: the whole Python suite
+    # README and docs/self-hosting.md announce Python 3.8 or later for server.py: the whole Python suite
     # (server, bridges, parity with the browser version) runs on the oldest versions too.
     runs-on: ubuntu-24.04
     strategy:
