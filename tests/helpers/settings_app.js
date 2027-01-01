@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const { Doc } = require("./settings_dom.js");
 
 const ROOT = path.join(__dirname, "..", "..");
-const SOURCES = ["core.js", "settings.js"].map((name) => [name, fs.readFileSync(path.join(ROOT, name), "utf8")]);
+const SOURCES = ["browser/shared.js", "core.js", "settings.js"].map((name) => [name, fs.readFileSync(path.join(ROOT, name), "utf8")]);
 
 const PROVIDERS = [
   { id: "mistral", label: "Mistral", baseUrl: "https://api.mistral.ai/v1", keyUrl: "https://console.mistral.ai/api-keys", keyless: false, keyOptional: false, editableUrl: false, envKey: false },
@@ -64,10 +64,17 @@ function streamOf(chunks) {
 function mount({ payload = publicInfo(), backend = "server", routes = {}, voiceStatus = VOICE_STATUS } = {}) {
   const doc = new Doc();
   const calls = [];
+  const timers = [];
   const ctx = {
-    console, TextEncoder, TextDecoder, AbortController, URL, Blob, clearTimeout,
-    // Long timers (install polling, reload after an import) never fire: they would keep the test process alive.
-    setTimeout: (fn, delay) => (delay > 100 ? 0 : setTimeout(fn, delay)),
+    console, TextEncoder, TextDecoder, AbortController, URL, Blob,
+    // Long timers (install polling, reload after an import) wait in `timers` for the test to run them: they would keep the
+    // process alive.
+    setTimeout: (run, delay) => {
+      if (!(delay > 100)) return setTimeout(run, delay);
+      timers.push({ run, delay });
+      return timers[timers.length - 1];
+    },
+    clearTimeout: (id) => (timers.includes(id) ? timers.splice(timers.indexOf(id), 1) : clearTimeout(id)),
     document: doc, navigator: {}, isSecureContext: false, KENOBI_BACKEND: backend,
     Audio: class { play() { return Promise.resolve(); } },
     location: { reload() { ctx.reloaded = true; } }
@@ -89,8 +96,15 @@ function mount({ payload = publicInfo(), backend = "server", routes = {}, voiceS
   const settings = ctx.KenobiSettings;
   settings.init({ onSaved() {}, onCourse() {}, toast() {} });
   const posted = (route) => calls.filter((call) => call.path === route && call.method === "POST");
-  return { settings, doc, calls, ctx, posted };
+  return { settings, doc, calls, ctx, posted, timers };
 }
+
+// A backup file, a course or a provider can hold anything: every value ends with markup, the ones that should be numbers
+// included. `kept` names the fields that choose what is drawn (an engine, a mode).
+const MARKUP = "\"'></textarea><img src=x onerror=alert(1)>";
+const poisoned = (value, kept = []) => (Array.isArray(value) ? value.map((item) => poisoned(item, kept))
+  : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, kept.includes(key) ? item : poisoned(item, kept)]))
+  : typeof value === "string" || typeof value === "number" ? `${value}${MARKUP}` : value);
 
 const q = (doc, selector) => doc.querySelector(selector);
 const qa = (doc, selector) => doc.querySelectorAll(selector);
@@ -98,11 +112,20 @@ const dialogHtml = (doc, id) => doc.getElementById(id).innerHTML;
 const panelHtml = (doc) => dialogHtml(doc, "settings-body") + (doc.getElementById("ai-provider-fields")?.innerHTML || "");
 const tabButton = (doc, name) => q(doc, `#settings-dialog [role=tab][data-tab="${name}"]`);
 const choose = (control, value) => { control.value = value; control.emit("change"); };
+const type = (control, value) => { control.value = value; control.emit("input"); };
+// An answer that the test gives when it wants: `route` waits for it, `release(value)` sends it.
+function later() {
+  const gate = {};
+  gate.promise = new Promise((resolve) => { gate.release = resolve; });
+  gate.route = () => gate.promise;
+  return gate;
+}
 function pick(doc, name, value) {
   qa(doc, `input[name="${name}"]`).forEach((radio) => { radio.checked = radio.attrs.value === value; });
   q(doc, `input[name="${name}"][value="${value}"]`).emit("change");
 }
 
 module.exports = {
-  publicInfo, webInfo, mount, tick, json, events, file, streamOf, q, qa, dialogHtml, panelHtml, tabButton, choose, pick, VOICE_STATUS
+  publicInfo, webInfo, mount, tick, json, events, file, streamOf, later, q, qa, dialogHtml, panelHtml, tabButton, choose, type, pick,
+  VOICE_STATUS, MARKUP, poisoned
 };

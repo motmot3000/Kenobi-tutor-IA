@@ -39,10 +39,19 @@ function makeNode(tag, realm) {
     },
     isConnected: true, _html: "", classList: classSet(), __listeners: listeners,
     get innerHTML() { return this._html; },
-    set innerHTML(value) { this._html = String(value); appended.length = 0; subnodes.clear(); },
+    // The nodes that were inside leave the page, and the focus one of them held goes with it.
+    set innerHTML(value) {
+      this._html = String(value);
+      for (const child of [...appended, ...subnodes.values()]) {
+        if (child?.contains?.(realm?.focused)) realm.focused = null;
+        if (child && typeof child === "object") Object.assign(child, { isConnected: false, parentNode: null });
+      }
+      appended.length = 0;
+      subnodes.clear();
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      if (!listeners.get(type).includes(fn)) listeners.get(type).push(fn);
     },
     removeEventListener(type, fn) {
       const list = listeners.get(type) || [];
@@ -58,13 +67,16 @@ function makeNode(tag, realm) {
       return !ev.defaultPrevented;
     },
     querySelector(selector) {
-      if (!subnodes.has(selector)) subnodes.set(selector, makeNode(selector, realm));
+      if (!subnodes.has(selector)) subnodes.set(selector, Object.assign(makeNode(selector, realm), { parentNode: node }));
       return subnodes.get(selector);
     },
     querySelectorAll() { return []; },
     closest() { return null; },
     matches() { return false; },
-    contains() { return false; },
+    contains(other) {
+      for (let at = other; at; at = at.parentNode) if (at === node) return true;
+      return false;
+    },
     getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
     setAttribute(name, value) { attributes.set(name, String(value)); },
     removeAttribute(name) { attributes.delete(name); },
@@ -99,7 +111,7 @@ function createRealm({ fetch, globals = {}, matches = () => false } = {}) {
   const doc = makeNode("document", realm);
   doc.hidden = false;
   doc.visibilityState = "visible";
-  doc.activeElement = null;
+  Object.defineProperty(doc, "activeElement", { get: () => realm.focused || doc.body });
   doc.body = makeNode("body", realm);
   doc.documentElement = makeNode("html", realm);
   doc.head = makeNode("head", realm);
@@ -179,7 +191,8 @@ function jsonResponse(data, { status = 200, tag = null, length = null } = {}) {
   };
 }
 
-// A server-sent stream driven by the test: event() adds one event, end() closes. An abort rejects the pending read.
+// A server-sent stream driven by the test: event() adds one event, raw() a piece cut anywhere, end() closes. An abort
+// rejects the pending read.
 function sseResponse(signal) {
   const encoder = new TextEncoder();
   const queue = [];
@@ -204,6 +217,7 @@ function sseResponse(signal) {
   return {
     response: { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}), body: { getReader: () => reader } },
     event(type, data) { deliver({ done: false, value: encoder.encode(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }); },
+    raw(text) { deliver({ done: false, value: encoder.encode(text) }); },
     end() { deliver({ done: true, value: undefined }); }
   };
 }

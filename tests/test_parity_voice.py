@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import re
+import socket
 import struct
 import tempfile
 import types
@@ -14,6 +15,11 @@ import unittest
 import urllib.error
 import wave
 from unittest import mock
+
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_parity_voice
+    from tests import hermetic  # noqa: F401
 
 import voice
 
@@ -142,8 +148,10 @@ class FakeOpener:
                               "json": json.loads(request.data) if content_type == "application/json" else None})
         reply = self.replies[min(self.index, len(self.replies) - 1)]
         self.index += 1
-        if reply.get("network"):
-            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        if reply.get("network"):  # a browser does not say more
+            raise urllib.error.URLError(OSError(101, "Network is unreachable"))
+        if reply.get("timeout"):
+            raise socket.timeout("timed out")
         data = base64.b64decode(reply.get("base64", ""))
         if reply.get("status", 200) != 200:
             raise urllib.error.HTTPError(request.full_url, reply["status"], "error", None, io.BytesIO(data))
@@ -162,7 +170,7 @@ def replaying(replies, requests):
 
 def describe(error):
     if isinstance(error, voice.VoiceError):
-        return {"error": {"status": error.status, "message": error.message}}
+        return {"error": {"status": error.status, "message": error.message, "code": error.code}}
     return {"crash": True}
 
 
@@ -204,10 +212,20 @@ def engine_cases():
                  b'{"text": "caf\xff"}', '{"text": NaN}', {"text": "\u00a0espaces\u3000"}):
         cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(body)]})
         cases.append({**eleven, "method": "transcribe", "args": [sound, ["Python"]], "replies": [answer(body)]})
-    for status in (401, 403, 404, 429, 500, 503):
+    for status in (302, 307, 401, 402, 403, 404, 429, 500, 503):
         cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"{}", status)]})
         cases.append({**eleven, "method": "speak", "args": ["Salut"], "replies": [answer(b"{}", status)]})
+    for detail in ("Invalid API Key", {"status": "invalid_api_key"}, {"status": "quota_exceeded"}, {"code": "insufficient_credits"},
+                   {"code": "unauthorized", "status": "missing_permissions"}, {"code": ["x"], "status": {}}, [], None, "x" * 5000):
+        for status in (401, 429):
+            cases.append({**eleven, "method": "voices", "args": [], "replies": [answer({"detail": detail}, status)]})
+    for body in (b"", b"[]", b"\xff", b'"x"'):
+        cases.append({**mistral, "method": "speak", "args": ["Salut"], "replies": [answer(body, 401)]})
+    for key in ("clé", "a b", "“a”", "a\nb", "a\u200b"):
+        cases.append({**mistral, "key": key, "method": "speak", "args": ["Salut"], "replies": [wav_answer]})
+        cases.append({**eleven, "key": key, "method": "voices", "args": [], "replies": [answer({"voices": []})]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [{"network": True}]})
+    cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [{"timeout": True}]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"x" * 65537)]})
     cases.append({**mistral, "method": "transcribe", "args": [sound, []], "replies": [answer(b"{\"text\": \"" + b"y" * 65520 + b"\"}")]})
     for body in ({"audio_data": b64(b"RIFF" + b"\x00" * 60)}, {"audio_data": "!!"}, {"audio_data": b64(b"RIFF" + b"\x00" * 61).rstrip("=")},
@@ -249,9 +267,9 @@ class FakeEngine:
     label = "Voix d'essai"
 
     def __init__(self, heard="c'est quoi une boucle", fail_on=None, problem=None, fail_status=None, fail_times=None,
-                 nothing=None):
+                 nothing=None, broken=None):
         self.heard, self.fail_on, self._problem = heard, fail_on, problem
-        self.fail_status, self.fail_times, self.nothing = fail_status, fail_times, nothing
+        self.fail_status, self.fail_times, self.nothing, self.broken = fail_status, fail_times, nothing, broken
         self.spoken, self.asked = [], []
         self.terms = None
 
@@ -266,6 +284,8 @@ class FakeEngine:
         self.asked.append(text)
         if self.nothing and self.nothing in text:
             raise voice.NothingToSay()
+        if self.broken and self.broken in text:
+            return None
         if self.fail_on and self.fail_on in text and (self.fail_times is None or self.asked.count(text) <= self.fail_times):
             raise voice.VoiceError("Voix en panne.", 502 if self.fail_status is None else self.fail_status)
         self.spoken.append(text)
@@ -310,7 +330,7 @@ def turn_scenarios():
     short = b64(wav_bytes(0.1))
     base = {"audio": None, "text": None, "carry": "", "terms": [], "heard": "c'est quoi une boucle", "failOn": None,
             "problem": None, "swiss": False, "raiseAt": None, "bug": False, "errorStatus": None, "errorMessage": None,
-            "failStatus": None, "failTimes": None, "nothing": None}
+            "failStatus": None, "failTimes": None, "nothing": None, "broken": None, "done": {}}
     scenarios = [
         {"audio": sound, "chunks": ["Une boucle répète. ", "Par exemple avec for. ", "Tu vois ?"], "carry": "Kenobi,", "terms": ["Python"]},
         {"audio": sound, "heard": "Sous-titres réalisés par la communauté d'Amara.org", "chunks": ["x"]},
@@ -346,6 +366,11 @@ def turn_scenarios():
         {"text": "Code", "chunks": ["Voici :\n", "```python\n", "print(\"Bonjour, je suis Kenobi.\")\n", "```", "\nFin de l'exemple."]},
         {"text": "Gras", "chunks": ["**Attention. Il faut", "** lire la suite. Voilà la fin. "]},
         {"text": "Nombres", "chunks": ["Il y a 2 500 élèves, ", "200 lignes à 21 h et 0,5 s. ", "Voilà."], "swiss": True},
+        # An engine that gives no sound at all for a piece: the voice stops, the reply goes on.
+        {"audio": sound, "broken": "ligne", "chunks": ["Presque. ", "Regarde la ligne 2. ", "Courage."]},
+        # What the provider adds to the end of its reply never hides what the turn says of itself.
+        {"text": "Fin", "chunks": ["Oui. ", "Voilà."], "done": {"reply": "autre", "segments": "x", "voiceError": "y", "sttMs": 3, "kind": "z",
+                                                                "model": "stub"}},
     ]
     return [{**base, **scenario} for scenario in scenarios]
 
@@ -354,7 +379,7 @@ def python_turns(scenarios):
     results = []
     for scenario in scenarios:
         engine = FakeEngine(scenario["heard"], scenario["failOn"], scenario["problem"], scenario["failStatus"], scenario["failTimes"],
-                            scenario["nothing"])
+                            scenario["nothing"], scenario["broken"])
         voices = manager(scenario["swiss"])
         voices.engine = lambda config=None, engine=engine: (engine, "voix")
 
@@ -365,7 +390,7 @@ def python_turns(scenarios):
                         raise TypeError("x is not a function")
                     raise ChatError(scenario["errorStatus"], scenario["errorMessage"])
                 yield "delta", {"text": piece}
-            yield "done", {"elapsed": 0.1, "firstToken": 0.05, "heardText": text}
+            yield "done", {"elapsed": 0.1, "firstToken": 0.05, "heardText": text, **scenario["done"]}
 
         audio = base64.b64decode(scenario["audio"]) if scenario["audio"] is not None else None
         events = [[kind, data] for kind, data in voices.turn(start_reply, audio=audio, text=scenario["text"],
@@ -405,7 +430,7 @@ class VoiceParityTests(unittest.TestCase):
         results = js(HARNESS, "checkWav", [b64(data) for data in RECORDINGS])
         for index, (result, wanted) in enumerate(zip(results, expected)):
             self.assertEqual(result, wanted, f"recording {index}")
-        self.assertIn({"crash": True}, expected)  # the RuntimeError of Python's wave module, kept as a fault
+        self.assertNotIn({"crash": True}, expected)  # a damaged recording is an answer to the page, not a fault
 
     def test_noise_transcripts_are_recognised_the_same(self):
         self.assertEqual(js(HARNESS, "noise", NOISES), [bool(voice.NOISE_TRANSCRIPTS.match(text)) for text in NOISES])
@@ -425,7 +450,7 @@ class VoiceParityTests(unittest.TestCase):
             local = voice.LocalVoice(tempfile.gettempdir())
             seen = {}
 
-            def request(payload, timeout=90, seen=seen):
+            def request(payload, seen=seen):
                 seen["prompt"] = payload["prompt"]
                 return {"ok": True, "text": ""}
 
@@ -433,6 +458,22 @@ class VoiceParityTests(unittest.TestCase):
             local.transcribe(b"", terms)
             expected.append(seen["prompt"])
         self.assertEqual(js(HARNESS, "localPrompts", lists), expected)
+
+    def test_the_local_voice_asked_for_is_the_same(self):
+        names, expected = [None, "", "pierre", "jessica", "Pierre", "inconnue", "voice_589"], []
+        for name in names:
+            local, seen = voice.LocalVoice(tempfile.gettempdir()), []
+
+            def request(payload, seen=seen):
+                seen.append(payload["speaker"])
+                return {"ok": False, "error": "failed"}
+
+            local._request = request
+            with self.assertRaises(voice.VoiceError):
+                local.speak("Salut", name)
+            expected += seen
+        self.assertEqual(expected, ["pierre", "pierre", "pierre", "jessica", "pierre", "pierre", "pierre"])
+        self.assertEqual(js(HARNESS, "localVoices", names), expected)
 
     def test_phrases_are_built_the_same(self):
         results = js(HARNESS, "phrases", PHRASES)

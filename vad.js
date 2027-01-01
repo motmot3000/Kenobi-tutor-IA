@@ -6,11 +6,14 @@
 // a fan or a street raises the threshold instead of holding the turn open.
 // While the agent speaks, a higher gate and a longer onset are required, so its
 // own voice left after echo cancellation does not interrupt it.
+// A sentence longer than one request takes is cut, not ended: from `cutMs` on
+// at the first short pause, at `maxMs` anyway. The speech goes on after "cut".
 // RMS is NOT speaker recognition.
 class VoiceActivity {
-  constructor({threshold = 0.01, ratio = 3, startMs = 160, bargeMs = 280, endMs = 700, maxMs = 43000,
-    bargeGate = 0.05, floorWindowMs = 4000, floorMax = 0.03} = {}) {
-    Object.assign(this, {threshold, ratio, startMs, bargeMs, endMs, maxMs, bargeGate, floorWindowMs, floorMax});
+  constructor({threshold = 0.01, ratio = 3, startMs = 160, bargeMs = 280, endMs = 700, pauseMs = 120, cutMs = 35000,
+    maxMs = 43000, bargeGate = 0.05, floorWindowMs = 4000, floorMax = 0.03} = {}) {
+    Object.assign(this, {threshold, ratio, startMs, bargeMs, endMs, pauseMs, cutMs, maxMs, bargeGate, floorWindowMs,
+      floorMax});
     this.floor = 0; this.lastVoicedMs = 0;
     this.smooth = null; this.mins = []; this.block = null;
     this.reset();
@@ -40,7 +43,9 @@ class VoiceActivity {
     this.last = now;
     if (!playback) this.learn(rms, now); // the agent's echo is not the room
     const gate = this.gate(playback);
-    const loud = rms >= gate * (this.speaking ? 0.6 : 1); // hysteresis: a soft syllable keeps the turn
+    // Hysteresis: a soft syllable keeps the turn. After a cut the voice has to reach the gate again, a noise that only held
+    // the turn open ends there.
+    const loud = rms >= gate * (this.voicedMs ? 0.6 : 1);
     if (!this.speaking) {
       this.above = loud ? (this.above ?? now) : null;
       if (this.above !== null && now - this.above >= (playback ? this.bargeMs : this.startMs)) {
@@ -51,11 +56,17 @@ class VoiceActivity {
     }
     if (loud) this.voicedMs += dt;
     this.below = loud ? null : (this.below ?? now);
-    if (now - this.started >= this.maxMs || (this.below !== null && now - this.below >= this.endMs)) {
+    const quiet = loud ? 0 : now - this.below;
+    if (quiet >= this.endMs) {
       const voiced = this.voicedMs;
       this.reset();
       this.lastVoicedMs = voiced;
       return "end";
+    }
+    const length = now - this.started;
+    if (length >= this.maxMs || (length >= this.cutMs && quiet >= this.pauseMs)) {
+      this.started = now; this.voicedMs = 0;
+      return "cut";
     }
     return null;
   }

@@ -18,8 +18,9 @@ There is no Kenobi server. The page is a set of static files; everything else ha
 | Courses, sessions, memory, settings | IndexedDB of the site, in your browser profile | Nowhere. « Exporter mes données » writes a backup file on your computer. |
 | AI API key | The vault (below) | Only to the provider you chose, in the `Authorization` (or `x-api-key`) header of its own API, directly from your browser |
 | Voice API key (Mistral, ElevenLabs) | The vault | Only to that provider |
-| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | Never sent: the page proves it knows the code to `127.0.0.1` |
+| Pairing codes of the bridges | The vault (the tab's session storage if there is no vault) | The terminal's: never sent, the page proves it knows the code to `127.0.0.1`. The voice bridge's: only to that bridge, on `127.0.0.1` |
 | Your messages, code, files you attach, terminal runs Kenobi sees | Your browser, then the AI provider | The AI provider, to answer |
+| Code typed in the editor and not saved yet | `localStorage` of the site, until the bridge has saved it | Your own computer, through the bridge |
 | Your voice | Your browser | The voice provider if you use an API key; your own computer with the local voice bridge |
 
 ### The vault (`browser/vault.js`)
@@ -37,8 +38,10 @@ Réglages › Modèle d’IA › « Où garder tes clés »:
 « Oublier toutes les clés » erases them and keeps the chosen mode. A passphrase vault that is locked cannot keep its
 passphrase (nothing proves it) and goes back to the default mode. Key names (never values) stay readable so a locked
 vault can say which keys exist. Several tabs share one vault: every write reads what is stored first, so a tab never
-erases the keys another one saved, and a passphrase chosen in one tab locks the others. A key that was saved and
-cannot be decrypted any more (the browser lost its key) is reported, never silently replaced by an empty vault.
+erases the keys another one saved; a passphrase chosen in one tab locks the others, and « Oublier toutes les clés »
+empties them all, and unplugs the terminal and the voice bridge in every tab. A key is kept with the address it opens and
+goes nowhere else, whatever provider another tab chooses. A key that was saved and cannot be decrypted any more (the
+browser lost its key) is reported, never silently replaced by an empty vault.
 
 ### The page
 
@@ -49,6 +52,11 @@ cannot be decrypted any more (the browser lost its key) is reported, never silen
   loopback only for HTTP (local models, the bridges).
 - A provider that answers with a redirection is an error: Kenobi never follows it, so a key cannot leave the host you
   configured.
+- A backup file brings no key, and the address it brings for the model or the speech server receives nothing until you
+  save it in the settings, unless it was already yours or is on your computer.
+
+- In the frame of another site, `config.js` opens nothing but a link to Kenobi's own tab. The header that forbids the frame
+  itself comes from the host: see [self-hosting](docs/self-hosting.md).
 
 **Advice**: use a dedicated API key with a spending limit, and revoke it if you think it leaked. On a shared
 computer, choose the passphrase or the visit-only mode, and erase the site's data when you leave.
@@ -64,16 +72,24 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   renewed with `--nouveau-jeton`. The terminal bridge never receives it: page and bridge prove to each other that they
   know it (the bridge first), and the link that opens Kenobi carries a one-time code, valid two minutes, instead of
   the token, so it is in no address or command line.
-- The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only reads
-  typed scripts under the `~/Kenobi` folders.
+- The terminal bridge only believes the shell marks signed with a key that its own shell holds, and only opens, saves
+  and reads files inside the course folders (`~/Kenobi`), once every link is resolved.
+- On Windows it installs `pywinpty` from PyPI, on your agreement, in a pinned version that pip checks against the
+  SHA-256 written in the bridge.
 - They only answer pages whose origin is allowed: the address of the Kenobi page you downloaded them from, the local
   ones, and `--kenobi <address>`. CORS answers include `Access-Control-Allow-Private-Network` for that origin only.
 - The terminal bridge never types anything by itself: Kenobi reads runs, the learner types. Obvious secrets are
   masked before a run is sent to Kenobi.
-- The voice installer (the bridge's first run, or `scripts/installer_voix.py`) downloads nothing it has not checked:
-  the Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused unless each file has
-  its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git identifier); the Python packages
-  it names are installed with `--require-hashes`. It only deletes what it created.
+- The voice bridge never shows its token. Its window and the link that opens Kenobi carry a one-time code (the link's
+  is valid two minutes), which an allowed page exchanges for the token on `127.0.0.1`; five wrong codes drop those in
+  force. The page then sends the token with each request, to this bridge only. The links and codes of bridges before
+  version 1.1, which carry the token, are still accepted by the page.
+- The voice installer (the bridge's first run, or `scripts/installer_voix.py`) uses nothing it has not checked. The
+  Piper voice and the Whisper models come from a fixed Hugging Face revision and are refused, before anything opens
+  them, unless each file has its pinned SHA-256 (or, for a few small files the Hub does not hash, its pinned git
+  identifier). The Python packages, those it names and all they need in turn, have pinned versions and SHA-256
+  (`--require-hashes`), and none is compiled (`--only-binary`). It refuses a folder that holds the Python environment
+  of another program, and only deletes what it created.
 
 ## The self-hosted version (`server.py`)
 
@@ -82,17 +98,25 @@ computer, choose the passphrase or the visit-only mode, and erase the site's dat
   `.ts.net` name, a name without a dot, or a name listed in `KENOBI_ALLOWED_HOSTS` (protection against DNS rebinding:
   a page cannot read the state or use the key through a domain that points here). Pages are sent with
   `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so no other page can show Kenobi in a frame.
-- Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it, if it is a link or if
-  it is not valid JSON), never sent back to the browser: the page only learns that a key exists. An ignored file is
-  never overwritten: saving a setting is refused with a message until the file is fixed, so no key is lost. A key goes
-  to the provider's host only: redirections are refused.
+- Keys live in `~/.config/kenobi/settings.json` (0600, ignored if other accounts can read it, if it is a link, if it
+  is not valid JSON or if a later version of Kenobi wrote it), never sent back to the browser: the page only learns
+  that a key exists. An ignored file is never overwritten: saving a setting is refused with a message until the file
+  is fixed, so no key is lost. A key goes to the provider's host only: redirections are refused.
 - An API address uses `https://`. Plain `http://` is accepted only where a key does not cross the Internet: this
   computer and its owner's network, that is private addresses, the tailnet range (`100.64.0.0/10`), a name without a
-  dot and the names in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. On that network the key travels in the
-  clear between the two machines: use it only on a network you trust. The web version only accepts `localhost` and
-  `127.0.0.1`. Environment keys serve only where the server allows them.
+  dot and the names in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. On that network the key travels in
+  the clear between the two machines, and straight from one to the other, never through a proxy of the environment
+  (`http_proxy`): use it only on a network you trust. The web version only accepts `localhost` and `127.0.0.1`.
+  Environment keys serve only where the server allows them.
 - Settings can only be changed from the computer that runs the server (loopback client and `Host`), unless
-  `KENOBI_REMOTE_SETTINGS=1`.
+  `KENOBI_REMOTE_SETTINGS=1`. The other routes of that page (list of models, tests, voices) follow the same rule.
+- **The network you open it to is trusted.** There is no account: with `KENOBI_HOST=0.0.0.0`, any device that reaches
+  the port reads and saves the progress, sees which model is plugged and its last error, and can chat or call, which
+  uses the saved keys and what they cost. Open it only to a network where you trust every device.
+- **So is every account of the computer.** The server sees a loopback connection, not who opened it: another account of
+  the same computer can change the settings (it never gets a key back) and obtain the token of the terminal service, so
+  a shell with the rights of the account that runs it. Do not run them on a computer shared with people you do not
+  trust.
 - The optional voice gateway (`gateway.py`, for an outside call app) is closed until its token file exists and
   only answers loopback requests with that token.
 - No HTTP log, no message content in any log. An unexpected error writes one line on stderr: what failed, the

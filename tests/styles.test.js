@@ -102,10 +102,90 @@ test("the numbers of the welcome steps are text in the ink colour", () => {
 });
 
 test("checkboxes, radios and file inputs of the dialogs keep the global focus outline", () => {
-  assert.ok(!/\.sheet-dialog :is\(input, select, textarea\):focus-visible/.test(STYLES));
   const focus = /\.sheet-dialog :where\(([^)]*\)?[^)]*)\):focus-visible/.exec(STYLES);
   assert.ok(focus, "focus rule of the text fields");
   assert.ok(!/checkbox|radio|file/.test(focus[1]));
+});
+
+// Every rule, those of the media queries included: [selector, declarations].
+const RULES = [...STYLES.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, block]) => [selector.trim(), block]);
+
+test("the line around a field reaches 3:1 with the field and with what surrounds it", () => {
+  const term = (name) => new RegExp(`--${name}:\\s*([^;]+);`).exec(rule(STYLES, ".terminal-drawer"))[1];
+  const mixed = (color, over) => `#${rgb(color).channels.map((channel, index) => Math.round(channel * rgb(color).alpha + rgb(over).channels[index] * (1 - rgb(color).alpha)).toString(16).padStart(2, "0")).join("")}`;
+  const light = { "var(--control-line)": ["#ffffff", ["#ffffff", "var(--panel)", "var(--bg)"]] };
+  // The step that holds the pairing field, cream at 3 % over the rail; then the two themes of the terminal.
+  const dark = { [term("term-control-line")]: ["#10142a", ["#10142a", "#171c2e", mixed("rgba(255, 247, 240, 0.03)", "#171c2e"), "#232627"]] };
+  for (const [line, [field, around]] of Object.entries({ ...light, ...dark })) {
+    for (const surface of around) assert.ok(contrast(mixed(line, field), surface) >= 3, `${line} on ${surface}: ${contrast(mixed(line, field), surface).toFixed(2)}`);
+  }
+  const drawn = (start, token) => RULES.some(([selector, block]) => selector.startsWith(start) && declaration(block, "border") === `1px solid var(--${token})`);
+  for (const field of [".composer", ".file-new input", ".sheet-dialog :where(input[type=\"text\"]", ".lesson-check"]) assert.ok(drawn(field, "control-line"), field);
+  assert.ok(drawn(".plug-code input", "term-control-line"));
+});
+
+test("a field that has the focus shows it with a ring, never by hiding the outline alone", () => {
+  const ring = (selector) => rule(STYLES, selector);
+  assert.equal(declaration(ring(".composer:not(.is-drop):has(textarea:focus-visible)"), "outline"), "2px solid var(--blue)");
+  assert.equal(declaration(ring(".plug-code input:focus-visible"), "outline"), "2px solid var(--accent)");
+  assert.ok(contrast("var(--accent)", "#171c2e") >= 3);
+  // What takes the outline away: the box that shows it instead is around the field, or it is no control at all.
+  const silent = RULES.filter(([, block]) => /(^|[;\s])outline:\s*(0|none)/.test(block)).map(([selector]) => selector);
+  assert.deepEqual(silent, [".primary-panel:focus, .primary-panel h1:focus", ".composer textarea", ".terminal-resize:focus-visible", ".editor-input", ".sheet-body:focus"]);
+});
+
+test("a colour used three times has a name in :root", () => {
+  const uses = new Map();
+  for (const [selector, block] of RULES) if (selector !== ":root") for (const [color] of block.matchAll(/#[0-9a-f]{3,8}\b/gi)) uses.set(color, (uses.get(color) || 0) + 1);
+  assert.deepEqual([...uses].filter(([color, count]) => count > 2 && color !== "#fff"), []);
+});
+
+test("no text is drawn under 12 px", () => {
+  // A size in em shrinks with the text around it: it needs a floor, max(…). The call writes in 14 px, its code in 12.3 px.
+  const small = RULES.filter(([selector, block]) => {
+    const size = declaration(block, "font-size") || declaration(block, "font")?.replace(/^\d+ /, "").split(/[ /]/)[0] || "";
+    const [, value, unit] = /^([\d.]+)(px|rem|em)$/.exec(resolve(size)) || [];
+    return value && selector !== ".call-text code:not(pre code)" && value * { px: 1, rem: 16, em: 12 }[unit] < 12;
+  }).map(([selector]) => selector);
+  assert.deepEqual(small, []);
+  assert.equal(parseFloat(TOKENS["text-2xs"]) * 16, 12);
+  assert.match(rule(STYLES, ".message-text code:not(pre code)"), /font: max\(0\.88em, var\(--text-2xs\)\)/);
+});
+
+const TOUCH = "@media (pointer: coarse), (max-width: 760px) {";
+
+test("what one taps is 44 px under a finger: it grows, or answers around its drawn size", () => {
+  assert.equal(TOKENS.tap, "0px", "nothing changes under a mouse");
+  const touch = STYLES.slice(STYLES.indexOf(TOUCH));
+  assert.match(touch, /:root \{ --tap: 44px; \}/);
+  for (const control of [".button", ".icon-button", ".nav-item", ".text-button", ".reply-button", ".send-button, .stop-button", ".lesson-open", ".sheet-tabs [role=\"tab\"]", ".pane-action"]) {
+    assert.match(declaration(rule(STYLES, control), "min-height") || declaration(rule(STYLES, control), "height"), /^max\(\d+px, var\(--tap\)\)$/, control);
+  }
+  // Heights that stay: what no one taps, and the controls widened by the last block of the file.
+  const widened = [".model-button", ".call-button", ".theory-button", ".quick-action", ".run-pill.is-link", ".terminal-last .last-delivery.is-reply"];
+  const words = [".code-head", ".code-block.is-output .code-head", ".terminal-last", ".run-card-head", ".file-card-list li", ".status-badge"];
+  const call = [".voice-actions .button", ".call-foot .text-button"];
+  const fixed = RULES.filter(([, block]) => /^(2\d|3\d|4[0-3])px$/.test(declaration(block, "min-height") || "")).map(([selector]) => selector);
+  assert.deepEqual([...new Set(fixed)].sort(), [...widened, ...words, ...call].sort());
+  const around = /:where\(([^)]*)\)::after \{ content: ""; position: absolute; inset: -5px; \}/.exec(touch)[1].split(", ");
+  for (const control of [...widened.slice(0, 5), ".last-delivery.is-reply", ".lesson-check", ".composer-tool"]) assert.ok(around.includes(control), control);
+  // Under a mouse, 24 px at least (WCAG 2.5.8).
+  for (const control of [...widened, ".lesson-check", ".composer-tool"]) {
+    const block = rule(STYLES, control);
+    assert.ok(parseInt(declaration(block, "min-height") || declaration(block, "height"), 10) >= 24, control);
+  }
+});
+
+test("the invitation of the message box holds on one line, cut short when there is no room", () => {
+  const invitation = rule(STYLES, ".composer textarea::placeholder");
+  assert.deepEqual(["white-space", "overflow", "text-overflow"].map((name) => declaration(invitation, name)), ["nowrap", "hidden", "ellipsis"]);
+  assert.equal(declaration(rule(STYLES, ".composer textarea"), "text-overflow"), "ellipsis", "Chrome wants it on the field too");
+});
+
+test("a phone still shows whether a model is plugged, and says which one", () => {
+  const hidden = RULES.filter(([selector, block]) => selector.startsWith(".model-button") && declaration(block, "display") === "none");
+  assert.deepEqual(hidden, []);
+  assert.equal(declaration(rule(media(STYLES, "max-width: 1180px"), ".model-button > span:not(.model-dot)"), "clip"), "rect(0, 0, 0, 0)");
 });
 
 test("a toast never takes a click and does not sit over the input", () => {

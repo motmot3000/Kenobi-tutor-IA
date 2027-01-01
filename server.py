@@ -2,14 +2,19 @@
 
 import base64
 import binascii
+import errno
 import ipaddress
 import json
+import math
 import mimetypes
 import os
 import re
+import selectors
 import signal
 import socket
+import threading
 import time
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -27,9 +32,10 @@ import voice as voice_module
 
 HOST = os.environ.get("KENOBI_HOST", "127.0.0.1")
 DEFAULT_PORT = 8192
-MAX_STATE_BYTES = 16 * 1024 * 1024  # la conversation garde les fichiers joints aux messages
+MAX_STATE_BYTES = 64 * 1024 * 1024  # tout le parcours : la conversation garde les fichiers joints aux messages
+MAX_BODY_BYTES = 16 * 1024 * 1024  # any other request
 # A refused body is still read (and dropped) up to this size after the 413, so that the client can read it.
-MAX_DISCARD_BYTES = 64 * 1024 * 1024
+MAX_DISCARD_BYTES = 2 * MAX_STATE_BYTES
 PROJECT_ROOT = Path(__file__).resolve().parent
 BRIDGE_PATH = PROJECT_ROOT / "terminal_bridge.py"
 VERSION = "0.8.0"
@@ -45,6 +51,7 @@ _ESCAPED_PAIR_OR_LONE = re.compile(
 HOST_LABEL = re.compile(r"[a-z0-9_-]+")
 # A client that left (or stopped reading for the whole timeout) while the answer was written: nothing to report.
 CLIENT_GONE = (ConnectionError, socket.timeout)
+DISK_FULL = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
 # What http.server would write as an HTML page, said in the language of the API.
 HTTP_ERRORS = {
     400: "Requête illisible.",
@@ -74,7 +81,11 @@ STATIC_FILES = {
 VOICE_TERMS = {
     "python": ("Python", "boucle for", "boucle while", "print", "input", "variable", "if", "elif", "else", "def",
                "return", "liste", "dictionnaire", "tuple", "range", "import", "str", "int", "float"),
-    "javascript": ("JavaScript", "console.log", "const", "let", "function", "return", "tableau", "objet", "Node"),
+    "javascript": ("JavaScript", "console.log", "const", "let", "function", "return", "tableau", "objet", "Node",
+                   "async", "await", "Promise", "fetch", "DOM", "querySelector", "addEventListener", "map", "filter",
+                   "reduce", "closure", "JSON", "import", "export", "npm"),
+    "cpp": ("C++", "g++", "clang++", "CMake", "CTest", "std::cout", "std::vector", "const", "pointeur",
+            "référence", "RAII", "compilateur", "éditeur de liens"),
     "shell": ("Linux", "terminal", "commande", "dossier", "bash", "cd", "ls", "chmod", "sudo", "grep", "pipe",
               "SSH", "systemd", "journalctl", "Docker", "git", "commit", "branche", "merge", "rebase", "diff",
               "stash", "reflog", "pull", "push", "remote"),
@@ -83,6 +94,11 @@ VOICE_TERMS = {
 
 def _reject_json_constant(value):
     raise ValueError(f"Valeur JSON non standard : {value}")
+
+
+def _json_float(text):
+    value = float(text)
+    return value if math.isfinite(value) else _reject_json_constant(text)  # 1e999 is read as an infinity
 
 
 def _repair_surrogates(text):
@@ -127,11 +143,11 @@ def is_known_host(name):
         return True
     except ValueError:
         pass
-    if name == "localhost" or name.endswith((".localhost", ".local", ".ts.net")):
-        return True
     if name == socket.gethostname().lower() or name in _extra_host_names():
         return True
-    return "." not in name and HOST_LABEL.fullmatch(name) is not None
+    if not all(HOST_LABEL.fullmatch(label) for label in name.split(".")):
+        return False
+    return "." not in name or name.endswith((".localhost", ".local", ".ts.net"))
 
 
 class KenobiServer(ThreadingHTTPServer, StateStore):
@@ -167,7 +183,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     # Seconds a connection may stay silent (no request, or a body that stops coming) before it is closed. Streams
     # are not concerned: they write, and the server waits for the model, not for the socket.
     timeout = 30
-    unread_body = 0  # bytes of a refused body still to come
+    unread_body = 0  # bytes of the body still to come
 
     @property
     def space(self):
@@ -228,6 +244,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         gateway.log_error(f"erreur interne sur {self.command} {urlsplit(self.path).path[:120]}", error)
 
     def _handle_errors(self, action):
+        self.unread_body = self._announced_body()
         try:
             self._answer_errors(action)
         except CLIENT_GONE:
@@ -261,7 +278,11 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             pass
         except Exception as error:
             self._log_unexpected(error)
-            self._send_error_json(500, "Erreur interne de Kenobi.")
+            if isinstance(error, OSError) and error.errno in DISK_FULL:
+                self._send_error_json(507, "Le disque de l’ordinateur qui héberge Kenobi est plein : rien ne "
+                                           "s’enregistre tant qu’il n’a pas de place libre.")
+            else:
+                self._send_error_json(500, "Erreur interne de Kenobi.")
 
     def _serve(self, route):
         """Every method comes in here: a `Host` that is not this computer's is refused before any route runs.
@@ -293,7 +314,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         self._serve(self._other_method)
 
     def do_HEAD(self):
-        self._serve(self._other_method)
+        self._serve(self._get)  # the same answer: _send_bytes leaves its body out
 
     def _other_method(self):
         """Methods no route takes: 405 with Allow on a path that exists, 404 on one that does not."""
@@ -309,7 +330,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
     def _allowed_methods(self, path):
         allowed = []
         if path in self._get_routes() or path in STATIC_FILES:
-            allowed.append("GET")
+            allowed += ["GET", "HEAD"]
         if path in self._post_routes():
             allowed.append("POST")
         return allowed
@@ -471,7 +492,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     def _post_state(self):
         expected = (self.headers.get("If-Match") or "").strip().strip('"') or None
-        tag = self.space.save_state(self._read_json_body(), expected)
+        too_big = (f"Ton parcours dépasse {_size_label(MAX_STATE_BYTES)} et ne s’enregistre plus. Supprime un cours "
+                   "dont tu n’as plus besoin : une copie part à la corbeille, et le reste s’enregistre.")
+        tag = self.space.save_state(self._read_json_body(MAX_STATE_BYTES, too_big), expected)
         self._send_json(200, {"ok": True, "tag": tag}, {"ETag": f'"{tag}"'})
 
     # ── Passerelle vocale (lignes d'appel extérieures) ──────────────────────
@@ -487,7 +510,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             raise gateway.GatewayError(error.status, error.message) from None
         gateway.heard_text(payload)  # une demande invalide reçoit son code d'erreur avant le flux
         if not payload.get("stream"):
-            self._send_json(200, gateway.complete(self.server, payload))
+            with self._cancel_if_client_leaves() as cancel:
+                reply = gateway.complete(self.server, payload, cancel=cancel)
+            self._send_json(200, reply)
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -502,7 +527,9 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            gateway.stream(self.server, payload, write, cancel=gateway.new_cancel())
+            # The caller who cuts in hangs up on the reply: it stops at once, or the next sentence would wait for it.
+            with self._cancel_if_client_leaves() as cancel:
+                gateway.stream(self.server, payload, write, cancel=cancel)
         except CLIENT_GONE:
             pass
 
@@ -512,9 +539,35 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         return {"settings": self.space.settings, "data_dir": self.space.data_dir,
                 "runtime_dir": self.space.runtime_dir}
 
+    @contextmanager
+    def _cancel_if_client_leaves(self):
+        """A `Cancel` set as soon as the client closes its connection, for an answer that writes nothing before its end:
+        nobody would read it, and the model would be paid to finish it."""
+        cancel, answered = providers.Cancel(), threading.Event()
+
+        def watch():
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(self.connection, selectors.EVENT_READ)
+                    while not answered.is_set():
+                        if selector.select(0.2):
+                            if not self.connection.recv(1, socket.MSG_PEEK):
+                                cancel.set()
+                            return  # gone, or sending something more: still there
+            except (OSError, ValueError):
+                cancel.set()
+
+        threading.Thread(target=watch, daemon=True).start()
+        try:
+            yield cancel
+        finally:
+            answered.set()
+
     def _post_chat(self):
         payload = self._read_json_body()
-        self._send_json(200, tutor.chat(self.space.load_state(), payload, **self._reply_options()))
+        with self._cancel_if_client_leaves() as cancel:
+            reply = tutor.chat(self.space.load_state(), payload, cancel=cancel, **self._reply_options())
+        self._send_json(200, reply)
 
     def _start_stream(self):
         self.send_response(200)
@@ -586,7 +639,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             base = typed or preset["baseUrl"]
         else:
             base = preset["baseUrl"]
-        key = str(wanted.get("apiKey") or "").strip()
+        key = settings_module._clean_key(wanted.get("apiKey"))
         if not key and saved["provider"] == preset["id"] and saved["baseUrl"] == base:
             key = saved["apiKey"]
         if not key and preset.get("env") and self.allow_env_keys:
@@ -606,16 +659,32 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Cours ───────────────────────────────────────────────────────────────
 
+    def _taken_course_ids(self, document):
+        """The ids a new course cannot take: those of the state, those of the trash, and those of the other documents
+        kept by an import (a course joins the state when the page saves it). The same document finds its folder back.
+        Called under `state_lock`."""
+        space = self.space
+        taken = {course.get("id") for course in space.load_state().get("courses") or []}
+        trash = space.trash_dir()
+        if trash.is_dir():
+            taken |= {entry.name.rsplit("-", 2)[0] for entry in trash.iterdir()}
+        kept = space.runtime_dir.glob("*/COURSE.md")
+        return taken | {path.parent.name for path in kept if path.read_bytes() != document}
+
+    def _keep_document(self, course, document):
+        with self.space.state_lock:
+            # Again: an analysis lasts, and another import may have taken the id meanwhile.
+            course["id"] = courses._unique(course["id"], self._taken_course_ids(document), 24)
+            _atomic_write(self.space.runtime_dir / course["id"] / "COURSE.md", document)
+
     def _post_course_import(self):
         """Importe un cours Markdown : flux SSE progress, puis done {course, notice} ou error."""
         payload = self._read_json_body()
         filename = str(payload.get("filename") or "cours.md")[:120]
         text = courses.check_document(payload.get("markdown"))
-        state = self.space.load_state()
-        existing = {course.get("id") for course in state.get("courses") or []}
-        trash = self.space.runtime_dir / "corbeille"
-        if trash.is_dir():
-            existing |= {entry.name.rsplit("-", 2)[0] for entry in trash.iterdir()}
+        document = text.encode("utf-8")
+        with self.space.state_lock:
+            existing = self._taken_course_ids(document)
         ai = self.space.settings.ai() if payload.get("useAi", True) else None
         emit = self._start_stream()
         last = [0.0]
@@ -630,7 +699,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
             emit("progress", {"stage": "analysis" if analysed else "outline", "chars": len(text),
                               "model": ai["model"] if analysed else ""})
             course, notice = courses.import_course(text, filename, ai=ai, existing_ids=existing, on_progress=on_progress)
-            _atomic_write(self.space.runtime_dir / course["id"] / "COURSE.md", text.encode("utf-8"))
+            self._keep_document(course, document)
             emit("done", {"course": course, "notice": notice})
         except (courses.CourseError, providers.ProviderError) as error:
             self._emit_quietly(emit, {"message": getattr(error, "message", str(error)), "status": 400})
@@ -715,6 +784,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"voices": self.space.voice.voices(key or None)}, {"Cache-Control": "no-store"})
 
     def _post_voice_test(self):
+        self._require_settings_access()
         self._read_json_body()
         self._send_json(200, self.space.voice.test(), {"Cache-Control": "no-store"})
 
@@ -727,7 +797,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                               "problem": status["problem"], "engine": status["label"]}, {"Cache-Control": "no-store"})
 
     def _voice_terms(self, state, place):
-        course = tutor._course_by_id(state, place["courseId"])
+        # On the home page, the course he is taking: without its words, Whisper writes « piton » for « Python ».
+        course = tutor._course_by_id(state, place["courseId"] or state.get("activeCourseId"))
         terms = ["Kenobi"]
         name = self.space.settings.learner_name()
         if name:
@@ -765,6 +836,7 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
                 audio = base64.b64decode(raw, validate=True)
             except (binascii.Error, ValueError) as error:
                 raise ApiError(400, "Enregistrement illisible.") from error
+            voice_module.check_wav(audio)  # refused with its own status, before the stream answers 200
         else:
             text = str(payload.get("text") or "").strip()
             if not text:
@@ -785,7 +857,13 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
 
     # ── Corps des requêtes ──────────────────────────────────────────────────
 
-    def _read_body(self, limit):
+    def _announced_body(self):
+        try:
+            return max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            return 0
+
+    def _read_body(self, limit, too_big=None):
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             raise ApiError(411, "Content-Length requis.")
@@ -796,9 +874,8 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         if length < 0:
             raise ApiError(400, "Content-Length invalide.")
         if length > limit:
-            self.close_connection = True
-            self.unread_body = length  # dropped once the 413 is sent, see _discard_unread
-            raise ApiError(413, f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
+            raise ApiError(413, too_big or f"Le corps de la requête ne doit pas dépasser {_size_label(limit)}.")
+        self.unread_body = 0
         try:
             body = self.rfile.read(length)
         except socket.timeout as error:
@@ -809,14 +886,16 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         return body
 
     def _discard_unread(self):
-        """Reads and drops the body of a refused request, in small blocks, once the answer is sent.
+        """Reads and drops the body that no route has read, in small blocks, once the answer is sent.
 
         A client that sends its whole body before reading would otherwise get a broken connection instead of the
-        413. A body past MAX_DISCARD_BYTES, or one that stops coming (the timeout), is not waited for.
+        403, the 404 or the 413. A body past MAX_DISCARD_BYTES, or one that stops coming (the timeout), is not
+        waited for.
         """
         remaining, self.unread_body = self.unread_body, 0
         if not remaining:
             return
+        self.close_connection = True
         try:
             # The answer is complete: a client that waits for the end of it can stop waiting.
             self.connection.shutdown(socket.SHUT_WR)
@@ -828,13 +907,14 @@ class KenobiRequestHandler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _read_json_body(self, limit=MAX_STATE_BYTES):
+    def _read_json_body(self, limit=MAX_BODY_BYTES, too_big=None):
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             raise ApiError(415, "Content-Type application/json requis.")
-        body = self._read_body(limit)
+        body = self._read_body(limit, too_big)
         try:
-            value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant)
+            value = json.loads(_repair_surrogates(body.decode("utf-8")), parse_constant=_reject_json_constant,
+                               parse_float=_json_float)
         except (UnicodeDecodeError, ValueError, RecursionError) as error:
             raise ApiError(400, "Corps JSON invalide.") from error
         if not isinstance(value, dict):
@@ -935,16 +1015,26 @@ def create_server(port=None, data_dir=None, static_dir=None, config_dir=None, vo
     return KenobiServer((HOST, port), data_dir, static_dir, config_dir, voice_dir)
 
 
-def _stop_on_sigterm(signum, frame):
-    # The same clean way out as Ctrl+C: the `finally` of main() closes the server and the local voice engine.
+def _interrupt(signum, frame):
     raise KeyboardInterrupt
+
+
+def _catch_stops():
+    """Whatever stops the server closes it like Ctrl+C: the `finally` of main() ends the local voice engine and removes its
+    sounds. SIGHUP is a window that is closed (nohup has it ignored: it stays so), SIGBREAK is Ctrl+Break."""
+    for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+        signum = getattr(signal, name, None)
+        if signum is not None and signal.getsignal(signum) != signal.SIG_IGN:
+            with suppress(ValueError, OSError):
+                signal.signal(signum, _interrupt)
 
 
 def main():
     server = create_server()
     host, port = server.server_address
     try:
-        signal.signal(signal.SIGTERM, _stop_on_sigterm)
+        _catch_stops()
+        voice_module.remove_old_sounds()
         print(f"Kenobi disponible sur http://{host}:{port}/", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:

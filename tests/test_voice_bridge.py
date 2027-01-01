@@ -4,6 +4,7 @@ import contextlib
 import errno
 import hashlib
 import http.client
+import http.server
 import importlib.util
 import io
 import json
@@ -27,6 +28,13 @@ import wave
 from pathlib import Path
 from unittest import mock
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+    from parity_helper import NODE
+except ImportError:  # run as tests.test_voice_bridge
+    from tests import hermetic  # noqa: F401
+    from tests.parity_helper import NODE
+
 import voice
 import voice_bridge as vb
 
@@ -35,6 +43,7 @@ BRIDGE = ROOT / "voice_bridge.py"
 MARKER = 'EMBEDDED_KENOBI_URL = ""'
 ORIGIN = "https://example.github.io"
 PAGE = "https://motmot3000.github.io/Kenobi-tutor-IA/"
+ONE_TIME = r"[ACDEFGHJKMNPQRTVWXY2-9]{4}-[ACDEFGHJKMNPQRTVWXY2-9]{4}"
 WINDOWS = os.name == "nt"
 
 try:
@@ -63,6 +72,14 @@ def wav_bytes(seconds=1.0, rate=16000, channels=1, width=2):
     return buffer.getvalue()
 
 
+def extensible_wav(seconds=1.0, rate=16000, subformat=vb.PCM_SUBFORMAT):
+    """The same recording with the « extensible » header (WAVE_FORMAT_EXTENSIBLE) that some programs write."""
+    data = struct.pack("<h", 1000) * int(seconds * rate)
+    header = struct.pack("<HHIIHHHHI", 0xFFFE, 1, rate, rate * 2, 2, 16, 22, 16, 4) + subformat
+    chunks = b"".join(name + struct.pack("<I", len(body)) + body for name, body in ((b"fmt ", header), (b"data", data)))
+    return b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks
+
+
 SPOKEN = wav_bytes(0.2, 22050)
 
 
@@ -87,13 +104,13 @@ class FakeEngine:
     def info(self):
         return {"ready": True, "voice": vb.VOICE, "speakers": list(vb.SPEAKERS), "stt": "small"}
 
-    def transcribe(self, audio, language, prompt):
+    def transcribe(self, audio, language, prompt, gone):
         self.calls.append(("stt", audio, language, prompt))
         if self.error:
             raise self.error
         return "c'est quoi une boucle"
 
-    def speak(self, text, voice_name):
+    def speak(self, text, voice_name, gone):
         self.calls.append(("tts", text, voice_name))
         if self.error:
             raise self.error
@@ -261,11 +278,39 @@ class TokenTests(unittest.TestCase):
                 self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
 
 
+    @unittest.skipIf(WINDOWS, "file modes and links")
+    def test_writing_the_token_touches_nothing_else(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shared, mine = Path(folder) / "shared", Path(folder) / "mine.txt"
+            shared.mkdir()
+            os.chmod(shared, 0o755)
+            mine.write_text("mine")
+            for name in ("token", f".token.{os.getpid()}"):  # links left where the token, or its draft, is written
+                os.symlink(mine, shared / name)
+            token = vb.VoiceBridge(FakeEngine(), port=0, token_file=shared / "token").load_or_create_token()
+            self.assertEqual(vb.read_token(shared / "token"), token)
+            self.assertEqual(mine.read_text(), "mine")
+            self.assertEqual(oct(shared.stat().st_mode & 0o777), "0o755")
+            new = Path(folder) / "new" / "folder"
+            vb.write_private(new / "token", token)
+            self.assertEqual([oct(path.stat().st_mode & 0o777) for path in (new, new / "token")], ["0o700", "0o600"])
+            self.assertEqual([path.name for path in new.iterdir()], ["token"])
+
+    def test_a_token_that_cannot_be_written_leaves_no_draft(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(vb.os, "replace", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                    self.assertRaises(OSError):
+                vb.write_private(Path(folder) / "token", "a" * 48)
+            self.assertEqual(os.listdir(folder), [])
+
+
 class RequestHelperTests(unittest.TestCase):
     def test_recordings_are_checked(self):
         self.assertAlmostEqual(vb.check_wav(wav_bytes(1.5)), 1.5, places=2)
         self.assertAlmostEqual(vb.check_wav(wav_bytes(2, 44100, channels=2)), 2.0, places=2)
+        self.assertAlmostEqual(vb.check_wav(extensible_wav(1.5)), 1.5, places=2)  # `wave` alone: from Python 3.12
         for audio, status in ((b"", 400), (b"RIFF pas un wav", 400), (wav_bytes(1, width=1), 400),
+                              (extensible_wav(subformat=b"\x03" + vb.PCM_SUBFORMAT[1:]), 400),  # not PCM
                               (wav_bytes(1, rate=4000), 400), (wav_bytes(0), 400), (wav_bytes(61, 8000), 413),
                               (b"\x00" * (vb.MAX_AUDIO + 1), 413)):
             with self.subTest(size=len(audio)):
@@ -280,6 +325,12 @@ class RequestHelperTests(unittest.TestCase):
         for value in ("français", "f", "12", "fr;en"):
             with self.subTest(value=value), self.assertRaises(vb.VoiceBridgeError):
                 vb.parse_language(value)
+
+    def test_the_page_gets_the_spaces_and_apostrophes_of_its_own_texts(self):
+        self.assertEqual(vb.typeset("Il manque l'enregistrement : le champ « file »."),
+                         "Il manque l’enregistrement\u00a0: le champ «\u00a0file\u00a0».")
+        detail = "ModuleNotFoundError: No module named 'piper' (http://127.0.0.1:8196)"  # not French: left as it is
+        self.assertEqual(vb.typeset(detail), detail)
 
     def test_the_limits_are_those_of_voice_py(self):
         self.assertEqual((vb.MAX_AUDIO, vb.MAX_SECONDS, vb.MAX_TEXT, vb.IDLE_SECONDS),
@@ -359,7 +410,7 @@ class SecurityTests(BridgeCase):
         status, headers, body = self.call("GET", "/health")
         self.assertEqual(status, 200)
         self.assertEqual(headers["content-type"], "application/json; charset=utf-8")
-        self.assertEqual(json.loads(body), {"ok": True, "app": "kenobi-voice", "version": "1.0.0", "protocol": 1,
+        self.assertEqual(json.loads(body), {"ok": True, "app": "kenobi-voice", "version": "1.1.0", "protocol": 2,
                                             "ready": True, "voice": "fr_FR-upmc-medium",
                                             "speakers": ["pierre", "jessica"], "stt": "small"})
         self.assertNotIn(self.token, body.decode())
@@ -452,6 +503,92 @@ class SecurityTests(BridgeCase):
         self.assertEqual(self.call("GET", "/v1/models?x=1", token=self.token)[0], 200)
 
 
+class PairingTests(BridgeCase):
+    def pair(self, code, origin=ORIGIN, **options):
+        body = code if isinstance(code, bytes) else json.dumps({"code": code}).encode()
+        status, headers, data = self.call("POST", "/pair", body=body, headers={"Content-Type": "application/json"},
+                                          origin=origin, **options)
+        return status, headers, json.loads(data)
+
+    def sign(self, written):
+        """The code as the page sends it: without the port nor the dash."""
+        port, *halves = written.split("-")
+        self.assertEqual(port, str(self.port))
+        return "".join(halves)
+
+    def test_a_code_is_worth_the_token_once(self):
+        for written in (self.bridge.link_code(), self.bridge.window_code()):
+            self.assertRegex(written, rf"^{self.port}-{ONE_TIME}$")
+            self.assertNotIn(self.token, written)
+            status, headers, answer = self.pair(self.sign(written))
+            self.assertEqual((status, answer), (200, {"token": self.token}))
+            self.assertEqual((headers["access-control-allow-origin"], headers["cache-control"]), (ORIGIN, "no-store"))
+            status, headers, answer = self.pair(self.sign(written))
+            self.assertEqual((status, headers["access-control-allow-origin"], answer["error"]["type"]),
+                             (403, ORIGIN, "auth"))
+            self.assertNotIn(self.token, json.dumps(answer))
+
+    def test_the_window_keeps_its_code_until_it_has_served(self):
+        first = self.bridge.window_code()
+        self.bridge.link_code()
+        self.assertEqual(self.bridge.window_code(), first)
+        self.assertEqual(self.pair(self.sign(first))[0], 200)
+        second = self.bridge.window_code()
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.pair(self.sign(second))[0], 200)
+
+    def test_the_code_of_the_link_does_not_last(self):
+        with mock.patch.object(vb, "LINK_SECONDS", 0):
+            late = self.bridge.link_code()
+        self.assertEqual(self.pair(self.sign(late))[0], 403)
+        self.assertEqual(self.pair(self.sign(self.bridge.link_code()))[0], 200)
+
+    def test_codes_cannot_be_guessed_one_after_the_other(self):
+        written = self.bridge.window_code()
+        for wrong in ["AAAAAAAA"] * vb.CODE_TRIES + ["CCCCCCCC", "DDDDDDDD"]:
+            self.assertEqual(self.pair(wrong)[0], 403)
+        self.assertEqual(self.pair(self.sign(written))[0], 200)  # a few mistakes, or the same one again, are allowed
+        written, link = self.bridge.window_code(), self.bridge.link_code()
+        for wrong in ("AAAAAAAA", "", None, 12, "é" * 8):
+            self.assertEqual(self.pair(wrong)[0], 403)
+        self.assertEqual(self.pair(self.sign(written))[0], 403)
+        self.assertEqual(self.pair(self.sign(link))[0], 403)
+        self.assertNotEqual(self.bridge.window_code(), written)  # the window has another one to show
+
+    def test_only_a_page_of_kenobi_gets_the_token(self):
+        code = self.sign(self.bridge.window_code())
+        for origin in (None, "https://evil.test", "null"):
+            with self.subTest(origin=origin):
+                status, headers, answer = self.pair(code, origin=origin)
+                self.assertEqual((status, answer["error"]["type"]), (403, "forbidden"))
+                self.assertNotIn("access-control-allow-origin", headers)
+        self.assertEqual(self.pair(code, host=f"evil.test:{self.port}")[0], 403)
+        self.assertEqual(self.call("GET", "/pair", origin=ORIGIN)[0], 405)
+        for body in (b"{pas du json", b"[1]", b"[" * 60000):
+            with self.subTest(body=body[:12]):
+                self.assertEqual(self.pair(body)[0], 400)
+        self.assertEqual(self.pair(code)[0], 200)  # none of these used the code up
+
+    @unittest.skipUnless(NODE, "node absent")
+    def test_the_page_and_the_bridge_speak_the_same_way(self):
+        # browser/voice.js itself against the bridge, with the Origin a browser would add.
+        script = ("const V = require(process.argv[1]);"
+                  "const fetchImpl = (url, init) => fetch(url, { ...init, headers: { ...init.headers, Origin: process.argv[2] } });"
+                  "const say = (value) => console.log(JSON.stringify(value));"
+                  "V.redeemCode(process.argv[3], { fetchImpl }).then((pairing) => say({ pairing }), (error) => say({ error: error.message }));")
+
+        def redeem(code):
+            result = subprocess.run([NODE, "-e", script, str(ROOT / "browser" / "voice.js"), ORIGIN, code],
+                                    stdout=subprocess.PIPE, text=True, encoding="utf-8", timeout=60, check=True)
+            return json.loads(result.stdout)
+
+        code = self.bridge.window_code()
+        self.assertEqual(redeem(f"  {code.lower()}\n"), {"pairing": f"{self.port}-{self.token}"})
+        self.assertIn("ne sert plus", redeem(code)["error"])
+        old = f"{self.port}-{self.token}"  # what a bridge before 1.1 shows
+        self.assertEqual(redeem(old), {"pairing": old})
+
+
 class TranscriptionTests(BridgeCase):
     def test_a_recording_is_transcribed(self):
         audio = wav_bytes(1.5)
@@ -540,7 +677,7 @@ class TranscriptionTests(BridgeCase):
                 self.assertEqual(headers["access-control-allow-origin"], ORIGIN)
                 error = json.loads(answer)["error"]
                 self.assertEqual(error["type"], "invalid_request_error")
-                self.assertIn(words, error["message"])
+                self.assertIn(vb.typeset(words), error["message"])
         self.assertEqual(self.engine.calls, [])
 
     def test_too_big_a_body_gets_an_answer_not_a_reset(self):
@@ -591,6 +728,38 @@ class TranscriptionTests(BridgeCase):
             finally:
                 stop.set()
             return int(data.split(b" ")[1]), time.monotonic() - begin
+
+    def test_a_head_sent_a_few_bytes_at_a_time_is_cut_at_its_deadline(self):
+        with mock.patch.object(vb, "HEAD_SECONDS", 1), \
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.2) as sock:
+            begin = time.monotonic()
+            sock.sendall(b"GET /health HTTP/1.1\r\nX-Slow: ")
+            while time.monotonic() - begin < 10:
+                try:
+                    sock.sendall(b"x")
+                    if not sock.recv(1):
+                        break
+                except socket.timeout:
+                    pass  # still open: one more byte
+                except OSError:
+                    break
+            self.assertLess(time.monotonic() - begin, 5)
+
+    def test_silent_connections_are_limited_and_leave_their_place(self):
+        idle = [socket.create_connection(("127.0.0.1", self.port), timeout=10) for _ in range(vb.MAX_CONNECTIONS)]
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+                self.assertEqual(sock.recv(1), b"")  # one too many: closed at once
+        finally:
+            for sock in idle:
+                sock.close()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                self.assertEqual(self.call("GET", "/health")[0], 200)
+                return
+            time.sleep(0.05)
+        self.fail("the places were not given back")
 
     def drip_head(self, token):
         return (f"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nAuthorization: Bearer {token}\r\n"
@@ -664,7 +833,7 @@ class SpeechTests(BridgeCase):
                 self.assertEqual(headers["content-type"], "application/json; charset=utf-8")
                 error = json.loads(data)["error"]
                 self.assertEqual(error["type"], "invalid_request_error")
-                self.assertIn(words, error["message"])
+                self.assertIn(vb.typeset(words), error["message"])
         status, _, data = self.speech(b" " * (vb.MAX_JSON + 1))
         self.assertEqual(status, 413)
         self.assertEqual(self.engine.calls, [])
@@ -673,11 +842,41 @@ class SpeechTests(BridgeCase):
         self.engine.error = vb.unavailable("La voix locale s'est arrêtée : elle redémarre à la prochaine demande.")
         status, headers, data = self.speech({"input": "Salut"}, origin=ORIGIN)
         self.assertEqual((status, headers["access-control-allow-origin"]), (503, ORIGIN))
-        self.assertEqual(json.loads(data)["error"], {"message": self.engine.error.message, "type": "unavailable"})
+        self.assertEqual(json.loads(data)["error"], {
+            "message": "La voix locale s’est arrêtée\u00a0: elle redémarre à la prochaine demande.", "type": "unavailable"})
         self.engine.error = RuntimeError("détail interne")
         status, _, data = self.speech({"input": "Salut"})
         self.assertEqual(status, 500)
         self.assertNotIn("détail interne", data.decode())
+
+
+class HangUpTests(BridgeCase):
+    def test_the_engine_learns_that_the_page_has_hung_up(self):
+        started, hung_up, seen = threading.Event(), threading.Event(), []
+
+        def speak(text, voice_name, gone):
+            seen.append(gone())
+            started.set()
+            hung_up.wait(10)
+            deadline = time.monotonic() + 10
+            while not gone() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            seen.append(gone())
+            return SPOKEN
+
+        body = json.dumps({"input": "Bonjour"}).encode()
+        with mock.patch.object(self.engine, "speak", speak), \
+                socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall((f"POST /v1/audio/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                          f"Authorization: Bearer {self.token}\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body)
+            self.assertTrue(started.wait(10))
+            sock.close()
+            hung_up.set()
+            deadline = time.monotonic() + 10
+            while len(seen) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(seen, [False, True])
+        self.assertEqual(self.speech({"input": "Suite"})[0], 200)
 
 
 class QuietWindowTests(BridgeCase):
@@ -695,11 +894,12 @@ class QuietWindowTests(BridgeCase):
                 self.speech({"input": "Phrase confidentielle"}, origin="https://evil.test")
         lines = written.getvalue().splitlines()
         self.assertNotIn("confidentiel", written.getvalue())
+        self.assertNotIn(self.token, written.getvalue())
         self.assertEqual(lines, [
             "Kenobi est branché (https://example.github.io).",
             "Un programme de cet ordinateur utilise la voix.",
             "Refusé : une demande avec un code faux ou ancien. Le code à coller dans Kenobi est :",
-            f"  {self.bridge.pairing_code}",
+            f"  {self.bridge.window_code()}",
             "Refusé : la page https://evil.test n'est pas Kenobi. Si c'en est bien un, relance ce pont avec : "
             "--kenobi https://evil.test",
         ])
@@ -797,10 +997,10 @@ class ManifestTests(unittest.TestCase):
         return json.loads((self.root / "manifest.json").read_text(encoding="utf-8")), python
 
     def test_the_install_is_the_one_of_the_installer(self):
-        for name in ("PACKAGES", "PACKAGE_HASHES", "VOICE", "VOICE_REVISION", "VOICE_URL", "VOICE_FILES",
-                     "WHISPER_MODELS", "WHISPER_REVISIONS", "WHISPER_FILES", "TEST_SENTENCE"):
+        for name in ("PACKAGES", "PACKAGE_HASHES", "VOICE", "VOICE_URL", "VOICE_FILES", "WHISPER_MODELS",
+                     "WHISPER_REVISIONS", "WHISPER_FILES", "SMOKE_SENTENCE", "_requirements"):
             with self.subTest(name=name):
-                self.assertEqual(getattr(vb, name), getattr(self.installer, name))
+                self.assertIs(getattr(vb, name), getattr(self.installer, name))  # written once
         self.assertEqual(vb.venv_python(self.root), self.installer.venv_python(self.root))
 
     def test_the_worker_role_has_the_values_of_voice_worker(self):
@@ -810,9 +1010,44 @@ class ManifestTests(unittest.TestCase):
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
                 with contextlib.suppress(ValueError):
                     constants[node.targets[0].id] = ast.literal_eval(node.value)
-        self.assertEqual(constants, {"MAX_TEXT": vb.MAX_TEXT, "MAX_SECONDS": vb.WORKER_MAX_SECONDS,
-                                     "EDGE_MS": vb.EDGE_MS, "SILENCE_FRACTION": vb.SILENCE_FRACTION,
-                                     "PEAK_TARGET": vb.PEAK_TARGET, "STT_RATE": vb.STT_RATE})
+        self.assertEqual(constants, {"MAX_TEXT": vb.MAX_TEXT, "MAX_PROMPT": vb.MAX_PROMPT,
+                                     "MAX_SECONDS": vb.WORKER_MAX_SECONDS, "EDGE_MS": vb.EDGE_MS,
+                                     "SILENCE_FRACTION": vb.SILENCE_FRACTION, "PEAK_TARGET": vb.PEAK_TARGET,
+                                     "STT_RATE": vb.STT_RATE, "PCM_SUBFORMAT": vb.PCM_SUBFORMAT})
+
+    def test_the_worker_role_is_a_copy_of_voice_worker(self):
+        # The bridge is downloaded as a single file: it cannot import voice_worker.py, so nothing may change in only one.
+        class Plain(ast.NodeTransformer):
+            """Without what differs on purpose: the docstrings, one name, and numpy, which the bridge imports late."""
+
+            def visit_FunctionDef(self, node):
+                self.generic_visit(node)
+                body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+                node.body = [line for line in body if ast.dump(line) != ast.dump(ast.parse("np = _numpy()").body[0])]
+                return node
+
+            def visit_Name(self, node):
+                node.id = "MAX_SECONDS" if node.id == "WORKER_MAX_SECONDS" else node.id
+                return node
+
+        def functions(path, main):
+            found = {}
+            for node in Plain().visit(ast.parse(path.read_text(encoding="utf-8"))).body:
+                if isinstance(node, ast.FunctionDef):
+                    lines = node.body
+                    if node.name == main:  # from the command line, read, to the end of the dialogue
+                        start = next(index for index, line in enumerate(lines) if isinstance(line, ast.Assign)
+                                     and getattr(line.targets[0], "id", "") == "args")
+                        lines = [line for line in lines[start + 1:] if not isinstance(line, ast.Return)]
+                    found["dialogue" if node.name == main else node.name] = [ast.dump(line) for line in lines]
+            return found
+
+        theirs, ours = functions(ROOT / "voice_worker.py", "main"), functions(BRIDGE, "worker_main")
+        self.assertEqual(set(theirs), {"_samples", "_pcm", "pcm_trim", "pcm_normalize", "plain_pcm", "read_wav",
+                                       "dialogue"})
+        for name, lines in theirs.items():
+            with self.subTest(function=name):
+                self.assertEqual(ours[name], lines)
 
     def test_the_manifest_is_written_field_for_field_like_the_installer(self):
         theirs, python = self.run_installer("medium")
@@ -822,6 +1057,16 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(theirs.pop("installedAt"), stamp)
         self.assertRegex(ours.pop("installedAt"), stamp)
         self.assertEqual(ours, theirs)
+
+    def test_a_manifest_that_cannot_be_written_leaves_the_one_that_was_there(self):
+        before, _python = self.run_installer("base")
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(vb.os, "fsync", side_effect=full), self.assertRaises(AssertionError):
+            self.run_installer("medium")  # the installer stops with an error
+        self.assertEqual(json.loads((self.root / "manifest.json").read_text(encoding="utf-8")), before)
+        vb.write_whole(self.root / "manifest.json", "{}\n")
+        self.assertEqual((self.root / "manifest.json").read_text(encoding="utf-8"), "{}\n")
+        self.assertFalse((self.root / "manifest.json.part").exists())
 
     def test_an_installation_made_by_either_one_is_used_by_the_other(self):
         _manifest, python = self.run_installer()
@@ -942,16 +1187,41 @@ class PinnedFilesTests(unittest.TestCase):
 
     def test_every_package_has_the_hashes_of_its_files(self):
         self.assertEqual(set(vb.PACKAGE_HASHES), set(vb.PACKAGES))
-        for package, hashes in vb.PACKAGE_HASHES.items():
+        packages = [*vb.PACKAGE_HASHES.items(), *vb.DEPENDENCY_HASHES.items()]
+        for package, hashes in packages:
+            self.assertRegex(package, r"^[a-z0-9-]+==[0-9.]+( ; .+)?$")  # one version, sometimes for some systems
             self.assertGreater(len(hashes), 0, package)
-            self.assertEqual(len(set(hashes)), len(hashes), package)
             for digest in hashes:
                 self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        digests = [digest for _package, hashes in packages for digest in hashes]
+        self.assertEqual(len(set(digests)), len(digests))
         lines = vb._requirements().splitlines()
-        self.assertEqual(len(lines), len(vb.PACKAGES))
-        for package, line in zip(vb.PACKAGES, lines):
+        self.assertEqual(len(lines), len(packages))
+        for (package, hashes), line in zip(packages, lines):
             self.assertTrue(line.startswith(package + " --hash=sha256:"))
-            self.assertEqual(line.count("--hash=sha256:"), len(vb.PACKAGE_HASHES[package]))
+            self.assertEqual(line.count("--hash=sha256:"), len(hashes))
+
+    def test_each_python_and_each_system_gets_one_version_of_each_package(self):
+        class Version(str):  # "3.9" < "3.10"
+            def key(self):
+                return tuple(int(part) for part in self.split("."))
+
+            def __lt__(self, other):
+                return self.key() < Version(other).key()
+
+            def __ge__(self, other):
+                return not self < other
+
+        always = {"numpy", "onnxruntime", "filelock"}  # those that change with the system
+        always |= {package.split("==")[0] for package in [*vb.PACKAGES, *vb.DEPENDENCY_HASHES] if ";" not in package}
+        for minor in range(vb.FIRST_PYTHON[1], vb.LAST_PYTHON[1] + 1):
+            for system in ("linux", "darwin", "win32"):
+                with self.subTest(python=minor, system=system):
+                    names = [package.split("==")[0] for package in [*vb.PACKAGES, *vb.DEPENDENCY_HASHES]
+                             if ";" not in package or eval(package.split(" ; ")[1], {  # noqa: S307 - our own text
+                                 "python_version": Version(f"3.{minor}"), "sys_platform": system})]
+                    self.assertEqual(len(names), len(set(names)))
+                    self.assertLessEqual(always, set(names))
 
     def test_the_two_fingerprints(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1039,12 +1309,44 @@ class FetchTests(unittest.TestCase):
         self.assertIn("empreinte", str(caught.exception))
         with self.assertRaises(vb.Failure) as caught:  # more than expected: stopped before the disk fills
             self.fetch(FakeResponse([self.DATA, b"plus"]))
-        self.assertIn("empreinte", str(caught.exception))
+        self.assertIn("plus gros que prévu", str(caught.exception))
         with self.assertRaises(vb.Failure) as caught:  # less: a cut download, to retry
             self.fetch(FakeResponse([self.DATA[:-1]]))
         self.assertIn("incomplet", str(caught.exception))
         self.assertFalse(self.part.exists())
         self.assertFalse(self.target.exists())
+
+    def test_a_download_that_comes_in_drops_is_given_up(self):
+        # A byte from time to time never reaches the timeout of a read, and a whole block would take days.
+        class Drops(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2000")
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    for _ in range(400):  # 20 s
+                        self.wfile.write(b"x")
+                        time.sleep(0.05)
+
+            def log_message(self, *arguments):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drops)
+        server.daemon_threads = True
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url, installer = f"http://127.0.0.1:{server.server_port}/voix.onnx", load_installer()
+        report = argparse.Namespace(step=quiet)
+        for name, module, download in (("bridge", vb, lambda *rest: vb.download(url, self.target, *rest)),
+                                       ("installer", installer, lambda *rest: installer.download(url, self.target, *rest))):
+            with self.subTest(name), mock.patch.object(module, "DOWNLOAD_SECONDS", 0.5):
+                begin = time.monotonic()
+                with self.assertRaises(vb.Failure) as caught:
+                    download(2000, sha256_of(b"x" * 2000), report if module is installer else quiet, "Voix", 48, 60)
+                self.assertLess(time.monotonic() - begin, 10)
+                self.assertIn("trop lent", str(caught.exception))
+                self.assertFalse(self.part.exists())
 
     def test_a_checked_file_is_kept_and_any_other_is_downloaded_again(self):
         self.target.write_bytes(self.DATA)
@@ -1147,10 +1449,11 @@ class VenvTests(unittest.TestCase):
 
 class InstallPackagesTests(unittest.TestCase):
     def install(self, uv=None, pip=True):
-        calls, requirements = [], []
+        calls, requirements, self.offline = [], [], []
 
         def run(arguments, failure, timeout=3600):
             calls.append([str(item) for item in arguments])
+            self.offline.append((os.environ.get("PIP_NO_INDEX"), os.environ.get("UV_OFFLINE")))
             if "-r" in arguments:
                 requirements.append(Path(arguments[arguments.index("-r") + 1]).read_text(encoding="utf-8"))
 
@@ -1159,17 +1462,19 @@ class InstallPackagesTests(unittest.TestCase):
             vb.install_packages(Path("/voix/venv/bin/python"), quiet)
         return calls, requirements
 
-    def test_the_named_packages_are_installed_only_if_every_file_matches_its_hash(self):
-        calls, requirements = self.install()
+    def test_nothing_is_downloaded_unless_its_hash_is_pinned(self):
+        with mock.patch.dict(os.environ, {"UV_OFFLINE": "0"}):
+            os.environ.pop("PIP_NO_INDEX", None)
+            calls, requirements = self.install()
+            self.assertEqual((os.environ.get("PIP_NO_INDEX"), os.environ["UV_OFFLINE"]), (None, "0"))  # as they were
         self.assertEqual(len(calls), 2)
         first, second = calls
         self.assertEqual(first[:5], ["/voix/venv/bin/python", "-m", "pip", "install", "--disable-pip-version-check"])
-        self.assertIn("--require-hashes", first)
-        self.assertIn("--no-deps", first)  # their dependencies are not in the file: pip resolves them next
+        self.assertEqual(first[5:-1], ["--require-hashes", "--no-deps", "--only-binary", ":all:", "-r"])
         self.assertEqual(requirements, [vb._requirements()])
-        self.assertNotIn("--require-hashes", second)
-        self.assertEqual(second[5:], list(vb.PACKAGES))
-        self.assertFalse(Path(first[first.index("-r") + 1]).exists())  # the temporary file is gone
+        self.assertEqual(second[5:], list(vb.PACKAGES))  # is anything missing? answered without the network
+        self.assertEqual(self.offline, [(None, "0"), ("1", "1")])
+        self.assertFalse(Path(first[-1]).exists())  # the temporary file is gone
 
     def test_uv_does_the_same_without_pip(self):
         calls, requirements = self.install(uv="/usr/bin/uv", pip=False)
@@ -1182,6 +1487,107 @@ class InstallPackagesTests(unittest.TestCase):
         with self.assertRaises(vb.Failure) as caught:
             self.install(pip=False)
         self.assertIn("Ni pip ni uv", str(caught.exception))
+
+
+class InstallationFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name) / "voice"
+
+    def attempts(self):
+        """What each installer says when its first step fails: anything else comes from the checks made before."""
+        if sys.version_info < (3, 10):
+            self.skipTest("installing the local voice requires Python 3.10+")
+        installer, written = load_installer(), io.StringIO()
+        with mock.patch.object(installer, "create_venv", side_effect=vb.Failure("première étape")), \
+                contextlib.redirect_stdout(written):
+            self.assertEqual(installer.main(["--json", "--dir", str(self.root)]), 1)
+        with mock.patch.object(vb, "create_venv", side_effect=vb.Failure("première étape")), \
+                self.assertRaises(vb.Failure) as caught:
+            vb.install_voice(self.root, "small", quiet)
+        return [json.loads(written.getvalue().splitlines()[-1])["label"], str(caught.exception)]
+
+    def test_two_installations_do_not_share_a_folder(self):
+        with vb.installation_lock(self.root):
+            for message in self.attempts():
+                self.assertIn("Une autre installation de la voix est en cours", message)
+        self.assertEqual(self.attempts(), ["première étape"] * 2)  # freed
+
+    def test_a_file_system_without_locks_does_not_prevent_the_installation(self):
+        if WINDOWS:
+            self.skipTest("fcntl")
+        import fcntl
+
+        with mock.patch.object(fcntl, "flock", side_effect=OSError(errno.ENOLCK, "No locks available")), \
+                vb.installation_lock(self.root):
+            self.assertTrue(self.root.is_dir())
+
+    def test_the_environment_of_another_program_is_refused_untouched(self):
+        venv = self.root / "venv"
+        venv.mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        for message in self.attempts():
+            self.assertIn("n’est pas celui de la voix", message)
+        self.assertEqual([path.name for path in venv.iterdir()], ["pyvenv.cfg"])
+        self.assertFalse((self.root / "models").exists())
+        (self.root / "models" / "piper").mkdir(parents=True)  # what an interrupted installation leaves
+        self.assertEqual(self.attempts(), ["première étape"] * 2)
+
+    def test_a_python_the_packages_are_not_published_for_is_said(self):
+        for version, fits in (((3, 9, 25), False), ((3, 10, 0), True), ((3, 14, 7), True), ((3, 15, 1), False)):
+            with self.subTest(version=version), mock.patch.object(sys, "version_info", version):
+                problem = vb.python_problem(self.root)
+                self.assertEqual(problem is None, fits)
+                if not fits:
+                    self.assertIn("Python 3.10 à 3.14", problem)
+        python = vb.venv_python(self.root)
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+        with mock.patch.object(sys, "version_info", (3, 15, 1)):
+            self.assertIsNone(vb.python_problem(self.root))  # to repair it, or to change the model
+
+
+READY_THEN = r'''
+import json
+import sys
+
+print(json.dumps({"ready": True, "speakers": {"pierre": 1}}), flush=True)
+for line in sys.stdin:
+    if "%s" == "dies":
+        sys.exit(3)
+    print(json.dumps({"ok": True, "text": "Bonjour", "took": 0.1}), flush=True)
+'''
+
+
+class InstallerSmokeTests(unittest.TestCase):
+    """The last step of scripts/installer_voix.py: its verdict is what is told, whatever happens while cleaning up."""
+
+    def smoke_test(self, behaviour):
+        installer, launched, real = load_installer(), [], subprocess.Popen
+
+        def launch(*arguments, **options):
+            launched.append(real(*arguments, **options))
+            return launched[0]
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "voice_worker.py").write_text(READY_THEN % behaviour, encoding="utf-8")
+            try:
+                with mock.patch.object(installer, "PROJECT_ROOT", Path(folder)), \
+                        mock.patch.object(installer.subprocess, "Popen", launch):
+                    return installer.smoke_test(Path(sys.executable), Path(folder), "small")
+            finally:
+                self.assertIsNotNone(launched[0].returncode)  # ended, and waited for
+                self.assertTrue(launched[0].stdout.closed)
+
+    def test_a_voice_that_dies_during_the_test_is_a_failure(self):
+        with self.assertRaises(vb.Failure) as caught:
+            self.smoke_test("dies")
+        self.assertIn("L'essai de la voix a échoué", str(caught.exception))
+
+    def test_a_recording_that_cannot_be_removed_does_not_fail_the_test(self):
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("in use")):
+            self.assertEqual(self.smoke_test("answers")["heard"], "Bonjour")
 
 
 class WhisperFilesTests(unittest.TestCase):
@@ -1237,6 +1643,7 @@ class WhisperFilesTests(unittest.TestCase):
         arguments = calls[0]
         self.assertEqual(arguments[3:], ["small", str(self.root / "models" / "whisper"), self.REVISION])
         self.assertIn("revision=sys.argv[3]", arguments[2])
+        self.assertNotIn("WhisperModel", arguments[2])  # not opened before its files are checked
         verified.assert_called_once_with(self.root, "small")
 
 
@@ -1244,7 +1651,9 @@ class WhisperFilesTests(unittest.TestCase):
 
 FAKE_WORKER = r'''
 import json
+import os
 import sys
+import time
 import wave
 
 with open(sys.argv[1], "a") as log:
@@ -1260,6 +1669,13 @@ for line in sys.stdin:
     if request["op"] == "tts":
         if request["text"] == "plante":
             sys.exit(3)
+        if request["text"] == "lente":
+            time.sleep(30)
+        if request["text"] == "lent":  # as long as the file « busy » is there; its own sound is gone by then
+            while os.path.exists(os.path.join(os.path.dirname(sys.argv[0]), "busy")):
+                time.sleep(0.01)
+            print(json.dumps({"ok": False, "error": "late", "id": request["id"]}), flush=True)
+            continue
         with wave.open(request["path"], "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
@@ -1272,7 +1688,10 @@ for line in sys.stdin:
         reply = {"ok": True, "text": " %d %s %s " % (frames, request["language"], request["prompt"])}
     else:
         reply = {"ok": False, "error": "unknown_op"}
-    print(json.dumps(reply), flush=True)
+    if request.get("text") == "en retard":  # what another request was still owed, and what nobody asked for
+        print(json.dumps({"ok": False, "error": "late", "id": request["id"] - 1}), flush=True)
+        print(json.dumps({"ok": False, "error": "unasked"}), flush=True)
+    print(json.dumps(dict(reply, id=request["id"])), flush=True)
 '''
 
 
@@ -1322,6 +1741,25 @@ class LocalEngineTests(unittest.TestCase):
         self.assertRegex(self.messages[1], r"^Voix prête en \d+,\d s\.$")
         self.assertFalse(list(self.dir.glob("kenobi-voix-*")))
 
+    def test_the_voice_does_without_its_window(self):
+        class Gone(io.StringIO):
+            def write(self, text):
+                raise OSError(errno.EIO, "Input/output error")
+
+        engine = vb.LocalEngine(self.dir / "voice", command=[sys.executable, str(self.script), str(self.log)],
+                                say=vb._print)
+        self.addCleanup(engine.close)
+        with contextlib.redirect_stdout(Gone()):
+            self.assertTrue(engine.speak("Bonjour", "pierre").startswith(b"RIFF"))
+
+    def test_a_reply_is_taken_for_its_own_request_only(self):
+        engine = self.engine()
+        for text in ("en retard", "Bonjour", "en retard"):
+            with wave.open(io.BytesIO(engine.speak(text, "pierre"))) as source:
+                self.assertEqual(source.getnframes(), 2205)
+        self.assertEqual(engine.transcribe(wav_bytes(0.5, 8000), "fr", "mot"), "4000 fr mot")
+        self.assertEqual(self.starts(), 1)
+
     def test_a_crashed_worker_starts_again_with_the_next_request(self):
         engine = self.engine()
         engine.speak("Bonjour", "pierre")
@@ -1334,6 +1772,31 @@ class LocalEngineTests(unittest.TestCase):
         self.assertIn("La voix s'est arrêtée pendant une demande (code 3) : elle redémarrera à la prochaine.",
                       self.messages)
         self.assertFalse([message for message in self.messages if "plante" in message or "Bonjour" in message])
+
+    def test_a_slow_worker_is_kept_with_its_models(self):
+        engine, busy = self.engine(), self.dir / "busy"
+
+        def give_up():
+            busy.touch()
+            with mock.patch.object(vb, "REQUEST_SECONDS", 0.2), self.assertRaises(vb.VoiceBridgeError) as caught:
+                engine.speak("lent", "pierre")
+            self.assertEqual(caught.exception.status, 504)
+
+        engine.speak("Bonjour", "pierre")
+        process = engine.worker.process
+        give_up()
+        busy.unlink()
+        self.assertEqual(engine.transcribe(wav_bytes(0.5, 8000), "fr", "mot"), "4000 fr mot")
+        self.assertIs(engine.worker.process, process)
+        self.assertFalse(engine.worker.late)
+        # One that says nothing more is replaced, by the request that finds out.
+        give_up()
+        with mock.patch.object(vb, "LATE_SECONDS", 0.2):
+            self.assertTrue(engine.speak("Encore", "pierre").startswith(b"RIFF"))
+        self.assertIsNot(engine.worker.process, process)
+        self.assertIsNotNone(process.poll())
+        self.assertEqual(self.starts(), 2)
+        self.assertIn("La voix ne répond plus : elle redémarre.", self.messages)
 
     def test_an_idle_worker_is_stopped_then_started_again(self):
         engine = self.engine(idle=0.3)
@@ -1378,6 +1841,66 @@ class LocalEngineTests(unittest.TestCase):
         with self.assertRaises(vb.VoiceBridgeError):
             engine.speak("Encore", "pierre")
         self.assertEqual(self.starts(), 1)
+
+    def test_closing_during_a_request_says_so(self):
+        engine, failures = self.engine(), []
+
+        def request():
+            try:
+                engine.speak("lente", "pierre")
+            except vb.VoiceBridgeError as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (engine.worker and engine.worker.asked):
+            time.sleep(0.02)
+        process = engine.worker.process
+        engine.close()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNotNone(process.poll())
+        # Not « elle redémarre à la prochaine demande »: nothing starts again once the bridge is closed.
+        self.assertEqual([(error.status, error.message) for error in failures], [(503, "Le pont de la voix s'arrête.")])
+        self.assertFalse([message for message in self.messages if "arrêtée" in message])
+
+    def test_the_sound_of_a_request_goes_with_the_bridge(self):
+        # The thread of the request is stopped with the program, sometimes before it has removed its folder.
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tempfile, "tempdir", folder):
+            engine = self.engine()
+            request = engine._sound()
+            path = request.__enter__()
+            path.write_bytes(b"RIFF")
+            engine.close()
+            self.assertEqual(os.listdir(folder), [])
+            with self.assertRaises(vb.VoiceBridgeError), engine._sound():
+                self.fail("no sound is written once the bridge is closed")
+            self.assertEqual(os.listdir(folder), [])
+            request.__exit__(None, None, None)
+
+    def test_a_stop_asked_while_the_worker_is_being_launched_is_obeyed(self):
+        launched, real = [], subprocess.Popen
+
+        def launch(*arguments, **options):
+            worker.stop()  # close() comes in just before the process exists
+            launched.append(real(*arguments, **options))
+            return launched[0]
+
+        worker = vb.Worker([sys.executable, str(self.script), str(self.log)])
+        with mock.patch.object(vb.subprocess, "Popen", launch), self.assertRaises(vb.VoiceBridgeError):
+            worker.start()
+        self.assertIsNotNone(launched[0].poll())
+
+    def test_a_request_nobody_waits_for_any_more_is_not_started(self):
+        engine = self.engine()
+        answers = iter([False, True])  # hung up while another request is being answered
+        with engine.lock, self.assertRaises(ConnectionError):
+            engine.speak("Bonjour", "pierre", lambda: next(answers))
+        with self.assertRaises(ConnectionError):
+            engine.transcribe(wav_bytes(), "fr", "", lambda: True)  # or just before its turn
+        self.assertEqual(self.starts(), 0)
+        self.assertTrue(engine.speak("Suite", "pierre", lambda: False).startswith(b"RIFF"))  # the turn was given back
 
     def test_closing_while_the_models_load_stops_the_worker_that_is_loading(self):
         script = self.dir / "slow_worker.py"
@@ -1445,6 +1968,11 @@ class PiperVoice:
 
     def synthesize(self, text, syn_config=None):
         speaker = getattr(syn_config, "speaker_id", 0) or 0
+        if text == "erreur":
+            raise ValueError(object())
+        if text == "bavarde":  # a library that writes without Python, and leaves its line open
+            os.write(1, b"[W:onnxruntime] warning ")
+            print("un message de Python")
         for word in text.split():
             tone = [4000 if index % 2 else -4000 for index in range(1000 * (1 + speaker) + 10 * len(word))]
             yield _Chunk([0] * 3000 + [7] * 20 + tone + [0] * 3000)
@@ -1525,6 +2053,26 @@ class WorkerRoleTests(unittest.TestCase):
             engine.speak("   ", "pierre")
         self.assertEqual(caught.exception.status, 400)
 
+    def test_neither_a_talkative_library_nor_a_strange_error_loses_a_reply(self):
+        for script in ((BRIDGE, "--worker"), (ROOT / "voice_worker.py",)):
+            with self.subTest(script=script[0].name):
+                engine = self.engine(*script)
+                engine.speak("Bonjour", "pierre")
+                process = engine.worker.process
+                with mock.patch.object(vb, "REQUEST_SECONDS", 10):
+                    self.assertTrue(engine.speak("bavarde", "pierre").startswith(b"RIFF"))
+                    with self.assertRaises(vb.VoiceBridgeError) as caught:
+                        engine.speak("erreur", "pierre")
+                self.assertEqual(caught.exception.message, "La synthèse de la voix a échoué.")
+                self.assertTrue(engine.speak("Encore", "pierre").startswith(b"RIFF"))
+                self.assertIs(engine.worker.process, process)  # the same one, with its models
+
+    def test_an_extensible_recording_is_heard(self):
+        for script in ((BRIDGE, "--worker"), (ROOT / "voice_worker.py",)):
+            with self.subTest(script=script[0].name):
+                self.assertEqual(self.engine(*script).transcribe(extensible_wav(), "fr", ""),
+                                 "small fr 16000 float32 None")
+
     def test_the_worker_role_answers_exactly_like_voice_worker_py(self):
         ours = self.engine(BRIDGE, "--worker")
         theirs = self.engine(ROOT / "voice_worker.py")
@@ -1538,6 +2086,23 @@ class WorkerRoleTests(unittest.TestCase):
 
 
 # ── Command line ────────────────────────────────────────────────────────────
+
+SLOW_ANNOUNCEMENT = r'''
+import sys
+import time
+
+import voice_bridge
+
+
+def announce(*arguments):
+    print("announcing", flush=True)
+    while True:
+        time.sleep(0.05)  # a signal that comes just before a long sleep would wait for its end
+
+
+voice_bridge._announce = announce
+sys.exit(voice_bridge.main())
+'''
 
 
 @unittest.skipIf(WINDOWS, "signals and select on pipes")
@@ -1561,8 +2126,8 @@ class CommandLineTests(unittest.TestCase):
                                                        "stt_seconds": 0.2})
         (self.voice / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-    def start(self, *arguments, script=BRIDGE, python=sys.executable):
-        process = subprocess.Popen([python, str(script), "--dossier", str(self.voice), *arguments], env=self.env,
+    def start(self, *arguments, script=BRIDGE, python=sys.executable, bridge=()):
+        process = subprocess.Popen([python, str(script), *bridge, "--dossier", str(self.voice), *arguments], env=self.env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    bufsize=0)
 
@@ -1577,28 +2142,79 @@ class CommandLineTests(unittest.TestCase):
 
     def launch(self, *arguments, **options):
         process = self.start("--sans-navigateur", "--port", "0", *arguments, **options)
-        match, lines = read_line_matching(process.stdout, r"^\s+(\d+)-([0-9a-f]{48})\s*$")
-        return process, int(match.group(1)), match.group(2), "\n".join(lines)
+        match, lines = read_line_matching(process.stdout, rf"^\s+(\d+)-{ONE_TIME}$")
+        return process, int(match.group(1)), vb.read_token(self.dir / "config" / "token"), "\n".join(lines)
 
-    def stop(self, process):
-        process.send_signal(signal.SIGINT)  # Ctrl+C
-        self.assertEqual(process.wait(10), 0)
-        return process.stdout.read().decode("utf-8")
+    def stop(self, process, signum=signal.SIGINT):  # Ctrl+C
+        process.send_signal(signum)
+        code, text = process.wait(10), process.stdout.read().decode("utf-8")
+        self.assertEqual(code, 0, text)
+        return text
+
+    def test_a_stop_during_the_announcement_closes_the_bridge(self):
+        # The code is on the screen before the announcement returns: Ctrl+C may come right then.
+        self.install_fake_voice()
+        script = self.dir / "slow_announcement.py"
+        script.write_text(SLOW_ANNOUNCEMENT, encoding="utf-8")
+        self.env["PYTHONPATH"] = str(ROOT)
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):  # SIGHUP: the window is closed
+            with self.subTest(signal=signum):
+                process = self.start("--sans-navigateur", "--port", "0", script=script)
+                read_line_matching(process.stdout, "^announcing$")
+                self.assertIn("Pont de la voix arrêté", self.stop(process, signum))
+
+    @unittest.skipUnless(HAVE_NUMPY, "numpy absent")
+    def test_closing_the_window_in_the_middle_of_a_sentence_leaves_no_recording(self):
+        self.install_fake_voice()
+        fakes, temporary = write_fakes(self.dir / "fakes"), self.dir / "tmp"
+        temporary.mkdir()
+        whisper = fakes / "faster_whisper" / "__init__.py"
+        whisper.write_text(whisper.read_text(encoding="utf-8").replace(
+            "        text = ", "        __import__('time').sleep(30)\n        text = "), encoding="utf-8")
+        self.env.update(PYTHONPATH=str(fakes), TMPDIR=str(temporary))
+        process, port, token, _ = self.launch()
+        body = multipart([("file", wav_bytes(1.0))], "b")
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            sock.sendall((f"POST /v1/audio/transcriptions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer "
+                          f"{token}\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: {len(body)}"
+                          "\r\n\r\n").encode() + body)
+            deadline = time.monotonic() + 10
+            while not list(temporary.glob("*/phrase.wav")) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(list(temporary.glob("*/phrase.wav"))), 1)
+            self.stop(process, signal.SIGHUP)
+        self.assertEqual(list(temporary.iterdir()), [])
+
+    def test_a_bridge_started_with_nohup_outlives_its_window(self):
+        self.install_fake_voice()
+        ignoring = self.dir / "nohup.sh"
+        ignoring.write_text(f'trap "" HUP\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+        process, port, _, _ = self.launch(python="/bin/sh", script=ignoring, bridge=[str(BRIDGE)])
+        process.send_signal(signal.SIGHUP)
+        time.sleep(0.2)
+        self.assertEqual(get(port, "/health")[0], 200)
+        self.stop(process)
 
     def test_the_code_comes_last_and_kenobi_opens_on_its_own_page(self):
         self.install_fake_voice()
         process, port, token, text = self.launch("--kenobi", "https://MotMot3000.github.io/Kenobi-tutor-IA/index.html")
         lines = text.splitlines()
-        self.assertEqual(lines[0], "Kenobi · voix locale 1.0.0")
+        self.assertEqual(lines[0], "Kenobi · voix locale 1.1.0")
         self.assertIn(f"Ordinateur : {socket.gethostname()}", text)
         self.assertIn(f"Python {platform.python_version()}", text)
         self.assertIn(f"Voix : {self.voice} · Piper fr_FR-upmc-medium (Pierre, Jessica) · Whisper small", text)
         self.assertIn(f"Pont de la voix prêt sur 127.0.0.1:{port}", text)
-        self.assertIn(f"Lien qui ouvre Kenobi déjà branché : {PAGE}#voix={port}-{token}", text)
-        self.assertNotIn("github.io/#voix", text)
-        self.assertEqual(lines[-2], "Code à coller dans Kenobi (réglages de la voix), si la page le demande :")
-        token_file = self.dir / "config" / "token"
-        self.assertEqual((vb.read_token(token_file), oct(token_file.stat().st_mode & 0o777)), (token, "0o600"))
+        link = re.search(r"^Lien qui ouvre Kenobi déjà branché \(une seule fois, dans les 2 minutes\) : (.*)$", text, re.M)
+        self.assertRegex(link.group(1), rf"^{re.escape(PAGE)}#voix={port}-{ONE_TIME}$")
+        self.assertEqual(lines[-2], "Code à coller dans Kenobi (réglages de la voix), si la page le demande ; il sert une "
+                                    "seule fois :")
+        self.assertRegex(token, r"^[0-9a-f]{48}$")
+        self.assertNotIn(token, text)
+        self.assertEqual(oct((self.dir / "config" / "token").stat().st_mode & 0o777), "0o600")
+        for shown in (link.group(1).split("#voix=")[1], lines[-1].strip()):
+            code = shown.split("-", 1)[1].replace("-", "")
+            status, _, body = post(port, "/pair", json.dumps({"code": code}), {"Origin": "https://motmot3000.github.io"})
+            self.assertEqual((status, json.loads(body)), (200, {"token": token}))
         status, headers, body = get(port, "/health", {"Origin": "https://motmot3000.github.io"})
         self.assertEqual((status, headers["access-control-allow-origin"]), (200, "https://motmot3000.github.io"))
         self.assertEqual((json.loads(body)["ready"], json.loads(body)["stt"]), (True, "small"))
@@ -1619,7 +2235,8 @@ class CommandLineTests(unittest.TestCase):
                         encoding="utf-8")
         process, port, token, text = self.launch(script=copy)
         self.assertIn(f"Kenobi : {PAGE}", text)
-        self.assertIn(f"{PAGE}#voix={port}-{token}", text)
+        self.assertRegex(text, rf"{re.escape(PAGE)}#voix={port}-{ONE_TIME}")
+        self.assertNotIn(token, text)
         status, headers, _ = get(port, "/health", {"Origin": "https://motmot3000.github.io"})
         self.assertEqual((status, headers["access-control-allow-origin"]), (200, "https://motmot3000.github.io"))
 
@@ -1629,7 +2246,7 @@ class CommandLineTests(unittest.TestCase):
         text = process.stdout.read().decode("utf-8")
         self.assertIn("La voix locale n'est pas encore installée", text)
         if sys.version_info < (3, 10):
-            self.assertIn("Python 3.10 ou plus récent", text)
+            self.assertIn("il faut Python 3.10 à 3.14", text)
             self.assertFalse(self.voice.exists())  # nothing downloaded, nothing created
             return
         self.assertIn(f"Au total, environ 1,1 Go, dans {self.voice}", text)
@@ -1712,6 +2329,18 @@ class CommandLineTests(unittest.TestCase):
         self.stop(process)
 
 
+class OldRecordingTests(unittest.TestCase):
+    def test_only_recordings_left_behind_are_removed(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tempfile, "tempdir", folder):
+            for name, age in (("kenobi-voix-old", 7200), ("kenobi-voix-new", 5), ("something-else", 7200)):
+                path = Path(folder) / name
+                path.mkdir()
+                (path / "phrase.wav").write_bytes(b"RIFF")
+                os.utime(path, (time.time() - age,) * 2)
+            vb._remove_old_recordings()
+            self.assertEqual(sorted(os.listdir(folder)), ["kenobi-voix-new", "something-else"])
+
+
 class AnnounceTests(unittest.TestCase):
     def test_kenobi_opens_already_paired_only_when_it_should(self):
         token = "a" * 48
@@ -1719,7 +2348,6 @@ class AnnounceTests(unittest.TestCase):
         bridge.port, bridge.token = 8196, token
         manifest = {"piper": {"voice": vb.VOICE}, "_model": "small"}
         page = vb.kenobi_page("https://motmot3000.github.io/Kenobi-tutor-IA/index.html")
-        link = f"{PAGE}#voix=8196-{token}"
         cases = (
             ({"created": True}, True),
             ({"created": False}, False),
@@ -1738,11 +2366,13 @@ class AnnounceTests(unittest.TestCase):
                         mock.patch.object(vb, "_can_open_browser", return_value=options.get("display", True)), \
                         contextlib.redirect_stdout(written):
                     vb._announce(bridge, manifest, Path("/voix"), page, args)
-                self.assertEqual(urls, [link] if opened else [])
                 text = written.getvalue()
-                self.assertIn("Kenobi s'ouvre dans ton navigateur, déjà branché." if opened
-                              else f"Lien qui ouvre Kenobi déjà branché : {link}", text)
-                self.assertEqual(text.splitlines()[-1], f"  8196-{token}")
+                links = urls if opened else re.findall(r"^Lien qui ouvre Kenobi déjà branché .* : (.*)$", text, re.M)
+                self.assertEqual((len(urls), len(links)), (1 if opened else 0, 1))
+                self.assertRegex(links[0], rf"^{re.escape(PAGE)}#voix=8196-{ONE_TIME}$")
+                self.assertEqual("Kenobi s'ouvre dans ton navigateur, déjà branché." in text, opened)
+                self.assertRegex(text.splitlines()[-1], rf"^  8196-{ONE_TIME}$")
+                self.assertNotIn(token, text + "".join(urls))
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux")
     def test_no_browser_without_a_screen(self):
@@ -1786,6 +2416,20 @@ class CompatibilityTests(unittest.TestCase):
                 result = subprocess.run([python, "-c", check, str(BRIDGE)], stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class DocumentationTests(unittest.TestCase):
+    def test_every_environment_variable_the_bridge_reads_is_documented(self):
+        read = set(re.findall(r'environ(?:\.get\(|\[)"(KENOBI_[A-Z_]+)"', BRIDGE.read_text(encoding="utf-8")))
+        text = (ROOT / "docs" / "voice.md").read_text(encoding="utf-8")
+        self.assertIn("KENOBI_VOICE_HOME", read)
+        self.assertEqual(set(re.findall(r"`(KENOBI_[A-Z_]+)`", text)), read)
+
+    def test_the_announced_size_and_pythons_are_the_real_ones(self):
+        text = " ".join((ROOT / "docs" / "voice.md").read_text(encoding="utf-8").split())
+        size = (vb.PACKAGES_MB + vb.VOICE_MB + vb.WHISPER_MB[vb.DEFAULT_WHISPER]) / 1000
+        self.assertEqual(re.findall(r"[\d.]+ GB", text), [f"{size:.1f} GB"] * 2 + ["1 GB"])  # 1 GB: a bigger model
+        self.assertIn("Python %d.%d to %d.%d for the first installation" % (vb.FIRST_PYTHON + vb.LAST_PYTHON), text)
 
 
 if __name__ == "__main__":

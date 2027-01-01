@@ -4,6 +4,11 @@ import re
 import unittest
 from pathlib import Path
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_docs
+    from tests import hermetic  # noqa: F401
+
 import terminal_bridge
 import voice
 import voice_bridge

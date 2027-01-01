@@ -2,9 +2,22 @@
 
 The same cases as tests/speech.test.js for browser/speech.js; tests/test_parity_speech.py proves both agree.
 """
+import time
 import unittest
 
+try:
+    import hermetic  # noqa: F401  (no real key, no real service)
+except ImportError:  # run as tests.test_speech_text
+    from tests import hermetic  # noqa: F401
+
 import speech_text
+
+
+def cpu_seconds(work):
+    """Processor time of work(), which a busy computer does not change much."""
+    begin = time.process_time()
+    work()
+    return time.process_time() - begin
 
 
 class SpeechFlowTests(unittest.TestCase):
@@ -34,6 +47,34 @@ class SpeechFlowTests(unittest.TestCase):
         for text in ("Un point. * Puce. Suite. ", "Prix 2*3. Puis 4 * 5. ", "snake_case_name. Fin. "):
             with self.subTest(text=text):
                 self.assertTrue(speech_text.StreamSegmenter().feed(text))  # said at once, nothing held back
+
+    def test_a_delta_may_end_anywhere(self):
+        # In the middle of a ```, between a full stop and the spaces after it, inside a bold: the same words are said.
+        text = ('Un exemple. \n```python\nprint("Salut. ")\n```\nIl dit « oui. » Puis **Attention. Lis** bien.\r\n'
+                'Un *mot. Deux* mots (fin.)  \n``` x. ``` Le _reste. Et_ voilà.')
+        said = "Un exemple. Il dit « oui. » Puis Attention. Lis bien. Un mot. Deux mots (fin. Le reste. Et voilà."
+        for chunks in [text] + [[text[:cut], text[cut:]] for cut in range(len(text) + 1)]:  # one by one, then in two
+            # A ")" after the full stop stays only at the end of a piece.
+            self.assertEqual(" ".join(self.released(chunks)).replace(")", ""), said, repr(chunks[0]))
+
+    def test_a_block_or_a_bold_never_closed_is_not_read_again_at_each_delta(self):
+        # Reading them from their start at each delta took from seconds to minutes: the voice, and the page, stood still.
+        for opening, sentence, length in (("```python\n", "# a. b. c. \n", 25600), ("**Attention. ", "Il faut lire. ", 6400)):
+            text = opening + sentence * (length // len(sentence))
+            feed = speech_text.StreamSegmenter().feed
+            with self.subTest(opening=opening):
+                self.assertLess(cpu_seconds(lambda: [self.assertEqual(feed(text[index:index + 8]), [])
+                                                     for index in range(0, len(text), 8)]), 1)
+
+    def test_a_line_full_of_asterisks_or_spaces_is_cleaned_in_a_time_that_follows_its_length(self):
+        for text, said in (("*a " * 8000, ("*a " * 8000).strip()), ("Un" + " " * 24000 + "mot", "Un mot"),
+                           (" " * 24000 + "x", "x"), ("*a " * 8000 + "b*", ("a " + "*a " * 7999 + "b"))):
+            with self.subTest(text=text[:6]):
+                result = []
+                self.assertLess(cpu_seconds(lambda: result.append(speech_text.normalize(text))), 1)
+                self.assertEqual(result, [said])
+        self.assertEqual(speech_text.normalize("Ça  coûte 5 \u00a0 €  ,\tsoit  50 \u202f %  !  A  ->  B 😀 . . "),
+                         "Ça coûte 5 euros, soit 50 pour cent! A, B.")
 
     def test_a_number_with_separators_is_read_as_one(self):
         for text, spoken in (("2 500 euros", "deux mille cinq cents euros"), ("1 000 lignes", "mille lignes"),
@@ -76,6 +117,12 @@ class SpeechFlowTests(unittest.TestCase):
                 self.assertEqual(parts, ["x" * 47, f"{hour} suite."])
                 self.assertEqual(speech_text.spoken_fr(parts[1]), "dix heures trente suite.")
         self.assertEqual(speech_text._cut_long("a b  c", 1), ["a", "b", "c"])
+
+    def test_a_long_timetable_is_cut_in_a_time_that_follows_its_length(self):
+        text, segments = "10 h 30 " * 5000, []
+        self.assertLess(cpu_seconds(lambda: segments.extend(speech_text.split_segments(text))), 1)
+        self.assertEqual(" ".join(segments), text.strip())
+        self.assertEqual({(segment[:4], segment[-4:]) for segment in segments}, {("10 h", "h 30")})  # no hour is cut
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@ Un fichier JSON en 0600 dans le dossier de configuration du compte, jamais dans 
 parcours. Une clé d'API n'en sort que vers le service qu'elle ouvre : le navigateur apprend seulement qu'une clé
 est enregistrée. Une clé reste liée à l'adresse pour laquelle elle a été saisie : changer de fournisseur ou
 d'adresse sans redonner la clé l'efface, pour qu'elle ne parte jamais ailleurs. Un fichier que Kenobi ne lit pas
-(droits ouverts, lien, JSON abîmé) est ignoré, mais jamais écrasé : l'enregistrement est refusé avec un message.
+(droits ouverts, lien, JSON abîmé, version plus récente) est ignoré, mais jamais écrasé : l'enregistrement est refusé
+avec un message.
 """
 import ipaddress
 import json
@@ -86,6 +87,9 @@ _FILE_PROBLEMS = {
             "l’ignore et refuse de l’écraser. Donne-lui les droits 0600 (chmod 600), puis recharge la page.",
     "broken": "Le fichier de réglages est illisible (JSON abîmé, ou accès refusé) : Kenobi refuse de l’écraser pour "
               "ne pas perdre tes clés. Répare-le ou renomme-le, puis recharge la page.",
+    "newer": "Le fichier de réglages a été écrit par une version plus récente de Kenobi : la tienne l’ignore et refuse "
+             "de l’écraser, pour ne rien en perdre. Mets Kenobi à jour, ou renomme ce fichier pour repartir de zéro, "
+             "puis recharge la page.",
 }
 
 
@@ -193,7 +197,7 @@ def _merge(base, extra):
     for key, value in (extra or {}).items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
             _merge(base[key], value)
-        elif key in base and isinstance(value, type(base[key])):
+        elif key in base and type(value) is type(base[key]):  # isinstance() would take True for a number
             base[key] = value
     return base
 
@@ -214,7 +218,7 @@ class Settings:
         return self._read()[0]
 
     def _read(self):
-        """Les réglages, et ce qui cloche avec le fichier : '' (absent, ou lu), 'link', 'open' ou 'broken'.
+        """Les réglages, et ce qui cloche avec le fichier : '' (absent, ou lu), 'link', 'open', 'broken' ou 'newer'.
 
         Un fichier avec un défaut est ignoré (valeurs par défaut) : un fichier que d'autres comptes peuvent lire, ou
         un lien, n'est pas un coffre. Mais il n'est pas absent : `save` ne l'écrase pas.
@@ -237,10 +241,16 @@ class Settings:
                 return data, "broken"
         if not isinstance(stored, dict):
             return data, "broken"
-        return _merge(data, stored), ""
+        version = stored.get("version")
+        if isinstance(version, (int, float)) and version > VERSION:
+            return data, "newer"  # saving would drop what this version does not know
+        _merge(data, stored)
+        data["version"] = VERSION  # an older file is read as it is, and saved in this format
+        return data, ""
 
     def lost_keys(self):
-        """Les clés enregistrées qu'on ne peut pas relire, parce que le fichier de réglages est ignoré (`load`)."""
+        """The saved keys that cannot be read because the settings file is ignored (`load`): all of them, whatever it holds.
+        It is the only sign, on the page, that the settings are ignored; saving then says what to do."""
         if not getattr(self, "path", None) or not self._read()[1]:
             return []
         return list(KEY_SLOTS)
@@ -251,9 +261,8 @@ class Settings:
             problem = self._read()[1]
             if problem:
                 raise SettingsFileError(problem, self.path)
-            self.directory.mkdir(parents=True, exist_ok=True)
-            if os.name != "nt":
-                os.chmod(self.directory, 0o700)
+            # A folder that is already there keeps its mode: with KENOBI_CONFIG_DIR it may be anyone's, a home or /tmp.
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             atomic_write(self.path, payload, 0o600)
 
     # Modèle d'IA

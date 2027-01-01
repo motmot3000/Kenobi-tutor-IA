@@ -6,6 +6,7 @@
 Each call starts Node with tests/parity/run.js. `js_many` sends several calls at once (one Node start).
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -14,6 +15,8 @@ from pathlib import Path
 
 RUNNER = Path(__file__).resolve().parent / "parity" / "run.js"
 NODE = shutil.which("node")
+if not NODE and os.environ.get("CI"):
+    raise RuntimeError("node is missing: the parity tests must run in continuous integration, not be skipped")
 
 
 class JsError(Exception):

@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { boot, LESSON_2, NO_TERMINAL } = require("./support/editor-bench.js");
+const { boot, LESSON, LESSON_2, NO_TERMINAL } = require("./support/editor-bench.js");
 
 const DRAFT = "print('brouillon hors ligne')\n";
 const A = "boucles-1/exercice.py";
@@ -168,6 +168,262 @@ test("code waiting for the editor does not follow a change of file either", asyn
   assert.equal(bench.bridge.code("boucles-1/solution.py"), "print('solution')\n");
 });
 
+test("code that waited never takes the place of a text in conflict: « Garder ma version » saves what was typed", async () => {
+  const bench = await boot();
+  await bench.type(DRAFT);
+  bench.bridge.external(A, "print('modifié ailleurs')\n");
+  await bench.advance(700);
+  assert.equal(bench.$("file-conflict").hidden, false);
+  await bench.drop();
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  await bench.reconnect();
+  await bench.advance(1000);
+  assert.equal(bench.value(), DRAFT, "the typed text is still on screen");
+  assert.match(bench.toasts.join("\n"), /choisis d’abord/);
+  await bench.conflict("keep");
+  assert.equal(bench.bridge.code(A), DRAFT);
+});
+
+test("a conflict found when the bridge comes back keeps the typed text and says the code was not placed", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  bench.bridge.external(A, "print('modifié ailleurs')\n");
+  await bench.reconnect();
+  await bench.advance(1000);
+  assert.equal(bench.value(), DRAFT);
+  assert.equal(bench.$("file-conflict").hidden, false);
+  assert.match(bench.toasts.at(-1), /Le code de Kenobi n’a pas été placé/);
+  assert.equal(bench.bridge.code(A), "print('modifié ailleurs')\n");
+});
+
+test("code that waited never takes the place of a text whose save failed", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  bench.bridge.refuseSaves = "Le pont du terminal n’a pas pu traiter la demande.";
+  await bench.reconnect();
+  assert.equal(bench.value(), DRAFT);
+  assert.match(bench.toasts.at(-1), /Le code de Kenobi n’a pas été placé/);
+  bench.bridge.refuseSaves = "";
+  await bench.ctrlS();
+  assert.equal(bench.bridge.code(A), DRAFT);
+  assert.equal(bench.value(), DRAFT);
+});
+
+test("code that waited goes in once the typed text is saved, says so and leaves the focus where it was", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.loadCode("print('reponse de Kenobi')");
+  const message = bench.$("message-input");
+  bench.realm.document.activeElement = message;
+  await bench.reconnect();
+  assert.equal(bench.value(), "print('reponse de Kenobi')\n");
+  assert.deepEqual(bench.of("save").map((save) => save.code), [DRAFT], "the typed text was saved first");
+  assert.match(bench.toasts.at(-1), /Ctrl\+Z/);
+  assert.equal(bench.realm.focused, message);
+});
+
+test("code asked for over a text in conflict waits for the choice", async () => {
+  const bench = await boot();
+  bench.bridge.external(A, "print('autre')\n");
+  await bench.type("print('moi')\n");
+  await bench.advance(700);
+  bench.terminal.loadCode("print('reponse')");
+  assert.equal(bench.value(), "print('moi')\n");
+  assert.match(bench.toasts.at(-1), /choisis d’abord «\sGarder ma version\s» ou «\sRecharger le fichier\s»/);
+});
+
+// ── A text not saved yet outlives the page ─────────────────────────────────
+
+const DRAFTS = "kenobi.terminal.drafts.v1";
+const kept = (bench) => Object.values(JSON.parse(bench.realm.storage.get(DRAFTS) || "{}")).map((entry) => `${entry.course}/${entry.lesson}/${entry.file}`);
+
+test("a draft typed while the bridge is out survives a reload and goes to its file when the bridge is back", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  await bench.advance(700);
+  assert.match(bench.toasts.at(-1), /gardé dans ce navigateur/);
+  const again = await bench.reload({ plugged: false });
+  assert.equal(again.value(), DRAFT, "shown before the bridge answers");
+  assert.equal(again.input().readOnly, false);
+  assert.equal(again.$("file-dirty").hidden, false);
+  await again.ready();
+  assert.deepEqual(again.of("save").map((message) => [message.lesson, message.course, message.file, message.code, message.mtime]),
+    [["boucles-1", "python", "exercice.py", DRAFT, 1000]]);
+  assert.equal(again.bridge.code(A), DRAFT);
+  assert.equal(again.$("file-dirty").hidden, true);
+  assert.deepEqual(kept(again), [], "nothing is kept once it is saved");
+});
+
+test("text typed just before a reload is not lost either, bridge or not", async () => {
+  const bench = await boot();
+  await bench.type(DRAFT);
+  const again = await bench.reload();
+  assert.equal(again.bridge.code(A), DRAFT);
+  assert.equal(again.value(), DRAFT);
+  assert.equal(again.$("file-conflict").hidden, true);
+  assert.deepEqual(kept(again), []);
+});
+
+test("a draft comes back with its conflict, and both choices still work after a reload", async () => {
+  for (const action of ["keep", "reload"]) {
+    const bench = await boot();
+    await bench.type(DRAFT);
+    bench.bridge.external(A, "print('modifié ailleurs')\n");
+    await bench.advance(700);
+    const again = await bench.reload();
+    assert.equal(again.value(), DRAFT);
+    assert.equal(again.$("file-conflict").hidden, false);
+    assert.equal(again.bridge.code(A), "print('modifié ailleurs')\n");
+    await again.conflict(action);
+    const expected = action === "keep" ? DRAFT : "print('modifié ailleurs')\n";
+    assert.equal(again.value(), expected);
+    assert.equal(again.bridge.code(A), expected);
+    assert.equal(again.$("file-conflict").hidden, true);
+    assert.deepEqual(kept(again), []);
+  }
+});
+
+test("a file changed on disk while the page was closed is not overwritten by the draft", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.bridge.external(A, "print('modifié ailleurs')\n");
+  const again = await bench.reload();
+  assert.equal(again.bridge.code(A), "print('modifié ailleurs')\n");
+  assert.equal(again.value(), DRAFT);
+  assert.equal(again.$("file-conflict").hidden, false);
+});
+
+test("drafts of files left behind go to their own files after a reload, whatever lesson is open", async () => {
+  const files = { [A]: "print('a')\n", [B]: "print('boucles 2')\n", "boucles-1/solution.py": "print('solution')\n" };
+  const bench = await boot({ files });
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.terminal.setLesson(LESSON_2);
+  const shell = { id: "navigation", course: "linux", title: "Navigation", session: "linux-1", language: "shell", file: "exercice.sh" };
+  const again = await bench.reload({ lesson: shell });
+  assert.equal(again.bridge.code(A), DRAFT);
+  assert.equal(again.bridge.code(B), "print('boucles 2')\n");
+  assert.deepEqual(kept(again), []);
+});
+
+test("two courses whose lessons bear the same name keep their drafts apart", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  const other = { ...LESSON, course: "javascript", language: "javascript", file: "exercice.py" };
+  const again = await bench.reload({ lesson: other, plugged: false });
+  assert.notEqual(again.value(), DRAFT);
+  assert.deepEqual(kept(again), ["python/boucles-1/exercice.py"]);
+});
+
+test("a draft waits for a drawer opened later", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  const again = await bench.reload({ settings: { open: false }, plugged: false });
+  assert.equal(again.sockets.length, 0);
+  again.$("terminal-toggle").dispatchEvent({ type: "click" });
+  await again.settle();
+  await again.ready();
+  assert.equal(again.value(), DRAFT);
+  assert.equal(again.bridge.code(A), DRAFT);
+});
+
+test("a draft that comes back is coloured in the language of its file", async () => {
+  const lesson = { ...LESSON, course: "javascript", language: "javascript", file: "exercice.js" };
+  const bench = await boot({ lesson, files: { "boucles-1/exercice.js": "let a = 1;\n" } });
+  await bench.drop();
+  await bench.type("return in\n");
+  const again = await bench.reload({ settings: { open: false }, plugged: false });
+  again.$("terminal-toggle").dispatchEvent({ type: "click" });
+  await again.settle();
+  assert.equal(again.value(), "return in\n");
+  assert.equal(again.$("code-editor").querySelector(".editor-highlight code").innerHTML, "return in\n\n");
+});
+
+test("a draft in conflict in another lesson is told with the name of that lesson, once", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type(DRAFT);
+  bench.bridge.external(A, "print('modifié ailleurs')\n");
+  const again = await bench.reload({ lesson: LESSON_2 });
+  assert.match(again.toasts.join("\n"), /exercice\.py \(«\sBoucles\s»\) a changé sur le disque/);
+  const third = await again.reload({ lesson: LESSON_2 });
+  assert.doesNotMatch(third.toasts.join("\n"), /changé sur le disque/);
+  third.terminal.setLesson(LESSON);
+  assert.equal(third.value(), DRAFT);
+  assert.equal(third.$("file-conflict").hidden, false);
+});
+
+test("saving a file does not throw away the draft another tab left for it", async () => {
+  const bench = await boot();
+  const left = await boot({ browser: bench.realm.storage, bridge: bench.bridge });
+  await left.drop();
+  await left.type(DRAFT);
+  await left.advance(700);
+  await bench.type("print('ici')\n");
+  await bench.advance(700);
+  assert.equal(bench.bridge.code(A), "print('ici')\n");
+  assert.deepEqual(kept(bench), ["python/boucles-1/exercice.py"]);
+  bench.terminal.setLesson(LESSON_2);
+  bench.terminal.setLesson(LESSON);
+  await bench.settle();
+  assert.equal(bench.value(), DRAFT, "opened again, the file shows it");
+  assert.equal(bench.$("file-conflict").hidden, false, "and leaves the choice");
+  assert.equal(bench.bridge.code(A), "print('ici')\n");
+});
+
+test("a browser that cannot keep the text says so and asks before the page closes, until it is saved", async () => {
+  const bench = await boot();
+  const store = bench.realm.sandbox.localStorage;
+  const write = store.setItem;
+  store.setItem = (key, value) => {
+    if (key === DRAFTS) throw new Error("QuotaExceededError");
+    write(key, value);
+  };
+  const leaving = () => !bench.realm.sandbox.dispatchEvent({ type: "beforeunload" });
+  assert.equal(leaving(), false);
+  await bench.drop();
+  await bench.type(DRAFT);
+  await bench.advance(700);
+  assert.equal(leaving(), true, "the browser asks first");
+  assert.match(bench.toasts.at(-1), /laisse cette page ouverte/);
+  bench.terminal.setLesson(LESSON_2);
+  bench.terminal.setLesson(LESSON);
+  assert.equal(bench.value(), DRAFT, "it lives as long as the page");
+  await bench.reconnect();
+  assert.equal(bench.bridge.code(A), DRAFT);
+  assert.equal(leaving(), false);
+});
+
+test("the text kept is bounded: beyond, the page asks before it closes", async () => {
+  const bench = await boot();
+  await bench.drop();
+  await bench.type("x".repeat(2100000));
+  await bench.advance(700);
+  assert.equal(bench.realm.storage.has(DRAFTS), false);
+  assert.equal(bench.realm.sandbox.dispatchEvent({ type: "beforeunload" }), false);
+});
+
+test("damaged drafts are ignored: the file on disk opens as usual", async () => {
+  for (const damaged of ['"texte"', "[1,2]", "{", '{"python/boucles-1/exercice.py":{"file":"exercice.py"}}', '{"python/boucles-1/exercice.py":null}', "7"]) {
+    const bench = await boot({ browser: new Map([[DRAFTS, damaged]]) });
+    assert.equal(bench.value(), "print('a')\n", damaged);
+    assert.deepEqual(bench.of("save"), [], damaged);
+    await bench.drop();
+    await bench.type(DRAFT);
+    const again = await bench.reload();
+    assert.equal(again.bridge.code(A), DRAFT, damaged);
+  }
+});
+
 // ── Saving before the socket closes ────────────────────────────────────────
 
 test("leaving for a lesson without terminal saves first and closes the socket after, without a false failure", async () => {
@@ -314,4 +570,51 @@ test("Ctrl+S on a file that is not loaded yet says so instead of staying silent"
   bench.terminal.setLesson(LESSON_2);
   await bench.ctrlS();
   assert.match(bench.toasts.at(-1), /pas encore chargé/);
+});
+
+test("a name no file can have is refused before it is sent, and the field gets the focus back", async () => {
+  const bench = await boot();
+  const field = bench.$("file-new-name");
+  bench.clearSent();
+  for (const name of ["été.py", "mon fichier.py", "../ailleurs.py", ".cache", "a/b.py", `${"x".repeat(62)}`]) {
+    field.value = name;
+    bench.realm.focused = null;
+    bench.$("file-new-form").dispatchEvent({ type: "submit" });
+    await bench.settle();
+    assert.match(bench.$("file-error").textContent, /lettres sans accent/, name);
+    assert.equal(bench.$("file-error").hidden, false);
+    assert.equal(bench.realm.focused, field);
+  }
+  assert.deepEqual(bench.sent, []);
+  field.value = "Ma_solution-2";
+  bench.$("file-new-form").dispatchEvent({ type: "submit" });
+  await bench.settle();
+  assert.equal(bench.bridge.code("boucles-1/Ma_solution-2.py"), "");
+});
+
+test("a folder with more files than the bridge lists says so, and how to open another", async () => {
+  const bench = await boot();
+  const list = async (count) => {
+    bench.bridge.listing = Array.from({ length: count }, (_, index) => ({ name: `f${index}.py` }));
+    bench.$("file-popover").dispatchEvent({ type: "beforetoggle", newState: "open" });
+    await bench.settle();
+    return bench.$("file-list").innerHTML;
+  };
+  assert.doesNotMatch(await list(99), /premiers fichiers/);
+  assert.match(await list(100), /Les 100 premiers fichiers seulement\s: pour un autre, tape son nom/);
+});
+
+test("a lesson whose file changes name shows the new one, and keeps the text of the old one", async () => {
+  const bench = await boot({ files: { [A]: "print('a')\n", "boucles-1/main.py": "print('main')\n" } });
+  await bench.type("print('tapé')\n");
+  bench.terminal.setLesson({ ...LESSON, file: "main.py" });
+  await bench.settle();
+  assert.equal(bench.value(), "print('main')\n");
+  assert.equal(bench.$("file-name").textContent, "main.py");
+  assert.equal(bench.bridge.code(A), "print('tapé')\n");
+  // Another file open: it stays, only the default name changes.
+  await bench.terminal.openFile("exercice.py");
+  bench.terminal.setLesson({ ...LESSON, file: "app.py" });
+  await bench.settle();
+  assert.equal(bench.$("file-name").textContent, "exercice.py");
 });

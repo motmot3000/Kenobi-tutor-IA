@@ -28,21 +28,30 @@
   };
 
   const VERSION = "0.8.0";
-  const MAX_STATE_BYTES = 16 * 1024 * 1024;
+  const MAX_STATE_BYTES = 64 * 1024 * 1024; // the whole progress: the conversation keeps the files attached to its messages
+  const MAX_BACKUP_BYTES = 2 * MAX_STATE_BYTES; // the progress, the documents and the trash
+  const MAX_BODY_BYTES = 16 * 1024 * 1024; // any other request
+  const mebibytes = (bytes) => `${bytes >> 20} Mio`;
+  // Same words as server.py.
+  const STATE_TOO_BIG = `Ton parcours dépasse ${mebibytes(MAX_STATE_BYTES)} et ne s’enregistre plus. Supprime un cours dont tu n’as ` +
+    "plus besoin : une copie part à la corbeille, et le reste s’enregistre.";
+  const BODY_LIMITS = {
+    "/api/state": [MAX_STATE_BYTES, STATE_TOO_BIG],
+    "/api/backup": [MAX_BACKUP_BYTES, `Cette sauvegarde est trop lourde pour ce navigateur : ${mebibytes(MAX_BACKUP_BYTES)} au plus.`]
+  };
   const TRASH_MAX = 20;
-  const COURSE_ID_RE = /^[a-z0-9-]+$/;
   const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,119}$/;
   const VOICE_RE = /^[A-Za-z0-9_-]{1,64}$/;
   const PAIRING_RE = /^(\d{2,5})-([A-Za-z0-9_-]{16,128})$/;
   const PROVIDERS = Shared.settings.PROVIDERS;
-  const PROVIDER_IDS = Object.fromEntries(PROVIDERS.map((item) => [item.id, item]));
+  const PROVIDER_IDS = Object.assign(Object.create(null), Object.fromEntries(PROVIDERS.map((item) => [item.id, item])));
   const MISTRAL_VOICES = Shared.settings.MISTRAL_VOICES;
   const LOCAL_VOICES = Shared.settings.LOCAL_VOICES;
   const VOICE_ENGINES = Shared.settings.VOICE_ENGINES;
   const REASONING = Shared.settings.REASONING;
   const ELEVENLABS_MODEL = Shared.settings.ELEVENLABS_MODEL;
   const KNOWN_ERRORS = ["ApiError", "SettingsError", "StateValidationError", "CourseError", "ChatError", "ProviderError",
-    "VoiceError", "VaultLocked", "StorageError"];
+    "VoiceError", "VaultLocked", "VaultError", "StorageError"];
   const LOCKED_TEXT = "Clés verrouillées : déverrouille-les dans les réglages.";
   const DOWNLOAD_FAILED = "Le téléchargement a échoué : réessaie dans un instant.";
 
@@ -52,11 +61,12 @@
 
   // ── Errors ────────────────────────────────────────────────────────────────
 
+  // `details` join the body of the answer, `headers` its headers.
   class ApiError extends Error {
-    constructor(status, message) {
+    constructor(status, message, { details = {}, headers = {} } = {}) {
       super(message);
       this.name = "ApiError";
-      this.status = status;
+      Object.assign(this, { status, details, headers });
     }
   }
 
@@ -94,7 +104,7 @@
   }
 
   function errorResponse(error) {
-    return json(errorStatus(error), { error: errorMessage(error) });
+    return json(errorStatus(error), { error: errorMessage(error), ...error?.details }, error?.headers);
   }
 
   // An event stream from an async generator of [kind, data]. Closing the stream on the page side (abort) stops
@@ -141,10 +151,6 @@
           if (closed) return;
           closed = true;
           local.abort();
-          if (error?.name === "AbortError" || error?.code === "cancelled" || error?.status === 499) {
-            try { controller.close(); } catch { /* closed */ }
-            return;
-          }
           if (!KNOWN_ERRORS.includes(error?.name)) {
             try { root.console?.error?.("Kenobi (version web) :", error); } catch { /* no console */ }
           }
@@ -182,11 +188,16 @@
     return JSON.parse(await staticText("data/default-state.json"));
   }
 
+  // The same, or null when the file cannot be read: a progress already saved opens and saves without it (state_store.py).
+  const shippedPlan = () => defaultState().catch(() => null);
+
   // ── Settings (same rules as settings.py; secrets in the vault) ────────────
 
-  // By code points, like settings.py: an emoji is never cut in two.
-  const cleanText = (value, limit) => Array.from(String(value ?? "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim())
-    .slice(0, limit).join("");
+  // What Python does to a text: strip() leaves U+FEFF and takes U+0085, unlike trim(); a cut counts characters, so an
+  // emoji is never cut in two.
+  const strip = (value) => lazy.providers()._py.strip(value);
+  const cut = (value, limit) => lazy.providers()._py.slice(value, limit);
+  const cleanText = (value, limit) => cut(strip(String(value || "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")), limit);
 
   // The rules below are the ones of settings.py (tests/test_parity_settings.py compares them).
   // Blanks removed at the edges of a key or an address, pasted ones included (no-break space, U+0085, U+FEFF).
@@ -201,14 +212,14 @@
   const PLAIN_HTTP_HOSTS = ["localhost", "127.0.0.1"];
 
   function cleanKey(value) {
-    const key = String(value ?? "").replace(EDGE, "");
+    const key = String(value || "").replace(EDGE, "");
     if (!key) return "";
     if (!KEY_RE.test(key)) throw new SettingsError("Clé d’API illisible : colle-la sans espace, retour à la ligne ni caractère accentué.");
     return key;
   }
 
   function normalizeBaseUrl(value) {
-    const text = String(value ?? "").replace(EDGE, "").replace(/\/+$/, "");
+    const text = String(value || "").replace(EDGE, "").replace(/\/+$/, "");
     if (!text) return "";
     const head = text.split(/[?#]/, 1)[0];
     const found = URL_RE.exec(head);
@@ -226,14 +237,15 @@
   // Another speech server (not the paired bridge): the names of its models and of its voice. Empty: the bridge's names.
   const SERVER_NAMES = { sttModel: "", ttsModel: "", ttsVoice: "" };
 
+  // `unconfirmed`: the address came with a backup file, and nothing goes there until the learner saves it (see isForeign).
   function defaults() {
     return {
       version: 1,
       learner: { name: "", about: "" },
-      ai: { provider: "", baseUrl: "", model: "", reasoning: "none" },
+      ai: { provider: "", baseUrl: "", model: "", reasoning: "none", unconfirmed: false },
       voice: {
         engine: "local",
-        local: { voice: LOCAL_VOICES[0], url: "", ...SERVER_NAMES },
+        local: { voice: LOCAL_VOICES[0], url: "", ...SERVER_NAMES, unconfirmed: false },
         mistral: { voice: MISTRAL_VOICES[0][0] },
         elevenlabs: { voice: "", voiceName: "", model: ELEVENLABS_MODEL },
         swissNumbers: false,
@@ -264,14 +276,37 @@
   const SECRET = { ai: "ai", mistral: "voice:mistral", elevenlabs: "voice:elevenlabs", local: "voice:local" };
   const KEY_PATHS = { [SECRET.ai]: "ai.apiKey", [SECRET.mistral]: "voice.mistral.apiKey", [SECRET.elevenlabs]: "voice.elevenlabs.apiKey" };
 
-  async function secret(name) {
+  // A key is saved with the address it opens, and serves nowhere else. The tabs share the settings, not the keys kept « for
+  // this visit only »: a provider chosen in one of them must not receive the key typed in another.
+  const homeOf = (name) => `${name}:for`;
+  const placeOf = (address) => address || "none";
+
+  // A secret, or why it cannot be read; with an address, only the one saved for it.
+  async function secret(name, address = null) {
+    let value;
+    let home;
     try {
-      return { value: await Vault.get(name), locked: false, known: false };
+      [value, home] = await Vault.read(address === null ? [name] : [name, homeOf(name)]);
     } catch (error) {
       if (error.name === "VaultLocked") return { value: "", locked: true, known: await Vault.has(name) };
       throw error;
     }
+    if (value && address !== null && home !== placeOf(address)) {
+      if (home) value = "";
+      // Saved before keys had their address: each change of address forgot it until now, so it is this one's.
+      else await Vault.change((all) => (all[name] && !all[homeOf(name)] ? { [homeOf(name)]: placeOf(address) } : {})).catch(() => {});
+    }
+    return { value, locked: false, known: false };
   }
+
+  // A backup may come from someone else: the address that it brings for the model or the speech server would receive the
+  // conversation or the voice. Unless it is on this computer, it waits for the learner to save it in the settings.
+  const hostOf = (address) => address.split("/")[2] || ""; // host[:port] of an address that normalizeBaseUrl accepted
+  const isForeign = (address) => Boolean(address) && !PLAIN_HTTP_HOSTS.includes(hostOf(address).replace(/:[0-9]+$/, "").toLowerCase());
+  const unconfirmed = (what, address, advice) => new ApiError(409, `L’adresse du ${what} (${hostOf(address)}) vient d’une sauvegarde ` +
+    `importée : ${advice}. Rien n’y est envoyé avant.`);
+  const unconfirmedModel = (address) => unconfirmed("modèle", address, "vérifie-la, puis enregistre-la dans Réglages › Modèle d’IA");
+  const unconfirmedVoice = (address) => unconfirmed("serveur vocal", address, "si c’est bien la tienne, saisis-la de nouveau dans Réglages › Voix");
 
   // The model config as providers.js expects it (settings.py Settings.ai()).
   async function aiConfig(data) {
@@ -280,16 +315,16 @@
     const preset = PROVIDER_IDS[ai.provider];
     if (!preset) {
       return { provider: "", label: "", kind: "openai", baseUrl: "", model: "", apiKey: "", keySource: "",
-        reasoning: "none", configured: false, keyless: false, locked: false };
+        reasoning: "none", configured: false, keyless: false, locked: false, unconfirmed: false };
     }
-    const { value, locked, known } = await secret(SECRET.ai);
     const base = preset.editableUrl ? (ai.baseUrl || preset.baseUrl) : preset.baseUrl;
+    const { value, locked, known } = await secret(SECRET.ai, base);
     const keyless = Boolean(preset.keyless || preset.keyOptional);
     const hasKey = Boolean(value) || Boolean(locked && known);
     return {
       provider: preset.id, label: preset.label, kind: preset.kind, baseUrl: base || "", model: ai.model,
       apiKey: value, keySource: hasKey ? "saved" : "", reasoning: ai.reasoning, keyless, locked: Boolean(locked && known),
-      configured: Boolean(base && ai.model && (hasKey || keyless))
+      configured: Boolean(base && ai.model && (hasKey || keyless)), unconfirmed: Boolean(preset.editableUrl && ai.unconfirmed)
     };
   }
 
@@ -306,8 +341,8 @@
     const voice = data.voice;
     const engine = VOICE_ENGINES.includes(voice.engine) ? voice.engine : "local";
     let mistralKey = (await secret(SECRET.mistral)).value;
-    if (!mistralKey && data.ai.provider === "mistral") mistralKey = (await secret(SECRET.ai)).value;
-    const localSecret = (await secret(SECRET.local)).value;
+    if (!mistralKey && data.ai.provider === "mistral") mistralKey = (await secret(SECRET.ai, PROVIDER_IDS.mistral.baseUrl)).value;
+    const localSecret = (await secret(SECRET.local, voice.local.url)).value;
     const pairing = parsePairing(localSecret);
     return {
       engine,
@@ -332,9 +367,9 @@
   // calls a key that is only locked "missing".
   async function voiceKeys(data) {
     const own = await secret(SECRET.mistral);
-    const model = data.ai.provider === "mistral" ? await secret(SECRET.ai) : null;
+    const model = data.ai.provider === "mistral" ? await secret(SECRET.ai, PROVIDER_IDS.mistral.baseUrl) : null;
     const eleven = await secret(SECRET.elevenlabs);
-    const local = await secret(SECRET.local);
+    const local = await secret(SECRET.local, data.voice.local.url);
     const saved = (item) => Boolean(item && (item.value || (item.locked && item.known)));
     return {
       mistral: saved(own) || saved(model),
@@ -347,16 +382,16 @@
     };
   }
 
-  // The voice in use opens with a key that is saved but locked.
-  async function voiceLocked(data) {
+  // Why the voice in use cannot serve yet, or null: its key is saved but locked, its address is not confirmed.
+  async function voiceRefusal(data) {
     const engine = VOICE_ENGINES.includes(data.voice.engine) ? data.voice.engine : "local";
     const names = engine === "mistral" ? [SECRET.mistral, ...(data.ai.provider === "mistral" ? [SECRET.ai] : [])]
       : engine === "elevenlabs" ? [SECRET.elevenlabs] : [SECRET.local];
     for (const name of names) {
       const item = await secret(name);
-      if (item.locked && item.known) return true;
+      if (item.locked && item.known) return new Vault.VaultLocked();
     }
-    return false;
+    return engine === "local" && data.voice.local.unconfirmed ? unconfirmedVoice(data.voice.local.url) : null;
   }
 
   // The voice settings and its state: a locked key is said to be locked, never "missing".
@@ -364,14 +399,32 @@
     data = data || (await loadSettings());
     const config = await voiceConfig(data);
     const status = await lazy.voice().status({ config });
-    if (await voiceLocked(data)) Object.assign(status, { ready: false, problem: LOCKED_TEXT });
+    const refusal = await voiceRefusal(data);
+    if (refusal) Object.assign(status, { ready: false, problem: refusal.name === "VaultLocked" ? LOCKED_TEXT : refusal.message });
     return { data, config, status };
   }
 
-  async function updateSettings(patch) {
-    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new SettingsError("Réglages illisibles.");
-    const data = await loadSettings();
-    const secrets = [];
+  // The keys first: a vault that refuses them (locked, no room, no encryption) leaves the settings as they were. The patch
+  // is then applied to what is stored at that moment, in one step: what another tab has just changed stays.
+  function updateSettings(patch) {
+    return withLock("kenobi-settings", async () => {
+      if (!isPlain(patch)) throw new SettingsError("Réglages illisibles.");
+      const secrets = applyPatch(await loadSettings(), patch);
+      if (Object.keys(secrets).length) await Vault.change(() => secrets);
+      return Store.atomic(function* (kv) {
+        const data = merge(defaults(), yield kv.get("settings"));
+        applyPatch(data, patch);
+        yield kv.put(data, "settings");
+        return data;
+      });
+    });
+  }
+
+  // Checks a patch and applies it to `data`. Returns the secrets that change with it: {name: value}, empty to forget one.
+  // `imported`: it comes from a backup file, not from the learner.
+  function applyPatch(data, patch, imported = false) {
+    const secrets = {};
+    const keep = (name, value, address) => Object.assign(secrets, { [name]: value, [homeOf(name)]: value && placeOf(address) });
     if (patch.learner && typeof patch.learner === "object") {
       if ("name" in patch.learner) data.learner.name = cleanText(patch.learner.name, 40);
       if ("about" in patch.learner) data.learner.about = cleanText(patch.learner.about, 600);
@@ -389,14 +442,16 @@
         : (preset.baseUrl || "");
       const previousBase = current.baseUrl || PROVIDER_IDS[current.provider]?.baseUrl || "";
       // A key stays tied to the address it was given for: another provider or address forgets it.
-      if (provider !== current.provider || base !== previousBase || next.clearKey) secrets.push([SECRET.ai, ""]);
-      if (next.apiKey) secrets.push([SECRET.ai, cleanKey(next.apiKey)]);
-      let model = String(("model" in next ? next.model : current.model) || "").trim();
+      if (provider !== current.provider || base !== previousBase || next.clearKey) keep(SECRET.ai, "");
+      if (next.apiKey) keep(SECRET.ai, cleanKey(next.apiKey), base);
+      let model = strip(String(("model" in next ? next.model : current.model) || ""));
       if (provider !== current.provider && !("model" in next)) model = "";
       if (model && !MODEL_RE.test(model)) throw new SettingsError("Nom de modèle invalide.");
       const reasoning = String(("reasoning" in next ? next.reasoning : current.reasoning) || "none");
       if (!REASONING.includes(reasoning)) throw new SettingsError("Réglage de raisonnement inconnu.");
-      Object.assign(current, { provider, baseUrl: preset.editableUrl ? base : "", model, reasoning });
+      const waits = imported && base !== previousBase ? Boolean(preset.editableUrl) && isForeign(base)
+        : current.unconfirmed && provider === current.provider && (imported || !("baseUrl" in next));
+      Object.assign(current, { provider, baseUrl: preset.editableUrl ? base : "", model, reasoning, unconfirmed: waits });
     }
     if (patch.voice && typeof patch.voice === "object") {
       const current = data.voice;
@@ -418,25 +473,26 @@
         current.local[name] = value;
       }
       if (local.clear) {
-        secrets.push([SECRET.local, ""]);
-        Object.assign(current.local, { url: "", ...SERVER_NAMES });
+        keep(SECRET.local, "");
+        Object.assign(current.local, { url: "", ...SERVER_NAMES, unconfirmed: false });
       }
       if (local.code) {
         const pairing = parsePairing(local.code);
-        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre, par exemple 8194-3f9a…");
-        secrets.push([SECRET.local, String(local.code).trim()]);
-        Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES });
+        if (!pairing) throw new SettingsError("Code du pont vocal illisible : colle le code affiché dans sa fenêtre.");
+        keep(SECRET.local, String(local.code).trim(), pairing.url);
+        Object.assign(current.local, { url: pairing.url, ...SERVER_NAMES, unconfirmed: false });
       } else if ("url" in local) {
         // Any speech server that speaks the OpenAI audio API (address ending in /v1 or the bridge root).
         current.local.url = normalizeBaseUrl(local.url);
-        secrets.push([SECRET.local, local.token ? cleanKey(local.token) : ""]);
+        current.local.unconfirmed = imported && isForeign(current.local.url);
+        keep(SECRET.local, local.token ? cleanKey(local.token) : "", current.local.url);
       }
       for (const name of ["mistral", "elevenlabs"]) {
         const part = next[name] && typeof next[name] === "object" ? next[name] : {};
-        if (part.clearKey) secrets.push([SECRET[name], ""]);
-        if (part.apiKey) secrets.push([SECRET[name], cleanKey(part.apiKey)]);
+        if (part.clearKey) secrets[SECRET[name]] = "";
+        if (part.apiKey) secrets[SECRET[name]] = cleanKey(part.apiKey);
         if ("voice" in part) {
-          const value = String(part.voice || "").trim();
+          const value = strip(String(part.voice || ""));
           if (value && !VOICE_RE.test(value)) throw new SettingsError("Identifiant de voix invalide.");
           current[name].voice = value;
         }
@@ -444,14 +500,12 @@
       const eleven = next.elevenlabs && typeof next.elevenlabs === "object" ? next.elevenlabs : {};
       if ("voiceName" in eleven) current.elevenlabs.voiceName = cleanText(eleven.voiceName, 60);
       if ("model" in eleven) {
-        const model = String(eleven.model || "").trim() || ELEVENLABS_MODEL;
+        const model = strip(String(eleven.model || "")) || ELEVENLABS_MODEL;
         if (!MODEL_RE.test(model)) throw new SettingsError("Modèle ElevenLabs invalide.");
         current.elevenlabs.model = model;
       }
     }
-    for (const [name, value] of secrets) await Vault.set(name, value);
-    await Store.set("settings", data);
-    return data;
+    return secrets;
   }
 
   async function publicSettings(data) {
@@ -469,13 +523,15 @@
       learner: { ...data.learner },
       ai: {
         provider: ai.provider, label: ai.label, baseUrl: ai.baseUrl, model: ai.model, reasoning: ai.reasoning,
-        hasKey: Boolean(ai.keySource), keySource: ai.keySource, configured: ai.configured, locked: ai.locked
+        hasKey: Boolean(ai.keySource), keySource: ai.keySource, configured: ai.configured, locked: ai.locked,
+        unconfirmed: ai.unconfirmed
       },
       voice: {
         engine: voice.engine,
         locked: keys.locked,
         local: { voice: voice.local.voice, url: voice.local.url, paired: keys.paired, bridge: voice.local.bridge,
-          sttModel: voice.local.sttModel, ttsModel: voice.local.ttsModel, ttsVoice: voice.local.ttsVoice },
+          sttModel: voice.local.sttModel, ttsModel: voice.local.ttsModel, ttsVoice: voice.local.ttsVoice,
+          unconfirmed: data.voice.local.unconfirmed },
         mistral: { hasKey: keys.mistral, ownKey: keys.ownMistral, voice: voice.mistral.voice },
         elevenlabs: { hasKey: keys.elevenlabs, voice: voice.elevenlabs.voice,
           voiceName: data.voice.elevenlabs.voiceName, model: voice.elevenlabs.model },
@@ -487,103 +543,136 @@
         keyOptional: Boolean(item.keyOptional), editableUrl: Boolean(item.editableUrl), envKey: false
       })),
       mistralVoices: MISTRAL_VOICES.map(([id, label]) => ({ id, label })),
-      localVoices: [{ id: "pierre", label: "Pierre" }, { id: "jessica", label: "Jessica" }]
+      localVoices: LOCAL_VOICES.map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) }))
     };
   }
 
   // ── State (same contract as server.py, with a version tag) ────────────────
 
-  const newTag = () => `b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  // The tag of a version is a print of what is saved, as state_tag in state_store.py: the same state saved again is no new
+  // version for the other tabs. Two 32-bit sums and the length: Web Crypto is missing from a page served over plain HTTP.
+  function stateTag(text) {
+    let [a, b] = [0xdeadbeef, 0x41c6ce57];
+    for (let index = 0; index < text.length; index += 1) {
+      const unit = text.charCodeAt(index);
+      a = Math.imul(a ^ unit, 2654435761);
+      b = Math.imul(b ^ unit, 1597334677);
+    }
+    const hex = (sum) => (sum >>> 0).toString(16).padStart(8, "0");
+    return `b-${text.length.toString(36)}-${hex(a)}${hex(b)}`;
+  }
+
+  // The courses of a stored state: the entries that are an object with an id (state_store.py `_courses`).
+  const coursesOf = (state) => (Array.isArray(state?.courses) ? state.courses : [])
+    .filter((course) => isPlain(course) && typeof course.id === "string");
 
   async function loadStateRecord() {
     let record = await Store.get("state");
-    if (!record || !record.state) {
-      record = { state: await defaultState(), tag: newTag() };
+    if (!record?.state) {
+      const state = await defaultState();
+      record = { state, tag: stateTag(JSON.stringify(state)) };
       try {
-        await Store.set("state", record);
+        record = await Store.atomic(function* (kv) {
+          const stored = yield kv.get("state");
+          if (stored?.state) return stored; // another tab came first
+          yield kv.put(record, "state");
+          return record;
+        });
       } catch (error) {
         // No storage: the course is still shown; every save then fails and says why.
         if (error.name !== "StorageError") throw error;
       }
     }
-    try {
-      lazy.memory().syncBuiltinPlan(record.state, await defaultState());
-    } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
-    lazy.memory().offerBuiltinCourses(record.state, await defaultState());
-    lazy.memory().migrateMemory(record.state);
+    align(record.state, await shippedPlan());
     return record;
+  }
+
+  // A stored state as the page reads it: its shipped courses up to date, its odd fields put right.
+  function align(state, plan) {
+    const Memory = lazy.memory();
+    try {
+      Memory.syncBuiltinPlan(state, plan);
+    } catch { /* an incomplete state is served as it is: validation will say what is wrong */ }
+    Memory.offerBuiltinCourses(state, plan);
+    Memory.migrateMemory(state);
   }
 
   // Size in UTF-8 bytes, what server.py counts (a string length counts UTF-16 units: accents would weigh half).
   const byteLength = (value) => new TextEncoder().encode(value).length;
   const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-  async function saveState(state, expectedTag) {
-    const Memory = lazy.memory();
-    const defaults = await defaultState();
-    Memory.validateState(state);
-    if (!Object.prototype.hasOwnProperty.call(state, "builtinCourses")) {
-      // A page opened before the state kept this list does not send it back: the stored one stands, or a shipped
-      // course that this page has just removed would come back (as in state_store.py).
-      let stored = null;
-      try {
-        stored = (await Store.get("state"))?.state?.builtinCourses;
-      } catch { /* no storage: the write below fails and says why */ }
-      if (Array.isArray(stored)) state.builtinCourses = stored;
-    }
-    Memory.syncBuiltinPlan(state, defaults);
-    Memory.offerBuiltinCourses(state, defaults);
-    Memory.migrateMemory(state);
-    Memory.validateState(state);
-    if (byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
-    return withStateLock(() => writeState(state, expectedTag));
-  }
+  // JSON text with every escaped half of a UTF-16 pair replaced by U+FFFD, whole pairs kept (server.py
+  // `_repair_surrogates`). Read escape by escape: « \\ud83d » is a backslash, then text.
+  const HALF = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/;
+  const ESCAPE = /\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(u[dD][89a-fA-F][0-9a-fA-F]{2})|[^])/g;
+  const repairSurrogates = (text) => (HALF.test(text) ? text.replace(ESCAPE, (escape, half) => (half ? "\\ufffd" : escape)) : text);
 
-  // One writer at a time, across tabs (Web Locks, where the browser has them) and inside this page: the tag check
-  // and the writes of writeState are one block, as under `state_lock` in state_store.py.
-  let stateQueue = Promise.resolve();
+  // One writer at a time, inside this page and, where the browser has Web Locks, across tabs. A page served over plain
+  // HTTP has none: what must hold between tabs is one transaction of the store.
+  const queues = new Map();
 
-  function withStateLock(action) {
+  function withLock(name, action) {
     const locks = root.navigator?.locks;
-    if (locks?.request) return locks.request("kenobi-state", action);
-    const turn = stateQueue.then(action);
-    stateQueue = turn.catch(() => {});
+    if (locks?.request) return locks.request(name, action);
+    const turn = (queues.get(name) || Promise.resolve()).then(action);
+    queues.set(name, turn.catch(() => {}));
     return turn;
   }
 
-  async function writeState(state, expectedTag) {
-    const previous = await Store.get("state");
-    if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
-      const conflict = new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.");
-      conflict.tag = previous.tag;
-      throw conflict;
-    }
-    const kept = new Set(state.courses.map((course) => course.id));
-    const removed = (previous?.state?.courses || []).filter((course) => course && !kept.has(course.id));
-    // A removed course is copied to the trash first and its document leaves only after the state is written: if the
-    // state cannot be written, the trash goes back as it was and nothing else has moved.
-    const trashBefore = removed.length ? ((await Store.get("trash")) || []) : null;
-    if (removed.length) {
-      const entries = [];
-      for (const course of removed) {
-        entries.unshift({ removedAt: new Date().toISOString(), course, document: (await Store.get(`doc:${course.id}`)) || null });
+  const withStateLock = (action) => withLock("kenobi-state", action);
+
+  // A valid state as it is stored: its shipped courses up to date, its odd fields put right, with its tag (serialize_state
+  // in state_store.py).
+  function stateRecord(state, defaults) {
+    const Memory = lazy.memory();
+    Memory.syncBuiltinPlan(state, defaults);
+    Memory.offerBuiltinCourses(state, defaults);
+    Memory.migrateMemory(state);
+    const text = JSON.stringify(state);
+    if (byteLength(text) > MAX_STATE_BYTES) throw new ApiError(413, STATE_TOO_BIG);
+    return { state, tag: stateTag(text) };
+  }
+
+  // The check of the version, the state, the trash and the documents are one step: another tab writes before or after it,
+  // and what cannot be written changes nothing.
+  async function saveState(state, expectedTag) {
+    lazy.memory().validateState(state);
+    const defaults = await shippedPlan();
+    return withStateLock(() => Store.atomic(function* (kv) {
+      const previous = yield kv.get("state");
+      if (expectedTag && previous?.tag && previous.tag !== expectedTag) {
+        throw new ApiError(409, "L’état a changé ailleurs (appel, autre onglet) : la page le relit.",
+          { details: { conflict: true, tag: previous.tag } });
       }
-      await Store.set("trash", [...entries, ...trashBefore].slice(0, TRASH_MAX));
+      // A page opened before the state kept this list does not send it back: the stored one stands, or a shipped course
+      // that this page has just removed would come back.
+      const offered = previous?.state?.builtinCourses;
+      if (!hasOwn(state, "builtinCourses") && Array.isArray(offered)) state.builtinCourses = offered;
+      const record = stateRecord(state, defaults);
+      const kept = new Set(state.courses.map((course) => course.id));
+      yield* discard(kv, coursesOf(previous?.state).filter((course) => !kept.has(course.id)));
+      yield kv.put(record, "state");
+      return record.tag;
+    }));
+  }
+
+  // The trash with what is added after it: TRASH_MAX courses, or all those of `first` when they are more.
+  const fillTrash = (first, then) => [...first, ...then].slice(0, Math.max(TRASH_MAX, first.length));
+
+  // Courses that leave the state go to the trash with their document, ahead of those already there.
+  function* discard(kv, courses) {
+    if (!courses.length) return;
+    const removedAt = new Date().toISOString();
+    const entries = [];
+    for (const course of courses) {
+      entries.unshift({ removedAt, course, document: (yield kv.get(`doc:${course.id}`)) || null });
+      yield kv.delete(`doc:${course.id}`);
     }
-    const tag = newTag();
-    try {
-      await Store.set("state", { state, tag });
-    } catch (error) {
-      if (removed.length) await Store.set("trash", trashBefore).catch(() => {});
-      throw error;
-    }
-    // The save is done: a document that cannot be removed now stays under its key (the trash has its copy).
-    for (const course of removed) await Store.remove(`doc:${course.id}`).catch(() => {});
-    return tag;
+    yield kv.put(fillTrash(entries, (yield kv.get("trash")) || []), "trash");
   }
 
   async function courseDocument(courseId) {
-    if (!COURSE_ID_RE.test(String(courseId || ""))) return null;
+    if (!lazy.memory().COURSE_ID_RE.test(String(courseId || ""))) return null;
     const own = await Store.get(`doc:${courseId}`);
     if (typeof own === "string") return own;
     return staticText(`data/plan-formation-${courseId}.md`, { optional: true });
@@ -596,15 +685,25 @@
 
   // ── Routes ────────────────────────────────────────────────────────────────
 
+  const pathOf = (url) => `/${new URL(url).pathname.slice(basePath.length)}`;
+
+  function checkSize(path, size) {
+    const [limit, message] = BODY_LIMITS[path] || [MAX_BODY_BYTES, `Le corps de la requête ne doit pas dépasser ${mebibytes(MAX_BODY_BYTES)}.`];
+    if (size > limit) throw new ApiError(413, message);
+  }
+
+  // What a body weighs, as far as it can be told without reading it: a text weighs one byte per character at least.
+  const knownSize = (body) => (typeof body === "string" ? body.length : body?.size ?? body?.byteLength ?? 0);
+
   // Like server.py `_read_json_body`: limited in bytes, strict UTF-8, and an object unless the route says otherwise.
   async function readJson(request, { object = true } = {}) {
     const type = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") throw new ApiError(415, "Content-Type application/json requis.");
     const bytes = new Uint8Array(await request.arrayBuffer());
-    if (bytes.length > MAX_STATE_BYTES) throw new ApiError(413, "Le corps de la requête ne doit pas dépasser 16 Mio.");
+    checkSize(pathOf(request.url), bytes.length);
     let value;
     try {
-      value = JSON.parse(utf8.decode(bytes));
+      value = JSON.parse(repairSurrogates(utf8.decode(bytes)));
     } catch {
       throw new ApiError(400, "Corps JSON invalide.");
     }
@@ -618,15 +717,9 @@
   // (empty message, incomplete setting) are not counted.
   async function health() {
     const ai = await aiConfig();
-    let agent;
-    try {
-      agent = lazy.tutor().status(ai);
-    } catch {
-      agent = { connected: ai.configured, configured: ai.configured, name: "Kenobi", model: ai.model, provider: ai.label,
-        providerId: ai.provider, problem: "", detail: "" };
-    }
-    if (ai.locked && ai.configured) {
-      agent.problem = LOCKED_TEXT;
+    const agent = lazy.tutor().status(ai);
+    if (ai.configured && (ai.locked || ai.unconfirmed)) {
+      agent.problem = ai.locked ? LOCKED_TEXT : unconfirmedModel(ai.baseUrl).message;
       agent.detail = agent.problem;
     }
     return { status: "ok", version: VERSION, mode: "browser", agent };
@@ -635,6 +728,7 @@
   async function requireAi() {
     const ai = await aiConfig();
     if (ai.locked && ai.configured) throw new Vault.VaultLocked();
+    if (ai.unconfirmed && ai.configured) throw unconfirmedModel(ai.baseUrl);
     return ai;
   }
 
@@ -644,9 +738,10 @@
 
   function voiceTerms(state, courseId, name) {
     const Tutor = lazy.tutor();
-    const course = (state.courses || []).find((item) => item && item.id === courseId) || null;
+    const wanted = courseId || state.activeCourseId; // on the home page, the course he is taking: see server.py
+    const course = (state.courses || []).find((item) => item && item.id === wanted) || null;
     const terms = ["Kenobi"];
-    if (name) terms.push(name.split(/\s+/)[0]);
+    if (strip(name)) terms.push(strip(name).split(new RegExp(`[${lazy.providers()._py.WS}]`, "u"))[0]);
     if (course) terms.push(...(Shared.voiceTerms[Tutor.courseTools(course).language] || []));
     return terms;
   }
@@ -667,7 +762,7 @@
     const data = await loadSettings();
     const ai = await requireAi();
     const documentText = await documentForSession(state, String(payload.sessionId || ""));
-    return json(200, await lazy.tutor().chat(state, payload, { ai, learner: learnerOf(data), documentText }));
+    return json(200, await lazy.tutor().chat(state, payload, { ai, learner: learnerOf(data), signal: request.signal, documentText }));
   }
 
   async function listModels(request) {
@@ -677,9 +772,9 @@
     if (!preset) throw new ApiError(400, "Fournisseur inconnu.");
     const data = await loadSettings();
     const base = preset.editableUrl ? (normalizeBaseUrl(wanted.baseUrl) || preset.baseUrl) : preset.baseUrl;
-    let key = String(wanted.apiKey || "").trim();
+    let key = cleanKey(wanted.apiKey);
     if (!key && data.ai.provider === preset.id && (data.ai.baseUrl || preset.baseUrl) === base) {
-      const saved = await secret(SECRET.ai);
+      const saved = await secret(SECRET.ai, base);
       // A saved key that is only locked is not an absent key: nothing goes out without it.
       if (saved.locked && saved.known) throw new Vault.VaultLocked();
       key = saved.value;
@@ -690,47 +785,77 @@
     return json(200, { models: await lazy.providers().listModels(config) }, { "Cache-Control": "no-store" });
   }
 
-  async function testModel() {
+  async function testModel(request) {
+    await readJson(request);
     const ai = await requireAi();
     return json(200, await lazy.tutor().testConnection(ai), { "Cache-Control": "no-store" });
+  }
+
+  // The ids a new course cannot take: those of the state, of the trash, and of the other documents kept by an import (a
+  // course joins the state when the page saves it). The same document finds its place back. As server.py `_taken_course_ids`.
+  function* takenIds(kv, document) {
+    const taken = new Set(coursesOf((yield kv.get("state"))?.state).map((course) => course.id));
+    for (const item of (yield kv.get("trash")) || []) if (item?.course?.id) taken.add(item.course.id);
+    for (const key of yield kv.getAllKeys()) {
+      if (String(key).startsWith("doc:") && (yield kv.get(key)) !== document) taken.add(key.slice(4));
+    }
+    return taken;
+  }
+
+  // The id of a new course, or the first free one after it (courses._unique, 24 characters at most).
+  function freeId(id, taken) {
+    let free = id;
+    for (let number = 2; taken.has(free); number += 1) {
+      const suffix = `-${number}`;
+      free = id.slice(0, 24 - suffix.length).replace(/^-+|-+$/g, "") + suffix;
+    }
+    return free;
   }
 
   async function importCourse(request) {
     const payload = await readJson(request);
     const Courses = lazy.courses();
-    const filename = String(payload.filename || "cours.md").slice(0, 120);
+    const filename = cut(String(payload.filename || "cours.md"), 120);
     const textValue = Courses.checkDocument(payload.markdown);
     const { state } = await loadStateRecord();
-    const existing = new Set((state.courses || []).map((course) => course.id));
-    for (const item of (await Store.get("trash")) || []) if (item?.course?.id) existing.add(item.course.id);
+    const existing = (await Store.atomic((kv) => takenIds(kv, textValue), "readonly")) || coursesOf(state).map((course) => course.id);
     const ai = payload.useAi === false ? null : await requireAi();
     const usable = ai && ai.configured ? ai : null;
     return sse(async function* (signal) {
-      const progress = [];
-      let last = 0;
       yield ["progress", { stage: usable ? "analysis" : "outline", chars: [...textValue].length, model: usable ? usable.model : "" }];
-      let result = null;
-      let failure = null;
-      Courses.importCourse(textValue, filename, {
+      const reports = [];
+      let last = 0;
+      let over = false;
+      let wake = () => {};
+      const analysis = Courses.importCourse(textValue, filename, {
         ai: usable, existingIds: [...existing], signal,
         onProgress: (received) => {
           const now = Date.now();
-          if (now - last > 400) {
-            last = now;
-            progress.push(received);
-          }
+          if (now - last <= 400) return;
+          last = now;
+          reports.push(received);
+          wake();
         }
-      }).then((value) => { result = value; }, (error) => { failure = error; });
-      while (!result && !failure) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        while (progress.length) yield ["progress", { stage: "analysis", received: progress.shift() }];
+      });
+      analysis.catch(() => {}).then(() => { over = true; wake(); });
+      while (!over || reports.length) {
+        if (reports.length) yield ["progress", { stage: "analysis", received: reports.shift() }];
+        else await new Promise((resolve) => { wake = resolve; });
       }
-      if (failure) {
-        if (failure.name === "CourseError" || failure.name === "ProviderError") throw new ApiError(400, failure.message);
-        throw failure;
+      let course;
+      let notice;
+      try {
+        [course, notice] = await analysis;
+      } catch (error) {
+        if (error.name === "CourseError" || error.name === "ProviderError") throw new ApiError(400, error.message);
+        throw error;
       }
-      const [course, notice] = result;
-      await Store.set(`doc:${course.id}`, textValue);
+      course.id = await withStateLock(() => Store.atomic(function* (kv) {
+        // Again: an analysis lasts, and another import may have taken the id meanwhile.
+        const id = freeId(course.id, yield* takenIds(kv, textValue));
+        yield kv.put(textValue, `doc:${id}`);
+        return id;
+      }));
       yield ["done", { course, notice }];
     }, request.signal);
   }
@@ -748,11 +873,11 @@
   function courseIdParam(url) {
     const courseId = url.searchParams.get("courseId") || "";
     if (!courseId) throw new ApiError(400, "Le paramètre courseId est requis.");
-    if (!COURSE_ID_RE.test(courseId)) throw new ApiError(400, "courseId ne peut contenir que a-z, 0-9 et -.");
+    if (!lazy.memory().COURSE_ID_RE.test(courseId)) throw new ApiError(400, "courseId ne peut contenir que a-z, 0-9 et -.");
     return courseId;
   }
 
-  async function memoryMarkdown(url) {
+  async function memoryMarkdown(request, url) {
     const courseId = courseIdParam(url);
     const { state } = await loadStateRecord();
     const course = (state.courses || []).find((item) => item.id === courseId);
@@ -761,12 +886,12 @@
     return text(lazy.memory().renderCourseMemory(state, course), "text/markdown; charset=utf-8", headers);
   }
 
-  async function courseSource(url) {
+  async function courseSource(request, url) {
     const courseId = courseIdParam(url);
     const value = await courseDocument(courseId);
     if (value == null) throw new ApiError(404, "Ce cours n’a pas de document Markdown.");
-    const headers = url.searchParams.get("download") === "1" ? { "Content-Disposition": `attachment; filename="${courseId}.md"` } : {};
-    return text(value, "text/markdown; charset=utf-8", headers);
+    if (url.searchParams.get("download") !== "1") return text(value, "text/plain; charset=utf-8"); // a tab shows it
+    return text(value, "text/markdown; charset=utf-8", { "Content-Disposition": `attachment; filename="${courseId}.md"` });
   }
 
   // Voice and call
@@ -775,15 +900,17 @@
     return json(200, (await voiceState()).status, { "Cache-Control": "no-store" });
   }
 
-  async function voiceTest() {
+  async function voiceTest(request) {
+    await readJson(request);
     const data = await loadSettings();
-    if (await voiceLocked(data)) throw new Vault.VaultLocked();
+    const refusal = await voiceRefusal(data);
+    if (refusal) throw refusal;
     return json(200, await lazy.voice().test({ config: await voiceConfig(data) }), { "Cache-Control": "no-store" });
   }
 
   async function elevenVoices(request) {
     const payload = await readJson(request);
-    let key = String(payload.apiKey || "").trim().slice(0, 512);
+    let key = cut(strip(String(payload.apiKey || "")), 512);
     if (!key) {
       const saved = await secret(SECRET.elevenlabs);
       if (saved.locked && saved.known) throw new Vault.VaultLocked();
@@ -793,7 +920,8 @@
     return json(200, { voices: await lazy.voice().elevenLabsVoices(key) }, { "Cache-Control": "no-store" });
   }
 
-  async function callPhrases() {
+  async function callPhrases(request) {
+    await readJson(request);
     const Voice = lazy.voice();
     const { data, config, status } = await voiceState();
     const phrases = status.ready ? await Voice.phrases({ config, name: data.learner.name }) : { greetings: [], fillers: [] };
@@ -834,24 +962,26 @@
       if (payload.audio.length > Math.floor((Shared.voice.MAX_AUDIO + 2) / 3) * 4) throw new ApiError(413, "Enregistrement trop long.");
       audio = Voice.fromBase64(payload.audio);
       if (!audio) throw new ApiError(400, "Enregistrement illisible.");
+      Voice.checkWav(audio); // refused with its own status, before the stream answers 200
     } else {
-      textValue = lazy.providers()._py.strip(String(payload.text || "")); // Python's strip(), not trim()
+      textValue = strip(String(payload.text || ""));
       if (!textValue) throw new ApiError(400, "Message vide.");
     }
-    const carry = audio ? String(payload.carry || "").slice(0, 2000) : "";
+    const carry = audio ? cut(String(payload.carry || ""), 2000) : "";
     const { state } = await loadStateRecord();
     const Tutor = lazy.tutor();
     const place = Tutor.callPlace(state, payload.place);
-    const history = payload.history;
+    const { history, today } = payload;
     const data = await loadSettings();
     const ai = await requireAi();
-    if (await voiceLocked(data)) throw new Vault.VaultLocked();
+    const refusal = await voiceRefusal(data);
+    if (refusal) throw refusal;
     const config = await voiceConfig(data);
     const documentText = place.courseId ? await courseDocument(place.courseId) : null;
     const terms = voiceTerms(state, place.courseId, data.learner.name);
     return sse((signal) => Voice.turn({
       config, audio, text: textValue, carry, terms, signal,
-      startReply: (heard, replySignal) => Tutor.streamCallReply(state, { message: heard, place, history },
+      startReply: (heard, replySignal) => Tutor.streamCallReply(state, { message: heard, place, history, today },
         { ai, learner: learnerOf(data), signal: replySignal, documentText })
     }), request.signal);
   }
@@ -889,16 +1019,28 @@
   const localDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
   async function exportData() {
-    const record = await loadStateRecord();
-    const documents = {};
-    for (const key of await Store.keys("doc:")) documents[key.slice(4)] = await Store.get(key);
-    const data = await loadSettings();
+    const { state: opened } = await loadStateRecord();
+    // Read in one go: each course comes with its document, whatever another tab does meanwhile.
+    const kept = (await Store.atomic(function* (kv) {
+      const state = (yield kv.get("state"))?.state || opened;
+      const documents = {};
+      for (const { id } of coursesOf(state)) {
+        const markdown = yield kv.get(`doc:${id}`);
+        if (markdown) documents[id] = markdown;
+      }
+      return { state, documents, trash: (yield kv.get("trash")) || [], settings: yield kv.get("settings") };
+    }, "readonly")) || { state: opened, documents: {}, trash: [] };
+    align(kept.state, await shippedPlan());
+    const { learner, ai, voice } = merge(defaults(), kept.settings);
     const value = {
       app: "kenobi", kind: "backup", version: 1, appVersion: VERSION, exportedAt: new Date().toISOString(),
-      state: record.state, documents, trash: (await Store.get("trash")) || [],
-      settings: { learner: data.learner, ai: { ...data.ai }, voice: data.voice }
+      state: kept.state, documents: kept.documents, trash: kept.trash, settings: { learner, ai, voice }
     };
-    return text(JSON.stringify(value, null, 2), "application/json; charset=utf-8", {
+    const encode = (content) => new TextEncoder().encode(JSON.stringify(content, null, 2));
+    let file = encode(value);
+    // The import would refuse it: the courses thrown away are left out, the progress never is.
+    if (file.length > MAX_BACKUP_BYTES) file = encode({ ...value, trash: [] });
+    return text(file, "application/json; charset=utf-8", {
       "Content-Disposition": `attachment; filename="kenobi-sauvegarde-${localDate(new Date())}.json"`, "Cache-Control": "no-store"
     });
   }
@@ -906,26 +1048,23 @@
   // The named settings of `source` that have the type of the default one (`null`, lists and the like are left out).
   const pick = (source, names, model) => Object.fromEntries(names
     .filter((name) => hasOwn(source, name) && typeof source[name] === typeof model[name]).map((name) => [name, source[name]]));
-  const documentFits = (markdown) => typeof markdown === "string" && [...markdown].length <= Shared.courses.MAX_DOCUMENT;
+  const documentFits = (markdown) => typeof markdown === "string" && lazy.providers()._py.length(markdown) <= Shared.courses.MAX_DOCUMENT;
 
-  // The removed courses of a backup, as the trash keeps them: {removedAt, course, document}, at most TRASH_MAX.
+  // The removed courses of a backup, as the trash keeps them: {removedAt, course, document}.
   function cleanTrash(value) {
-    if (!Array.isArray(value)) return null;
     const kept = [];
-    for (const item of value) {
-      if (!isPlain(item) || !isPlain(item.course) || !COURSE_ID_RE.test(String(item.course.id || ""))) continue;
+    for (const item of Array.isArray(value) ? value : []) {
+      if (!isPlain(item) || !isPlain(item.course) || !lazy.memory().COURSE_ID_RE.test(String(item.course.id || ""))) continue;
       kept.push({ removedAt: cleanText(item.removedAt, 40), course: item.course, document: documentFits(item.document) ? item.document : null });
     }
-    return kept.slice(0, TRASH_MAX);
+    return kept;
   }
 
-  // The settings of a backup follow the rules of the settings page: addresses checked, texts cut, and a saved key or
-  // token forgotten when its provider or address changes (a backup file must never send a saved key somewhere else).
-  // A part that does not pass is left out. A locked vault that has to forget a key stops the import: the parts that
-  // touch the vault come first, and the state, the documents and the trash are written only after all of them.
-  async function restoreSettings(saved) {
-    if (!isPlain(saved)) return;
-    const current = await loadSettings();
+  // The settings once those of a backup have taken their place, and the secrets that change with them. They follow the
+  // rules of the settings page: addresses checked, texts cut, and a saved key or token forgotten when its provider or
+  // address changes (a backup file must never send a saved key somewhere else). A part that does not pass is left out.
+  function settingsWith(file, current) {
+    const saved = isPlain(file) ? file : {};
     const model = defaults();
     const parts = [];
     if (isPlain(saved.ai) && PROVIDER_IDS[saved.ai.provider]) parts.push({ ai: pick(saved.ai, ["provider", "baseUrl", "model", "reasoning"], model.ai) });
@@ -943,31 +1082,69 @@
       parts.push({ voice });
     }
     if (isPlain(saved.learner)) parts.push({ learner: pick(saved.learner, ["name", "about"], model.learner) });
+    let data = current;
+    const secrets = {};
     for (const part of parts) {
+      const next = JSON.parse(JSON.stringify(data));
       try {
-        await updateSettings(part);
+        Object.assign(secrets, applyPatch(next, part, true));
+        data = next;
       } catch (error) {
         if (error.name !== "SettingsError") throw error;
       }
     }
+    return { data, secrets };
   }
 
+  // A shipped course that holds nothing of the learner yet: the application has it anyway.
+  const untouched = (course) => !course.sessions?.length && !["facts", "profile", "skills", "journal"].some((key) => course.memory?.[key]?.length) &&
+    !course.modules?.some((module) => module.lessons?.some((lesson) => lesson.status === "done"));
+
+  // The state, the documents and the trash of a backup in place of those of this browser. What it changes goes to the
+  // trash first, and the trash of the file comes after what this browser had thrown away.
+  function* replaceState(kv, { record, documents, trash, shipped }) {
+    const print = (course) => JSON.stringify({ ...course, updatedAt: "" });
+    const incoming = new Map(record.state.courses.map((course) => [course.id, course]));
+    const leaving = [];
+    for (const course of coursesOf((yield kv.get("state"))?.state)) {
+      const document = yield kv.get(`doc:${course.id}`);
+      const same = incoming.has(course.id) && print(incoming.get(course.id)) === print(course) && document === documents[course.id];
+      if (!same && (document || !shipped.has(course.id) || !untouched(course))) leaving.push(course);
+    }
+    yield* discard(kv, leaving);
+    for (const id of incoming.keys()) yield hasOwn(documents, id) ? kv.put(documents[id], `doc:${id}`) : kv.delete(`doc:${id}`);
+    const thrown = (yield kv.get("trash")) || [];
+    const known = new Set(thrown.map((item) => `${item.removedAt} ${item.course?.id}`));
+    const added = trash.filter((item) => !known.has(`${item.removedAt} ${item.course.id}`));
+    if (added.length) yield kv.put(fillTrash(thrown, added), "trash");
+    yield kv.put(record, "state");
+  }
+
+  // A backup file takes the place of what this browser keeps, in one step: a file, a vault or a storage that refuses it
+  // leaves everything as it was. Its state passes the same rules as a save, under the same lock.
   async function importData(request) {
     const value = await readJson(request, { object: false });
     if (!value || value.app !== "kenobi" || value.kind !== "backup" || !value.state) {
       throw new ApiError(400, "Ce fichier n’est pas une sauvegarde de Kenobi.");
     }
-    const Memory = lazy.memory();
-    Memory.validateState(value.state);
-    const documents = Object.entries(isPlain(value.documents) ? value.documents : {})
-      .filter(([id, markdown]) => COURSE_ID_RE.test(id) && documentFits(markdown));
-    const trash = cleanTrash(value.trash);
-    await restoreSettings(value.settings); // first: a locked vault refuses the backup before anything else is written
-    for (const [id, markdown] of documents) await Store.set(`doc:${id}`, markdown);
-    if (trash) await Store.set("trash", trash);
-    const tag = newTag();
-    await Store.set("state", { state: value.state, tag });
-    return json(200, { ok: true, tag, courses: value.state.courses.length });
+    lazy.memory().validateState(value.state);
+    const plan = await shippedPlan();
+    const record = stateRecord(value.state, plan);
+    const documents = Object.fromEntries(Object.entries(isPlain(value.documents) ? value.documents : {}).filter(([, markdown]) => documentFits(markdown)));
+    const shipped = new Set(coursesOf(plan).map((course) => course.id));
+    const forgets = (secrets) => Object.keys(secrets).length > 0;
+    if (forgets(settingsWith(value.settings, await loadSettings()).secrets) && (await Vault.status()).locked) throw new Vault.VaultLocked();
+    await withStateLock(() => withLock("kenobi-settings", async () => {
+      const secrets = await Store.atomic(function* (kv) {
+        yield* replaceState(kv, { record, documents, trash: cleanTrash(value.trash), shipped });
+        const settings = settingsWith(value.settings, merge(defaults(), yield kv.get("settings")));
+        yield kv.put(settings.data, "settings");
+        return settings.secrets;
+      });
+      // The backup is there: a key that cannot be forgotten now still opens nothing but its own address.
+      if (forgets(secrets)) await Vault.change(() => secrets).catch(() => {});
+    }));
+    return json(200, { ok: true, tag: record.tag, courses: record.state.courses.length });
   }
 
   async function vaultAction(request) {
@@ -976,76 +1153,96 @@
     if (action === "unlock") {
       if (!(await Vault.unlock(String(payload.passphrase || "")))) throw new ApiError(403, "Phrase secrète incorrecte.");
     } else if (action === "lock") await Vault.lock();
-    else if (action === "mode") {
-      try {
-        await Vault.setMode(String(payload.mode || ""), payload.passphrase);
-      } catch (error) {
-        if (error.name === "VaultLocked" || error.name === "StorageError") throw error;
-        throw new SettingsError(error.message);
-      }
-    } else if (action === "forget") await Vault.clearAll();
+    else if (action === "mode") await Vault.setMode(String(payload.mode || ""), payload.passphrase);
+    else if (action === "forget") await Vault.clearAll();
     else throw new ApiError(400, "Action inconnue.");
     return json(200, await publicSettings(), { "Cache-Control": "no-store" });
   }
 
-  async function route(method, url, request) {
-    const path = `/${url.pathname.slice(basePath.length)}`;
-    if (method === "GET") {
-      if (path === "/api/health") return json(200, await health(), { "Cache-Control": "no-store" });
-      if (path === "/api/state") {
-        const record = await loadStateRecord();
-        return json(200, record.state, { ETag: `"${record.tag}"`, "Cache-Control": "no-store" });
-      }
-      if (path === "/api/state/tag") return json(200, { tag: (await Store.get("state"))?.tag || null }, { "Cache-Control": "no-store" });
-      if (path === "/api/memory") return memoryMarkdown(url);
-      if (path === "/api/settings") return json(200, await publicSettings(), { "Cache-Control": "no-store" });
-      if (path === "/api/voice/status") return voiceStatus();
-      if (path === "/api/courses/template") {
-        return text(Shared.courses.TEMPLATE, "text/markdown; charset=utf-8", { "Content-Disposition": 'attachment; filename="modele-de-cours.md"' });
-      }
-      if (path === "/api/courses/source") return courseSource(url);
-      if (path === "/api/terminal") return terminalInfo();
-      if (path === "/api/terminal/pont") return bridgeFile("terminal_bridge.py", "kenobi-terminal.py");
-      if (path === "/api/voice/pont") return bridgeFile("voice_bridge.py", "kenobi-voice.py");
-      if (path === "/api/backup") return exportData();
-      throw new ApiError(404, "Route API inconnue.");
-    }
-    if (method === "POST") {
-      if (path === "/api/state") {
-        const expected = (request.headers.get("If-Match") || "").replace(/"/g, "").trim() || null;
-        const tag = await saveState(await readJson(request), expected);
-        return json(200, { ok: true, tag }, { ETag: `"${tag}"` });
-      }
-      if (path === "/api/chat/stream") return chatStream(request);
-      if (path === "/api/chat") return chatOnce(request);
-      if (path === "/api/settings") {
-        const data = await updateSettings(await readJson(request));
-        return json(200, await publicSettings(data), { "Cache-Control": "no-store" });
-      }
-      if (path === "/api/settings/models") return listModels(request);
-      if (path === "/api/settings/test") return testModel();
-      if (path === "/api/settings/vault") return vaultAction(request);
-      if (path === "/api/courses/import") return importCourse(request);
-      if (path === "/api/courses/write") return writeCourse(request);
-      if (path === "/api/voice/install") throw new ApiError(501, "Dans la version web, la voix locale passe par le pont vocal : télécharge-le dans les réglages de la voix.");
-      if (path === "/api/voice/voices") return elevenVoices(request);
-      if (path === "/api/voice/test") return voiceTest();
-      if (path === "/api/call/phrases") return callPhrases();
-      if (path === "/api/call/greeting") return callGreeting(request);
-      if (path === "/api/call/turn") return callTurn(request);
-      if (path === "/api/backup") return importData(request);
-      throw new ApiError(404, "Route API inconnue.");
-    }
-    throw new ApiError(405, "Méthode HTTP non autorisée.");
+  async function getState() {
+    const record = await loadStateRecord();
+    return json(200, record.state, { ETag: `"${record.tag}"`, "Cache-Control": "no-store" });
+  }
+
+  async function postState(request) {
+    const expected = (request.headers.get("If-Match") || "").trim().replace(/^"+|"+$/g, "") || null;
+    const tag = await saveState(await readJson(request), expected);
+    return json(200, { ok: true, tag }, { ETag: `"${tag}"` });
+  }
+
+  async function postSettings(request) {
+    const data = await updateSettings(await readJson(request));
+    return json(200, await publicSettings(data), { "Cache-Control": "no-store" });
+  }
+
+  async function installVoice(request) {
+    await readJson(request);
+    throw new ApiError(501, "Dans la version web, la voix locale passe par le pont vocal : télécharge-le dans les réglages de la voix.");
+  }
+
+  // Each route gets the request and its address. tests/test_parity_routes.py compares these tables with those of server.py.
+  const GET_ROUTES = {
+    "/api/health": async () => json(200, await health(), { "Cache-Control": "no-store" }),
+    "/api/state": getState,
+    "/api/state/tag": async () => json(200, { tag: (await Store.get("state"))?.tag || null }, { "Cache-Control": "no-store" }),
+    "/api/memory": memoryMarkdown,
+    "/api/settings": async () => json(200, await publicSettings(), { "Cache-Control": "no-store" }),
+    "/api/voice/status": voiceStatus,
+    "/api/courses/template": () => text(Shared.courses.TEMPLATE, "text/markdown; charset=utf-8",
+      { "Content-Disposition": 'attachment; filename="modele-de-cours.md"' }),
+    "/api/courses/source": courseSource,
+    "/api/terminal": terminalInfo,
+    "/api/terminal/pont": () => bridgeFile("terminal_bridge.py", "kenobi-terminal.py"),
+    "/api/voice/pont": () => bridgeFile("voice_bridge.py", "kenobi-voice.py"),
+    "/api/backup": exportData
+  };
+  const POST_ROUTES = {
+    "/api/state": postState,
+    "/api/chat/stream": chatStream,
+    "/api/chat": chatOnce,
+    "/api/settings": postSettings,
+    "/api/settings/models": listModels,
+    "/api/settings/test": testModel,
+    "/api/settings/vault": vaultAction,
+    "/api/courses/import": importCourse,
+    "/api/courses/write": writeCourse,
+    "/api/voice/install": installVoice,
+    "/api/voice/voices": elevenVoices,
+    "/api/voice/test": voiceTest,
+    "/api/call/phrases": callPhrases,
+    "/api/call/greeting": callGreeting,
+    "/api/call/turn": callTurn,
+    "/api/backup": importData
+  };
+
+  // The route of a request, or the refusal of server.py: 405 with the ways to ask a path that exists, 404 for the others.
+  function routeOf(method, path) {
+    const route = method === "POST" ? POST_ROUTES[path] : ["GET", "HEAD"].includes(method) ? GET_ROUTES[path] : null;
+    if (route) return route;
+    const allowed = [...(GET_ROUTES[path] ? ["GET", "HEAD"] : []), ...(POST_ROUTES[path] ? ["POST"] : [])];
+    if (!allowed.length) throw new ApiError(404, "Route API inconnue.");
+    throw new ApiError(405, "Méthode HTTP non autorisée.", { headers: { Allow: allowed.join(", ") } });
   }
 
   async function handle(input, init) {
-    const request = input instanceof Request && !init ? input : new Request(input, init);
-    const url = new URL(request.url);
+    const url = new URL(input instanceof Request ? input.url : input);
+    const method = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const response = await respond(method, url, input, init);
+    return method === "HEAD" ? new Response(null, response) : response; // its headers alone
+  }
+
+  // Ends as fetch does: a request that the page gives up is over at once, whatever its route still does.
+  async function respond(method, url, input, init) {
+    const { abortable, abortError } = lazy.providers()._net;
+    let request = null;
     try {
-      return await route(request.method.toUpperCase(), url, request);
+      const route = routeOf(method, pathOf(url));
+      checkSize(pathOf(url), knownSize(init?.body)); // before the page copies it into a request
+      request = input instanceof Request && !init ? input : new Request(input, init);
+      if (request.signal.aborted) throw abortError();
+      return await abortable(Promise.resolve(route(request, url)), request.signal);
     } catch (error) {
-      if (error?.status === 409 && error.tag) return json(409, { error: error.message, conflict: true, tag: error.tag });
+      if (request?.signal.aborted) throw abortError();
       if (!KNOWN_ERRORS.includes(error?.name)) {
         try { root.console?.error?.("Kenobi (version web) :", error); } catch { /* no console */ }
       }
@@ -1059,6 +1256,9 @@
   }
 
   // ── Installation in the page ──────────────────────────────────────────────
+
+  // The document last opened in a tab, by address of its link.
+  const opened = new Map();
 
   async function download(url, link) {
     const response = await handle(url.href, { method: "GET" });
@@ -1079,14 +1279,19 @@
       setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
       return null;
     }
-    // Shown in a new tab, as plain text (a Markdown type would be saved instead of shown).
-    return URL.createObjectURL(new Blob([await blob.text()], { type: "text/plain;charset=utf-8" }));
+    // Shown in a new tab, which the learner may reload: this copy stays until the same document is opened again.
+    const address = URL.createObjectURL(blob);
+    if (opened.has(url.href)) URL.revokeObjectURL(opened.get(url.href));
+    opened.set(url.href, address);
+    return address;
   }
 
+  // The left button, and the wheel that opens in a tab. « Open in a new tab » of the menu and an address typed by hand
+  // cannot be answered here: they go to the static host, which has no such page.
   function interceptLinks() {
-    root.document.addEventListener("click", (event) => {
+    const follow = (event) => {
       const link = event.target?.closest?.("a[href]");
-      if (!link || event.defaultPrevented || event.button !== 0) return;
+      if (!link || event.defaultPrevented || event.button > 1) return;
       let url;
       try {
         url = new URL(link.getAttribute("href"), root.document.baseURI);
@@ -1104,7 +1309,9 @@
         // Only the sentences written above reach the learner; a browser error stays out of sight.
         root.dispatchEvent(new CustomEvent("kenobi:toast", { detail: error?.constructor === Error ? error.message : DOWNLOAD_FAILED }));
       });
-    }, true);
+    };
+    root.document.addEventListener("click", follow, true);
+    root.document.addEventListener("auxclick", follow, true);
   }
 
   function install() {
@@ -1137,7 +1344,9 @@
     // Hooks for the Node tests: no page, an injected fetch and base path.
     _internals: {
       normalizeBaseUrl, cleanKey, parsePairing, updateSettings, publicSettings, aiConfig, voiceConfig, saveState,
-      loadStateRecord, cleanText, withStateLock, setBasePath: (value) => { basePath = value; },
+      loadStateRecord, cleanText, withStateLock, repairSurrogates, checkSize, freeId, voiceTerms,
+      routes: () => ({ GET: Object.keys(GET_ROUTES), POST: Object.keys(POST_ROUTES) }),
+      setBasePath: (value) => { basePath = value; },
       setNativeFetch: (value) => { nativeFetch = value; root.__kenobiNativeFetch = value; }
     }
   };

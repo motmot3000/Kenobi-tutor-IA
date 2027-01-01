@@ -39,11 +39,11 @@ function makeNode(tag, realm) {
     },
     classList: classSet(),
     rect: { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 },
-    get innerHTML() { return this._html; },
+    get innerHTML() { return appended.length ? appended.map((child) => child.innerHTML || child.textContent).join("") : this._html; },
     set innerHTML(value) { this._html = String(value); appended.length = 0; subnodes.clear(); },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      if (!listeners.get(type).includes(fn)) listeners.get(type).push(fn);
     },
     removeEventListener(type, fn) {
       const list = listeners.get(type) || [];
@@ -88,17 +88,27 @@ function makeNode(tag, realm) {
       if (child && typeof child === "object") child.parentNode = node;
       return child;
     },
-    insertBefore(child) { return node.appendChild(child); },
-    remove() {},
+    insertBefore(child, next) {
+      appended.splice(appended.includes(next) ? appended.indexOf(next) : appended.length, 0, child);
+      child.parentNode = node;
+      return child;
+    },
+    get lastElementChild() { return appended[appended.length - 1] || null; },
+    remove() {
+      const siblings = node.parentNode?.children;
+      if (siblings?.includes(node)) siblings.splice(siblings.indexOf(node), 1);
+      node.parentNode = null;
+    },
     showPopover() {},
     hidePopover() {}
   };
   return node;
 }
 
-// A vm context with a document, a window and a storage; `fetch` comes from the test.
-function createRealm({ fetch, globals = {} } = {}) {
-  const realm = { focused: null, byId: new Map() };
+// A vm context with a document, a window and a storage; `fetch` comes from the test. Pages given the same `storage` are the
+// same browser: a page loaded again, another tab.
+function createRealm({ fetch, globals = {}, storage = new Map() } = {}) {
+  const realm = { focused: null, byId: new Map(), storage };
   const doc = makeNode("document", realm);
   doc.visibilityState = "visible";
   doc.activeElement = null;
@@ -124,7 +134,6 @@ function createRealm({ fetch, globals = {} } = {}) {
   };
   realm.document = doc;
 
-  const storage = new Map();
   const windowNode = makeNode("window", realm);
   const sandbox = {};
   Object.assign(sandbox, {
@@ -143,6 +152,7 @@ function createRealm({ fetch, globals = {} } = {}) {
     },
     navigator: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/153.0", platform: "Linux x86_64", language: "fr-CH", onLine: true },
     getComputedStyle: () => ({ lineHeight: "20px", paddingTop: "0px", paddingLeft: "0px" }),
+    ResizeObserver: class { observe() {} },
     requestAnimationFrame: (callback) => setTimeout(callback, 0),
     cancelAnimationFrame: (id) => clearTimeout(id),
     innerWidth: 1280, innerHeight: 800, isSecureContext: true,

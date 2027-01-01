@@ -9,12 +9,17 @@
 
   const C = window.KenobiCore;
   const STORAGE_KEY = "kenobi.terminal.v1";
+  const DRAFTS_KEY = "kenobi.terminal.drafts.v1"; // text not saved yet (see storeDraft)
+  const DRAFTS_LIMIT = 2000000; // characters, less than half of what a browser gives a site
   const LEGACY_PAIRING_KEY = "kenobi.terminal.pairing.v1"; // the code in clear text in localStorage, before 1.4.0
   const PAIRING_KEY = "kenobi.terminal.pairing.v2"; // this tab's session storage, where the vault is not available
   const PAIRING_SECRET = "terminal-pairing"; // its name in the vault of the web version
+  const UNPLUGGED_KEY = "kenobi.terminal.unplugged.v1"; // when a tab unplugged this browser, for the others
   const SUBPROTOCOL = "kenobi-terminal.v1";
   const BRIDGE_PORTS = [8194, 8195, 8196, 8197, 8198, 8199];
   const DEFAULT_FILE = "exercice.py";
+  const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/; // the names the bridge takes
+  const FILES_LISTED = 100; // the bridge lists no more
   const DEFAULTS = { open: false, height: 360, split: 0.52, fontSize: 13, theme: "kenobi", maximized: false };
   const FONT_SIZES = [11, 12, 13, 14, 15, 16, 18];
   const SCROLLBAR = {
@@ -62,11 +67,18 @@
   // failed: the bridge could not start the shell.
   const NEEDS_PLUG = new Set(["unpaired", "absent", "foreign", "rekey", "blocked", "outdated"]);
   // A refused code is not retried by itself: the bridge would print a refusal in its window each time.
-  const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "offline", "outdated", "stale", "failed"]);
+  const RETRY_ON_RETURN = new Set(["absent", "foreign", "blocked", "bridge", "offline", "outdated", "stale", "failed"]);
   const PROBE_TIMEOUT = 2500;
+  // Looking for a bridge while none is paired: soon at first, then less and less often.
+  const DETECT_FIRST = 300;
+  const DETECT_AGAIN = 3000;
+  const DETECT_LONGEST = 30000;
   // After a Run, how long a second one is ignored when the shell has not said yet that the command started.
   const LAUNCH_WINDOW = 1500;
   const UNTRACKED_DELAY = 3000;
+  // The files of xterm.js, and what each script defines.
+  const XTERM = { "xterm.css": "", "xterm.js": "Terminal", "addon-fit.js": "FitAddon" };
+  const EARLY_LIMIT = 1024 * 1024;
   // A bridge that opens no socket, or that stops answering without closing it, is given up on.
   const API_TIMEOUT = 5000;
   const CONNECT_TIMEOUT = 6000;
@@ -78,11 +90,13 @@
   // Firefox lets it through: checked with Firefox 153 ESR on 2026-11-10.
   const BLOCKS_LOCAL_ACCESS = /Chrome\//.test(navigator.userAgent) && !/Firefox\//.test(navigator.userAgent) && !window.isSecureContext;
 
+  // Under this width styles.css hides the drawer (a phone): no terminal opens, no bridge is looked for.
+  const noTerminalScreen = window.matchMedia?.("(max-width: 760px)");
+
   const $ = (id) => document.getElementById(id);
   const e = (value) => C.escapeHtml(value);
   const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-  const saved = readJson(STORAGE_KEY);
-  const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved?.[key] ?? value]));
+  const settings = readSettings();
   const pending = new Map();
 
   let hooks = { onShow: () => {}, toast: () => {} };
@@ -90,9 +104,17 @@
   let editor = null;
   let term = null;
   let fitAddon = null;
+  let termLoading = false;
+  const xtermParts = new Map();
+  // What the shell prints before xterm.js is there, its end only.
+  let early = [];
+  let earlySize = 0;
+  // The focus was asked for in a terminal still loading.
+  let focusWaits = false;
   let socket = null;
   let serverInfo = null;
   let config = null;
+  let configReading = null;
   let status = "idle";
   let info = {};
   let busy = false;
@@ -132,7 +154,9 @@
   // Only the Run requested for this document and session can be submitted.
   let requestedRunId = null;
   let untrackedCode = null;
+  let untrackedTimer = 0;
   function resetRun() {
+    clearTimeout(untrackedTimer);
     requestedRunId = null;
     untrackedCode = null;
     lastRun = null;
@@ -141,8 +165,11 @@
   let barRunning = false;
   // Code of Kenobi waiting for the terminal: { key, text }, only for the file it was asked for.
   let queuedCode = null;
-  // Unsaved text of files the learner left (or could not save), by file key, until the bridge has it.
-  const drafts = new Map();
+  // Text not saved yet that the browser refuses to keep (storage full or forbidden), by file key: it lives as long as
+  // the page, which then asks before it closes.
+  const unkept = new Map();
+  // The file whose draft this page wrote or took up. One left by another tab is not this page's to forget.
+  let draftKey = "";
   const saves = new Set();
   let offlineNoted = false;
   let launching = false;
@@ -155,8 +182,12 @@
   let pasted = false;
   let typedCode = "";
   let overlayView = null;
+  // The control of the overlay that had the focus when it was drawn again, until the focus finds a place.
+  let overlayFocus = "";
   let detected = null;
+  let detecting = false;
   let detectTimer = 0;
+  let detectDelay = DETECT_FIRST;
   let probeCount = 0;
   let connectSeq = 0;
   let knownPairing = null;
@@ -172,6 +203,11 @@
     } catch {
       return {};
     }
+  }
+
+  function readSettings() {
+    const saved = readJson(STORAGE_KEY);
+    return Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, typeof saved[key] === typeof value ? saved[key] : value]));
   }
 
   function storeSettings() {
@@ -218,32 +254,33 @@
     return value?.token ? C.parsePairing(`${value.port}-${value.token}`) : null;
   }
 
+  // Read again each time: another tab may have saved a newer code, or forgotten it.
   async function loadPairing() {
-    if (knownPairing) return knownPairing;
     const legacy = takeLegacyPairing();
-    if (legacy) {
-      savePairing(legacy);
-      return knownPairing;
-    }
-    let text = "";
+    if (legacy) savePairing(legacy);
+    if (knownPairing?.opening) return knownPairing;
+    // The session storage only holds a code that the vault refused (locked): the newer of the two.
+    const refused = C.parsePairing(sessionGet());
+    if (refused || !vault()) return (knownPairing = refused || knownPairing);
+    const before = knownPairing;
     try {
-      text = (await vault()?.get(PAIRING_SECRET)) || "";
+      const text = await vault().get(PAIRING_SECRET);
+      if (knownPairing === before) knownPairing = C.parsePairing(text);
     } catch {
-      /* Vault locked, or no Web Crypto on this page: the session storage keeps it for this tab. */
+      /* Vault locked, or no Web Crypto on this page: the code this page knows still holds. */
     }
-    knownPairing = knownPairing || C.parsePairing(text || sessionGet());
     return knownPairing;
   }
 
   async function savePairing(pairing) {
     knownPairing = pairing;
     const text = `${pairing.port}-${pairing.token}`;
+    sessionSet("");
     try {
       if (!vault()) throw new Error("no vault");
       await vault().set(PAIRING_SECRET, text);
-      sessionSet("");
     } catch {
-      sessionSet(text);
+      if (knownPairing === pairing) sessionSet(text);
     }
   }
 
@@ -251,7 +288,7 @@
     knownPairing = null;
     sessionSet("");
     const keeper = vault();
-    if (keeper) keeper.set(PAIRING_SECRET, "").catch(() => {});
+    keeper?.get(PAIRING_SECRET).then((text) => text && keeper.set(PAIRING_SECRET, "")).catch(() => {});
   }
 
   // The bridge opens Kenobi with #terminal=<port>-<opening code>: good for one connection only, so it stays in
@@ -259,7 +296,7 @@
   function takePairingFromUrl() {
     const pairing = C.parsePairing(location.hash);
     if (!pairing) return false;
-    knownPairing = pairing;
+    knownPairing = { ...pairing, opening: true };
     history.replaceState(null, "", location.pathname + location.search);
     settings.open = true;
     return true;
@@ -267,7 +304,14 @@
 
   const wsUrl = (port) => `ws://127.0.0.1:${port}/terminal`;
 
-  async function loadConfig() {
+  // One reading at a time, shared by all who ask: the slower of two would replace, with its failure maybe, the
+  // configuration of a terminal already plugged in.
+  function loadConfig() {
+    if (!configReading) configReading = readConfig().finally(() => { configReading = null; });
+    return configReading;
+  }
+
+  async function readConfig() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), API_TIMEOUT);
     try {
@@ -408,7 +452,7 @@
     opened.addEventListener("message", (event) => {
       if (socket !== opened) return;
       if (typeof event.data !== "string") {
-        if (ready) term?.write(new Uint8Array(event.data));
+        if (ready) print(new Uint8Array(event.data));
         return;
       }
       let data;
@@ -454,8 +498,9 @@
         plugError = "";
         typedCode = "";
         pasted = false;
-        // The port of a bridge that has proved itself is the one to look for next time.
-        if (paired && target.port !== config.port) {
+        // The port of a bridge that has proved itself is the one to look for next time, and its code the right one: the
+        // vault takes it now if it could not before.
+        if (paired && (target.port !== config.port || (vault() && sessionGet()))) {
           Object.assign(config, { port: target.port, url: target.url });
           savePairing({ port: target.port, token: config.token });
         }
@@ -479,13 +524,18 @@
         return retryLater(paired ? "outdated" : "stale", { port: target.port, version: denied.version });
       }
       // A refusal on another port than the paired one comes from someone else's bridge: ours is not there (yet).
-      if (denied || mismatch || event.code === 4401 || event.code === 4403) {
+      if (denied || mismatch || event.code === 4401) {
         // On the computer that runs the server, the token comes from it: ask again, it may have been renewed.
         if (!paired) return retryLater("offline");
-        if (denied?.reason === "origin" || event.code === 4403) return settle("foreign", { origin: true, message: denied?.message || "" });
         if (target.port === config.port) chain.pairedRefused = true;
         if (others.length) return openSocket(others, chain);
         if (!chain.pairedRefused) return retryLater(chain.missing, { port: config.port });
+        if (knownPairing?.opening) {
+          // The code of a link serves once, for two minutes: this browser may know the bridge's own.
+          knownPairing = config = null;
+          plugBusy = pasted = false;
+          return connect();
+        }
         return settle("rekey", { port: config.port });
       }
       if (!ready && paired) {
@@ -498,8 +548,8 @@
     });
   }
 
-  // A plug status that waits for the learner (new code, other address): no retry, the bridge would print a refusal
-  // in its window at each attempt.
+  // A plug status that waits for the learner (a new code): no retry, the bridge would print a refusal in its window at
+  // each attempt.
   function settle(next, detail = {}) {
     plugDetail = detail;
     explainPaste(next);
@@ -527,7 +577,8 @@
     clearTimeout(reconnectTimer);
     const paired = config?.mode === "paired";
     reconnectTimer = setTimeout(() => {
-      if (!settings.open || socket) return;
+      // Nobody is looking: the page tries again as soon as it is back in front.
+      if (!settings.open || socket || document.visibilityState === "hidden") return;
       config = null; // reread: another tab may hold a newer code, the server a renewed token
       connect();
     }, reconnectDelay);
@@ -602,7 +653,7 @@
     plugError = "";
     plugBusy = true;
     pasted = true;
-    if (link) knownPairing = pairing;
+    if (link) knownPairing = { ...pairing, opening: true };
     else savePairing(pairing);
     config = { available: true, mode: "paired", ...pairing, url: wsUrl(pairing.port) };
     clearTimeout(reconnectTimer);
@@ -613,17 +664,30 @@
     connect();
   }
 
+  // Forgets the pairing code in this browser, so in its other tabs too, and closes the terminal at once: the settings
+  // call it when the learner forgets every key. A text not saved yet stays.
   function unplug() {
+    leaveBridge();
+    try {
+      localStorage.setItem(UNPLUGGED_KEY, new Date().toISOString());
+    } catch {
+      /* No storage: the other tabs have nothing in common with this one. */
+    }
+  }
+
+  function leaveBridge() {
     forgetPairing();
+    if (config?.mode === "local") return; // the code comes from the server, or the server does not answer: wait on
+    keepDraft();
     config = { available: false, mode: "paired", reason: "unpaired" };
     connectSeq += 1;
     clearTimeout(reconnectTimer);
     dropSocket();
+    busy = false;
     typedCode = "";
     plugError = "";
-    setStatus("unpaired");
+    setStatus(settings.open ? "unpaired" : "off");
     updateMenu();
-    hooks.toast("Ce navigateur est débranché du terminal de cet ordinateur.");
   }
 
   // Not paired yet: look now and then for a bridge already running here, to say « colle son code » (or that an
@@ -632,20 +696,20 @@
     clearTimeout(detectTimer);
     if (status !== "unpaired" || !settings.open || !available) {
       detected = null;
+      detectDelay = DETECT_FIRST;
       return;
     }
-    detectTimer = setTimeout(detectNow, detected === null ? 300 : 3000);
+    detectTimer = setTimeout(detectNow, detectDelay);
   }
 
   async function detectNow() {
     clearTimeout(detectTimer);
     if (status !== "unpaired" || !settings.open) return updateDetection();
-    if (document.visibilityState === "hidden") {
-      detectTimer = setTimeout(detectNow, 3000);
-      return;
-    }
+    if (detecting || document.visibilityState === "hidden") return;
+    detecting = true;
     // An old copy takes the first port, 8194: another program may well hold the next ones, it is not reported.
     const found = await findBridge(BRIDGE_PORTS[0], { scan: true });
+    detecting = false;
     if (status !== "unpaired") return;
     const next = {
       port: found.bridges.find((item) => !C.bridgeTooOld(item.health))?.port || 0,
@@ -655,8 +719,9 @@
     };
     if (JSON.stringify(next) !== JSON.stringify(detected)) {
       detected = next;
+      detectDelay = DETECT_AGAIN;
       updateOverlay();
-    }
+    } else detectDelay = Math.min(detectDelay * 2, DETECT_LONGEST);
     updateDetection();
   }
 
@@ -686,8 +751,10 @@
   }
 
   function handleEvent(event) {
-    if (event.id && pending.has(event.id)) {
+    if (event.id) {
+      // An answer to a request given up on would speak of something else by now.
       const entry = pending.get(event.id);
+      if (!entry) return;
       pending.delete(event.id);
       clearTimeout(entry.timer);
       if (event.t === "error") entry.reject(new Error(event.message || "Demande refusée par le terminal."));
@@ -700,7 +767,7 @@
       toastOnce(event.message || "Le pont du terminal a refusé la demande.");
     } else if (event.t === "ready") {
       // The bridge replays the end of the screen right after: start from a clean screen, not a double one.
-      term?.reset();
+      resetScreen();
       info = event;
       busy = Boolean(event.busy);
       offlineNoted = false;
@@ -713,6 +780,7 @@
       updateTitle();
       updateMenu();
       if (!shellOnly()) resumeDocument();
+      flushDrafts();
     } else if (event.t === "state") {
       busy = Boolean(event.busy);
       if (event.integration) {
@@ -746,7 +814,7 @@
       endLaunch();
       resetShellActivity();
       resetRun();
-      term?.reset();
+      resetScreen();
     }
   }
 
@@ -794,7 +862,8 @@
       hideLast();
       return;
     }
-    if (!run.lesson && run.cwd.replace(/\\/g, "/").endsWith(`/${lesson.id}`)) run.lesson = lesson.id;
+    // Typed by hand: it belongs to this lesson in its own folder only, another course may have a lesson of the same name.
+    if (!run.lesson && lessonFolder() && lastFolders(run.cwd) === lastFolders(lessonFolder())) run.lesson = lesson.id;
     if (run.source === "run" || C.isCourseCommand(run.cmd, lesson.language)) {
       lastRun = run;
       showDiagnostic(run);
@@ -841,9 +910,6 @@
     // Where the code is kept (see loadPairing) decides how often it is asked for.
     const kept = vault() ? "Le pont se télécharge une seule fois, et ce navigateur garde son code avec tes clés."
       : "Le pont se télécharge une seule fois ; son code est redemandé dans chaque nouvel onglet.";
-    if (status === "foreign" && plugDetail.origin) {
-      return ["Le pont refuse l’adresse de cette page", `${plugDetail.message || "Ce pont n’accepte pas cette adresse."} Ou ouvre Kenobi par l’adresse du réseau local.`];
-    }
     return {
       unpaired: ["Brancher le terminal de cet ordinateur", `Kenobi utilisera ton terminal habituel : PowerShell sous Windows, zsh ou bash sous macOS et Linux. ${kept}`],
       absent: ["Le pont de cet ordinateur n’est pas lancé", "Relance-le : le terminal se rebranche tout seul dans les secondes qui suivent."],
@@ -873,13 +939,13 @@
     const launch = C.bridgeLaunch(plugOs);
     const download = `${serverInfo?.download || "api/terminal/pont"}?kenobi=${encodeURIComponent(location.origin)}`;
     const copy = plugCopy();
-    const fresh = status === "unpaired" || status === "outdated" || (status === "foreign" && !plugDetail.origin);
+    const fresh = ["unpaired", "outdated", "foreign"].includes(status);
     const steps = [];
     if (fresh) {
       steps.push(`
         <li>
           <div class="plug-step-copy"><strong>Télécharge le pont</strong><span>Un seul fichier Python, réglé pour ce Kenobi.</span></div>
-          <a class="button secondary plug-download" href="${e(download)}" download="kenobi-terminal.py">${icon("download")}kenobi-terminal.py</a>
+          <a class="button secondary plug-download" data-plug="download" href="${e(download)}" download="kenobi-terminal.py">${icon("download")}kenobi-terminal.py</a>
         </li>`);
     }
     if (fresh || status === "absent") {
@@ -899,7 +965,7 @@
           <div class="plug-step-copy"><strong>${e(lead[0])}</strong><span>${e(lead[1])}</span></div>
           <form class="plug-code" data-plug-form>
             <input type="text" name="code" inputmode="text" autocomplete="off" spellcheck="false" placeholder="8194-3f9a…" aria-label="Code affiché par le pont">
-            <button class="button primary" type="submit"${plugBusy ? " disabled" : ""}>${icon("plug")}${plugBusy ? "Branchement…" : "Brancher"}</button>
+            <button class="button primary" type="submit" data-plug="submit"${plugBusy ? " disabled" : ""}>${icon("plug")}${plugBusy ? "Branchement…" : "Brancher"}</button>
           </form>
           ${plugError ? `<p class="plug-error" role="alert">${e(plugError)}</p>` : ""}
         </li>`);
@@ -934,17 +1000,32 @@
     else if (status === "failed") view = simpleOverlay("Le pont n’a pas pu lancer le terminal", plugDetail.message || "Le détail est dans la fenêtre du pont.", "retry", "Réessayer");
     else if (status === "exited") view = simpleOverlay("Le terminal s’est fermé", exitCode === 0 ? "Le shell a quitté (commande exit)." : exitCode ? `Le shell s’est arrêté avec le code ${exitCode}.` : "Le shell s’est arrêté.", "restart", "Relancer le terminal");
     else if (status === "replaced") view = simpleOverlay("Terminal ouvert dans un autre onglet", "Un seul onglet à la fois pilote le terminal.", "retry", "Le reprendre ici");
-    if (view === overlayView) return;
-    overlayView = view;
-    const active = overlay.contains(document.activeElement) ? document.activeElement : null;
-    const focused = active ? active.name || active.dataset.plugOs || active.dataset.plug || "" : null;
-    overlay.classList.toggle("is-plug", NEEDS_PLUG.has(status));
-    overlay.hidden = !view;
-    overlay.innerHTML = view;
-    const input = overlay.querySelector("input[name=code]");
-    if (input) input.value = typedCode;
-    if (focused === "code") input?.focus();
-    else if (focused) overlay.querySelector(`[data-plug-os="${focused}"], [data-plug="${focused}"]`)?.focus();
+    const active = document.activeElement;
+    if (overlay.contains(active)) overlayFocus = active.name || active.dataset.plugOs || active.dataset.plug || "";
+    else if (active !== document.body) overlayFocus = ""; // the learner went elsewhere
+    if (view !== overlayView) {
+      overlayView = view;
+      overlay.classList.toggle("is-plug", NEEDS_PLUG.has(status));
+      overlay.hidden = !view;
+      overlay.innerHTML = view;
+      const field = overlay.querySelector("input[name=code]");
+      if (field) field.value = typedCode;
+    }
+    if (overlayFocus && !overlay.contains(document.activeElement)) giveFocusBack(overlay);
+  }
+
+  // The control that had the focus is gone with the panel: the same one gets it back, and once the terminal is plugged in
+  // the editor (or the terminal, in a command-line course) takes it.
+  function giveFocusBack(overlay) {
+    if (status === "ready") {
+      overlayFocus = "";
+      if (shellOnly()) focusTerminal();
+      else editor?.focus();
+      return;
+    }
+    const control = overlay.querySelector(`[data-plug-os="${overlayFocus}"], [data-plug="${overlayFocus}"]`);
+    // « Brancher » is off while the code is checked: the field takes the focus.
+    (control && !control.disabled ? control : overlay.querySelector("input[name=code]"))?.focus();
   }
 
   function updateTitle() {
@@ -1007,7 +1088,12 @@
 
   // ── Drawer layout ─────────────────────────────────────────────────────────
 
+  // False when the terminal cannot open.
   function setOpen(open, { focus = false } = {}) {
+    if (open && !settings.open && noTerminalScreen?.matches) {
+      hooks.toast("L’éditeur et le terminal demandent un écran plus large : élargis la fenêtre, ou ouvre Kenobi sur un ordinateur.");
+      return false;
+    }
     settings.open = open;
     storeSettings();
     drawer.dataset.state = open ? "open" : "closed";
@@ -1019,18 +1105,18 @@
     $("terminal-toggle").title = open ? "Fermer et désactiver le terminal (Ctrl+J)" : "Ouvrir et activer le terminal (Ctrl+J)";
     if (!open) {
       deactivate();
-      return;
+      return true;
     }
     if (!shellOnly()) ensureEditor();
     updateEditable();
-    ensureTerminal();
     scheduleFit();
     activate();
     if (focus) requestAnimationFrame(() => {
       if (NEEDS_PLUG.has(status)) $("term-overlay").querySelector("a, input, button")?.focus();
       else if (!shellOnly()) editor?.focus();
-      else term?.focus();
+      else focusTerminal();
     });
+    return true;
   }
 
   // Open: plug into the bridge (or show how to plug this computer).
@@ -1038,8 +1124,8 @@
     if (socket) return;
     if (!config) await loadConfig();
     if (!settings.open || socket) return;
-    if (config?.available) connect();
-    else if (config) setStatus(unavailableStatus());
+    if (config && !config.available) setStatus(unavailableStatus());
+    connect();
   }
 
   // Closed: save the file, leave the bridge, forget what Kenobi would have received. The shell keeps running
@@ -1047,9 +1133,11 @@
   async function deactivate() {
     resetShellActivity();
     resetRun();
+    endLaunch();
     clearTimeout(reconnectTimer);
     clearTimeout(saveTimer);
     connectSeq += 1;
+    keepDraft();
     if (connected() && dirty()) await save();
     if (saves.size) await settleSaves();
     if (settings.open) return;
@@ -1060,6 +1148,7 @@
   }
 
   function applyLayout() {
+    describeSeparators(); // first: it reads sizes, which the lines below would make the browser compute again
     drawer.style.setProperty("--terminal-height", `${settings.height}px`);
     drawer.classList.toggle("is-maximized", settings.maximized);
     $("terminal-maximize").setAttribute("aria-pressed", String(settings.maximized));
@@ -1077,19 +1166,34 @@
     scheduleFit();
   }
 
+  // Where the two separators stand, for a screen reader: what shows, not only what was asked for.
+  function describeSeparators() {
+    const describe = (id, min, now, max, text) => {
+      for (const [name, value] of Object.entries({ min, now, max, text })) $(id).setAttribute(`aria-value${name}`, value);
+    };
+    const height = shownHeight();
+    const share = Math.round(clampSplit(settings.split) * 100);
+    describe("terminal-resize", LOWEST, height, highest(), `${height} pixels`);
+    describe("pane-splitter", Math.round(clampSplit(0) * 100), share, Math.round(clampSplit(1) * 100), `${share} %`);
+  }
+
   function scheduleFit() {
     cancelAnimationFrame(fitFrame);
     fitFrame = requestAnimationFrame(() => {
       editor?.refresh();
-      if (!term || !fitAddon || drawer.dataset.state !== "open") return;
-      const host = $("xterm-host");
-      if (!host.clientWidth || !host.clientHeight) return;
-      try {
-        fitAddon.fit();
-      } catch {
-        /* The terminal is hidden for a moment: the next resize fits it. */
-      }
+      fit();
     });
+  }
+
+  function fit() {
+    if (!term || !fitAddon || drawer.dataset.state !== "open") return;
+    const host = $("xterm-host");
+    if (!host.clientWidth || !host.clientHeight) return;
+    try {
+      fitAddon.fit();
+    } catch {
+      /* The terminal is hidden for a moment: the next resize fits it. */
+    }
   }
 
   function sendResize() {
@@ -1116,10 +1220,16 @@
     window.addEventListener("pointercancel", stop);
   }
 
-  // The drawer is never lower than 190 px, nor higher than the shell minus 150 px: mouse and keys alike.
-  function clampHeight(height) {
-    const shell = drawer.parentElement.getBoundingClientRect();
-    return Math.max(190, Math.min(Math.round(height), shell.height - 150));
+  // The drawer is never lower than 190 px, nor higher than the shell minus 190 px, and the editor keeps 270 px (see
+  // applyLayout and styles.css): mouse and keys alike.
+  const LOWEST = 190;
+  const highest = () => Math.max(LOWEST, Math.round(drawer.parentElement.getBoundingClientRect().height) - 190);
+  const clampHeight = (height) => Math.max(LOWEST, Math.min(Math.round(height), highest()));
+  const shownHeight = () => (settings.maximized ? highest() : clampHeight(settings.height));
+
+  function clampSplit(split) {
+    const editorShare = 270 / ($("terminal-body").clientWidth || Infinity);
+    return Math.min(0.72, Math.max(0.25, editorShare, split));
   }
 
   function dragResize(event) {
@@ -1133,7 +1243,7 @@
   function dragSplit(event) {
     const body = $("terminal-body").getBoundingClientRect();
     drag(event, (moveEvent) => {
-      settings.split = Math.max(0.25, Math.min(0.72, (moveEvent.clientX - body.left) / body.width));
+      settings.split = clampSplit((moveEvent.clientX - body.left) / body.width);
     });
   }
 
@@ -1147,8 +1257,74 @@
 
   // ── xterm.js ──────────────────────────────────────────────────────────────
 
-  function ensureTerminal() {
-    if (term || typeof window.Terminal !== "function") return;
+  // It weighs 500 KB: fetched the first time the terminal is on screen, never on a phone, whose drawer stays hidden.
+  // The bridge is plugged in meanwhile, and the editor works.
+  async function loadTerminal() {
+    if (term || termLoading || !$("xterm-host").clientWidth) return;
+    termLoading = true;
+    showWait("Chargement du terminal…");
+    try {
+      await Promise.all(Object.keys(XTERM).map(fetchPart));
+      // Hidden meanwhile: created when it shows again, xterm.js has to measure its characters.
+      if ($("xterm-host").clientWidth) createTerminal();
+    } catch {
+      term = null;
+      focusWaits = false;
+      showWait("Le terminal n’a pas pu se charger : vérifie ta connexion, puis réessaie.", true);
+    }
+    termLoading = false;
+  }
+
+  // One file, fetched once; a failure can be tried again.
+  function fetchPart(name) {
+    if (!xtermParts.has(name)) xtermParts.set(name, new Promise((resolve, reject) => {
+      const url = `assets/vendor/xterm/${name}`;
+      const node = Object.assign(document.createElement(XTERM[name] ? "script" : "link"), XTERM[name] ? { src: url } : { rel: "stylesheet", href: url });
+      const fail = () => {
+        node.remove();
+        xtermParts.delete(name);
+        reject(new Error(`${name} did not load.`));
+      };
+      node.addEventListener("load", () => (XTERM[name] && !window[XTERM[name]] ? fail() : resolve()));
+      node.addEventListener("error", fail);
+      // Before styles.css, which has the last word on the colours.
+      document.head.insertBefore(node, document.querySelector('link[href="styles.css"]'));
+    }));
+    return xtermParts.get(name);
+  }
+
+  function showWait(text, failed = false) {
+    $("xterm-host").innerHTML = `
+      <div class="xterm-wait" role="${failed ? "alert" : "status"}">
+        <p>${e(text)}</p>
+        ${failed ? `<button class="button primary" type="button" data-term="load">Réessayer</button>` : ""}
+      </div>`;
+  }
+
+  function print(bytes) {
+    if (term) return term.write(bytes);
+    early.push(bytes);
+    earlySize += bytes.length;
+    while (earlySize > EARLY_LIMIT) earlySize -= early.shift().length;
+  }
+
+  function resetScreen() {
+    early = [];
+    earlySize = 0;
+    term?.reset();
+  }
+
+  // Still loading, the terminal takes the focus once it is there, unless the learner does something else meanwhile.
+  function focusTerminal() {
+    if (term) return term.focus();
+    focusWaits = true;
+    const giveUp = () => { focusWaits = false; };
+    for (const type of ["keydown", "pointerdown"]) document.addEventListener(type, giveUp, { capture: true, once: true });
+  }
+
+  function createTerminal() {
+    const host = $("xterm-host");
+    host.innerHTML = "";
     term = new window.Terminal({
       fontFamily: '"DejaVu Sans Mono", "Cascadia Mono", Consolas, "SF Mono", Menlo, "Liberation Mono", monospace',
       fontSize: settings.fontSize,
@@ -1161,7 +1337,7 @@
     });
     fitAddon = new window.FitAddon.FitAddon();
     term.loadAddon(fitAddon);
-    term.open($("xterm-host"));
+    term.open(host);
     term.onData((data) => send({ t: "input", d: data }));
     term.onBinary((data) => {
       if (connected()) socket.send(Uint8Array.from(data, (character) => character.charCodeAt(0) & 255));
@@ -1179,7 +1355,12 @@
       if (event.ctrlKey && (key === "enter" || key === "j")) return false;
       return true;
     });
-    new ResizeObserver(scheduleFit).observe($("xterm-host"));
+    fit(); // before the first line: its width is the one the shell will be told
+    for (const bytes of early) term.write(bytes);
+    early = [];
+    earlySize = 0;
+    if (focusWaits) term.focus();
+    focusWaits = false;
   }
 
   function screenText() {
@@ -1235,25 +1416,43 @@
     }
   }
 
+  // The shell clears its screen too (Ctrl+L), or it would go on writing where it was. cmd has no such key: « cls » is
+  // typed for it, over what the prompt holds, and only at the prompt, since cmd does not say when a program runs.
   function clearScreen() {
     if (!term) return;
+    const keys = info.shell !== "cmd" ? "\x0c" : /^[A-Z]:\\[^<>:"|?*]*>/i.test(cursorLine()) ? "\x1b[1;5F\x1b[1;5Hcls\r" : "";
     term.clear();
-    if (!busy) send({ t: "input", d: "\x0c" });
+    if (keys && !busy) send({ t: "input", d: keys });
     term.focus();
+  }
+
+  // The line being typed, whole even when it wraps.
+  function cursorLine() {
+    const buffer = term.buffer.active;
+    let text = "";
+    for (let row = buffer.baseY + buffer.cursorY; row >= 0; row -= 1) {
+      const line = buffer.getLine(row);
+      text = (line?.translateToString(true) || "") + text;
+      if (!line?.isWrapped) break;
+    }
+    return text;
   }
 
   function setFontSize(direction) {
     const index = FONT_SIZES.indexOf(settings.fontSize);
     settings.fontSize = FONT_SIZES[Math.max(0, Math.min(FONT_SIZES.length - 1, (index === -1 ? 2 : index) + direction))];
     storeSettings();
-    if (term) term.options.fontSize = settings.fontSize;
-    applyLayout();
+    applySettings();
   }
 
   function toggleTheme() {
     settings.theme = settings.theme === "konsole" ? "kenobi" : "konsole";
     storeSettings();
-    if (term) term.options.theme = THEMES[settings.theme];
+    applySettings();
+  }
+
+  function applySettings() {
+    if (term) Object.assign(term.options, { fontSize: settings.fontSize, theme: THEMES[settings.theme] || THEMES.kenobi });
     applyLayout();
     updateMenu();
   }
@@ -1273,7 +1472,8 @@
       onRun: run,
       onSave: () => save({ announce: true })
     });
-    updateEditable();
+    enterDocument();
+    updateFileLabels();
   }
 
   const docKey = () => `${lesson.course}/${lesson.id}/${file}`;
@@ -1301,7 +1501,7 @@
     dot.hidden = !dirty();
     dot.title = conflictHere() ? "Pas enregistré : le fichier a changé sur le disque"
       : connected() ? "Enregistrement en cours"
-        : "Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans cette page";
+        : `Pas enregistré : le terminal n’est pas branché, ton texte est gardé dans ${unkept.has(docKey()) ? "cette page" : "ce navigateur"}`;
     const notice = $("file-conflict");
     if (notice) notice.hidden = !conflictHere();
   }
@@ -1314,6 +1514,9 @@
     const base = lesson.course && lesson.course !== "python" && info.root ? `${info.root}${sep}${lesson.course}` : info.workspace;
     return base ? `${base}${sep}${lesson.id}` : "";
   }
+
+  // Its course and its lesson: what comes before may be written in two ways, through a link for example.
+  const lastFolders = (path) => path.split(/[\\/]/).slice(-2).join("/");
 
   function updateFileLabels() {
     $("file-name").textContent = file;
@@ -1376,6 +1579,54 @@
 
   // ── Saving, and the text that must not be lost ────────────────────────────
 
+  // Text not saved yet (the bridge is out, the file changed on disk, the save failed), by file key: { lesson, title,
+  // course, file, text, savedText, mtime, conflict }. The browser keeps it until the bridge has it: a reload, a closed
+  // tab or a crash loses nothing. Read again each time, because another tab may have saved it since.
+  function drafts() {
+    const stored = Object.entries(readJson(DRAFTS_KEY))
+      .filter(([, entry]) => ["lesson", "course", "file", "text", "savedText"].every((name) => typeof entry?.[name] === "string"));
+    return new Map([...stored, ...unkept]);
+  }
+
+  // Without an entry, forgets the draft of that file.
+  function storeDraft(key, entry) {
+    const all = { ...readJson(DRAFTS_KEY) };
+    if (!entry && !(key in all) && !unkept.has(key)) return;
+    unkept.delete(key);
+    if (entry) all[key] = entry;
+    else delete all[key];
+    try {
+      const text = JSON.stringify(all);
+      if (entry && text.length > DRAFTS_LIMIT) throw new Error("Too much text to keep.");
+      localStorage.setItem(DRAFTS_KEY, text);
+    } catch {
+      if (entry) unkept.set(key, entry);
+    }
+    if (unkept.size) window.addEventListener("beforeunload", confirmLeaving);
+    else window.removeEventListener("beforeunload", confirmLeaving);
+  }
+
+  function confirmLeaving(event) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+
+  // The text on screen: kept while it is not saved, forgotten once it is.
+  function keepDraft() {
+    if (!loaded()) return;
+    const key = docKey();
+    if (dirty()) {
+      draftKey = key;
+      storeDraft(key, {
+        lesson: lesson.id, title: lesson.title, course: lesson.course, file, text: editor.getValue(), savedText, mtime: fileMtime,
+        conflict: conflictHere() ? conflict.mtime : null
+      });
+    } else if (draftKey === key) {
+      draftKey = "";
+      storeDraft(key, null);
+    }
+  }
+
   // The save on its way, followed until it is answered: the socket is not closed on it (that would report a
   // failure for a request that had already left).
   function track(work) {
@@ -1414,29 +1665,29 @@
   }
 
   function afterSave(key, text, result) {
-    const kept = drafts.get(key);
-    const current = loadedKey === key && docKey() === key;
-    if (result.t === "conflict") {
-      if (current) conflict = { key, mtime: result.mtime };
-      else if (kept) kept.conflict = result.mtime;
-      return false;
+    const refused = result.t === "conflict";
+    if (loadedKey === key && docKey() === key) {
+      if (refused) conflict = { key, mtime: result.mtime };
+      else {
+        savedText = text;
+        fileMtime = result.mtime ?? fileMtime;
+        conflict = null;
+      }
+      keepDraft();
+      return !refused;
     }
-    if (kept) {
-      if (kept.text === text) drafts.delete(key);
-      else Object.assign(kept, { mtime: result.mtime ?? kept.mtime, savedText: text });
-    }
-    if (current) {
-      savedText = text;
-      fileMtime = result.mtime ?? fileMtime;
-      conflict = null;
-    }
-    return true;
+    const kept = drafts().get(key);
+    if (kept && refused) storeDraft(key, { ...kept, conflict: result.mtime });
+    else if (kept) storeDraft(key, kept.text === text ? null : { ...kept, mtime: result.mtime ?? kept.mtime, savedText: text });
+    return !refused;
   }
 
   function noteOffline(always = false) {
     if (offlineNoted && !always) return;
     offlineNoted = true;
-    hooks.toast("Le terminal n’est pas branché : ton texte reste dans la page et sera enregistré dès qu’il le sera.");
+    hooks.toast(unkept.has(docKey())
+      ? "Ce navigateur ne peut pas garder ton texte : laisse cette page ouverte, il sera enregistré dès que le terminal sera branché."
+      : "Le terminal n’est pas branché : ton texte est gardé dans ce navigateur et sera enregistré dès qu’il le sera.");
   }
 
   async function save({ announce = false, overwrite = false, create = false } = {}) {
@@ -1446,6 +1697,7 @@
       return false;
     }
     const text = editor.getValue();
+    if (text === savedText || !connected() || conflictHere()) keepDraft();
     if (text === savedText && !announce && !(create && fileMtime === 0)) return true;
     if (!connected()) {
       noteOffline(announce);
@@ -1467,6 +1719,7 @@
       if (announce) hooks.toast(`${name} enregistré.`);
       return true;
     } catch (error) {
+      keepDraft();
       hooks.toast(`${name} non enregistré : ${C.userMessage(error)}`);
       return false;
     }
@@ -1477,38 +1730,37 @@
   // stays, and is sent when the bridge is back or the file is opened again.
   function leaveDocument() {
     clearTimeout(saveTimer);
+    keepDraft();
     if (!dirty()) return;
-    const key = docKey();
-    const entry = {
-      key, lesson: lesson.id, course: lesson.course, file, text: editor.getValue(), savedText, mtime: fileMtime,
-      conflict: conflictHere() ? conflict.mtime : null
-    };
-    drafts.set(key, entry);
-    if (connected() && entry.conflict === null) flushDraft(key);
-    else if (entry.conflict === null) hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé dans la page, il le sera dès que le terminal sera de nouveau branché.`);
-    else hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
+    if (conflictHere()) hooks.toast(`${file} n’est pas enregistré : le fichier a changé sur le disque. Ton brouillon est gardé, rouvre le fichier pour choisir.`);
+    else if (connected()) flushDraft(docKey());
+    else hooks.toast(`${file} n’est pas enregistré : ton brouillon est gardé, il le sera dès que le terminal sera de nouveau branché.`);
   }
 
   async function flushDraft(key) {
-    const entry = drafts.get(key);
-    if (!entry || entry.conflict !== null || !connected()) return;
+    const entry = drafts().get(key);
+    if (!entry || typeof entry.conflict === "number" || !connected()) return;
+    // Every lesson has a file of the same name: one left behind is told by its lesson.
+    const elsewhere = entry.lesson !== lesson.id || entry.course !== lesson.course;
+    const name = elsewhere && entry.title ? `${entry.file} (« ${entry.title} »)` : entry.file;
     try {
       const outcome = await commit({ key, lesson: entry.lesson, course: entry.course, file: entry.file, text: entry.text }, entry.mtime);
-      if (outcome === "conflict") hooks.toast(`${entry.file} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
+      if (outcome === "conflict") hooks.toast(`${name} a changé sur le disque : ton brouillon est gardé, rouvre ce fichier pour choisir.`);
     } catch (error) {
-      hooks.toast(`${entry.file} non enregistré : ${C.userMessage(error)}. Ton brouillon est gardé dans la page.`);
+      hooks.toast(`${name} non enregistré : ${C.userMessage(error)} Ton brouillon est gardé.`);
     }
   }
 
+  // The file on screen is saved from the editor.
   function flushDrafts() {
-    for (const key of [...drafts.keys()]) flushDraft(key);
+    for (const key of drafts().keys()) if (!loaded() || key !== docKey()) flushDraft(key);
   }
 
   // The editor now shows the file named by the lesson and file, which just changed: its draft if one was kept,
   // otherwise nothing until the bridge gives the file.
   function enterDocument() {
     const key = docKey();
-    const draft = drafts.get(key);
+    const draft = drafts().get(key);
     loadedKey = "";
     savedText = "";
     fileMtime = null;
@@ -1519,11 +1771,11 @@
     }
     if (editor) {
       editor.setDiagnostic(null);
+      draftKey = draft ? key : "";
       if (draft) {
-        drafts.delete(key);
         ({ savedText, mtime: fileMtime } = draft);
         loadedKey = key;
-        if (draft.conflict !== null) conflict = { key, mtime: draft.conflict };
+        if (typeof draft.conflict === "number") conflict = { key, mtime: draft.conflict };
         editor.setValue(draft.text);
       } else editor.setValue("");
     }
@@ -1532,15 +1784,13 @@
   }
 
   // Back from the bridge (or the drawer opened again): save what was typed in the meantime where it belongs,
-  // otherwise read the file; then send the drafts of the files left behind.
+  // otherwise read the file.
   function resumeDocument() {
-    if (dirty()) {
-      if (conflictHere()) applyQueuedCode();
-      else save().then(applyQueuedCode);
-    } else loadFile();
+    if (!loaded()) enterDocument();
+    if (dirty()) save().then(applyQueuedCode);
+    else loadFile();
     updateEditable();
     updateDirty();
-    flushDrafts();
   }
 
   // After a file change: bring the draft of the new file back to the bridge, or read the file.
@@ -1551,15 +1801,18 @@
     return Promise.resolve();
   }
 
+  // Never over a text that is not saved: it would only be left in the undo history, and « Garder ma version » would
+  // then save Kenobi's code.
   function applyQueuedCode() {
-    if (!queuedCode || !loaded()) return;
-    if (queuedCode.key !== docKey()) {
-      queuedCode = null;
-      return;
-    }
-    const { text } = queuedCode;
+    if (!queuedCode || !loaded() || !connected()) return;
+    const { key, text } = queuedCode;
     queuedCode = null;
+    if (key !== docKey()) return;
+    if (dirty()) return hooks.toast("Le code de Kenobi n’a pas été placé dans l’éditeur : ton texte n’est pas encore enregistré. Quand il le sera, clique de nouveau sur « Éditeur ».");
+    const active = document.activeElement;
     editor.replaceAll(text);
+    active?.focus?.({ preventScroll: true }); // the learner may be writing to Kenobi meanwhile
+    hooks.toast("Code de Kenobi placé dans l’éditeur. Ctrl+Z pour retrouver le tien.");
   }
 
   async function keepMine() {
@@ -1577,6 +1830,7 @@
       fileMtime = result.exists ? result.mtime ?? null : 0;
       conflict = null;
       editor.replaceAll(savedText);
+      keepDraft();
       updateDirty();
       hooks.toast("Version du disque rechargée. Ctrl+Z pour retrouver la tienne.");
     } catch (error) {
@@ -1604,6 +1858,7 @@
       const names = result.files.map((item) => item.name);
       if (!names.includes(file)) names.unshift(file);
       list.innerHTML = names.map((name) => `<li><button type="button" class="file-choice" data-file="${e(name)}" aria-current="${name === file}">${icon("file")}<span>${e(name)}</span>${name === file ? icon("check") : ""}</button></li>`).join("");
+      if (result.files.length >= FILES_LISTED) list.innerHTML += `<li class="file-empty">Les ${FILES_LISTED} premiers fichiers seulement : pour un autre, tape son nom ci-dessous.</li>`;
     } catch (error) {
       list.innerHTML = `<li class="file-empty">${e(C.userMessage(error))}</li>`;
     }
@@ -1613,14 +1868,15 @@
     event.preventDefault();
     const input = $("file-new-name");
     const error = $("file-error");
-    let name = input.value.trim();
-    if (!name) {
-      error.textContent = "Donne un nom au fichier.";
+    const refuse = (reason) => {
+      error.textContent = reason;
       error.hidden = false;
       input.focus();
-      return;
-    }
+    };
+    let name = input.value.trim();
+    if (!name) return refuse("Donne un nom au fichier.");
     if (!/\.[A-Za-z0-9]+$/.test(name)) name += (lesson.file || DEFAULT_FILE).match(/\.[A-Za-z0-9]+$/)?.[0] || ".py";
+    if (!FILE_NAME.test(name)) return refuse("Nom refusé : lettres sans accent, chiffres, point, tiret ou souligné, 64 caractères au plus.");
     error.hidden = true;
     try {
       const opened = await request({ t: "open", lesson: lesson.id, course: lesson.course, file: name });
@@ -1630,8 +1886,7 @@
       await switchFile(name);
       editor?.focus();
     } catch (failure) {
-      error.textContent = failure.message;
-      error.hidden = false;
+      refuse(C.userMessage(failure));
     }
   }
 
@@ -1646,9 +1901,8 @@
   // no marker came since the Run, as the first prompt of a shell just started may still be on its way.
   function watchUntracked(code) {
     const before = markerCount;
-    const id = requestedRunId;
-    setTimeout(() => {
-      if (connected() && requestedRunId === id && markerCount === before && !info.integration) {
+    untrackedTimer = setTimeout(() => {
+      if (connected() && markerCount === before && !info.integration) {
         untrackedCode = code;
         hooks.toast("Sortie non capturée. « Montrer à Kenobi » enverra seulement le fichier.");
       }
@@ -1690,7 +1944,7 @@
       started = true;
       updateDirty();
       if (!result.captured) watchUntracked(code);
-      term?.focus();
+      focusTerminal();
     } catch (error) {
       hooks.toast(C.userMessage(error));
     } finally {
@@ -1728,8 +1982,10 @@
     if (same) {
       lesson.title = next?.title || lesson.title;
       lesson.session = next?.session || "";
-    }
-    else {
+      const before = lesson.file;
+      lesson.file = next?.file || DEFAULT_FILE;
+      if (lesson.file !== before && file === before) switchFile(lesson.file);
+    } else {
       // The text on screen is the old file's: put it aside before the editor shows the new one.
       leaveDocument();
       resetShellActivity();
@@ -1771,10 +2027,9 @@
   }
 
   function loadCode(code) {
-    if (shellOnly()) return;
-    setOpen(true);
-    if (!editor) return;
+    if (shellOnly() || !setOpen(true) || !editor) return;
     const text = String(code || "").replace(/\n?$/, "\n");
+    if (conflictHere()) return hooks.toast("Le fichier a changé sur le disque : choisis d’abord « Garder ma version » ou « Recharger le fichier », puis clique de nouveau sur « Éditeur ».");
     if (status !== "ready" || !loaded()) {
       // Kept for the file open now, and for that one only: another lesson or file must never receive it.
       queuedCode = { key: docKey(), text };
@@ -1787,17 +2042,16 @@
   }
 
   async function openFile(name) {
-    if (shellOnly()) return;
-    setOpen(true, { focus: true });
-    if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
+    if (shellOnly() || !setOpen(true, { focus: true })) return;
+    if (name && name !== file && FILE_NAME.test(name)) await switchFile(name);
     if (status === "ready") editor?.focus();
   }
 
   async function goToLine(name, line, lessonId) {
     if (shellOnly()) return;
     if (lessonId && lessonId !== lesson.id) return hooks.toast("Ce code appartient à une autre leçon que celle ouverte.");
-    setOpen(true);
-    if (name && name !== file && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name)) await switchFile(name);
+    if (!setOpen(true)) return;
+    if (name && name !== file && FILE_NAME.test(name)) await switchFile(name);
     if (status === "ready") editor?.goToLine(line);
   }
 
@@ -1868,11 +2122,16 @@
     else if (action === "show") shareWork();
     else if (action === "show-reply") hooks.onShowReply?.();
     else if (action === "restart") restartTerminal();
-    else if (action === "font-up") setFontSize(1);
+    else if (action === "load") {
+      loadTerminal();
+      focusTerminal(); // the button is gone
+    } else if (action === "font-up") setFontSize(1);
     else if (action === "font-down") setFontSize(-1);
     else if (action === "theme") toggleTheme();
-    else if (action === "unplug") unplug();
-    else if (action === "keys") {
+    else if (action === "unplug") {
+      unplug();
+      hooks.toast("Ce navigateur est débranché du terminal de cet ordinateur.");
+    } else if (action === "keys") {
       $("terminal-menu").hidePopover?.();
       placeAndShow("terminal-keys", document.querySelector('[popovertarget="terminal-menu"]'), { alignEnd: true });
       return;
@@ -1901,6 +2160,10 @@
     hooks = { ...hooks, ...options };
     drawer = $("terminal-drawer");
     if (!drawer) return;
+    if (noTerminalScreen?.matches) settings.open = false;
+    noTerminalScreen?.addEventListener?.("change", () => {
+      if (!noTerminalScreen.matches && available && readJson(STORAGE_KEY).open) setOpen(true);
+    });
     takePairingFromUrl();
     updateMenu();
     applyLayout();
@@ -1916,11 +2179,15 @@
     });
     $("terminal-resize").addEventListener("pointerdown", dragResize);
     $("terminal-resize").addEventListener("keydown", (event) => {
-      if (nudge(event.key, 24, (delta) => { settings.height = clampHeight(settings.height + delta); settings.maximized = false; })) event.preventDefault();
+      if (nudge(event.key, 24, (delta) => {
+        if (settings.maximized && delta > 0) return;
+        settings.height = clampHeight(shownHeight() + delta);
+        settings.maximized = false;
+      })) event.preventDefault();
     });
     $("pane-splitter").addEventListener("pointerdown", dragSplit);
     $("pane-splitter").addEventListener("keydown", (event) => {
-      if (nudge(event.key, 0.04, (delta) => { settings.split = Math.max(0.25, Math.min(0.72, settings.split + delta)); })) event.preventDefault();
+      if (nudge(event.key, 0.04, (delta) => { settings.split = clampSplit(clampSplit(settings.split) + delta); })) event.preventDefault();
     });
     $("run-button").addEventListener("click", run);
     $("term-overlay").addEventListener("click", (event) => handlePlugAction(event.target));
@@ -1980,10 +2247,29 @@
     });
     // Back from the bridge's window: try at once instead of waiting for the next retry.
     const comeBack = () => {
+      loadTerminal();
       if (status === "ready") reloadFileIfChanged();
       else if (settings.open && available && RETRY_ON_RETURN.has(status) && !plugBusy) reconnectNow();
-      else if (status === "unpaired") detectNow();
+      else if (status === "unpaired") {
+        detectDelay = DETECT_AGAIN;
+        detectNow();
+      }
     };
+    new ResizeObserver(() => {
+      loadTerminal();
+      scheduleFit();
+      describeSeparators();
+    }).observe($("xterm-host"));
+    window.addEventListener("resize", describeSeparators);
+    // Changed in another tab: followed here, or the next change made in this one would undo it. Not « open »: the bridge
+    // takes one tab at a time, and this one would take it from the other.
+    window.addEventListener("storage", ({ key }) => {
+      if (key === UNPLUGGED_KEY) return leaveBridge();
+      if (key !== STORAGE_KEY && key !== null) return;
+      Object.assign(settings, readSettings(), { open: settings.open });
+      applySettings();
+    });
+    window.addEventListener("pagehide", keepDraft);
     window.addEventListener("focus", comeBack);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") comeBack();
@@ -2010,12 +2296,13 @@
     openFile,
     goToLine,
     currentFile,
+    unplug,
     ready: () => available && status === "ready",
     shellActivity,
     acknowledgeShellActivity: ({ commands }) => {
       if (shellCommands.includes(commands.at(-1))) sharedCommand = commands.at(-1);
     },
     // Command-line courses open directly on the shell.
-    open: () => { setOpen(true); requestAnimationFrame(() => term?.focus()); },
+    open: () => { if (setOpen(true)) requestAnimationFrame(focusTerminal); },
   };
 })();

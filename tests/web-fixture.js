@@ -1,19 +1,21 @@
-// Shared set-up of the web-version tests on settings and state (browser/backend.js): the page address, a fake fetch that
-// serves the repository's files and two providers, and helpers to call the routes. A fake IndexedDB (a store without
-// IndexedDB refuses to write), no network.
+// Shared set-up of the web-version tests (browser/backend.js): the page address, a fake fetch that serves the
+// repository's files and fake services, tabs of one browser, and helpers to call the routes. A fake IndexedDB (a store
+// without IndexedDB refuses to write), no network.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { createFakeIDB } = require("./idb_fake.js");
-
-globalThis.indexedDB = createFakeIDB({ latency: 0 });
+const { createFakeIDB, sleep } = require("./idb_fake.js");
 
 const ROOT = path.join(__dirname, "..");
-const PAGE = "https://example.github.io/Kenobi-tutor-IA/";
+const HOST = "https://example.github.io";
+const BASE = "/Kenobi-tutor-IA/";
+const PAGE = `${HOST}${BASE}`;
 globalThis.document = { baseURI: PAGE };
 globalThis.location = new URL(PAGE);
+// No Web Locks, whatever the version of Node: a page served over plain HTTP has none, and nothing may be lost there either.
+Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true, writable: true });
 
 function sseBody(text) {
   const encoder = new TextEncoder();
@@ -26,42 +28,67 @@ function sseBody(text) {
   });
 }
 
-async function fakeFetch(input) {
+// What the fake services received: { host, path, headers }.
+const outbound = [];
+
+// The files of the app come from the repository; every `.test` host is a fake service: a model that answers « ok » and
+// lists one model, except `refused.test`, which refuses its key.
+async function fakeFetch(input, init = {}) {
   const url = new URL(typeof input === "string" ? input : input.url);
-  if (url.origin === "https://example.github.io") {
-    const file = path.join(ROOT, url.pathname.replace("/Kenobi-tutor-IA/", ""));
+  if (url.origin === HOST) {
+    const file = path.join(ROOT, decodeURIComponent(url.pathname).replace(/^\/(Kenobi-tutor-IA|a\$&b)\//, ""));
     return fs.existsSync(file) ? new Response(fs.readFileSync(file)) : new Response("not found", { status: 404 });
   }
-  if (url.hostname === "llm.test") return new Response(sseBody("ok"), { headers: { "Content-Type": "text/event-stream" } });
-  if (url.hostname === "refused.test") {
-    return new Response(JSON.stringify({ error: { message: "Clé refusée" } }), { status: 401, headers: { "Content-Type": "application/json" } });
-  }
-  return new Response("unexpected", { status: 599 });
+  if (!url.hostname.endsWith(".test")) return new Response("unexpected", { status: 599 });
+  outbound.push({ host: url.host, path: url.pathname, headers: Object.fromEntries(new Headers(init.headers || input.headers || {}).entries()) });
+  if (url.hostname === "refused.test") return Response.json({ error: { message: "Clé refusée" } }, { status: 401 });
+  if (url.pathname.endsWith("/models")) return Response.json({ data: [{ id: "stub-fast" }] });
+  return new Response(sseBody("ok"), { headers: { "Content-Type": "text/event-stream" } });
 }
 
-const Backend = require("../browser/backend.js");
-const Store = require("../browser/store.js");
-Backend._internals.setNativeFetch(fakeFetch);
-Backend._internals.setBasePath("/Kenobi-tutor-IA/");
+// One tab of the page: its own copies of every module of the web version, on the current fake IndexedDB.
+function openTab({ fetch = fakeFetch } = {}) {
+  const folder = path.join(ROOT, "browser") + path.sep;
+  for (const file of Object.keys(require.cache)) if (file.startsWith(folder)) delete require.cache[file];
+  const Backend = require("../browser/backend.js");
+  Backend._internals.setNativeFetch(fetch);
+  Backend._internals.setBasePath(BASE);
+  const api = (route, init) => Backend.handle(new URL(`api/${route}`, globalThis.document.baseURI).href, init);
+  const post = (route, body, headers = {}) => api(route, {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body)
+  });
+  const json = async (response) => response.json();
+  // The state as the page opens it, with its version tag.
+  const state = async () => {
+    const response = await api("state");
+    return { value: await response.json(), tag: response.headers.get("ETag").replace(/"/g, "") };
+  };
+  return { Backend, Vault: require("../browser/vault.js"), Store: require("../browser/store.js"), api, post, json, state };
+}
 
-const api = (route, init) => Backend.handle(new URL(`api/${route}`, PAGE).href, init);
-const post = (route, body, headers = {}) => api(route, {
-  method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body)
-});
+// A browser that never opened Kenobi, and its first tab.
+function freshProfile(options = {}) {
+  const idb = createFakeIDB({ latency: 0, ...options });
+  globalThis.indexedDB = idb;
+  outbound.length = 0;
+  return { idb, tab: openTab() };
+}
+
+// The tab of the tests that need only one.
+const { idb, tab } = freshProfile();
+const { Backend, Store, api, post } = tab;
 const currentTag = async () => (await (await api("state/tag")).json()).tag;
 const ifMatch = (tag) => ({ "If-Match": `"${tag}"` });
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Every read and write of the store takes a few milliseconds, as IndexedDB does: operations of two saves overlap.
+// Every operation of the store takes a few milliseconds, as in a browser: those of two saves overlap.
 async function withLatency(work) {
-  const original = { get: Store.get, set: Store.set };
-  Store.get = async (...args) => { await sleep(10); return original.get(...args); };
-  Store.set = async (...args) => { await sleep(10); return original.set(...args); };
+  idb.latency = 10;
   try {
     return await work();
   } finally {
-    Object.assign(Store, original);
+    idb.latency = 0;
   }
 }
 
-module.exports = { Backend, Store, api, post, currentTag, ifMatch, sleep, withLatency };
+module.exports = { HOST, BASE, PAGE, Backend, Store, idb, api, post, currentTag, ifMatch, sleep, withLatency, openTab, freshProfile,
+  fakeFetch, outbound };

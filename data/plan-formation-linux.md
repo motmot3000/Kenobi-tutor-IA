@@ -50,9 +50,9 @@ Un module est acquis lorsque l'apprenant peut, sur **une situation nouvelle et s
 | 2 | **Maîtriser le shell et traiter du texte** | Variables, guillemets, pipes, regex, `sed`, `awk`, `jq` | Rapport automatique de logs |
 | 3 | **Processus, disques, archives et tâches planifiées** | Surveiller ressources, sauvegarder et planifier | Diagnostic d'une machine saturée |
 | 4 | **Scripting Bash propre et fiable** | Automatiser avec rigueur et gestion d'erreurs | Script de sauvegarde avec `--dry-run` |
-| 5 | **Administration serveur, systemd et réseau** | Gérer services, journaux, réseau et ports | Service local supervisé sous systemd |
+| 5 | **Administration serveur, services systemd et réseau** | Gérer services, journaux, réseau et ports | Service local supervisé sous systemd |
 | 6 | **SSH, sécurité Linux et durcissement** | Accès par clés, pare-feu, surface d'attaque et sauvegardes | Audit d'une configuration serveur |
-| 7 | **Conteneurs Docker et production** | Utiliser Docker à bon escient et sans mythe de sécurité | Correction d'un `docker-compose.yml` |
+| 7 | **Conteneurs Docker et environnement de production** | Utiliser Docker à bon escient et sans mythe de sécurité | Correction d'un `docker-compose.yml` |
 | 8 | **Linux à l'ère de l'IA** | Déléguer avec discernement, auditer et encadrer les agents | Audit et remise en état complète |
 
 ---
@@ -71,7 +71,7 @@ Un module est acquis lorsque l'apprenant peut, sur **une situation nouvelle et s
 | 2 | Naviguer et lire le manuel | `cd`, chemins absolus/relatifs, `Tab`, `man`, `--help` |
 | 3 | Créer, copier, déplacer et supprimer | `mkdir -p`, `touch`, `cp -r`, `mv`, `rm`, prudence `rm -i`/`-r` |
 | 4 | Lire et inspecter des fichiers | `cat`, `less`, `head`, `tail`, `wc`, `file`, `nano` |
-| 5 | Redirections et tubes | `>`, `>>`, `2>`, `|`, `&&`, `||`, code de retour `$?` |
+| 5 | Redirections et tubes | `>`, `>>`, `2>`, `\|`, `&&`, `\|\|`, code de retour `$?` |
 | 6 | Rechercher des fichiers et du texte | `grep`, `find`, jokers `*` et `?` |
 | 7 | Mini-projet : trier et auditer un dossier | combiner navigation, recherche et redirections |
 

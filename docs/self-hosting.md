@@ -21,6 +21,30 @@ Two ways to run your own Kenobi:
   erases the repository or the data folder. Serve the result over **HTTPS**: browsers only open the microphone on
   secure pages (`localhost` excepted).
 
+  **Forbid the frames of other sites.** Shown in the frame of another site, a page can be laid under a decoy and clicked
+  without knowing it. `config.js` refuses to open Kenobi there, but only a header forbids the frame itself (browsers
+  ignore `frame-ancestors` in the `<meta>` policy of the page), and it is your server that sends it:
+
+  ```text
+  # Caddy, in the block of the site
+  header {
+      Content-Security-Policy "frame-ancestors 'self'"
+      X-Frame-Options SAMEORIGIN
+  }
+
+  # nginx
+  add_header Content-Security-Policy "frame-ancestors 'self'" always;
+  add_header X-Frame-Options SAMEORIGIN always;
+
+  # Cloudflare Pages, Netlify: a file named _headers at the root of the site, added after each build
+  /*
+    Content-Security-Policy: frame-ancestors 'self'
+    X-Frame-Options: SAMEORIGIN
+  ```
+
+  The policy of the page still applies: a browser obeys both. GitHub Pages sends no header of yours: there, only
+  `config.js` watches. `server.py` refuses every frame by itself.
+
   > **Do not publish a copy of the working folder.** Where `server.py` has run, `data/runtime/` holds your progress
   > (sessions, messages, the memory of each course). `.gitignore` keeps it out of Git, not out of a copied folder, and
   > `python3 -m http.server` started in that folder would serve it. Use the output of `build_site.py`.
@@ -37,7 +61,7 @@ The rest of this page is about `server.py`.
 ## Requirements
 
 Python 3.8 or later, standard library only. The local voice installs its own packages in a separate environment
-(`python3 scripts/installer_voix.py`, about 1.1 GB) and needs Python 3.10 or later for that installation.
+(`python3 scripts/installer_voix.py`, about 1.1 GB) and needs Python 3.10 to 3.14 for that installation.
 
 ## Environment variables
 
@@ -66,9 +90,17 @@ network only, so that a key never crosses the Internet in the clear: a private a
 you trust, or use `https://` (a reverse proxy). A service on the Internet always needs `https://`. The web version
 only accepts `localhost` and `127.0.0.1`: a page cannot reach another machine over plain HTTP.
 
+A model of this computer or of this network has three minutes to load before its first word; a service on the Internet
+that stays silent for 30 seconds is said to be unreachable.
+
+Behind an outgoing proxy, start the server with `https_proxy` (and `no_proxy`) in its environment: `https://`
+addresses go through it. An `http://` address is always reached directly, whatever `http_proxy` says, since the proxy
+would read the key.
+
 If `settings.json` exists but Kenobi does not read it (other accounts can read it, it belongs to another account, it
-is a link, or the JSON is broken), Kenobi ignores it, says that the saved keys cannot be read, and refuses to save
-anything over it: fix the file (`chmod 600`, repair or rename it) and reload the page.
+is a link, the JSON is broken, or a later version of Kenobi wrote it), Kenobi ignores it, says that the saved keys
+cannot be read, and refuses to save anything over it: fix the file (`chmod 600`, repair or rename it, or update
+Kenobi) and reload the page.
 
 ## Run it as a service (Linux, systemd user units)
 
@@ -95,6 +127,12 @@ connection to a terminal bridge from a plain-HTTP page. Solutions:
 - or use the public web version on those devices.
 
 Other computers plug their own terminal with the downloaded bridge ([terminal.md](terminal.md)).
+
+**Whoever reaches the port is trusted.** There is no account and no password: every device of the network reads and
+saves the same progress, and can talk to Kenobi or call him, on your keys and at your expense. Only the settings and the
+server's terminal stay with the server's computer. In the same way the server cannot tell the accounts of that computer
+apart: each of them can change the settings and open a terminal with the rights of the account that runs the services.
+Do not open Kenobi to a network, nor run it on a computer, that you share with people you do not trust.
 
 **Which addresses are accepted.** Every route answers **403** when the `Host` header of the request does not name the
 server, so that a web page cannot reach your progress and your key through a domain name that it points to your
@@ -125,9 +163,22 @@ The call application then uses:
 - `GET http://127.0.0.1:8192/health` → `{"status": "ok", "app": "kenobi", "gateway": true}`;
 - `POST http://127.0.0.1:8192/v1/chat/completions` with `Authorization: Bearer <token>`, `"model": "kenobi"`,
   `"stream": true` and the caller's sentence as the last user message (body ≤ 512 KiB, else 413). Only loopback
-  requests are served. Leading
-  bracketed instruction lines that a call application may add (`[Mode appel vocal …]`) are dropped: Kenobi has its
-  own phone rules.
+  requests are served. Leading bracketed instruction lines that a call application may add (`[Mode appel vocal …]`)
+  are dropped: Kenobi has its own phone rules. With nothing left in that message, the one before it is used if it has
+  had no reply yet; otherwise the request gets a 400, a sentence is never asked twice.
+
+One reply at a time: a sentence that arrives during a reply (the caller cut Kenobi off, for example) waits for its
+end, 30 seconds at most; after that it is refused (a 409, or an error in the stream) and leaves no trace. The
+discussion keeps the order in which things were said. Closing the connection stops Kenobi: the reply stays in the
+discussion, marked as stopped, once a first sentence of it was sent; otherwise the question goes too, and the call
+application sends these words again with the next ones.
+
+A session takes 300 messages of calls, about an hour. The call then goes on in a new session of the same lesson, which
+starts with the same contract (`continues` holds the id of the full one); nothing is removed, and Kenobi keeps the
+thread.
+
+A failure once the stream has started comes as `data: {"error": {"message", "type"}}`; `data: [DONE]` ends the stream
+either way.
 
 Delete the token file to close the gateway.
 
@@ -136,6 +187,16 @@ Delete the token file to close the gateway.
 Progress lives in `data/runtime/` (`state.json`, one folder per course with `MEMORY.md` and the imported
 `COURSE.md`). Back it up like any folder. `~/.config/kenobi/settings.json` holds keys: never put it in a shared
 backup.
+
+`state.json` holds everything; a `MEMORY.md` is a readable summary of a course (its 20 latest sessions), written again
+when it changes. The page saves up to 64 MiB, hundreds of long sessions; past that it says so, and deleting a course
+makes room.
+
+**The trash.** A course you delete is kept in `data/runtime/corbeille/<course>-<date>-<time>/`: `course.json` (its plan,
+sessions and memory), `MEMORY.md` and `COURSE.md`. Kenobi never empties this folder: delete the copies you do not want
+any more whenever you like. To bring a course back, stop the server, add the content of its `course.json` to the
+`courses` list of `state.json`, and move its `COURSE.md` to `data/runtime/<course>/`. A folder of `data/runtime/` that
+only holds a `COURSE.md` comes from an import that was given up: it can go too.
 
 ## Tests
 
