@@ -56,7 +56,7 @@ if not WINDOWS:
     import pwd
     import termios
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 # 2 : un refus est expliqué dans la WebSocket (code faux, adresse refusée) ; toute page locale entre avec le jeton.
 # 3 : le jeton ne circule plus. Page et pont se prouvent l'un à l'autre qu'ils le connaissent (message `hello`, puis
 #     `challenge`, puis `auth`) ; le lien qui ouvre Kenobi porte un code d'ouverture à usage unique, que le pont
@@ -409,20 +409,14 @@ def write_token(path, token):
     write_private(path, token)
 
 
-def fsync_folder(folder):
-    """Makes the new name of a file survive a power cut. Windows has no such call, and some file systems refuse it."""
-    if WINDOWS:
-        return
-    try:
-        descriptor = os.open(folder, os.O_RDONLY)
-    except OSError:
+def fsync_folder(descriptor):
+    """Makes the new name of a file survive a power cut. Windows has no such call (None), some file systems refuse it."""
+    if descriptor is None:
         return
     try:
         os.fsync(descriptor)
     except OSError:
         pass
-    finally:
-        os.close(descriptor)
 
 
 def load_settings():
@@ -1712,6 +1706,19 @@ class TerminalBridge:
             raise BridgeError("Ce fichier n’est pas du texte UTF-8.") from None
         return {"exists": True, "code": code, "path": pretty_path(path, self.home), "mtime": mtime}
 
+    def _hold_folder(self, folder):
+        """The folder of a save, open: whatever takes its name meanwhile, each step stays in the one that was checked.
+        Windows cannot work from an open folder: None, and the steps go by path."""
+        if WINDOWS:
+            return None
+        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            self._check_place(folder, descriptor)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        return descriptor
+
     def save_file(self, lesson, name, code, course=None, mtime=None):
         """Write the file, whole or not at all; `mtime` is the date of the version the page holds (0: it saw no file).
 
@@ -1724,40 +1731,58 @@ class TerminalBridge:
             raise BridgeError(f"Fichier trop grand pour l’éditeur ({MAX_FILE // 1024} Kio au plus).")
         path = self.file_path(lesson, name, course)
         path.parent.mkdir(parents=True, exist_ok=True)
-        for leftover in path.parent.glob(f".{name}.kenobi-*"):
+        folder = self._hold_folder(path.parent)
+        try:
+            saved = self._replace_file(path.parent if folder is None else Path(), name, data, mtime, folder)
+            fsync_folder(folder)
+        finally:
+            if folder is not None:
+                os.close(folder)
+        return {"path": pretty_path(path, self.home), "mtime": saved}
+
+    def _replace_file(self, place, name, data, mtime, folder):
+        """Puts `data` under `name` and returns its date. With a `folder` held open, `place` is empty and the names are
+        looked up in that folder only; without one (Windows), `place` is its path."""
+        prefix = f".{name}.kenobi-"
+        for leftover in os.listdir(place if folder is None else folder):
+            if not leftover.startswith(prefix):
+                continue
             try:  # the copy of a bridge that was killed in the middle of a save, not of one that is saving now
-                if time.time() - leftover.lstat().st_mtime > LEFTOVER_AGE:
-                    leftover.unlink()
+                date = os.stat(place / leftover, dir_fd=folder, follow_symlinks=False).st_mtime
+                if time.time() - date > LEFTOVER_AGE:
+                    os.unlink(place / leftover, dir_fd=folder)
             except OSError:
                 pass
         # Private from the start: the mode of the file it replaces is given back at the end, a new file stays 0600.
-        descriptor, temporary = tempfile.mkstemp(prefix=f".{name}.kenobi-", dir=str(path.parent))
+        target, temporary = place / name, place / f"{prefix}{secrets.token_hex(8)}"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        descriptor = os.open(temporary, flags, 0o600, dir_fd=folder)
         try:
             with open(descriptor, "wb") as stream:
-                self._check_place(path, descriptor)
+                if folder is None:
+                    self._check_place(target)
                 stream.write(data)
                 stream.flush()
                 os.fsync(descriptor)
             # Looked at last: a version written while this one was prepared counts too.
             try:
-                existing = path.lstat()
+                existing = os.stat(target, dir_fd=folder, follow_symlinks=False)
             except FileNotFoundError:
                 existing = None  # deleted since: written again, nothing of anyone's is lost
             if existing is not None:
                 if not mtime or mtime != existing.st_mtime:
                     raise FileConflict(existing.st_mtime)
                 if not WINDOWS:
-                    os.chmod(temporary, stat.S_IMODE(existing.st_mode))
-            saved = os.stat(temporary).st_mtime  # the date of this very text, whoever writes the file next
-            os.replace(temporary, path)
+                    os.chmod(temporary, stat.S_IMODE(existing.st_mode), dir_fd=folder)
+            saved = os.stat(temporary, dir_fd=folder).st_mtime  # of this very text, whoever writes the file next
+            os.replace(temporary, target, src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
             try:
-                os.unlink(temporary)
+                os.unlink(temporary, dir_fd=folder)
             except OSError:
                 pass
             raise
-        fsync_folder(path.parent)
-        return {"path": pretty_path(path, self.home), "mtime": saved}
+        return saved
 
     def list_files(self, lesson, course=None):
         folder = self.lesson_dir(lesson, course)
